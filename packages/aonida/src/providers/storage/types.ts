@@ -44,11 +44,27 @@ export interface StorageObjectBody extends StorageObjectMetadata {
   readonly end: number
 }
 
+export interface StorageMultipartPart {
+  readonly partNumber: number
+  readonly size: number
+  /** Provider returned the opaque evidence used only for the server-side completion call. */
+  readonly etag: string
+}
+
+export interface StorageMultipartOperations {
+  create(input: { readonly key: string; readonly contentType: string; readonly filename: string }): Promise<string>
+  uploadPart(input: { readonly key: string; readonly uploadId: string; readonly partNumber: number; readonly size: number; readonly body: ReadableStream<Uint8Array> }): Promise<StorageMultipartPart>
+  listParts(input: { readonly key: string; readonly uploadId: string }): Promise<readonly StorageMultipartPart[]>
+  complete(input: { readonly key: string; readonly uploadId: string; readonly parts: readonly StorageMultipartPart[] }): Promise<void>
+  abort(input: { readonly key: string; readonly uploadId: string }): Promise<void>
+}
+
 export interface StorageAdapter {
   /** Optional isolated namespace. Its keys must never address managed objects. */
   readonly raw?: StorageAdapter
   readonly id: string
   readonly capabilities: StorageCapabilities
+  readonly multipart?: StorageMultipartOperations
   /** Provider coordinates needed to bind an explicit direct-upload ticket. Never returned to the browser. */
   readonly directUploadContext?: Readonly<Record<string, string>>
   /** True only when deployment explicitly guarantees this provider uses durable storage. */

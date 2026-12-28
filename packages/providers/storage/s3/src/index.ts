@@ -1,4 +1,4 @@
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListPartsCommand, ListObjectsV2Command, PutObjectCommand, S3Client, UploadPartCommand } from '@aws-sdk/client-s3'
 import type { HeadObjectCommandOutput } from '@aws-sdk/client-s3'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { OperationError } from 'aonida/errors'
-import type { StorageAdapter, StorageObjectMetadata, StoragePutInput } from 'aonida/storage'
+import type { StorageAdapter, StorageMultipartPart, StorageObjectMetadata, StoragePutInput } from 'aonida/storage'
 
 const KEY = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|[a-z](?:[a-z_]{0,61}[a-z])?_[0-9a-hjkmnp-tv-z]{26})$/i
 const MIME = /^[\w!#$&^_.+-]+\/[\w!#$&^_.+-]+(?:\s*;[^\r\n]*)?$/
@@ -89,7 +89,56 @@ export function s3Storage(options: S3StorageOptions): StorageAdapter {
     return {
       id: raw ? id + '-raw' : id,
       durable: options.durable === true,
-      capabilities: { rangeReads: true, directUpload: false, imageTransformations: false, videoTransformations: false, signedDelivery: false },
+      capabilities: { rangeReads: true, directUpload: true, directUploadProtocols: ['s3-multipart-v1'], imageTransformations: false, videoTransformations: false, signedDelivery: false },
+      multipart: {
+        async create(input) {
+          try {
+            const result = await client.send(new CreateMultipartUploadCommand({ Bucket: bucket, Key: objectKey(input.key, raw), ContentType: input.contentType, Metadata: { filename: encodeURIComponent(safeFilename(input.filename)), 'created-at': new Date().toISOString() } }))
+            if (typeof result.UploadId !== 'string' || !result.UploadId) throw providerFailure()
+            return result.UploadId
+          } catch { throw providerFailure() }
+        },
+        async uploadPart(input) {
+          if (!Number.isSafeInteger(input.partNumber) || input.partNumber < 1 || input.partNumber > 10_000 || !Number.isSafeInteger(input.size) || input.size < 1) throw new RangeError('Multipart part bounds are invalid.')
+          try {
+            const Body = Readable.fromWeb(input.body as unknown as import('node:stream/web').ReadableStream<Uint8Array>)
+            const result = await client.send(new UploadPartCommand({ Bucket: bucket, Key: objectKey(input.key, raw), UploadId: input.uploadId, PartNumber: input.partNumber, Body, ContentLength: input.size }))
+            if (!result.ETag) throw providerFailure()
+            return { partNumber: input.partNumber, size: input.size, etag: result.ETag }
+          } catch { throw providerFailure() }
+        },
+        async listParts(input) {
+          const parts: StorageMultipartPart[] = []
+          const seen = new Set<number>()
+          let marker: string | undefined
+          try {
+            do {
+              const result = await client.send(new ListPartsCommand({ Bucket: bucket, Key: objectKey(input.key, raw), UploadId: input.uploadId, MaxParts: 1000, ...(marker === undefined ? {} : { PartNumberMarker: marker }) }))
+              for (const part of result.Parts ?? []) {
+                if (!Number.isSafeInteger(part.PartNumber) || part.PartNumber! < 1 || part.PartNumber! > 10_000 || !Number.isSafeInteger(part.Size) || part.Size! < 1 || typeof part.ETag !== 'string' || !part.ETag || seen.has(part.PartNumber!)) throw providerFailure()
+                seen.add(part.PartNumber!)
+                parts.push({ partNumber: part.PartNumber!, size: part.Size!, etag: part.ETag })
+              }
+              const next = result.NextPartNumberMarker
+              if (result.IsTruncated && (!next || !/^\d+$/.test(next) || Number(next) <= Number(marker ?? 0) || Number(next) > 10_000))
+                throw providerFailure()
+              marker = result.IsTruncated ? next : undefined
+            } while (marker !== undefined)
+            return parts.sort((left, right) => left.partNumber - right.partNumber)
+          } catch { throw providerFailure() }
+        },
+        async complete(input) {
+          try { await client.send(new CompleteMultipartUploadCommand({ Bucket: bucket, Key: objectKey(input.key, raw), UploadId: input.uploadId, MultipartUpload: { Parts: input.parts.map(part => ({ PartNumber: part.partNumber, ETag: part.etag })) } })) }
+          catch { throw providerFailure() }
+        },
+        async abort(input) {
+          try { await client.send(new AbortMultipartUploadCommand({ Bucket: bucket, Key: objectKey(input.key, raw), UploadId: input.uploadId })) }
+          catch (error) {
+            // A previous abort may have succeeded before its response was lost.
+            if (!(error instanceof Error && error.name === 'NoSuchUpload')) throw providerFailure()
+          }
+        },
+      },
       ...(!raw ? { raw: store(true) } : {}),
       async put(input: StoragePutInput): Promise<StorageObjectMetadata> {
         if (!Number.isSafeInteger(input.maxBytes) || input.maxBytes < 1) throw new RangeError('maxBytes must be a positive safe integer.')

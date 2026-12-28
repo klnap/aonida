@@ -315,13 +315,18 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
   }
   const mediaStorage = stores.media ?? stores.default
   if (config.providers?.upload) {
-    const transport = config.providers?.upload
-    const endpoint = (() => { try { return new URL(transport.endpoint) } catch { return undefined } })()
+    const transport = config.providers.upload
     const target = storageIds.get(transport.storage)
-    if (!/^[a-z][a-z0-9_-]{0,62}$/.test(transport.id) || !/^[a-z][a-z0-9-]{0,62}$/.test(transport.protocol) || !endpoint || endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
-      endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(endpoint.hostname)) ||
-      target === stores.private || !target?.capabilities.directUpload || !target.capabilities.directUploadProtocols?.includes(transport.protocol) || typeof transport.secret !== 'string' || new TextEncoder().encode(transport.secret).byteLength < 32 || transport.maxSizeBytes !== undefined && (!Number.isSafeInteger(transport.maxSizeBytes) || transport.maxSizeBytes < 1 || transport.maxSizeBytes > 90_000_000)) {
-      fail('INVALID_CONFIG', 'AppConfig.providers.upload must use a safe HTTPS endpoint, a provider-supported upload protocol, a 32-byte transport secret, and a transfer cap no greater than 90,000,000 bytes.')
+    const multipart = transport.protocol === 's3-multipart-v1'
+    const endpoint = transport.endpoint === undefined ? undefined : (() => { try { return new URL(transport.endpoint) } catch { return undefined } })()
+    if (!/^[a-z][a-z0-9_-]{0,62}$/.test(transport.id) || !/^[a-z][a-z0-9-]{0,62}$/.test(transport.protocol) ||
+      !multipart && (!endpoint || endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
+        endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(endpoint.hostname))) ||
+      target === stores.private || !target?.capabilities.directUpload || !target.capabilities.directUploadProtocols?.includes(transport.protocol) ||
+      multipart && (!target.multipart || transport.endpoint !== undefined || transport.secret !== undefined) ||
+      !multipart && (typeof transport.secret !== 'string' || new TextEncoder().encode(transport.secret).byteLength < 32) ||
+      transport.maxSizeBytes !== undefined && (!Number.isSafeInteger(transport.maxSizeBytes) || transport.maxSizeBytes < 1 || transport.maxSizeBytes > 90_000_000)) {
+      fail('INVALID_CONFIG', 'AppConfig.providers.upload must use a supported secure provider protocol and valid transfer limits.')
     }
   }
   for (const model of compiledModels) {

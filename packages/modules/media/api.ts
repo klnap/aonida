@@ -9,7 +9,7 @@ import type { MediaDeleteResult, MediaFileDetails, MediaIdentity } from './catal
 import { validateMediaRecipe } from './recipe.js'
 import type { MediaRecipe } from './recipe.js'
 import type { MediaRendition, MediaRenditionInput } from './rendition.js'
-import type { UploadTransfer, UploadTransport } from './upload-transport.js'
+import { S3_MULTIPART_PART_SIZE, S3_MULTIPART_UPLOAD_PROTOCOL, type UploadTransfer, type UploadTransport } from './upload-transport.js'
 import { imageMeta } from 'image-meta'
 import { inspectStoredMedia, mediaInspection, publicMediaFile, staleMediaInspection, withInspection } from './metadata.js'
 import { allowsPublicMedia, resolvePublicMediaUrl } from '../content/public/media-delivery.js'
@@ -60,10 +60,12 @@ export interface MediaAPI {
   renditions(input: import('./catalog.js').MediaIdentity & { readonly context?: import('../content/types.js').OperationContext }): Promise<readonly import('./rendition.js').MediaRendition[]>
   createRendition(input: import('./rendition.js').MediaRenditionInput): Promise<import('./rendition.js').MediaRendition>
   createServerRendition(input: import('./catalog.js').MediaIdentity & { readonly recipe: import('./recipe.js').MediaRecipe; readonly filename?: string; readonly signal?: AbortSignal }): Promise<import('./rendition.js').MediaRendition>
+  resumeUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly subject: string; readonly ticket: string; readonly origin: string }): Promise<{ readonly partSize: number; readonly partCount: number; readonly completedParts: readonly number[]; readonly finalizing?: true }>
+  uploadTransferPart(input: import('./catalog.js').MediaIdentity & { readonly ticket: string; readonly subject: string; readonly origin: string; readonly partNumber: number; readonly size: number; readonly body: ReadableStream<Uint8Array> }): Promise<{ readonly partNumber: number; readonly size: number }>
   createUploadTransfer(input: { readonly destination?: string; readonly model: string; readonly filename: string; readonly contentType: string; readonly size: number; readonly subject: string; readonly origin: string }): Promise<UploadTransfer>
   claimUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string }): Promise<void>
-  completeUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string; readonly receipt: string; readonly subject: string }): Promise<{ readonly document: import('../content/types.js').LocalDocument; readonly file: MediaMetadata }>
-  cancelUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string }): Promise<boolean>
+  completeUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string; readonly receipt?: string; readonly subject: string; readonly origin?: string }): Promise<{ readonly document: import('../content/types.js').LocalDocument; readonly file: MediaMetadata }>
+  cancelUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string; readonly subject?: string; readonly origin?: string }): Promise<boolean>
   upload(input: MediaUploadInput): Promise<{ readonly document: import('../content/types.js').LocalDocument; readonly file: MediaMetadata }>
   /** Server-only grant. Use get instead when the next request must honor revocation. */
   signRead(input: import('./catalog.js').MediaIdentity & { readonly renditionId?: string; readonly ttlSeconds: number; readonly context?: OperationContext }): Promise<{ readonly url: string; readonly expiresAt: number } | null>
@@ -104,7 +106,10 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       throw new OperationError('INVALID_OPERATION', 'The pending upload no longer meets the collection policy.', { errorReason: 'mediaUploadIntentUnavailable' })
     }
   }
-  const uploadEndpoint = () => `${uploadTransport?.endpoint.replace(/\/$/, '')}/sanity-storage/upload`
+  const uploadEndpoint = () => {
+    if (!uploadTransport?.endpoint) throw new OperationError('INVALID_CONFIG', 'The Sanity upload transport endpoint is unavailable.', { errorReason: 'mediaUploadTransportUnavailable' })
+    return `${uploadTransport.endpoint.replace(/\/$/, '')}/sanity-storage/upload`
+  }
   const modelFor = (id: string) => {
     const model = models.get(id)
     if (!model?.upload) throw new OperationError('INVALID_OPERATION', `Model "${id}" is not an upload-enabled collection.`, { errorReason: 'mediaCollectionUnavailable' })
@@ -144,11 +149,39 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     const object = await media.lockObject({ model, id }, true)
     if (!object) return await media.findObject({ model, id }) ? 'active' as const : 'absent' as const
     if (object.state === 'ready') return 'ready' as const
-    if (object.state === 'staged' && (cutoff === undefined || Date.parse(object.createdAt) > cutoff)) return 'staged' as const
+    if (object.state === 'staged') {
+      const multipart = object.uploadIntent?.multipart
+      const stillValid = multipart
+        ? object.uploadIntent!.status !== 'cancelled' && Date.parse(object.uploadIntent!.expiresAt) > Date.now()
+        : cutoff === undefined || Date.parse(object.createdAt) > cutoff
+      if (stillValid) return 'staged' as const
+    }
     // A committed document is authoritative even when the upload acknowledgement was lost.
     if (await tx.findById({ model, id })) return 'staged' as const
     const adapter = storageFor(object.storage)
-    if (!adapter || await adapter.delete(object.objectKey).then(() => false, () => true)) return 'cleanup-failed' as const
+    if (!adapter) return 'storage-unavailable' as const
+    const cleanupIntent = object.uploadIntent
+    if (cleanupIntent?.multipart) {
+      let completed: StorageObjectMetadata | null
+      try { completed = await adapter.stat(object.objectKey) }
+      catch { return 'storage-unavailable' as const }
+      if (!completed) {
+        try {
+          if (!adapter.multipart) throw new Error('Multipart cleanup is unavailable.')
+          await adapter.multipart.abort({ key: object.objectKey, uploadId: cleanupIntent.multipart.uploadId })
+        } catch {
+          await media.updateUploadIntent({ model, id, intent: { ...cleanupIntent,
+            multipart: { ...cleanupIntent.multipart, cleanupStatus: 'failed' } } })
+          return 'cleanup-failed' as const
+        }
+      }
+    }
+    try { await adapter.delete(object.objectKey) }
+    catch {
+      if (object.uploadIntent?.multipart) await media.updateUploadIntent({ model, id, intent: { ...object.uploadIntent,
+        multipart: { ...object.uploadIntent.multipart, cleanupStatus: 'failed' } } })
+      return 'cleanup-failed' as const
+    }
     for (const entry of await media.listRenditions({ model, id })) {
       const rendition = await media.lockRendition({ model, id, renditionId: entry.renditionId }, true)
       if (!rendition) continue
@@ -174,10 +207,11 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
   }
   const createUploadTransfer: MediaAPI['createUploadTransfer'] = async input => {
     if (!uploadTransport) throw new OperationError('INVALID_OPERATION', 'An external upload transport is not configured.', { errorReason: 'mediaUploadTransportUnavailable' })
+    if (typeof input.subject !== 'string' || !input.subject || input.subject.length > 256) throw new OperationError('INVALID_OPERATION', 'An authenticated upload subject is required.', { errorReason: 'mediaUploadTransportUnavailable' })
     const { model, adapter: fallback } = modelFor(input.model)
     const adapter = uploadAdapter(model, fallback, input.destination, uploadTransport.storage)
     requireLifecycleAction(model, 'create')
-    if (adapter.id !== uploadTransport.storage || !adapter.capabilities.directUpload) throw new OperationError('INVALID_OPERATION', `Storage provider "${adapter.id}" does not support configured external uploads.`, { errorReason: 'mediaUploadTransportUnavailable' })
+    if (adapter.id !== uploadTransport.storage || !adapter.capabilities.directUpload || !adapter.capabilities.directUploadProtocols?.includes(uploadTransport.protocol)) throw new OperationError('INVALID_OPERATION', `Storage provider "${adapter.id}" does not support configured external uploads.`, { errorReason: 'mediaUploadTransportUnavailable' })
     const filename = sanitizeFilename(input.filename)
     if (!/^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/i.test(input.contentType)) throw new OperationError('INVALID_OPERATION', 'The upload content type is invalid.', { errorReason: 'mediaFormatInvalid' })
     const limit = Math.min(model.upload!.maxSizeBytes, uploadTransport.maxSizeBytes ?? 90_000_000)
@@ -186,6 +220,36 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     const id = createDocumentId(model.idPrefix)
     const now = Date.now()
     const expiresAt = new Date(now + 10 * 60_000).toISOString()
+    if (uploadTransport.protocol === S3_MULTIPART_UPLOAD_PROTOCOL) {
+      if (!adapter.multipart || !input.origin) throw new OperationError('INVALID_OPERATION', 'The selected storage provider cannot resume multipart uploads.', { errorReason: 'mediaUploadTransportUnavailable' })
+      const partCount = Math.ceil(input.size / S3_MULTIPART_PART_SIZE)
+      if (partCount < 1 || partCount > 10_000) throw new OperationError('INVALID_OPERATION', 'The upload exceeds provider multipart limits.', { errorReason: 'uploadTooLarge', params: { limit } })
+      const id = createDocumentId(model.idPrefix)
+      const objectKey = randomUUID()
+      const now = Date.now()
+      const expiresAt = new Date(now + 10 * 60_000).toISOString()
+      let origin: URL
+      try { origin = new URL(input.origin) } catch { throw new OperationError('INVALID_CONFIG', 'A configured application origin is required for multipart upload.', { errorReason: 'mediaUploadTransportUnavailable' }) }
+      if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname))) throw new OperationError('INVALID_CONFIG', 'Multipart upload requires an HTTPS application origin.', { errorReason: 'mediaUploadTransportUnavailable' })
+      const uploadEndpoint = new URL(`admin/media/upload-intents/${encodeURIComponent(model.id)}/${encodeURIComponent(id)}/parts`, origin).toString()
+      const uploadId = await adapter.multipart.create({ key: objectKey, contentType: input.contentType, filename })
+      const ticket = randomUUID() + randomUUID()
+      const uploadIntent: NonNullable<MediaObjectRecord['uploadIntent']> = {
+        ticketHash: ticketHash(ticket), filename, contentType: input.contentType, size: input.size,
+        expiresAt, transport: uploadTransport.id, protocol: uploadTransport.protocol, status: 'claimed', subject: input.subject, origin: origin.origin,
+        multipart: { uploadId, partSize: S3_MULTIPART_PART_SIZE },
+      }
+      try {
+        await transaction(async (_tx, db) => dbMedia(db).putObject({ model: model.id, id, objectKey, storage: adapter.id,
+          state: 'staged', createdAt: new Date(now).toISOString(), uploadIntent }))
+      } catch (error) {
+        await adapter.multipart.abort({ key: objectKey, uploadId }).catch(() => undefined)
+        throw error
+      }
+      return { model: model.id, id, ticket, endpoint: uploadEndpoint, filename, contentType: input.contentType,
+        size: input.size, expiresAt, protocolVersion: 2, multipart: { partSize: S3_MULTIPART_PART_SIZE, partCount } }
+    }
+    if (!uploadTransport.endpoint || !uploadTransport.secret) throw new OperationError('INVALID_CONFIG', 'The configured upload transport is incomplete.', { errorReason: 'mediaUploadTransportUnavailable' })
     const endpoint = `${uploadTransport.endpoint.replace(/\/$/, '')}/sanity-storage/upload`
     let claimOrigin: URL
     try { claimOrigin = new URL(input.origin) } catch { throw new OperationError('INVALID_CONFIG', 'A configured application origin is required for external upload tickets.', { errorReason: 'mediaUploadTransportUnavailable' }) }
@@ -207,6 +271,76 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     await transaction(async (_tx, db) => dbMedia(db).putObject(reservation))
     return { model: model.id, id, ticket, endpoint, filename, contentType: input.contentType, size: input.size, expiresAt, protocolVersion: SANITY_UPLOAD_PROTOCOL_VERSION }
   }
+  const resumeUploadTransfer: MediaAPI['resumeUploadTransfer'] = async input => {
+    checkIdentity(input)
+    const object = await queryMedia().findObject(input)
+    const intent = object?.uploadIntent
+    verifyTicket(input.ticket, intent?.ticketHash)
+    const active = object?.state === 'staged' && intent?.status === 'claimed'
+    const finalizing = object?.state === 'staged' && intent?.status === 'finalizing'
+    const completed = object?.state === 'ready' && intent?.status === 'completed'
+    if (!object || !intent || intent.protocol !== S3_MULTIPART_UPLOAD_PROTOCOL ||
+      (!active && !finalizing && !completed) || intent.subject !== input.subject || !intent.multipart || !matchesUploadOrigin(intent, input.origin))
+      throw new OperationError('INVALID_OPERATION', 'The multipart upload intent is unavailable.', { errorReason: 'mediaUploadIntentUnavailable' })
+    if (!completed && Date.parse(intent.expiresAt) <= Date.now()) {
+      await cancelUploadTransfer(input)
+      throw new OperationError('INVALID_OPERATION', 'The multipart upload intent has expired.', { errorReason: 'mediaUploadIntentExpired' })
+    }
+    const adapter = storageFor(object.storage)
+    if (!adapter?.multipart || adapter.id !== uploadTransport?.storage || !adapter.capabilities.directUploadProtocols?.includes(S3_MULTIPART_UPLOAD_PROTOCOL)) throw new OperationError('INVALID_OPERATION', 'The multipart destination is unavailable.', { errorReason: 'mediaUploadTransportUnavailable' })
+    requireLifecycleAction(modelFor(input.model).model, 'create')
+    const partCount = Math.ceil(intent.size / intent.multipart.partSize)
+    if (finalizing || completed) return { partSize: intent.multipart.partSize, partCount, completedParts: [], finalizing: true }
+    const providerParts = await adapter.multipart.listParts({ key: object.objectKey, uploadId: intent.multipart.uploadId })
+    const validParts = providerParts.map(partEvidence).filter(part => part.partNumber <= partCount && part.size === expectedMultipartPartSize(intent, part.partNumber))
+    await transaction(async (_tx, db) => {
+      const journal = dbMedia(db)
+      const current = await journal.lockObject(input)
+      verifyTicket(input.ticket, current?.uploadIntent?.ticketHash)
+      if (!current?.uploadIntent?.multipart || current.uploadIntent.status !== 'claimed' || current.uploadIntent.subject !== input.subject ||
+        !matchesUploadOrigin(current.uploadIntent, input.origin) || Date.parse(current.uploadIntent.expiresAt) <= Date.now())
+        throw new OperationError('INVALID_OPERATION', 'The multipart upload intent changed during reconciliation.', { errorReason: 'mediaUploadIntentUnavailable' })
+      await journal.updateUploadIntent({ ...input, intent: { ...current.uploadIntent, multipart: { ...current.uploadIntent.multipart, confirmedParts: validParts } } })
+    })
+    return { partSize: intent.multipart.partSize, partCount, completedParts: validParts.map(part => part.partNumber) }
+  }
+  const uploadTransferPart: MediaAPI['uploadTransferPart'] = async input => {
+    checkIdentity(input)
+    const object = await queryMedia().findObject(input)
+    const intent = object?.uploadIntent
+    verifyTicket(input.ticket, intent?.ticketHash)
+    if (!object || object.state !== 'staged' || !intent?.multipart || intent.protocol !== S3_MULTIPART_UPLOAD_PROTOCOL ||
+      intent.status !== 'claimed' || intent.subject !== input.subject || !matchesUploadOrigin(intent, input.origin) || Date.parse(intent.expiresAt) <= Date.now())
+      throw new OperationError('INVALID_OPERATION', 'The multipart upload intent is unavailable.', { errorReason: 'mediaUploadIntentUnavailable' })
+    const partSize = expectedMultipartPartSize(intent, input.partNumber)
+    if (!Number.isSafeInteger(input.size) || input.size !== partSize) throw new OperationError('INVALID_OPERATION', 'The uploaded part has an invalid length.', { errorReason: 'mediaUploadCompletionInvalid' })
+    const model = modelFor(input.model).model
+    requireLifecycleAction(model, 'create')
+    const adapter = storageFor(object.storage)
+    if (!adapter?.multipart || adapter.id !== uploadTransport?.storage || !adapter.capabilities.directUploadProtocols?.includes(S3_MULTIPART_UPLOAD_PROTOCOL)) throw new OperationError('INVALID_OPERATION', 'The multipart destination is unavailable.', { errorReason: 'mediaUploadTransportUnavailable' })
+    const multipartAdapter = adapter.multipart
+    const part = await transaction(async (_tx, db) => {
+      const journal = dbMedia(db)
+      const current = await journal.lockObject(input)
+      verifyTicket(input.ticket, current?.uploadIntent?.ticketHash)
+      const currentIntent = current?.uploadIntent
+      if (current?.state !== 'staged' || !currentIntent?.multipart || currentIntent.protocol !== S3_MULTIPART_UPLOAD_PROTOCOL ||
+        currentIntent.status !== 'claimed' || currentIntent.subject !== input.subject || !matchesUploadOrigin(currentIntent, input.origin) ||
+        Date.parse(currentIntent.expiresAt) <= Date.now() || current.storage !== adapter.id ||
+        expectedMultipartPartSize(currentIntent, input.partNumber) !== input.size)
+        throw new OperationError('INVALID_OPERATION', 'The multipart upload was cancelled while a part was stored.', { errorReason: 'mediaUploadIntentUnavailable' })
+      const part = partEvidence(await multipartAdapter.uploadPart({ key: current.objectKey, uploadId: currentIntent.multipart.uploadId,
+        partNumber: input.partNumber, size: input.size, body: input.body }))
+      if (part.partNumber !== input.partNumber || part.size !== input.size)
+        throw new OperationError('UPLOAD_FAILED', 'The storage provider confirmed a different part.')
+      const confirmed = (currentIntent.multipart.confirmedParts ?? []).filter(item => item.partNumber !== part.partNumber)
+      await journal.updateUploadIntent({ ...input, intent: { ...currentIntent, multipart: {
+        ...currentIntent.multipart, confirmedParts: [...confirmed, part].sort((a, b) => a.partNumber - b.partNumber),
+      } } })
+      return part
+    })
+    return { partNumber: part.partNumber, size: part.size }
+  }
   const claimUploadTransfer = async (input: MediaIdentity & { ticket: string }): Promise<void> => {
     checkIdentity(input)
     const object = await queryMedia().findObject(input)
@@ -215,6 +349,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     const activeIntent = object?.state === 'staged' && ['pending', 'claimed'].includes(intent?.status ?? '')
     const completedIntent = object?.state === 'ready' && intent?.status === 'completed'
     if (!object || !intent || (!activeIntent && !completedIntent) || intent.transport !== uploadTransport?.id || intent.protocol !== uploadTransport.protocol) throw new OperationError('INVALID_OPERATION', 'The upload intent is unavailable.', { errorReason: 'mediaUploadIntentUnavailable' })
+    if (!uploadTransport?.secret) throw new OperationError('INVALID_CONFIG', 'The Sanity upload secret is unavailable.', { errorReason: 'mediaUploadTransportUnavailable' })
     const claims = await verifySanityUploadTicket(input.ticket, uploadTransport.secret, { audience: uploadEndpoint() })
     if (claims.collection !== input.model || claims.nonce !== intent.nonce || claims.subject !== intent.subject || claims.claimEndpoint !== intent.claimEndpoint || claims.filename !== intent.filename || claims.mimeType !== intent.contentType || claims.size !== intent.size) throw new OperationError('INVALID_OPERATION', 'The upload ticket does not match the persisted intent.', { errorReason: 'mediaUploadIntentUnavailable' })
     if (Date.parse(intent.expiresAt) <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent has expired.', { errorReason: 'mediaUploadIntentExpired' })
@@ -233,37 +368,122 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       if (current.uploadIntent.status === 'pending') await journal.updateUploadIntent({ ...input, intent: { ...current.uploadIntent, status: 'claimed' } })
     })
   }
-  const cancelUploadTransfer = async (input: MediaIdentity & { ticket: string }): Promise<boolean> => {
+  const cancelUploadTransfer = async (input: MediaIdentity & { ticket: string; subject?: string; origin?: string }): Promise<boolean> => {
     checkIdentity(input)
-    return transaction(async (_tx, db) => {
+    const cancelled = await transaction(async (_tx, db) => {
       const journal = dbMedia(db)
       const object = await journal.lockObject(input)
       verifyTicket(input.ticket, object?.uploadIntent?.ticketHash)
       if (!object?.uploadIntent) throw new OperationError('INVALID_OPERATION', 'The upload intent is unavailable.', { errorReason: 'mediaUploadIntentUnavailable' })
-      if (object.uploadIntent.status === 'cancelled') return true
+      if (input.subject !== undefined && object.uploadIntent.subject !== input.subject) throw new OperationError('INVALID_OPERATION', 'The upload intent belongs to another actor.', { errorReason: 'mediaUploadIntentUnavailable' })
+      if (object.uploadIntent.protocol === S3_MULTIPART_UPLOAD_PROTOCOL && !matchesUploadOrigin(object.uploadIntent, input.origin ?? '')) throw new OperationError('INVALID_OPERATION', 'The upload intent belongs to another origin.', { errorReason: 'mediaUploadIntentUnavailable' })
+      if (object.uploadIntent.status === 'cancelled') return object
       if (['pending', 'claimed'].includes(object.uploadIntent.status) && object.state === 'staged') {
-        await journal.updateUploadIntent({ ...input, intent: { ...object.uploadIntent, status: 'cancelled' } })
-        return true
+        const next = { ...object, uploadIntent: { ...object.uploadIntent, status: 'cancelled' as const,
+          ...(object.uploadIntent.multipart ? { multipart: { ...object.uploadIntent.multipart, cleanupStatus: 'pending' as const } } : {}) } }
+        await journal.updateUploadIntent({ ...input, intent: next.uploadIntent! })
+        return next
       }
-      return false
+      return null
     })
+    if (!cancelled) return false
+    const multipart = cancelled.uploadIntent?.multipart
+    if (!multipart) return true
+    const adapter = storageFor(cancelled.storage)
+    try {
+      if (!adapter?.multipart) throw new Error('Multipart cleanup is unavailable.')
+      await adapter.multipart.abort({ key: cancelled.objectKey, uploadId: multipart.uploadId })
+      await transaction(async (_tx, db) => {
+        const journal = dbMedia(db)
+        const current = await journal.lockObject(input)
+        verifyTicket(input.ticket, current?.uploadIntent?.ticketHash)
+        if (current?.uploadIntent?.status === 'cancelled' && current.uploadIntent.multipart) {
+          await journal.removeObject(input)
+        }
+      })
+      return true
+    } catch {
+      await transaction(async (_tx, db) => {
+        const journal = dbMedia(db)
+        const current = await journal.lockObject(input)
+        if (current?.uploadIntent?.status === 'cancelled' && current.uploadIntent.multipart)
+          await journal.updateUploadIntent({ ...input, intent: { ...current.uploadIntent, multipart: { ...current.uploadIntent.multipart, cleanupStatus: 'failed' } } })
+      }).catch(() => undefined)
+      return false
+    }
   }
-  const completeUploadTransfer = async (input: MediaIdentity & { ticket: string; receipt: string; subject: string }) => {
+  const completeUploadTransfer = async (input: MediaIdentity & { ticket: string; receipt?: string; subject: string; origin?: string }) => {
     checkIdentity(input)
     const initial = await queryMedia().findObject(input)
     verifyTicket(input.ticket, initial?.uploadIntent?.ticketHash)
     const intent = initial?.uploadIntent
     if (!initial || !intent) throw new OperationError('INVALID_OPERATION', 'The upload intent is unavailable.', { errorReason: 'mediaUploadIntentUnavailable' })
     if (intent.transport !== uploadTransport?.id || intent.protocol !== uploadTransport.protocol) throw new OperationError('INVALID_OPERATION', 'The upload intent no longer matches the configured transport protocol.', { errorReason: 'mediaUploadTransportUnavailable' })
-    const context = await verifyFinalizableSanityUploadContext({ sanityUpload: { protocolVersion: SANITY_UPLOAD_PROTOCOL_VERSION, ticket: input.ticket, receipt: input.receipt } }, uploadTransport!.secret, { audience: uploadEndpoint(), ...(uploadTransport!.maxSizeBytes === undefined ? {} : { maxSizeBytes: uploadTransport!.maxSizeBytes }) })
+    const multipart = intent.protocol === S3_MULTIPART_UPLOAD_PROTOCOL ? intent.multipart : undefined
+    let context: { ticket: { collection: string; subject: string; nonce?: string; dataset: string; projectId: string }; receipt: { assetId: string; size: number; filename: string; mimeType: string; dataset: string; projectId: string } }
+    let objectKey: string
+    if (multipart) {
+      if (intent.subject !== input.subject || !matchesUploadOrigin(intent, input.origin ?? '') || !['claimed', 'finalizing', 'completed'].includes(intent.status)) throw new OperationError('INVALID_OPERATION', 'The multipart upload intent is unavailable.', { errorReason: 'mediaUploadIntentUnavailable' })
+      objectKey = initial.objectKey
+      const { model } = modelFor(input.model)
+      const adapter = storageFor(initial.storage)
+      requireLifecycleAction(model, 'create')
+      if (!adapter?.multipart || adapter.id !== uploadTransport?.storage) throw new OperationError('INVALID_OPERATION', 'The multipart destination is unavailable.', { errorReason: 'mediaUploadTransportUnavailable' })
+      const multipartAdapter = adapter.multipart
+      if (intent.status !== 'completed') {
+        const finalization = await transaction(async (_tx, db) => {
+          const journal = dbMedia(db)
+          const current = await journal.lockObject(input)
+          verifyTicket(input.ticket, current?.uploadIntent?.ticketHash)
+          if (!current?.uploadIntent?.multipart || current.uploadIntent.subject !== input.subject ||
+            !['claimed', 'finalizing'].includes(current.uploadIntent.status) || Date.parse(current.uploadIntent.expiresAt) <= Date.now())
+            throw new OperationError('INVALID_OPERATION', 'The multipart upload is cancelled or expired.', { errorReason: 'mediaUploadIntentUnavailable' })
+          const now = Date.now()
+          const leaseActive = current.uploadIntent.status === 'finalizing' && current.uploadIntent.finalizingAt !== undefined &&
+            now - Date.parse(current.uploadIntent.finalizingAt) < 60_000
+          // Completed S3 uploads no longer have a listable upload ID, even after the lease expires.
+          if (current.uploadIntent.status === 'finalizing' && await adapter.stat(current.objectKey)) return 'stored' as const
+          if (leaseActive) return 'busy' as const
+          const providerParts = (await multipartAdapter.listParts({ key: current.objectKey, uploadId: current.uploadIntent.multipart.uploadId })).map(partEvidence)
+          const count = Math.ceil(current.uploadIntent.size / current.uploadIntent.multipart.partSize)
+          const completeParts = providerParts.length === count && providerParts.every((part, index) =>
+            part.partNumber === index + 1 && part.size === expectedMultipartPartSize(current.uploadIntent!, index + 1) && Boolean(part.etag))
+          if (!completeParts) {
+            if (current.uploadIntent.status === 'finalizing') {
+              const { finalizingAt: _finalizingAt, ...claimedIntent } = current.uploadIntent
+              await journal.updateUploadIntent({ ...input, intent: { ...claimedIntent, status: 'claimed',
+                multipart: { ...current.uploadIntent.multipart, confirmedParts: providerParts } } })
+              return 'incomplete' as const
+            }
+            throw new OperationError('INVALID_OPERATION', 'The multipart upload is incomplete or its provider evidence is invalid.', { errorReason: 'mediaUploadCompletionInvalid' })
+          }
+          await journal.updateUploadIntent({ ...input, intent: { ...current.uploadIntent, status: 'finalizing',
+            finalizingAt: new Date(now).toISOString(), providerObjectKey: current.objectKey } })
+          return providerParts
+        })
+        if (finalization === 'incomplete') throw new OperationError('INVALID_OPERATION', 'The multipart upload is incomplete. Resume and send its missing parts.', { errorReason: 'mediaUploadCompletionInvalid' })
+        if (finalization === 'busy') throw new OperationError('UPLOAD_FAILED', 'Another finalizer is resolving this multipart upload.', { errorReason: 'mediaUploadOutcomeUnknown' })
+        if (finalization !== 'stored') {
+          try { await adapter.multipart.complete({ key: objectKey, uploadId: multipart.uploadId, parts: finalization }) }
+          catch (error) {
+            if (!await adapter.stat(objectKey)) throw error
+          }
+        }
+      }
+      context = { ticket: { collection: input.model, subject: input.subject, ...(intent.nonce === undefined ? {} : { nonce: intent.nonce }), dataset: '', projectId: '' },
+        receipt: { assetId: objectKey, size: intent.size, filename: intent.filename, mimeType: intent.contentType, dataset: '', projectId: '' } }
+    } else {
+      if (!input.receipt || !uploadTransport?.secret || !uploadTransport.endpoint) throw new OperationError('INVALID_OPERATION', 'The upload receipt is unavailable.', { errorReason: 'mediaUploadCompletionInvalid' })
+      context = await verifyFinalizableSanityUploadContext({ sanityUpload: { protocolVersion: SANITY_UPLOAD_PROTOCOL_VERSION, ticket: input.ticket, receipt: input.receipt } }, uploadTransport.secret, { audience: uploadEndpoint(), ...(uploadTransport.maxSizeBytes === undefined ? {} : { maxSizeBytes: uploadTransport.maxSizeBytes }) })
+      objectKey = context.receipt.assetId
+      if (typeof objectKey !== 'string' || objectKey.length > 255 || !/^(?:image|file)-[A-Za-z0-9_-]+-[A-Za-z0-9._-]+$/.test(objectKey)) throw new OperationError('INVALID_OPERATION', 'The provider object identity is invalid.', { errorReason: 'mediaUploadCompletionInvalid' })
+    }
     if (context.ticket.collection !== input.model || context.ticket.subject !== input.subject || context.ticket.nonce !== intent.nonce || intent.subject !== input.subject || context.receipt.assetId !== intent.providerObjectKey && intent.providerObjectKey !== undefined) throw new OperationError('INVALID_OPERATION', 'The upload receipt does not match the authorized intent.', { errorReason: 'mediaUploadCompletionInvalid' })
-    const objectKey = context.receipt.assetId
-    if (typeof objectKey !== 'string' || objectKey.length > 255 || !/^(?:image|file)-[A-Za-z0-9_-]+-[A-Za-z0-9._-]+$/.test(objectKey)) throw new OperationError('INVALID_OPERATION', 'The provider object identity is invalid.', { errorReason: 'mediaUploadCompletionInvalid' })
     const { model } = modelFor(input.model)
     const adapter = storageFor(initial.storage)
     requireLifecycleAction(model, 'create')
-    if (!adapter || adapter.id !== uploadTransport?.storage || !adapter.capabilities.directUpload) throw new OperationError('INVALID_OPERATION', 'The completion destination does not match the authorized provider.', { errorReason: 'mediaUploadTransportUnavailable' })
-    const receiptHash = createHash('sha256').update(input.receipt).digest('hex')
+    if (!adapter || adapter.id !== uploadTransport?.storage || !adapter.capabilities.directUpload || !adapter.capabilities.directUploadProtocols?.includes(intent.protocol)) throw new OperationError('INVALID_OPERATION', 'The completion destination does not match the authorized provider.', { errorReason: 'mediaUploadTransportUnavailable' })
+    const receiptHash = createHash('sha256').update(input.receipt ?? `multipart:${multipart?.uploadId ?? ''}`).digest('hex')
     if (intent.status === 'completed') {
       if (intent.receiptHash !== receiptHash && intent.providerObjectKey !== objectKey) throw new OperationError('INVALID_OPERATION', 'The receipt identifies a different provider object than the completed upload.', { errorReason: 'mediaUploadCompletionInvalid' })
       const document = await assertDocument(input.model, input.id)
@@ -272,7 +492,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       throw new OperationError('UPLOAD_FAILED', 'The completed upload is not available for recovery.', { errorReason: 'mediaUploadOutcomeUnknown' })
     }
     checkPendingUpload(model, adapter, intent)
-    if (intent.status !== 'claimed' || Date.parse(intent.expiresAt) + 15 * 60_000 <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent is not claimed or its receipt has expired.', { errorReason: 'mediaUploadIntentUnavailable' })
+    if (!['claimed', 'finalizing'].includes(intent.status) || Date.parse(intent.expiresAt) + 15 * 60_000 <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent is not claimed or its receipt has expired.', { errorReason: 'mediaUploadIntentUnavailable' })
     if (context.receipt.size !== intent.size || context.receipt.filename !== intent.filename || context.receipt.mimeType !== intent.contentType || context.receipt.dataset !== context.ticket.dataset || context.receipt.projectId !== context.ticket.projectId) throw new OperationError('INVALID_OPERATION', 'The signed upload receipt does not match the persisted intent.', { errorReason: 'mediaUploadCompletionInvalid' })
     const metadata = await adapter.stat(objectKey)
     if (!metadata || metadata.key !== objectKey || metadata.size !== intent.size || metadata.size > model.upload!.maxSizeBytes) throw new OperationError('INVALID_OPERATION', 'The provider object does not match the authorized upload size.', { errorReason: 'mediaUploadCompletionInvalid' })
@@ -304,7 +524,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const journal = dbMedia(db)
       const reserved = await journal.lockObject(reference)
       verifyTicket(input.ticket, reserved?.uploadIntent?.ticketHash)
-      if (!reserved?.uploadIntent || reserved.state !== 'staged' || reserved.uploadIntent.status !== 'claimed') throw new OperationError('INVALID_OPERATION', 'The upload intent is no longer active.', { errorReason: 'mediaUploadIntentUnavailable' })
+      if (!reserved?.uploadIntent || reserved.state !== 'staged' || !['claimed', 'finalizing'].includes(reserved.uploadIntent.status)) throw new OperationError('INVALID_OPERATION', 'The upload intent is no longer active.', { errorReason: 'mediaUploadIntentUnavailable' })
       if (reserved.uploadIntent.providerObjectKey && reserved.uploadIntent.providerObjectKey !== objectKey) throw new OperationError('INVALID_OPERATION', 'A different provider object was already verified for this upload intent.', { errorReason: 'mediaUploadCompletionInvalid' })
       await journal.updateUploadIntent({ ...reference, intent: { ...reserved.uploadIntent, providerObjectKey: objectKey, receiptHash } })
     })
@@ -321,7 +541,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
           if (document && current) return { document, file: enrich(current) }
           throw new OperationError('UPLOAD_FAILED', 'The completed upload is not available for recovery.', { errorReason: 'mediaUploadOutcomeUnknown' })
         }
-        if (reserved.state !== 'staged' || reserved.uploadIntent.status !== 'claimed' || Date.parse(reserved.uploadIntent.expiresAt) + 15 * 60_000 <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent is cancelled or expired.', { errorReason: 'mediaUploadIntentUnavailable' })
+        if (reserved.state !== 'staged' || !['claimed', 'finalizing'].includes(reserved.uploadIntent.status) || Date.parse(reserved.uploadIntent.expiresAt) + (multipart ? 0 : 15 * 60_000) <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent is cancelled or expired.', { errorReason: 'mediaUploadIntentUnavailable' })
         if (reserved.uploadIntent.providerObjectKey !== objectKey) throw new OperationError('INVALID_OPERATION', 'The verified provider object changed during finalization.', { errorReason: 'mediaUploadCompletionInvalid' })
         const currentSource = await adapter.stat(objectKey)
         if (!currentSource) throw new OperationError('UPLOAD_FAILED', 'The verified provider object disappeared during finalization.', { errorReason: 'mediaUploadOutcomeUnknown' })
@@ -342,6 +562,8 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
   }
   const media: MediaAPI = {
     createUploadTransfer,
+    resumeUploadTransfer,
+    uploadTransferPart,
     claimUploadTransfer,
     completeUploadTransfer,
     cancelUploadTransfer,
@@ -962,3 +1184,24 @@ function dimensions(bytes: Uint8Array, mime: string): Pick<MediaFileDetails, 'wi
   }
 }
 function ascii(bytes: Uint8Array, offset: number, length: number): string { return String.fromCharCode(...bytes.subarray(offset, offset + length)) }
+
+// Providers may return additional private metadata or the part body. Persist only completion evidence.
+function partEvidence({ partNumber, size, etag }: import('aonida/storage').StorageMultipartPart) {
+  if (!Number.isSafeInteger(partNumber) || partNumber < 1 || partNumber > 10_000 ||
+    !Number.isSafeInteger(size) || size < 1 || typeof etag !== 'string' || !etag || etag.length > 1024)
+    throw new OperationError('UPLOAD_FAILED', 'The storage provider returned invalid part evidence.')
+  return { partNumber, size, etag }
+}
+
+function expectedMultipartPartSize(intent: NonNullable<MediaObjectRecord['uploadIntent']>, partNumber: number): number {
+  const multipart = intent.multipart
+  if (!multipart || !Number.isSafeInteger(partNumber) || partNumber < 1) return -1
+  const count = Math.ceil(intent.size / multipart.partSize)
+  if (partNumber > count) return -1
+  return partNumber === count ? intent.size - multipart.partSize * (count - 1) : multipart.partSize
+}
+
+function matchesUploadOrigin(intent: NonNullable<MediaObjectRecord['uploadIntent']>, origin: string): boolean {
+  try { return Boolean(intent.origin) && new URL(origin).origin === intent.origin }
+  catch { return false }
+}
