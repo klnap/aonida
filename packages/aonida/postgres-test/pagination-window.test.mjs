@@ -2,7 +2,7 @@ import { test, expect } from 'vite-plus/test'
 import { withDatabase } from '../../../tooling/testing/postgres/support.js'
 import { createOrm, databaseOf, sql } from '../src/database/postgres/orm/index.js'
 import { databaseWindow } from '../src/database/postgres/pagination.js'
-import { normalizePagination } from '../../modules/content/pagination.js'
+import { normalizePagination } from '../src/models/pagination.js'
 
 test('PostgreSQL uses lossless keysets in both directions and checks current membership', async () => {
   await withDatabase(async url => {

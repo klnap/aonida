@@ -9,7 +9,7 @@ import type { JsonValue } from 'aonida/models'
 import type { App } from 'aonida/internal'
 import { OperationError } from "aonida/errors"
 import type { Logger } from 'aonida/logging'
-import { normalizePagination } from '../content/pagination.js'
+import { normalizePagination } from 'aonida/models/pagination'
 import type { Pagination, PaginationConfig, PaginationResult, Paginated } from '@aonida/sdk/contracts'
 import { CronExpressionParser } from 'cron-parser'
 

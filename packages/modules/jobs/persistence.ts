@@ -1,6 +1,6 @@
 import type { JsonValue } from 'aonida/models'
 import type { JobRecurrence } from './jobs.js'
-import type { NormalizedPagination } from '../content/pagination.js'
+import type { NormalizedPagination } from 'aonida/models/pagination'
 
 export interface StoredJobExecution {
   readonly id: string

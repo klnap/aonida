@@ -11,7 +11,7 @@ import { isDocumentId } from 'aonida/models/identity'
 import { canonicalLocaleCode, effectiveModelLocales } from '../../localization/localization.js'
 import { compareDecimals, normalizeBigInteger, normalizeDecimal } from 'aonida/models/exact-number'
 import type { ProjectLocalizationState } from "aonida/database"
-import { normalizePagination } from '../pagination.js'
+import { normalizePagination } from 'aonida/models/pagination'
 import { OperationError } from 'aonida/errors'
 
 const forbiddenKeys = new Set(['__proto__', 'prototype', 'constructor'])
@@ -313,7 +313,7 @@ function parseSort(model: CompiledModel, value: unknown, key?: string): ContentS
   })
 }
 
-function parsePagination(value: unknown, operation: ContentOperation, config: import('@aonida/sdk/contracts').PaginationConfig | undefined, key?: string): import('../pagination.js').NormalizedPagination | undefined {
+function parsePagination(value: unknown, operation: ContentOperation, config: import('@aonida/sdk/contracts').PaginationConfig | undefined, key?: string): import('aonida/models/pagination').NormalizedPagination | undefined {
   if (operation !== 'find' && operation !== 'search') return undefined
   try {
     const plan = normalizePagination(value, config, CONTENT_QUERY_LIMITS.pageSize)

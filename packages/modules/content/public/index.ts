@@ -6,8 +6,8 @@ import { OperationError } from "aonida/errors"
 import type { CompiledField, CompiledSchema } from "aonida/models/schema"
 import type { RichTextFeatureDefinition } from 'aonida/models/types'
 import type { JsonValue } from 'aonida/models'
-import { cursorContext, decodeCursor, encodeCursor } from './cursor.js'
-import type { CursorKey } from './cursor.js'
+import { cursorContext, decodeCursor, encodeCursor } from 'aonida/execution/pagination-cursor'
+import type { CursorKey } from 'aonida/execution/pagination-cursor'
 import { readDependencies } from './cache.js'
 import { contentFieldUsage } from './database.js'
 import type { ContentDatabase, ContentQuery, ContentQueryResult } from './database.js'
@@ -21,7 +21,7 @@ import type { RedirectDatabaseOperations } from "aonida/database"
 import type { ContentRedirectRequest, ContentRedirectResult } from '@aonida/sdk/contracts'
 import { redirectRequestKey } from '../../redirects/redirects.js'
 import { searchHighlights } from '../search-highlights.js'
-import { pageMetadata } from '../pagination.js'
+import { pageMetadata } from 'aonida/models/pagination'
 
 export interface ContentAPI {
   readonly cursorAvailable?: boolean

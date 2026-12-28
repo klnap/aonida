@@ -1,7 +1,7 @@
 import type { CompiledField, CompiledModel } from "aonida/models/schema"
 import type { JsonValue } from 'aonida/models'
 import type { ContentQueryPlan, ContentDraftGrant, ContentPredicate, ContentProjection } from './types.js'
-import type { CursorKey } from './cursor.js'
+import type { CursorKey } from 'aonida/execution/pagination-cursor'
 import type { ProjectLocalizationState } from "aonida/database"
 
 export type ContentQuery = ContentQueryPlan['queries'][number]

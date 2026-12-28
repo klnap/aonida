@@ -1,5 +1,5 @@
 import { databaseWindow } from 'aonida/database/postgres/pagination'
-import { pageMetadata } from '../pagination.js'
+import { pageMetadata } from 'aonida/models/pagination'
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Executor } from 'aonida/database/postgres/types'
 import type { SQL } from 'aonida/database/postgres/orm/sql'

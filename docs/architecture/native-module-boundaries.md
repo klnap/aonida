@@ -33,6 +33,14 @@ The [runtime import inventory](../../tooling/maintainers/native-imports.json) pi
 
 RBAC resolves the active user and current grants through `operationContext`. Publication schedules, releases, user jobs and linked notification emails rebuild that context at execution or delivery time. Content transfers use the same authorization snapshot for permission, record and field checks within each operation.
 
+## Runtime migration snapshot
+
+The [edge ledger](native-runtime-edges.csv) compares the 238 exceptions at `116bde64` with the migration on `58f2e7b2`. Resolve sources under `packages/` and targets under `packages/modules/`. The symbol columns describe emitted JavaScript, including lazy imports and re-exports. Five of the 24 retired pairs still carry erased types. The other 214 pairs remain assigned to native source owners or, for shared files, the target owner under the matrix above. The live guard uses the JSON inventory.
+
+Pagination limits and page metadata now belong to the framework model layer. The cursor codec stays in server execution. Content and PostgreSQL use the same codec and token format. Model operations classify media replacement from the existing reference traversal, excluding weak references and poster paths.
+
+Check configured peers independently. The native composition root selects Auth, RBAC and inbox notifications. RBAC explicitly requires Auth. A runtime import never grants access to a peer. The module ownership and PostgreSQL module runtime tests cover direct and captured calls, transaction visibility and rollback.
+
 ## Example Usage
 
 A lending application can keep its article model at the root and register lending beside it. During extraction, move the unchanged article declaration once, preserve its storage identity and review the migration plan before applying anything.

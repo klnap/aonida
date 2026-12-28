@@ -86,7 +86,7 @@ export { editorialFeedModes, editorialFeedDefaultLimit, editorialFeedMaxLimit } 
 export type { EditorialFeedEntry, EditorialFeedGrant, EditorialFeedMode, EditorialFeedQuery } from "../../../modules/content/editorial-feed.js"
 export type { ContentDatabase, ContentReadContext, ContentReadSession, ContentQuery } from "../../../modules/content/public/database.js"
 export type { ContentPredicate, ContentProjection, ContentProjectionField, ContentSort } from "../../../modules/content/public/types.js"
-export type { CursorKey } from "../../../modules/content/public/cursor.js"
+export type { CursorKey } from "../execution/pagination-cursor.js"
 export type { JsonValue } from "../models/types.js"
 
 export { extractMediaReferences } from "../../../modules/media/references.js"

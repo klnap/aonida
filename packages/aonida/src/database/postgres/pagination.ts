@@ -1,11 +1,11 @@
 import type { Executor } from './types.js'
 import { rowsOf } from './result.js'
 import { OperationError } from '../../errors.js'
-import { cursorContext, decodeCursor, encodeCursor } from '../../../../modules/content/public/cursor.js'
-import { pageMetadata, type NormalizedPagination } from '../../../../modules/content/pagination.js'
+import { cursorContext, decodeCursor, encodeCursor } from '../../execution/pagination-cursor.js'
+import { pageMetadata, type NormalizedPagination } from '../../models/pagination.js'
 
 import { sql, type SQL } from './orm/sql.js'
-import type { CursorKey } from '../../../../modules/content/public/cursor.js'
+import type { CursorKey } from '../../execution/pagination-cursor.js'
 
 export interface KeyColumn {
   readonly expression: SQL
