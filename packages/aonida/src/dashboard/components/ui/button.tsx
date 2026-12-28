@@ -51,6 +51,7 @@ function Button({
   return (
     <ButtonPrimitive
       data-slot="button"
+      data-variant={variant}
       {...props}
       data-loading={loading ? "" : undefined}
       className={typeof className === "function"
