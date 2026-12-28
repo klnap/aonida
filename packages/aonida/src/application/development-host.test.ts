@@ -1,0 +1,52 @@
+import { expect, test, vi } from 'vite-plus/test'
+import { DevelopmentHost } from './development-host.js'
+
+function resource() { return { close: vi.fn(async () => {}) } }
+
+test('a cancelled waiter does not abort shared startup and another host stays independent', async () => {
+  const gate = Promise.withResolvers<ReturnType<typeof resource>>()
+  const start = vi.fn(() => gate.promise)
+  const host = new DevelopmentHost(start)
+  const other = new DevelopmentHost(async () => resource())
+  const controller = new AbortController()
+  const waiting = host.acquire(controller.signal)
+  const survivor = host.acquire()
+  controller.abort()
+  await expect(waiting).rejects.toMatchObject({ name: 'AbortError' })
+  const first = resource()
+  gate.resolve(first)
+  expect((await survivor)?.resource).toBe(first)
+  expect(start).toHaveBeenCalledTimes(1)
+  await other.acquire()
+  await Promise.all([host.close(), host.close()])
+  expect(first.close).toHaveBeenCalledTimes(1)
+  expect(other.active?.resource.close).not.toHaveBeenCalled()
+  await other.close()
+})
+
+test('failed candidates keep the active host and late starts cannot replace a newer revision', async () => {
+  const gate = Promise.withResolvers<ReturnType<typeof resource>>()
+  const a = resource(), b = resource(), c = resource()
+  const start = vi.fn(async (revision: number) => {
+    if (revision === 2) throw new Error('Invalid declaration')
+    return revision === 1 ? a : revision === 3 ? gate.promise : c
+  })
+  const host = new DevelopmentHost(start)
+  await host.acquire()
+  host.invalidate()
+  const failed = await Promise.allSettled([host.acquire(), host.acquire()])
+  expect(failed.map(result => result.status)).toEqual(['rejected', 'rejected'])
+  expect(host.active?.resource).toBe(a)
+  host.invalidate()
+  const slow = host.acquire()
+  host.invalidate()
+  await host.acquire()
+  expect(a.close).toHaveBeenCalledTimes(1)
+  gate.resolve(b)
+  expect(await slow).toBeUndefined()
+  expect(b.close).toHaveBeenCalledTimes(1)
+  expect(host.active?.resource).toBe(c)
+  expect(start).toHaveBeenCalledTimes(4)
+  await host.close()
+  expect(c.close).toHaveBeenCalledTimes(1)
+})
