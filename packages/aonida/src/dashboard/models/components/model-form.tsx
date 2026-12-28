@@ -2830,6 +2830,11 @@ function editorialPath(name: string, workspace: boolean, getValues: (path: strin
   })
 }
 
+export function editorialItemIdentity(localized: boolean, locale: string | undefined, path: readonly (string | null)[], child?: string): string | undefined {
+  if (path.includes(null)) return undefined
+  return JSON.stringify([localized ? locale ?? null : null, ...path, ...(child ? [child] : [])])
+}
+
 function EditorialField(props: FieldRendererProps & { editorial: NonNullable<ContextType<typeof EditorialFields>> }) {
   const { diffContent } = useModelContributions('content')
   const dashboardToast = useDashboardToast()
@@ -3866,7 +3871,7 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
       const itemLabel = labelItem(current, index)
       const itemHasError = hasValidationError(valueAt(errors, `${field.name}.${fieldIndex}`))
       const path = editorial ? editorialPath(`${field.name}.${fieldIndex}`, editorial.workspace, getValues) : []
-      const key = editorial && !path.includes(null) ? JSON.stringify([field.localized ? locale ?? null : null, ...path]) : undefined
+      const key = editorial ? editorialItemIdentity(field.localized, locale, path, attachment?.name) : undefined
       if (attachment?.relationTo) return <div data-editorial-item data-editorial-field={key} data-editorial-label={itemLabel}
         tabIndex={key ? -1 : undefined}>
         <GalleryItem client={client} collection={attachment.relationTo} visualOnly usage={asUsage(current[attachment.name])}
