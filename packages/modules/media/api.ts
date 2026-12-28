@@ -648,6 +648,8 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
         throw error
       }
     }).catch(async error => {
+      // Caller-supplied streams retain the existing deferred reconciliation contract.
+      if (!source) throw error
       // Re-read after rollback or an ambiguous commit. Never remove a promoted result.
       await transaction(async (_tx, db) => {
         const journal = dbMedia(db)
