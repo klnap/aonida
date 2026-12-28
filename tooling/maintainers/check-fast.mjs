@@ -13,6 +13,7 @@ const architectureRoots = [
   'packages/providers/jobs/bullmq/src',
   'packages/providers/storage/local/src',
   'packages/providers/storage/sanity/src',
+  'packages/providers/storage/s3/src',
   'packages/providers/translation/deepl/src',
   'packages/providers/upload/cloudflare/src',
   'apps/playground',

@@ -12,6 +12,7 @@ const implementations = [
   'mcp',
   'providers/storage/local',
   'providers/storage/sanity',
+  'providers/storage/s3',
   'providers/email/smtp',
   'providers/translation/deepl',
 ]

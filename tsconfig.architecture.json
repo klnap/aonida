@@ -43,6 +43,9 @@
       "@aonida/storage-sanity": [
         "./packages/providers/storage/sanity/src/index.ts"
       ],
+      "@aonida/storage-s3": [
+        "./packages/providers/storage/s3/src/index.ts"
+      ],
       "aonida/database": [
         "./packages/aonida/src/database/index.ts"
       ],
@@ -196,6 +199,9 @@
       ],
       "@aonida/modules/content/rich-text/react": [
         "./packages/modules/content/rich-text/react.tsx"
+      ],
+      "aonida/storage/s3": [
+        "./packages/providers/storage/s3/src/index.ts"
       ],
       "aonida/storage/sanity": [
         "./packages/providers/storage/sanity/src/index.ts"

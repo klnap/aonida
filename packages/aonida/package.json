@@ -83,6 +83,10 @@
       "types": "./dist/implementation/storage-sanity/index.d.ts",
       "import": "./dist/implementation/storage-sanity/index.js"
     },
+    "./storage/s3": {
+      "types": "./dist/implementation/storage-s3/index.d.ts",
+      "import": "./dist/implementation/storage-s3/index.js"
+    },
     "./ui": {
       "types": "./dist/packages/aonida/src/ui.d.ts",
       "import": "./dist/packages/aonida/src/ui.js"
@@ -388,6 +392,7 @@
     "@aonida/modules": "workspace:*",
     "@aonida/sdk": "workspace:*",
     "@aonida/storage-local": "workspace:*",
+    "@aonida/storage-s3": "workspace:*",
     "@aonida/storage-sanity": "workspace:*",
     "@aonida/translation-deepl": "workspace:*",
     "@types/bun": "^1.4.5",
@@ -406,12 +411,14 @@
   },
   "description": "The modern headless CMS for editors, developers, and agents.",
   "peerDependencies": {
+    "@aws-sdk/client-s3": "^3.1197.0",
     "@better-auth/mcp": "1.7.29",
     "@better-auth/oauth-provider": "1.7.29",
     "better-auth": "1.7.29",
     "sharp": "^0.35.6"
   },
   "peerDependenciesMeta": {
+    "@aws-sdk/client-s3": { "optional": true },
     "@better-auth/mcp": {
       "optional": true
     },
