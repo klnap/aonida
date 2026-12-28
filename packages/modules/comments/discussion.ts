@@ -7,7 +7,6 @@ import type { DatabaseAdapter, DatabaseTransaction, DocumentReference } from "ao
 import { authorizeHumanPermissions, canReadEditorialDocument } from "../auth/authorization.js"
 import { permissionSegment } from "../auth/field-access.js"
 import { fieldPermissionId } from "../auth/permissions.js"
-import { effectiveModelLocales } from "../localization/localization.js"
 import type { LocalAPI, OperationContext } from "../content/types.js"
 import type { NotificationAPI } from "../notifications/registry.js"
 import { commentAnchorKey } from './types.js'
@@ -18,6 +17,11 @@ interface DiscussionServices {
   readonly database?: DatabaseAdapter
   readonly api: Pick<LocalAPI, 'transaction'>
   readonly notifications: Pick<NotificationAPI, 'send'>
+  readLocales(database: DatabaseTransaction): Promise<{
+    readonly initialized: boolean
+    readonly defaultLocale: string | undefined
+    forModel(model: CompiledModel): readonly string[]
+  } | undefined>
 }
 
 type Subject = DocumentReference & { readonly stage: 'draft' | 'published' }
@@ -186,8 +190,8 @@ export function discussion(runtime: DiscussionServices, access: CommentAccess | 
       await localizationStore.lockConfiguration(false)
       await localizationStore.lockModelLocalePolicy(model.id, false)
     }
-    const localization = await localizationStore?.read()
-    const locales = localization ? effectiveModelLocales(model, localization) : []
+    const localization = await runtime.readLocales(db)
+    const locales = localization?.forModel(model) ?? []
     if (!store || !await access.allows(subject, action, documentAnchor)) return denied()
     if (action === 'write') await db.integrity?.lock(subject, false)
     const parent = await db.getDocument({ ...subject, stage: subject.stage })
@@ -330,8 +334,8 @@ export function discussion(runtime: DiscussionServices, access: CommentAccess | 
         const threadId = crypto.randomUUID()
         if (anchor.scope === 'localized') {
           if (!localizationStore) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Localized discussion anchors require the runtime locale registry.')
-          const current = await localizationStore.read()
-          if (!current.initialized || !effectiveModelLocales(model, current).includes(anchor.locale)) {
+          const current = await runtime.readLocales(db)
+          if (!current?.initialized || !current.forModel(model).includes(anchor.locale)) {
             return invalid('Choose a registered language available for this model.', 'localeNotSupported')
           }
         }

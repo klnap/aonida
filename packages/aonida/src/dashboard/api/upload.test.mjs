@@ -50,11 +50,12 @@ test('direct transfer sends bytes once without session credentials and retries o
   })
   const progress = vi.fn(),
     reserved = vi.fn()
-  expect(await upload({ onTransfer: reserved, onProgress: progress })).toEqual(saved)
+  expect(await upload({ destination: 'images', onTransfer: reserved, onProgress: progress })).toEqual(saved)
   expect(reserved).toHaveBeenCalledWith(transfer)
   expect(progress.mock.calls).toEqual([[file.size, file.size]])
   expect(JSON.parse(calls[0].init.body)).toEqual({
     model: 'photos',
+    destination: 'images',
     filename: file.name,
     contentType: file.type,
     size: file.size,
@@ -195,10 +196,11 @@ test('a session expiry on a local upload requests sign-in and preserves the serv
   events.addEventListener('aonida-auth-required', signIn)
   vi.stubGlobal('window', events)
   const client = new DashboardClient()
-  const result = client.uploadAsset('photos', file, 'image', ['image', 'video'])
+  const result = client.uploadAsset('photos', file, 'image', ['image', 'video'], { destination: 'images' })
   const req = await sent
   expect(req.withCredentials).toBe(true)
   expect(req.headers.authorization).toBeUndefined()
+  expect(new URL(req.url, 'http://localhost').searchParams.get('destination')).toBe('images')
   expect(new URL(req.url, 'http://localhost').searchParams.get('kinds')).toBe('image,video')
   req.status = 401
   req.responseText = JSON.stringify({ error: { code: 'UNAUTHENTICATED', message: 'Expired' } })

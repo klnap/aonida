@@ -270,6 +270,12 @@ Existing media and renditions retain their stored provider IDs and object keys. 
 
 Register an upload model, for example `Model({ name: 'asset', upload: true, localization: 'none', schema: { title: text({ required: false }) } })`. Declare `cover: media()` or `images: media({ many: true })`. With multiple upload models specify `to: 'asset'`. The single value is a managed usage and the ordered form uses rows with an `asset` usage. Inside an authorized execution use `await media.upload({ file })`. At the request boundary supply the authenticated Actor as the second argument `{ actor }`. Pass `model` when the destination is ambiguous. Use the same Actor options for reads and deletes. Role-authorized list calls must specify the upload models in `models`. The Local API reserves reconciliation, direct transfer lifecycle and server-side rendition processing for authenticated Super Admins. These native maintenance operations do not carry a record-scoped context.
 
+### Restrict upload destinations
+
+Use separate upload collections when fields need different storage policies. For example, point `cover: media({ to: 'photo' })` at a collection with `upload: { destinations: ['images'], mimeTypes: ['image/*'] }`. Point `attachment: media({ to: 'document' })` at a collection with `upload: { destinations: ['documents'], mimeTypes: ['application/pdf'] }`. Grant upload access separately for each collection. Private collections only offer named providers that declare `publiclyReadable: false`. Reserve the `private` provider for transfer artifacts.
+
+With multiple destinations, pass a permitted name in `media.upload({ model: 'photo', file, destination: 'images' })`. An omitted choice uses the compatible default or the sole eligible destination. An empty list disables new uploads. Existing objects retain their provider ID and object key. Keep provider IDs stable and restore a missing provider under the original ID to regain access.
+
 ### Example Usage — upload an editorial attachment
 
 An authenticated editor can attach a file to the configured upload collection. Keep the field declaration distinct from the server upload.
@@ -892,6 +898,6 @@ bun run aonida module:create editorial --move article --json
 bun run aonida module:create editorial --move article --apply <revision>
 ```
 
-The move reuses the generated model file and replaces its root registration with a module that inherits model defaults. A computed configuration or unfamiliar import requires manual registration. Review the suggested import and array change before editing. A conflict leaves the existing file intact. If interrupted after file creation, inspect both the file and configuration before continuing.
+The move reuses the generated model file and replaces its root registration with a module that inherits model defaults. A computed configuration or unfamiliar import requires manual registration. Review the suggested import and array change before editing. A conflict leaves the existing file intact. The preview lists exact edits to `app.config.ts` in application order, with zero-based UTF-16 offsets and exclusive ends. After an interrupted write, preview again. A `resume` plan registers an identical declaration without rewriting it. Review and apply the new revision.
 
 Generation runs offline. Review schema changes separately with the migration commands.

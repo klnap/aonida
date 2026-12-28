@@ -156,7 +156,7 @@ export interface CompiledModel {
   readonly labels?: { readonly singular: LocalizedDashboardText; readonly plural: LocalizedDashboardText }
   readonly description?: LocalizedDashboardText
   readonly admin?: import('./types.js').ModelAdminConfig
-  readonly upload?: { readonly storage: string; readonly mimeTypes: readonly string[]; readonly maxSizeBytes: number }
+  readonly upload?: { readonly destinations?: readonly string[]; readonly storage: string; readonly mimeTypes: readonly string[]; readonly maxSizeBytes: number }
   readonly fields: readonly CompiledField[]
 }
 
@@ -317,10 +317,10 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
   if (config.providers?.upload) {
     const transport = config.providers?.upload
     const endpoint = (() => { try { return new URL(transport.endpoint) } catch { return undefined } })()
-    const target = mediaStorage?.id === transport.storage ? mediaStorage : undefined
+    const target = storageIds.get(transport.storage)
     if (!/^[a-z][a-z0-9_-]{0,62}$/.test(transport.id) || !/^[a-z][a-z0-9-]{0,62}$/.test(transport.protocol) || !endpoint || endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
       endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(endpoint.hostname)) ||
-      !target?.capabilities.directUpload || !target.capabilities.directUploadProtocols?.includes(transport.protocol) || typeof transport.secret !== 'string' || new TextEncoder().encode(transport.secret).byteLength < 32 || transport.maxSizeBytes !== undefined && (!Number.isSafeInteger(transport.maxSizeBytes) || transport.maxSizeBytes < 1 || transport.maxSizeBytes > 90_000_000)) {
+      target === stores.private || !target?.capabilities.directUpload || !target.capabilities.directUploadProtocols?.includes(transport.protocol) || typeof transport.secret !== 'string' || new TextEncoder().encode(transport.secret).byteLength < 32 || transport.maxSizeBytes !== undefined && (!Number.isSafeInteger(transport.maxSizeBytes) || transport.maxSizeBytes < 1 || transport.maxSizeBytes > 90_000_000)) {
       fail('INVALID_CONFIG', 'AppConfig.providers.upload must use a safe HTTPS endpoint, a provider-supported upload protocol, a 32-byte transport secret, and a transfer cap no greater than 90,000,000 bytes.')
     }
   }
@@ -337,12 +337,24 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     if (!upload) continue
     const options = upload === true ? {} : upload
     if (Object.hasOwn(options, 'storage')) fail('INVALID_CONFIG', `Upload model "${model.id}" must use the application storage provider.`)
+    const destinations = options.destinations
+    if (destinations !== undefined && (!Array.isArray(destinations) || new Set(destinations).size !== destinations.length ||
+        destinations.some(name => typeof name !== 'string' || name === 'private' || !Object.hasOwn(stores, name) ||
+          stores[name] === stores.private))) {
+      fail('INVALID_CONFIG', `Upload model "${model.id}" requires distinct, registered non-private storage destinations.`)
+    }
+    // Named destinations for restricted collections must attest that direct URLs are private.
+    const publicDelivery = config.contentAPI?.publicMediaCollections?.includes(model.id) ?? model.contentPublic
+    const eligible = destinations?.filter(name => publicDelivery || stores[name]?.capabilities.publiclyReadable === false)
     const storage = mediaStorage?.id ?? 'local'
+    if (destinations === undefined && stores.private?.id === storage) {
+      fail('INVALID_CONFIG', 'Implicit media uploads cannot use private transfer storage.')
+    }
     const maxSizeBytes = options.maxSizeBytes ?? 100 * 1024 * 1024
     if (!Number.isSafeInteger(maxSizeBytes) || maxSizeBytes < 1) fail('INVALID_CONFIG', `Upload model "${model.id}" maxSizeBytes must be a positive safe integer.`)
     const mimeTypes = options.mimeTypes ?? ['image/*', 'video/*', 'audio/*', 'application/pdf', 'application/octet-stream']
     if (!mimeTypes.length || mimeTypes.some(value => typeof value !== 'string' || !/^[\w.+-]+\/(?:[\w.+*-]+)$/.test(value))) fail('INVALID_CONFIG', `Upload model "${model.id}" must define valid MIME types.`)
-    Object.assign(model, { upload: { storage, mimeTypes: [...mimeTypes], maxSizeBytes } })
+    Object.assign(model, { upload: { storage, ...(eligible && { destinations: eligible }), mimeTypes: [...mimeTypes], maxSizeBytes } })
   }
   const knownRichTextFeatures = new Set(['table', 'taskList', 'media', ...richTextFeatureNames])
   for (const model of compiledModels) for (const field of flattenFields(model.fields)) if (field.type === 'richText') {
