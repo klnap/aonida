@@ -22,6 +22,7 @@ import { paginationLimits } from '../../../modules/content/pagination.js'
 import type { MediaAPI } from "../../../modules/media/api.js"
 import type { DatabaseAdapter } from '../database/types.js'
 import type { CompiledSchema } from "../models/schema.js"
+import { enqueuePublicChanges, snapshotPublicContent } from '../../../modules/content/public/outbox.js'
 import { createModelOperations } from '../execution/model-operations.js'
 import type { LocalAPI, LocalDocument, LocalTransactionAPI } from "../../../modules/content/types.js"
 import { RichTextFeatureRegistry } from "../../../modules/content/rich-text/features.js"
@@ -418,7 +419,17 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   }
   const { api, withTransaction, readDocuments } = createModelOperations(schema, orderedModules, database, richText, async (model, id) => {
     await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)
-  }, fields, contentOptions, email, getApp ? moduleLifecycle.view : undefined, fieldRuntime, runOwned)
+  }, fields, {
+    options: contentOptions,
+    snapshot: (db, model, id) => snapshotPublicContent(db, schema, model, id, contentOptions, richText.definitions, async () => {
+      const registry = await db.localization?.read()
+      if (!registry?.initialized || !registry.defaultLocale) {
+        throw new OperationError('PROJECT_NOT_INITIALIZED', 'Project localization must be initialized before publishing public localized content.')
+      }
+      return effectiveModelLocales(model, registry)
+    }),
+    enqueue: enqueuePublicChanges,
+  }, email, getApp ? moduleLifecycle.view : undefined, fieldRuntime, runOwned)
   const search = createContentSearch(schema, database?.search, database?.localization, contentOptions)
   const authorizedSearch: AppServices['authorizedSearch'] = async (input, options) => {
     const current = execution.current()

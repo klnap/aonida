@@ -109,6 +109,35 @@ test(
 )
 
 test(
+  'the same user ID retains independent grants across two active applications',
+  () =>
+    scenario(async (first) => {
+      const readGrants = ['documents:read', 'schema:read', 'model.categories:read', 'field.categories.name:read']
+      const reader = await create(first.request, 'Editorial', readGrants)
+      const target = await member(first, reader)
+      const session = await first.login(target.email)
+      const documents = '/api/admin/models/categories/documents?locale=en'
+      await scenario(async (second) => {
+        await second.sql`INSERT INTO public."user" (id, name, email, "emailVerified")
+          VALUES (${target.id}, 'Editor', ${target.email}, true)`
+        await second.sql`INSERT INTO public.cms_users (user_id) VALUES (${target.id})`
+        const writer = await create(second.request, 'Editorial', ['documents:write'])
+        await second.request(target.path + '/roles', 'PUT', { roleIds: [writer.id] })
+        const grants = async (fixture) =>
+          (await fixture.services.accessManagement.resolveUser(target.id)).permissions
+        expect(await grants(first)).toEqual(expect.arrayContaining(readGrants))
+        await session(documents)
+        expect(await grants(second)).toEqual(['documents:write'])
+        await first.request(target.path + '/roles', 'PUT', { roleIds: [] })
+        expect(await grants(first)).toEqual([])
+        expect(await grants(second)).toEqual(['documents:write'])
+        await session(documents, 'GET', undefined, 403)
+      })
+    }),
+  60000,
+)
+
+test(
   'revoking a session requires the matching account and preserves other sessions',
   () =>
     scenario(async (f) => {
@@ -233,7 +262,7 @@ test(
   60000,
 )
 
-test('a module grant takes effect and is revoked on the same Dashboard session', async () => {
+test('a Management mutation requires both a live session and a current module grant', async () => {
   let calls = 0
   const loans = Module({
     name: 'loans',
@@ -256,6 +285,7 @@ test('a module grant takes effect and is revoked on the same Dashboard session',
     const approver = await create(f.request, 'Approver', ['loans:approve'])
     const user = await member(f, reader)
     const session = await f.login(user.email)
+    const [original] = (await f.request(user.path + '/sessions')).sessions
     const attempt = status => session('operations/loans.approve', 'POST', { contractVersion: 1, input: {} }, status)
     const assign = roleIds => f.request(user.path + '/roles', 'PUT', { roleIds })
     await attempt(403)
@@ -269,6 +299,57 @@ test('a module grant takes effect and is revoked on the same Dashboard session',
     expect(forged.error.code).toBe('VALIDATION_FAILED')
     const fresh = await f.login(user.email)
     await fresh('operations/loans.approve', 'POST', { contractVersion: 1, input: {} }, 403)
+    await assign([reader.id, approver.id])
+    expect((await f.request(user.path + '/sessions/' + original.id, 'DELETE')).revoked).toBe(true)
+    await attempt(401)
     expect(calls).toBe(1)
+    expect((await fresh('operations/loans.approve', 'POST', { contractVersion: 1, input: {} }, 200)).result).toBe(true)
+    expect(calls).toBe(2)
   }, [loans])
 }, 45000)
+
+test('revoking publication leaves the current draft and previous publication intact', async () => {
+  await scenario(async (f) => {
+    const { request, services, sql } = f
+    const read = await create(request, 'Editor', [
+      'schema:read', 'documents:read', 'model.categories:read',
+      ...['identifier', 'name', 'slug'].flatMap(field =>
+        ['read', 'write'].map(action => 'field.categories.' + field + ':' + action)),
+    ])
+    const publish = await create(request, 'Publisher', ['publication:publish', 'model.categories:publish'])
+    const user = await member(f, read)
+    const assign = roleIds => request(user.path + '/roles', 'PUT', { roleIds })
+    await assign([read.id, publish.id])
+    const session = await f.login(user.email)
+    const model = 'categories'
+    const locale = 'en'
+    const { id, version } = await services.api.create({
+      model, locale, data: { name: 'First', identifier: 'first', slug: 'first' },
+    })
+    const path = 'models/categories/documents/' + id + '/publish'
+    const { result } = await session(path, 'POST', { locale, expectedVersion: version })
+    const draft = await services.api.update({
+      model, id, locale, scope: 'localized', expectedVersion: result.version, data: { name: 'Second' },
+    })
+    const publications = () => sql`SELECT id FROM public.content_outbox_event
+      WHERE event->>'type' = 'tbd.cms.content.changed.v1' AND event->'data'->>'id' = ${id}`
+    const before = await publications()
+    expect(before).toHaveLength(1)
+    await assign([read.id])
+    await session(path, 'POST', { locale, expectedVersion: draft.version }, 403)
+    expect(await publications()).toEqual(before)
+    const readStage = stage => services.api.findById({ model, id, locale, stage })
+    expect(await readStage('draft')).toMatchObject({ version: draft.version, name: 'Second' })
+    expect(await readStage('published')).toMatchObject({ name: 'First' })
+  }, [], {
+    outbox: {
+      source: 'https://cms.example.test/',
+      targets: ['site'],
+      dispatcher: {
+        async dispatch({ targets }) {
+          return { status: 'accepted', results: targets.map(target => ({ target, status: 'accepted' })) }
+        },
+      },
+    },
+  })
+}, 60000)
