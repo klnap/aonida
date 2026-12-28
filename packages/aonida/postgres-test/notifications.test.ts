@@ -137,11 +137,14 @@ describe('persistent notifications', () => {
           return typeof value === 'object' && value !== null && 'number' in value && typeof value.number === 'string'
         },
       })
-      const runtime = await createAppServices({
+      const deliveries: import('../src/providers/email/index.js').EmailMessage['to'][] = []
+      let runtime!: Awaited<ReturnType<typeof createAppServices>>
+      runtime = await createAppServices({
         models: [], database: postgres({ url, maxConnections: 4 }),
         modules: [{ name: 'orders', notifications: [shipped, { ...shipped, name: 'orders.returned' }] }],
-        providers: { email: { name: 'test-capture', delivers: true, async send() { throw Error('unexpected delivery') } } },
-      })
+        providers: { email: { name: 'test-capture', delivers: true, defaultFrom: 'orders@example.test',
+          async send(message) { deliveries.push(message.to); return { accepted: true } } } },
+      }, () => ({ email: runtime.email }) as App)
       try {
         const store = runtime.database!.documents.notifications!
         const event = { type: shipped.name, recipients: ['user:buyer', 'user:reviewer', 'user:buyer'],
@@ -156,10 +159,20 @@ describe('persistent notifications', () => {
           throw Error('rollback shipment')
         })).rejects.toThrow('rollback shipment')
         expect(await totals()).toMatchObject([{ inbox: 0, jobs: 0 }])
+        // Start both database transactions before either writer can claim an occurrence.
+        const ready = Promise.withResolvers<void>()
+        let writers = 0
         const results = await Promise.all([event, { ...event, recipients: ['user:reviewer', 'user:buyer'] }]
-          .map(input => runtime.notifications.send(input)))
-        expect(results.map(result => result.created).sort()).toEqual([0, 2])
+          .map(input => runtime.database!.transaction(async transaction => {
+            if (++writers === 2) ready.resolve()
+            await ready.promise
+            return runtime.notifications.send(input, { transaction })
+          })))
+        expect(results.map(result => result.created).sort((a, b) => a - b)).toEqual([0, 2])
+        expect(results.map(result => result.duplicates).sort((a, b) => a - b)).toEqual([0, 2])
         expect(await totals()).toMatchObject([{ inbox: 2, jobs: 1 }])
+        expect(await sql`SELECT recipient_id FROM public.cms_notifications ORDER BY recipient_id`)
+          .toEqual([{ recipient_id: 'buyer' }, { recipient_id: 'reviewer' }])
         await runtime.notifications.send({ ...event, type: 'orders.returned' })
         await runtime.notifications.send({ ...event, idempotencyKey: 'shipment-43' })
         expect(await totals()).toMatchObject([{ inbox: 6, jobs: 3 }])
@@ -180,6 +193,13 @@ describe('persistent notifications', () => {
         expect(await totals()).toMatchObject([{ inbox: 7, jobs: 5 }])
         await runtime.notifications.send({ ...event, type: 'orders.returned', idempotencyKey: 'legacy' })
         expect(await totals()).toMatchObject([{ inbox: 8, jobs: 6 }])
+        expect(deliveries).toEqual([])
+        expect(await runtime.jobs.processBatch({ limit: 10 })).toMatchObject({ completed: 6 })
+        expect(deliveries).toEqual(Array(6).fill('buyer@example.test'))
+        await runtime.notifications.send({ ...event, idempotencyKey: 'legacy' })
+        await runtime.notifications.send(email)
+        expect((await runtime.jobs.processBatch()).claimed).toBe(0)
+        expect(deliveries).toHaveLength(6)
       } finally { await runtime.close() }
     })
   }, 30000)

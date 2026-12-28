@@ -86,7 +86,7 @@ test('notification routes apply current document, locale, comment and team grant
       await send('missing-comment', { ...comment, commentId: crypto.randomUUID() })
       await send('unlinked')
       await sql`UPDATE public.cms_notifications SET created_at = CASE WHEN resource IS NULL
-        THEN '2026-12-09 19:00:00.000500+00'::timestamptz ELSE '2026-12-09 19:00:00.000400+00'::timestamptz END`
+        THEN date_trunc('second', now()) + interval '500 microseconds' ELSE date_trunc('second', now()) + interval '400 microseconds' END`
       const one = await page('?limit=1&category=fixture.notice')
       expect(one).toMatchObject({ unreadCount: 3, items: [{ resource: null }] })
       const two = await page(`?limit=1&type=fixture.notice&cursor=${encodeURIComponent(one.nextCursor!)}`)
@@ -136,6 +136,24 @@ test('notification routes apply current document, locale, comment and team grant
       const deletedComment = await deleteRequest('inbox-owner')
       expect([deletedComment.status, await deletedComment.text(), requestFailures]).toEqual([200, '{"ok":true}', []])
       expect((await app.request(`${commentUrl}&view=thread&thread=${posted.threadId}`, { headers: { host: 'localhost' } })).status).toBe(404)
+
+      expect(await page('?type=comment.mentioned')).toMatchObject({ unreadCount: 0, items: [], nextCursor: null })
+      const grouped = (idempotencyKey: string) => runtime.notifications.send({
+        type: 'fixture.notice', recipients: ['user:inbox-user'], data: {}, idempotencyKey, groupKey: 'shipments',
+      })
+      expect(await grouped('first')).toMatchObject({ created: 1 })
+      expect(await grouped('first')).toMatchObject({ duplicates: 1 })
+      expect(await grouped('second')).toMatchObject({ created: 1 })
+      const recent = await page('?unread=true&limit=1')
+      expect(recent).toMatchObject({ unreadCount: 2, items: [{ groupKey: 'shipments' }] })
+      const older = await page(`?unread=true&limit=1&cursor=${encodeURIComponent(recent.nextCursor!)}`)
+      expect(older).toMatchObject({ unreadCount: 2, items: [{ groupKey: 'shipments' }], nextCursor: null })
+      expect(older.items[0]!.id).not.toBe(recent.items[0]!.id)
+      await sql`UPDATE public.cms_notifications SET created_at = now() - interval '100 days' WHERE id = ${older.items[0]!.id}`
+      expect(await runtime.notifications.prune({ retentionDays: 90, batchSize: 1 })).toBe(1)
+      expect(await page('?unread=true&limit=1')).toMatchObject({
+        unreadCount: 1, items: [{ id: recent.items[0]!.id }], nextCursor: null,
+      })
 
       await sql`UPDATE public.cms_users SET status = 'inactive' WHERE user_id = 'inbox-user'`
       expect((await request()).status).toBe(403)
