@@ -54,7 +54,7 @@ export interface MediaRenditionRecord extends DocumentReference {
 /** Optional media persistence supplied by adapters that support upload collections. */
 export interface DatabaseMediaOperations {
   listCatalog(input: MediaCatalogQuery & { readonly searchFields: ReadonlyMap<string, readonly string[]>; readonly models: readonly string[]; readonly plan: NormalizedPagination; readonly cursorSecret?: string; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate }[] }): Promise<MediaCatalogPage>
-  listUsage(input: DocumentReference & { readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[] }): Promise<MediaUsagePage>
+  listUsage(input: DocumentReference & { readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[]; readonly visibility?: readonly import('./catalog.js').MediaUsageVisibility[] }): Promise<MediaUsagePage>
   invalidateIndex(): Promise<void>
   /** Only source document edits may share the index lock. Maintenance and deletion require exclusivity. */
   lockIndex(mode?: 'edit'): Promise<void>

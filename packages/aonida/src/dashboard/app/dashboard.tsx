@@ -35,7 +35,7 @@ import { creationTitle, isRecord } from '../components/dashboard-format.js'
 import { ErrorPanel, NotFound } from '../components/dashboard-states.js'
 import { DashboardClientContext, bootstrapKey, bootstrapOptions, createDashboardQueryClient, dashboardAccessScope, retireDashboardQueries, collectionTranslation, documentKey, documentOptions, prefetchCollection, prefetchDocument, prefetchMedia, useBootstrap, useDashboardClient } from '../api/dashboard-queries.js'
 import type { CollectionNavigation, DashboardRouteContext, SearchState } from '../api/dashboard-queries.js'
-import { createContext, Fragment, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, Fragment, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, ReactNode, RefObject } from 'react'
 import { QueryClientProvider, skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useFormatForAria } from '@tanstack/react-hotkeys'
@@ -258,6 +258,11 @@ function createDashboardRouter() { return createRouter({
 export type DashboardRouterInstance = ReturnType<typeof createDashboardRouter>
 
 const noExtensions: readonly DashboardExtension[] = []
+const InspectorLanguages = createContext<DashboardI18nResources | undefined>(undefined)
+const InspectorSourceExtensionsContext = createContext<readonly DashboardExtension[]>(noExtensions)
+const InspectorRuntime = import.meta.env?.DEV
+  ? lazy(() => import('./inspector-runtime.js').then(module => ({ default: module.DashboardInspectorRuntime })))
+  : undefined
 const noModelIcons: Readonly<Record<string, DashboardActionIcon>> = {}
 const settingsPath = '/settings'
 const noPages: readonly DashboardPage[] = []
@@ -406,7 +411,8 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
     ? <AuthenticationView required={bootstrap.error} />
     : <BootstrapState error={bootstrap.error} />
   if (!bootstrap.data || unavailable) return <BootstrapState error={bootstrap.error} retrying={bootstrap.isFetching} />
-  const dashboard = <DashboardExtensionsContext.Provider value={allowed}>
+  const dashboard = <InspectorSourceExtensionsContext.Provider value={extensions}>
+    <DashboardExtensionsContext.Provider value={allowed}>
     <DashboardPlanContext.Provider value={extensionPlan}>
     <SlotAccess.Provider value={bootstrap.data}>
     <DashboardExtensionProviders>
@@ -418,8 +424,9 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
     </DashboardExtensionProviders>
     </SlotAccess.Provider>
     </DashboardPlanContext.Provider>
-  </DashboardExtensionsContext.Provider>
-  return import.meta.env?.DEV ? <DashboardInspector plan={extensionPlan}>{dashboard}</DashboardInspector> : dashboard
+    </DashboardExtensionsContext.Provider>
+  </InspectorSourceExtensionsContext.Provider>
+  return dashboard
 }
 
 function LocalizedDashboard({ instance, resources, documentLanguage }: {
@@ -453,7 +460,7 @@ function LocalizedDashboard({ instance, resources, documentLanguage }: {
   if (error) throw error
   if (!ready) return <BootstrapState error={null} />
   return <InterfaceLanguages.Provider value={visibleResources?.languages ?? { en: {} }}>
-    <DashboardLanguageRegion documentLanguage={documentLanguage} />
+    <InspectorLanguages.Provider value={visibleResources}><DashboardLanguageRegion documentLanguage={documentLanguage} /></InspectorLanguages.Provider>
   </InterfaceLanguages.Provider>
 }
 
@@ -587,8 +594,11 @@ function RootRoute(): UI {
   const router = useRouter<DashboardRouterInstance>()
   const navigate = useNavigate()
   const extensions = useContext(DashboardExtensionsContext)
+  const sourceExtensions = useContext(InspectorSourceExtensionsContext)
+  const inspectorLanguages = useContext(InspectorLanguages)
   const uiPlaygroundEnabled = useContext(UIPlaygroundContext)
   const bootstrap = useBootstrap()
+  const providedPlan = useContext(DashboardPlanContext)
   const client = useDashboardClient()
   const sessionHolder = useRef<DashboardQuerySession | undefined>(undefined)
   const QueryPlayground = useDashboardView('QueryPlayground')
@@ -844,7 +854,7 @@ function RootRoute(): UI {
       const entry = workspace.entries.get(dashboardDestinationKey({ page: parent.id }))
       return entry ? [entry] : []
     }) : []
-  return <TooltipProvider>
+  const dashboardLayout = <TooltipProvider>
     <div className="contents" ref={productivity.targetRef}>
     <WorkspaceMenuActions.Provider value={productivity.workspace}>
     <DashboardHomeContext.Provider value={{ bootstrap: data, preferences: productivity, destinations: workspace.entries }}>
@@ -933,6 +943,8 @@ function RootRoute(): UI {
     <CommandPalette {...productivity.overlay} />
     <Toaster theme={theme} />
   </TooltipProvider>
+  return import.meta.env?.DEV && providedPlan ? <DashboardInspector plan={providedPlan} extensions={sourceExtensions} enabled={extensions}
+    runtime={InspectorRuntime ? <InspectorRuntime resources={inspectorLanguages} /> : undefined}>{dashboardLayout}</DashboardInspector> : dashboardLayout
 }
 
 function destinationTarget(destination: WorkspaceDestination, search: Pick<SearchState, 'stage' | 'locale'>, collectionNavigation?: CollectionNavigation) {

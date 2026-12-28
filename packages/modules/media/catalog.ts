@@ -52,6 +52,8 @@ export interface MediaCatalogQuery {
 }
 export type MediaCatalogPage = Paginated<MediaCatalogEntry, PaginationInput>
 export interface MediaReferenceEntry {
+  /** Stable identity of this reference occurrence within the owning revision. */
+  readonly occurrenceId: string
   readonly model: string
   readonly id: string
   readonly recordId: string
@@ -60,6 +62,11 @@ export interface MediaReferenceEntry {
   readonly path: string
   readonly title: string | null
   readonly poster: boolean
+}
+/** Schema paths hidden from editorial readers, applied before usage counts and pagination. */
+export interface MediaUsageVisibility {
+  readonly model: string
+  readonly paths: readonly string[]
 }
 export interface MediaUsagePage {
   readonly ready: boolean

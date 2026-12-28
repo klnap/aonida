@@ -55,6 +55,19 @@ test('host binds dependencies and runtime filtering preserves compiled order wit
   expect(slotRegistry(visibleExtensions(all, ['loans', 'inventory'])).get(slot)).toHaveLength(1)
 })
 
+test('disabled owners cannot affect active widget ordering through hidden anchors', () => {
+  const extensions = [
+    { id: 'inventory', module: 'inventory', widgets: [{ id: 'anchor', zone: 'sidebar.footer', component, order: 50 }] },
+    { id: 'alpha', widgets: [{ id: 'first', zone: 'sidebar.footer', component, order: 10 }] },
+    { id: 'beta', widgets: [{ id: 'after', zone: 'sidebar.footer', component: () => 'B', after: 'inventory.anchor', order: 20 }] },
+    { id: 'gamma', widgets: [{ id: 'last', zone: 'sidebar.footer', component, order: 30 }] },
+  ]
+  const visible = visibleExtensions(extensions)
+  expect(slotRegistry(visible).get('sidebar.footer').map(item => item.identity)).toEqual([
+    'alpha.first', 'beta.after', 'gamma.last',
+  ])
+})
+
 test('normalizes the public shorthand and rejects ambiguous operation declarations', () => {
   expect(normalizeDashboardPlanDeclarations([
     { name: 'seo', zone: 'page.aside', models: ['articles'], component },

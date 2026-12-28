@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { autosaveInterval, scheduleAutosave } from './autosave.js'
+import { autosaveInterval, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
 
 test('only the last scheduled edit runs and disabling autosave cancels a queued callback', () => {
   const timer = { current: undefined }
@@ -45,4 +45,18 @@ test('continuous typing respects maxWait and the next burst starts fresh', () =>
   expect(saves).toEqual([4500])
   scheduleAutosave(timer, 1200, () => {}, clock, 5000, 5400)
   expect(callbacks.at(-1).delay).toBe(1200)
+})
+
+test('a failed locale refresh after a shared commit requires reconciliation, never mutation retry', async () => {
+  const submitted = { id: 'one', version: 8 }
+  const { promise, reject } = Promise.withResolvers()
+  const reload = refreshCommittedLocale(submitted, 'pl', () => promise)
+  reject(new Error('private response'))
+  await expect(reload).rejects.toMatchObject({ outcome: 'committed', code: 'DOCUMENT_REFRESH_FAILED' })
+  for (const document of [null, { ...submitted, id: 'other' }, { ...submitted, version: 9 }, { ...submitted, locale: 'en' }]) {
+    await expect(refreshCommittedLocale(submitted, 'pl', async () => ({ document })))
+      .rejects.toMatchObject({ outcome: 'committed' })
+  }
+  const document = { ...submitted, locale: 'pl', title: 'Saved' }
+  await expect(refreshCommittedLocale(submitted, 'pl', async () => ({ document }))).resolves.toBe(document)
 })
