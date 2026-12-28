@@ -456,6 +456,7 @@ export interface AuthenticationState {
   readonly recovery: boolean
   /** Sign-in email codes are configured with a delivering adapter. */
   readonly emailOtp: boolean
+  readonly signInMethods?: readonly { readonly id: string; readonly label: string }[]
   readonly requireEmailCode?: boolean
   readonly minPasswordLength: number
   readonly account?: { readonly name: string; readonly email: string }
