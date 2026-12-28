@@ -1,4 +1,4 @@
-import { normalizePagination } from './pagination.js'
+import { normalizePagination } from 'aonida/models/pagination'
 import type { TagResponse } from 'aonida/contracts/dashboard'
 import { safeOperation } from 'aonida/database/postgres/result'
 import { z } from 'zod'

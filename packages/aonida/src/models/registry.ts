@@ -1,7 +1,7 @@
 import { modelDefaults, resolveModel } from './defaults.js'
 import { telephoneOptions } from './telephone.js'
 import { isTextField } from './text-field.js'
-import { paginationLimits } from '../../../modules/content/pagination.js'
+import { paginationLimits } from './pagination.js'
 import { normalizeModule, validModuleName, moduleMetadata } from './module-definition.js'
 import { validDate, validDateTime } from './validation.js'
 import { Workflow, type AnyWorkflow } from '../../../modules/workflows/contracts.js'

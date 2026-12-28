@@ -1,4 +1,4 @@
-import { OperationError } from 'aonida/errors'
+import { OperationError } from '../errors.js'
 import type { PaginationConfig, PaginationInput, PaginationResult } from '@aonida/sdk/contracts'
 
 export interface NormalizedPagination {

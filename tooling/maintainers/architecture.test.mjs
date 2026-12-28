@@ -31,8 +31,8 @@ test('generic registration and browser code cannot acquire private native implem
     'dashboard/extensions/registry.ts', 'dashboard/navigation/dashboard-routes.ts']) {
     expect(violates('aonida/src/' + file, 'auth/index.ts')).toBe(true)
   }
-  expect(violates('aonida/src/models/registry.ts', 'content/pagination.ts')).toBe(false)
-  expect(violates('aonida/src/models/schema.ts', 'content/pagination.ts')).toBe(true)
+  expect(violates('aonida/src/models/registry.ts', 'content/rich-text/url.ts')).toBe(false)
+  expect(violates('aonida/src/models/schema.ts', 'content/rich-text/url.ts')).toBe(true)
   expect(violates('modules/content/dashboard/view.tsx', 'auth/authentication.ts')).toBe(true)
   expect(violates('modules/content/dashboard/view.tsx', 'content/local-api.ts')).toBe(true)
   expect(violates('modules/media/dashboard/index.tsx', 'media/ui/index.ts')).toBe(false)

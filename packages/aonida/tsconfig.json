@@ -76,6 +76,9 @@
       "aonida/models/kebab-case": [
         "./src/models/kebab-case.ts"
       ],
+      "aonida/models/pagination": [
+        "./src/models/pagination.ts"
+      ],
       "aonida/models/registry": [
         "./src/models/registry.ts"
       ],

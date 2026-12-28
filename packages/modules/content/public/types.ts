@@ -52,7 +52,7 @@ export interface ContentNestedSelect {
   readonly $on?: Readonly<Record<string, ContentSelect>>
 }
 export type ContentPagination = Pagination
-export type ContentPlannedPagination = import('../pagination.js').NormalizedPagination
+export type ContentPlannedPagination = import('aonida/models/pagination').NormalizedPagination
 export type ContentSortInput = string | readonly string[]
 export type ContentOrderInput = { readonly scope: 'global' } | { readonly scope: 'context'; readonly relationship: string; readonly contextId: string }
 

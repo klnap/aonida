@@ -260,6 +260,12 @@
       "aonida/models/kebab-case": [
         "./packages/aonida/src/models/kebab-case.ts"
       ],
+      "aonida/models/pagination": [
+        "./packages/aonida/src/models/pagination.ts"
+      ],
+      "aonida/execution/pagination-cursor": [
+        "./packages/aonida/src/execution/pagination-cursor.ts"
+      ],
       "aonida/database/postgres/orm/sql": [
         "./packages/aonida/src/database/postgres/orm/sql.ts"
       ],

@@ -1,6 +1,6 @@
 import type { DatabasePredicate, DocumentReference } from '../content/persistence.js'
 import type { MediaCatalogPage, MediaCatalogQuery, MediaFileDetails, MediaUsagePage } from './catalog.js'
-import type { NormalizedPagination } from '../content/pagination.js'
+import type { NormalizedPagination } from 'aonida/models/pagination'
 import type { MediaRecipe } from './recipe.js'
 
 export interface MediaObjectRecord extends DocumentReference {

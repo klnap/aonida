@@ -18,7 +18,7 @@ import { resolveContributions } from '../models/module-extensions.js'
 import { validateConfig, validateModuleContributions, resolveModules, registerBuiltinFields, BlockRegistry, FieldRegistry, ModelRegistry, ModuleRegistry } from "../models/registry.js"
 import { compileAccessUserFields, compileLogicalSchema } from "../models/schema.js"
 import type { ArrayField, BlocksField, AppDefinition, Field, GroupField, Model, Module, SelectField } from "../models/types.js"
-import { paginationLimits } from '../../../modules/content/pagination.js'
+import { paginationLimits } from '../models/pagination.js'
 import type { MediaAPI } from "../../../modules/media/api.js"
 import type { DatabaseAdapter } from '../database/types.js'
 import type { CompiledSchema } from "../models/schema.js"

@@ -46,7 +46,6 @@ import { inspectReferences, hasOpaqueReferences, referenceKey } from '../../../m
 import { documentTitle, indexedReferences, verifyReindexPage, inspectIncoming, integrityScanLimit, referenceIndexFingerprint, referenceIssues, referenceProjections, requireIntegrity } from '../../../modules/content/integrity.js'
 import type { Dependency } from '../../../modules/content/integrity.js'
 import type { ImpactInput, ImpactResult, IntegrityIssue, IntegrityTarget, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '../../../modules/content/integrity-types.js'
-import { extractMediaReferences } from '../../../modules/media/references.js'
 import { ModelNotFoundError, OperationError, isValidOperationMessage } from "aonida/errors"
 import { createDocumentId, createLocalizedDocumentId, createOperationId, createOperationRecordId, isDocumentId } from 'aonida/models/identity'
 import type { CompiledField, CompiledModel, CompiledSchema } from "aonida/models/schema"
@@ -56,7 +55,7 @@ import type { JsonValue } from 'aonida/models'
 import type { Module, OperationHook, OperationHookContext, OperationName, PublicContentChange } from 'aonida/models/types'
 import type { FieldRegistry } from 'aonida/models/registry'
 import type { RichTextFeatureRegistry } from '../../../modules/content/rich-text/features.js'
-import { normalizePagination, pageMetadata } from '../../../modules/content/pagination.js'
+import { normalizePagination, pageMetadata } from '../models/pagination.js'
 import { measurementOutput, compileSort, compileWhere, includesMissingLocale, validateFindInput } from '../../../modules/content/query.js'
 import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
 import { mergePublication } from '../../../modules/content/snapshot.js'
@@ -676,8 +675,10 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
         else if (changedFields.has('framing') || changedFields.has('posterFraming')) recordedAction = 'media.framing.update'
       }
       if (hasMedia && !model.upload && (action === 'content.update' || action === 'content.autosave')) {
-        const previous = new Map(extractMediaReferences(model, beforeData, uploadModels).filter(ref => ref.kind && !ref.path.endsWith('.poster')).map(ref => [ref.path, `${ref.model}/${ref.assetId}`]))
-        if (extractMediaReferences(model, afterData, uploadModels).some(ref => ref.kind && previous.has(ref.path) && previous.get(ref.path) !== `${ref.model}/${ref.assetId}`)) {
+        const mediaUsages = (data: unknown) => analyze(model, data).references.filter(ref =>
+          ref.kind === 'media' && !ref.weak && ref.mediaKind && !ref.path.endsWith('.poster'))
+        const previous = new Map(mediaUsages(beforeData).map(ref => [ref.path, `${ref.model}/${ref.id}`]))
+        if (mediaUsages(afterData).some(ref => previous.has(ref.path) && previous.get(ref.path) !== `${ref.model}/${ref.id}`)) {
           recordedAction = 'media.replace'
         }
       }

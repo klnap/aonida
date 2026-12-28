@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test'
-import { normalizePagination, pageMetadata, paginationLimits } from './pagination.js'
-import { cursorContext, decodeCursor, encodeCursor } from './public/cursor.js'
+import { normalizePagination, pageMetadata, paginationLimits } from 'aonida/models/pagination'
+import { cursorContext, decodeCursor, encodeCursor } from 'aonida/execution/pagination-cursor'
 
 test('defaults, independent endpoint caps and invalid configuration', () => {
   expect(paginationLimits()).toEqual({ defaultLimit: 20, maxLimit: 100, maxUnpaginatedItems: 1000 })

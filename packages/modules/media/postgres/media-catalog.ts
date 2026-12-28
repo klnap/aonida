@@ -1,4 +1,4 @@
-import { pageMetadata } from '../../content/pagination.js'
+import { pageMetadata } from 'aonida/models/pagination'
 import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
 import { OperationError } from "aonida/errors"
 import { filterConditionSql } from 'aonida/database/postgres/filter-condition'

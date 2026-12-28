@@ -2,7 +2,7 @@ import { createCacheCoordinator, type CacheProvider } from 'aonida/database'
 import type { CompiledSchema } from 'aonida/models/schema'
 import { contentFieldUsage } from './database.js'
 import type { ContentPlannedQuery, ContentQueryPlan } from './types.js'
-import { cursorContext } from './cursor.js'
+import { cursorContext } from 'aonida/execution/pagination-cursor'
 
 export type { CacheProvider as ContentCacheProvider, CacheOptions as ContentCacheOptions, CacheStore as ContentCacheStore } from 'aonida/database'
 

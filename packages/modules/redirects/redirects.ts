@@ -1,4 +1,4 @@
-import { normalizePagination } from '../content/pagination.js'
+import { normalizePagination } from 'aonida/models/pagination'
 import { OperationError } from "aonida/errors"
 import type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, RedirectRecordInput, RedirectScopeInput, RedirectScopeRecord } from './persistence.js'
 

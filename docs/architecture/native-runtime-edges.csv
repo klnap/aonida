@@ -1,0 +1,239 @@
+source,resolved_module_target,owner,reason,baseline_runtime_symbols,current_runtime_symbols,current_use
+aonida/src/api/admin-api.ts,auth/index.ts,auth,HTTP adapter,"attemptLimiter, ConsentError, ProvisioningError",unchanged,import
+aonida/src/api/admin-api.ts,content-transfer/module.ts,content-transfer,HTTP adapter,importExportAuthorization,unchanged,import
+aonida/src/api/admin-api.ts,content/index.ts,content,HTTP adapter,inspectReferences,unchanged,import
+aonida/src/api/admin-api.ts,localization/index.ts,localization,HTTP adapter,matchGlossary,unchanged,import
+aonida/src/api/admin-api.ts,media/image-processing.ts,media,HTTP adapter,createImageThumbnail,unchanged,import
+aonida/src/api/admin-api.ts,media/index.ts,media,HTTP adapter,"mediaKinds, mediaSorts",unchanged,import
+aonida/src/api/content-api.ts,content/index.ts,content,HTTP adapter,ContentError,unchanged,import
+aonida/src/api/content-http.ts,content/index.ts,content,HTTP adapter,"ContentError, CONTENT_LOCALIZATION_PATH, CONTENT_REDIRECT_PATH, CONTENT_QUERY_LIMITS | CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH, CONTENT_REDIRECT_PATH",unchanged,"import, re-export"
+aonida/src/api/management.ts,localization/index.ts,localization,HTTP adapter,"effectiveModelLocales, modelLocalePolicy",unchanged,import
+aonida/src/application/app-services.ts,auth/access-management.ts,auth,Scoped operation authority,activeUserOperationContext | createAccessManagementAPI,,type only
+aonida/src/application/app-services.ts,auth/application-documents.ts,auth,Application wiring,authorizeApplicationDocument,unchanged,import
+aonida/src/application/app-services.ts,auth/authorization.ts,auth,Application wiring,"authorizeAccess, authorizeHumanPermissions, isPermission, permissions","canReadEditorialDocument | authorizeAccess, authorizeHumanPermissions, isPermission, permissions","import, re-export"
+aonida/src/application/app-services.ts,auth/permissions.ts,auth,Application wiring,"PermissionRegistry | PermissionRegistry, authorizeModuleAccess, corePermissions, fieldPermissionId, authorizeRoleFieldWrite, roleHasEveryFieldGrant",unchanged,"import, re-export"
+aonida/src/application/app-services.ts,auth/record-access.ts,auth,Application wiring,"andRecordAccess, matchesRecordCondition, mergeRecordPatch, orRecordAccess, recordAccessContext, resolveRecordAccessRule","recordAccessContext, resolveRecordAccessRule | andRecordAccess, matchesRecordCondition, mergeRecordPatch, orRecordAccess, recordAccessContext, resolveRecordAccessRule","import, re-export"
+aonida/src/application/app-services.ts,comments/types.ts,comments,Application wiring,commentAnchorKey,unchanged,re-export
+aonida/src/application/app-services.ts,content/computation.ts,content,Application wiring,canReadLocalComputation,unchanged,re-export
+aonida/src/application/app-services.ts,content/diff.ts,content,Application wiring,diffContent,unchanged,re-export
+aonida/src/application/app-services.ts,content/identifier.ts,content,Application wiring,identifier,unchanged,re-export
+aonida/src/application/app-services.ts,content/integrity.ts,content,Application wiring,referenceIndexFingerprint,unchanged,import
+aonida/src/application/app-services.ts,content/pagination.ts,content,Framework pagination,paginationLimits,,removed
+aonida/src/application/app-services.ts,content/public/cache.ts,content,Application wiring,createContentCache,unchanged,import
+aonida/src/application/app-services.ts,content/public/index.ts,content,Application wiring,createContentAPI,unchanged,import
+aonida/src/application/app-services.ts,content/public/outbox.ts,content,Application wiring,orderingChangedEvent,"enqueuePublicChanges, snapshotPublicContent | orderingChangedEvent","import, re-export"
+aonida/src/application/app-services.ts,content/public/query-presets.ts,content,Application wiring,publicQuerySchema,unchanged,re-export
+aonida/src/application/app-services.ts,content/public/types.ts,content,Application wiring,"ContentError, CONTENT_QUERY_LIMITS",unchanged,re-export
+aonida/src/application/app-services.ts,content/publication/content-releases.ts,content,Application wiring,createContentReleases,unchanged,import
+aonida/src/application/app-services.ts,content/publication/publication-scheduling.ts,content,Application wiring,createPublicationScheduling,unchanged,import
+aonida/src/application/app-services.ts,content/references.ts,content,Application wiring,mayReference,unchanged,import
+aonida/src/application/app-services.ts,content/rich-text/features.ts,content,Application wiring,RichTextFeatureRegistry | RichTextFeatureRegistry,unchanged,"import, re-export"
+aonida/src/application/app-services.ts,content/search.ts,content,Application wiring,"administrativeFields, createContentSearch | searchFilename",unchanged,"import, re-export"
+aonida/src/application/app-services.ts,content/tags.ts,content,Application wiring,createTags,unchanged,import
+aonida/src/application/app-services.ts,content/validation.ts,content,Application wiring,validateValue as validateContentFieldValue,unchanged,re-export
+aonida/src/application/app-services.ts,jobs/jobs-runtime.ts,jobs,Application wiring,createJobsAPI,"createJobsAPI, createJobTransactionAPI",import
+aonida/src/application/app-services.ts,jobs/jobs.ts,jobs,Application wiring,"Job | Job, JobError",unchanged,"import, re-export"
+aonida/src/application/app-services.ts,localization/localization.ts,localization,Application wiring,"effectiveModelLocales | canonicalLocaleCode, defaultLocaleLabel, effectiveModelLocales, inferDirection, modelLocalePolicy, prepareContentLocale",unchanged,"import, re-export"
+aonida/src/application/app-services.ts,localization/project.ts,localization,Application wiring,initializeProject,unchanged,import
+aonida/src/application/app-services.ts,localization/providers/translation-providers.ts,localization,Application wiring,deterministicTranslationProvider,unchanged,re-export
+aonida/src/application/app-services.ts,localization/translation.ts,localization,Application wiring,"createTranslationAPI, validateTranslationConfig",unchanged,import
+aonida/src/application/app-services.ts,media/api.ts,media,Application wiring,createMediaAPI,unchanged,import
+aonida/src/application/app-services.ts,media/framing.ts,media,Application wiring,"mediaCropStyle, normalizeMediaFraming, resolveMediaCrop",unchanged,re-export
+aonida/src/application/app-services.ts,notifications/email-delivery.ts,notifications,Application wiring,"createNotificationEmailDelivery, createNotificationEmailJob","canDeliverCommentEmail, createNotificationEmailDelivery, createNotificationEmailJob",import
+aonida/src/application/app-services.ts,notifications/index.ts,notifications,Application wiring,Notification,unchanged,re-export
+aonida/src/application/app-services.ts,notifications/registry.ts,notifications,Application wiring,"NotificationRegistry, createNotificationAPI",unchanged,import
+aonida/src/application/app-services.ts,ordering/operations.ts,ordering,Application wiring,createOrderingAPI,unchanged,import
+aonida/src/application/app-services.ts,ordering/orderable.ts,ordering,Application wiring,"compareRanks, rankBetween, rebalanceRanks, ORDERABLE_RANK_GAP, ORDERABLE_RANK_MIN, ORDERABLE_RANK_MAX, ORDERABLE_RANK_MAX_DIGITS",unchanged,re-export
+aonida/src/application/app-services.ts,redirects/redirects.ts,redirects,Application wiring,"createRedirectAPI, validateRedirectConfiguration | normalizeRedirectSourcePath, normalizeRelativeRedirectPath, redirectRequestKey, MAX_REDIRECT_CHAIN_HOPS","createRedirectAPI, persistPublicationRedirects, validateRedirectConfiguration | normalizeRedirectSourcePath, normalizeRelativeRedirectPath, redirectRequestKey, MAX_REDIRECT_CHAIN_HOPS","import, re-export"
+aonida/src/application/app-services.ts,taxonomy/hierarchy.ts,taxonomy,Application wiring,hierarchySegment,unchanged,re-export
+aonida/src/application/app-services.ts,taxonomy/operations.ts,taxonomy,Application wiring,createHierarchyAPI,unchanged,import
+aonida/src/application/app-services.ts,workflows/runtime.ts,workflows,Application wiring,createWorkflows,unchanged,import
+aonida/src/application/config.ts,auth/password-policy.ts,auth,Application wiring,"legacyDeadline, validateExclusions",unchanged,import
+aonida/src/application/config.ts,content/postgres/outbox.ts,content,Application wiring,validateOutboxOptions,unchanged,import
+aonida/src/application/instance.ts,auth/application-documents.ts,auth,Application wiring,authorizeApplicationDocument,unchanged,import
+aonida/src/application/instance.ts,auth/authorization.ts,auth,Application wiring,authorizeAccess,unchanged,import
+aonida/src/application/instance.ts,auth/field-access.ts,auth,Application wiring,allSecretFieldPermissions,unchanged,import
+aonida/src/application/instance.ts,auth/management-policy.ts,auth,Application wiring,authorizeMediaAccess,unchanged,import
+aonida/src/application/instance.ts,auth/operation-context.ts,auth,Application wiring,actorOperationContext,unchanged,import
+aonida/src/application/instance.ts,content-transfer/module.ts,content-transfer,Application wiring,importExportAuthorization,unchanged,import
+aonida/src/application/instance.ts,content/controlled.ts,content,Application wiring,"bindControlledWrite, businessActivity",unchanged,import
+aonida/src/application/instance.ts,content/pagination.ts,content,Framework pagination,normalizePagination,,removed
+aonida/src/application/instance.ts,content/search-highlights.ts,content,Application wiring,searchHighlights,unchanged,import
+aonida/src/application/native-modules.ts,notifications/builtins.ts,notifications,Application wiring,inboxNotifications,unchanged,import
+aonida/src/application/security.ts,auth/security.ts,auth,Application wiring,securityComposition,unchanged,import
+aonida/src/dashboard/api/facades.ts,auth/dashboard/facade.ts,auth,Dashboard contribution,auth,unchanged,re-export
+aonida/src/dashboard/api/facades.ts,media/dashboard/facade.ts,media,Dashboard contribution,media,unchanged,re-export
+aonida/src/database/index.ts,content/editorial-feed.ts,content,Persistence adapter,"editorialFeedModes, editorialFeedDefaultLimit, editorialFeedMaxLimit",unchanged,re-export
+aonida/src/database/index.ts,content/public/database.ts,content,Persistence adapter,contentFieldUsage,unchanged,re-export
+aonida/src/database/index.ts,content/query.ts,content,Persistence adapter,includesMissingLocale,unchanged,re-export
+aonida/src/database/index.ts,media/catalog.ts,media,Persistence adapter,mediaFilterComparison,unchanged,re-export
+aonida/src/database/index.ts,media/references.ts,media,Persistence adapter,extractMediaReferences,unchanged,re-export
+aonida/src/database/postgres/encryption-maintenance.ts,content/postgres/search-schema.ts,content,Persistence adapter,searchFingerprint,unchanged,lazy import
+aonida/src/database/postgres/index.ts,auth/postgres/access-control.ts,auth,Persistence adapter,"postgresAccessControl, activeUser",unchanged,import
+aonida/src/database/postgres/index.ts,comments/postgres/comments.ts,comments,Persistence adapter,"postgresComments, commentCounts, purgeComments",unchanged,import
+aonida/src/database/postgres/index.ts,content-transfer/postgres/transfer-artifacts.ts,content-transfer,Persistence adapter,postgresImportExportArtifacts,unchanged,import
+aonida/src/database/postgres/index.ts,content/postgres/content.ts,content,Persistence adapter,postgresContentSession,unchanged,import
+aonida/src/database/postgres/index.ts,content/postgres/documents.ts,content,Persistence adapter,"postgresDocuments, readEditorialFeed",unchanged,import
+aonida/src/database/postgres/index.ts,content/postgres/outbox.ts,content,Persistence adapter,postgresOutbox,unchanged,import
+aonida/src/database/postgres/index.ts,content/postgres/search-schema.ts,content,Persistence adapter,searchFingerprint,unchanged,lazy import
+aonida/src/database/postgres/index.ts,content/postgres/search.ts,content,Persistence adapter,"postgresSearch | postgresPublicSearchMatches, postgresAdministrativeMatches",unchanged,"import, re-export"
+aonida/src/database/postgres/index.ts,content/postgres/tags.ts,content,Persistence adapter,"postgresTags, tagPredicate",unchanged,import
+aonida/src/database/postgres/index.ts,content/public/types.ts,content,Persistence adapter,ContentError,unchanged,import
+aonida/src/database/postgres/index.ts,content/publication/postgres/content-releases.ts,content,Persistence adapter,"postgresContentReleases, releaseUsesRevision",unchanged,import
+aonida/src/database/postgres/index.ts,content/publication/postgres/publication-schedules.ts,content,Persistence adapter,postgresPublicationSchedules,unchanged,import
+aonida/src/database/postgres/index.ts,jobs/postgres/jobs.ts,jobs,Persistence adapter,"postgresJobs, terminalExecution, inactiveDelivery",unchanged,import
+aonida/src/database/postgres/index.ts,localization/postgres/localization.ts,localization,Persistence adapter,postgresLocalization,unchanged,import
+aonida/src/database/postgres/index.ts,media/postgres/media.ts,media,Persistence adapter,postgresMedia,unchanged,import
+aonida/src/database/postgres/index.ts,notifications/postgres/notifications.ts,notifications,Persistence adapter,postgresNotifications,unchanged,import
+aonida/src/database/postgres/index.ts,ordering/postgres/orderable.ts,ordering,Persistence adapter,"postgresOrderable, removeRankings, removeLocaleRanking",unchanged,import
+aonida/src/database/postgres/index.ts,redirects/postgres/redirects.ts,redirects,Persistence adapter,postgresRedirects,unchanged,import
+aonida/src/database/postgres/index.ts,taxonomy/postgres/hierarchy.ts,taxonomy,Persistence adapter,"postgresHierarchy, lockAssignments, validateAssignmentsAfterMove, validatePostgresPaths",unchanged,import
+aonida/src/database/postgres/index.ts,workflows/postgres/store.ts,workflows,Persistence adapter,postgresWorkflows,unchanged,import
+aonida/src/database/postgres/migrations.ts,ordering/postgres/orderable-schema.ts,ordering,Persistence adapter,orderableRootStatements,unchanged,import
+aonida/src/database/postgres/migrations.ts,redirects/postgres/redirects-schema.ts,redirects,Persistence adapter,"redirectsSchemaStatements, redirectsScopeUpgradeStatements",unchanged,import
+aonida/src/database/postgres/migrations.ts,taxonomy/postgres/hierarchy-schema.ts,taxonomy,Persistence adapter,hierarchyRootStatements,unchanged,import
+aonida/src/database/postgres/native-owners.ts,ordering/postgres/orderable-schema.ts,ordering,Persistence adapter,orderableSchemaStatements,unchanged,import
+aonida/src/database/postgres/native-owners.ts,taxonomy/postgres/hierarchy-schema.ts,taxonomy,Persistence adapter,hierarchySchemaStatements,unchanged,import
+aonida/src/database/postgres/native-owners.ts,workflows/postgres/schema.ts,workflows,Persistence adapter,workflowSchemaStatements,unchanged,import
+aonida/src/database/postgres/pagination.ts,content/pagination.ts,content,Framework pagination,pageMetadata,,removed
+aonida/src/database/postgres/pagination.ts,content/public/cursor.ts,content,Framework cursor codec,"cursorContext, decodeCursor, encodeCursor",,removed
+aonida/src/database/postgres/reference-pairs.ts,media/postgres/usage-storage.ts,media,Persistence adapter,"mediaListStorage, mediaUsageStorage",unchanged,import
+aonida/src/database/postgres/search-provisioning.ts,content/postgres/search-schema.ts,content,Persistence adapter,"dbObject, identity, installSource, qualified, searchFingerprint, searchInfrastructure, searchSources",unchanged,import
+aonida/src/execution/internal.ts,auth/access-management.ts,auth,Internal facade,activeUserOperationContext,unchanged,re-export
+aonida/src/execution/internal.ts,auth/application-documents.ts,auth,Internal facade,authorizeApplicationDocument,unchanged,re-export
+aonida/src/execution/internal.ts,auth/authorization.ts,auth,Internal facade,canReadEditorialDocument,unchanged,re-export
+aonida/src/execution/internal.ts,auth/field-access.ts,auth,Internal facade,"allSecretFieldPermissions, containsReadableRelationship, isRoleQueryablePath, isRoleSupportedField, permissionSegment, actorFieldPermissions, projectRoleWorkspace, projectRoleDocument, canReadOrganizerScope, canOrganize, roleFieldScope, roleCanReadRelationshipTargets, roleReadableFields, roleReadPermission, secretFieldPermissions, whereFieldNames,",unchanged,re-export
+aonida/src/execution/internal.ts,auth/management-policy.ts,auth,Internal facade,"canonicalLocale, createManagementPolicy",unchanged,re-export
+aonida/src/execution/internal.ts,auth/operation-context.ts,auth,Internal facade,actorOperationContext,unchanged,re-export
+aonida/src/execution/internal.ts,comments/discussion.ts,comments,Internal facade,"authorizeDiscussion, canReadCommentAnchor, discussion",unchanged,re-export
+aonida/src/execution/internal.ts,content/collection-changes.ts,content,Internal facade,collectionChanges,unchanged,re-export
+aonida/src/execution/internal.ts,content/health.ts,content,Internal facade,"inspectHealthPage, healthCategory",unchanged,re-export
+aonida/src/execution/internal.ts,content/integrity.ts,content,Internal facade,trashWithReceipt,unchanged,re-export
+aonida/src/execution/internal.ts,content/public/credential-access.ts,content,Internal facade,bindContentCredential,unchanged,re-export
+aonida/src/execution/internal.ts,content/public/query-preset-changes.ts,content,Internal facade,"changePresetLibrary, PresetError",unchanged,re-export
+aonida/src/execution/internal.ts,content/publication/editorial-calendar.ts,content,Internal facade,listEditorialCalendar,unchanged,re-export
+aonida/src/execution/internal.ts,content/validation.ts,content,Internal facade,splitAndValidateDocument,unchanged,re-export
+aonida/src/execution/internal.ts,media/recipe.ts,media,Internal facade,applyMediaImageAdjustments,unchanged,re-export
+aonida/src/execution/internal.ts,notifications/inbox-access.ts,notifications,Internal facade,createInboxOperations,unchanged,re-export
+aonida/src/execution/internal.ts,ordering/operations.ts,ordering,Internal facade,swapAdjacentDraftRanks,unchanged,re-export
+aonida/src/execution/model-operations.ts,auth/permissions.ts,auth,Model operation policy,fieldPermissionId,unchanged,import
+aonida/src/execution/model-operations.ts,auth/record-access.ts,auth,Model operation policy,"matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule",unchanged,import
+aonida/src/execution/model-operations.ts,content/computation.ts,content,Model operation policy,"evaluateComputedFields, expressionFieldPaths",unchanged,import
+aonida/src/execution/model-operations.ts,content/controlled.ts,content,Model operation policy,"enforceControlledWrite, isBusinessActivity",unchanged,import
+aonida/src/execution/model-operations.ts,content/diff.ts,content,Model operation policy,diffContent,unchanged,import
+aonida/src/execution/model-operations.ts,content/field-policies.ts,content,Model operation policy,"assertImmutable, initializeFields",unchanged,import
+aonida/src/execution/model-operations.ts,content/integrity.ts,content,Model operation policy,"documentTitle, indexedReferences, verifyReindexPage, inspectIncoming, integrityScanLimit, referenceIndexFingerprint, referenceIssues, referenceProjections, requireIntegrity",unchanged,import
+aonida/src/execution/model-operations.ts,content/localization.ts,content,Model operation policy,"translationCoverage, fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline",unchanged,import
+aonida/src/execution/model-operations.ts,content/normalize-patch.ts,content,Model operation policy,normalizePatch,unchanged,import
+aonida/src/execution/model-operations.ts,content/pagination.ts,content,Framework pagination,"normalizePagination, pageMetadata",,removed
+aonida/src/execution/model-operations.ts,content/public/outbox.ts,content,Transactional public changes,"enqueuePublicChanges, snapshotPublicContent",,removed
+aonida/src/execution/model-operations.ts,content/publication/perspective.ts,content,Model operation policy,"previewPlan, previewAccess, expandPreview",unchanged,import
+aonida/src/execution/model-operations.ts,content/query.ts,content,Model operation policy,"measurementOutput, compileSort, compileWhere, includesMissingLocale, validateFindInput",unchanged,import
+aonida/src/execution/model-operations.ts,content/references.ts,content,Model operation policy,"inspectReferences, hasOpaqueReferences, referenceKey",unchanged,import
+aonida/src/execution/model-operations.ts,content/search.ts,content,Model operation policy,administrativeFields,unchanged,import
+aonida/src/execution/model-operations.ts,content/snapshot.ts,content,Model operation policy,mergePublication,unchanged,import
+aonida/src/execution/model-operations.ts,content/tags.ts,content,Model operation policy,validateTagFilter,unchanged,import
+aonida/src/execution/model-operations.ts,content/validation.ts,content,Model operation policy,"assertInputScope, splitAndValidateDocument",unchanged,import
+aonida/src/execution/model-operations.ts,jobs/jobs-runtime.ts,jobs,Transaction job capability,createJobTransactionAPI,,removed
+aonida/src/execution/model-operations.ts,localization/localization.ts,localization,Model operation policy,"canonicalLocaleCode, effectiveModelLocales",unchanged,import
+aonida/src/execution/model-operations.ts,media/references.ts,media,Shared reference traversal,extractMediaReferences,,removed
+aonida/src/execution/model-operations.ts,redirects/redirects.ts,redirects,Scoped redirect transition,"configuredRedirectTransition, modelPathEntries, persistAutomaticRedirectBatch",,removed
+aonida/src/models/registry.ts,content/pagination.ts,content,Framework pagination,paginationLimits,,removed
+aonida/src/models/registry.ts,content/rich-text/url.ts,content,Model compilation,isSafeRichTextUrl,unchanged,import
+aonida/src/models/registry.ts,workflows/contracts.ts,workflows,Model compilation,Workflow,unchanged,import
+aonida/src/models/schema.ts,content/computation.ts,content,Model compilation,validateComputationGraph,unchanged,import
+aonida/src/models/schema.ts,content/search.ts,content,Model compilation,compileModelSearch,unchanged,import
+aonida/src/models/schema.ts,localization/localization.ts,localization,Model compilation,"canonicalLocaleCode, prepareContentLocale",unchanged,import
+modules/auth/access-management.ts,content/validation.ts,auth,Native feature integration,splitAndValidateDocument,unchanged,import
+modules/auth/field-access.ts,content/computation.ts,auth,Native feature integration,canReadLocalComputation,unchanged,import
+modules/comments/dashboard/index.tsx,comments/types.ts,comments,Dashboard contribution,commentAnchorKey,unchanged,import
+modules/comments/discussion.ts,auth/authorization.ts,comments,Native feature integration,"authorizeHumanPermissions, canReadEditorialDocument",unchanged,import
+modules/comments/discussion.ts,auth/field-access.ts,comments,Native feature integration,permissionSegment,unchanged,import
+modules/comments/discussion.ts,auth/permissions.ts,comments,Native feature integration,fieldPermissionId,unchanged,import
+modules/comments/discussion.ts,localization/localization.ts,comments,Scoped locale resolution,effectiveModelLocales,,removed
+modules/content-transfer/authorization.ts,auth/access-management.ts,content-transfer,Scoped operation authority,activeUserOperationContext,,type only
+modules/content-transfer/authorization.ts,auth/authorization.ts,content-transfer,Native feature integration,"authorizeAccess, authorizeHumanPermissions",unchanged,import
+modules/content-transfer/authorization.ts,auth/field-access.ts,content-transfer,Native feature integration,"allSecretFieldPermissions, containsReadableRelationship, permissionSegment, actorFieldPermissions, roleCanReadRelationshipTargets, roleReadPermission",unchanged,import
+modules/content-transfer/authorization.ts,auth/permissions.ts,content-transfer,Native feature integration,"authorizeRoleFieldWrite, fieldPermissionId, roleHasEveryFieldGrant",unchanged,import
+modules/content-transfer/content-transfer.ts,content/validation.ts,content-transfer,Native feature integration,"assertInputScope, splitAndValidateDocument",unchanged,import
+modules/content-transfer/content-transfer.ts,jobs/jobs.ts,content-transfer,Native feature integration,"Job, JobError",unchanged,import
+modules/content/collection-changes.ts,localization/localization.ts,content,Scoped locale resolution,effectiveModelLocales,,type only
+modules/content/dashboard/editorial-home.tsx,media/dashboard/media/media-upload-queue.tsx,content,Dashboard contribution,MediaUploadAction,unchanged,import
+modules/content/dashboard/index.tsx,content/diff.ts,content,Dashboard contribution,diffContent,unchanged,import
+modules/content/dashboard/playground/ui-playground-fixtures.tsx,comments/dashboard/comments/comments-drawer.tsx,content,Dashboard contribution,"CommentsDrawer, documentCommentTarget",unchanged,import
+modules/content/dashboard/playground/ui-playground-fixtures.tsx,media/dashboard/media/media-inspector.tsx,content,Dashboard contribution,MediaInspector,unchanged,import
+modules/content/dashboard/playground/ui-playground-fixtures.tsx,media/dashboard/media/media-workspace.tsx,content,Dashboard contribution,MediaWorkspace,unchanged,import
+modules/content/dashboard/rich-text-readonly.tsx,content/rich-text/react.tsx,content,Dashboard contribution,RichText,unchanged,import
+modules/content/health.ts,localization/localization.ts,content,Scoped locale resolution,effectiveModelLocales,,removed
+modules/content/postgres/content.ts,localization/localization.ts,content,Native feature integration,"effectiveModelLocales, localeChains",unchanged,import
+modules/content/postgres/content.ts,media/public/content-queries.ts,content,Native feature integration,publicAssets,unchanged,import
+modules/content/postgres/content.ts,ordering/public/content-queries.ts,content,Native feature integration,"rankingSettings, rankingPosition",unchanged,import
+modules/content/postgres/content.ts,taxonomy/public/content-queries.ts,content,Native feature integration,hierarchyNodeProjection,unchanged,import
+modules/content/postgres/documents.ts,localization/localization.ts,content,Native feature integration,effectiveModelLocales,unchanged,import
+modules/content/public/index.ts,localization/localization.ts,content,Native feature integration,effectiveModelLocales,unchanged,import
+modules/content/public/index.ts,redirects/redirects.ts,content,Native feature integration,redirectRequestKey,unchanged,import
+modules/content/public/outbox.ts,localization/localization.ts,content,Scoped locale resolution,effectiveModelLocales,,removed
+modules/content/public/plan.ts,localization/localization.ts,content,Native feature integration,"canonicalLocaleCode, effectiveModelLocales",unchanged,import
+modules/content/public/projection.ts,media/usage.ts,content,Native feature integration,normalizeAssetUsage,unchanged,import
+modules/content/publication/content-releases.ts,auth/access-management.ts,content,Scoped operation authority,activeUserOperationContext,,type only
+modules/content/publication/content-releases.ts,auth/field-access.ts,content,Native feature integration,canManagePublication,unchanged,import
+modules/content/publication/content-releases.ts,jobs/jobs.ts,content,Native feature integration,"Job, JobError",unchanged,import
+modules/content/publication/perspective.ts,auth/field-access.ts,content,Native feature integration,"canManagePublication, permissionSegment",unchanged,import
+modules/content/publication/perspective.ts,localization/localization.ts,content,Native feature integration,"effectiveModelLocales, localeChains",unchanged,import
+modules/content/publication/publication-scheduling.ts,auth/access-management.ts,content,Scoped operation authority,activeUserOperationContext,,type only
+modules/content/publication/publication-scheduling.ts,auth/field-access.ts,content,Native feature integration,canManagePublication,unchanged,import
+modules/content/publication/publication-scheduling.ts,jobs/jobs.ts,content,Native feature integration,"Job, JobError",unchanged,import
+modules/content/references.ts,media/usage.ts,content,Native feature integration,"MEDIA_IMAGE_NODE, MEDIA_VIDEO_NODE, normalizeAssetUsage",unchanged,import
+modules/content/rich-text/index.ts,media/usage.ts,content,Native feature integration,"MEDIA_IMAGE_NODE, MEDIA_VIDEO_NODE",unchanged,import
+modules/content/rich-text/media.ts,media/render.ts,content,Native feature integration,mediaRenderSpec,unchanged,import
+modules/content/rich-text/media.ts,media/usage.ts,content,Native feature integration,"MEDIA_IMAGE_NODE, MEDIA_VIDEO_NODE, normalizeAssetUsage",unchanged,import
+modules/content/rich-text/react.tsx,media/usage.ts,content,Native feature integration,"MEDIA_IMAGE_NODE, MEDIA_VIDEO_NODE, normalizeAssetUsage",unchanged,import
+modules/content/search.ts,auth/field-access.ts,content,Native feature integration,"roleFieldScope, roleReadPermission",unchanged,import
+modules/content/search.ts,localization/localization.ts,content,Native feature integration,"canonicalLocaleCode, effectiveModelLocales",unchanged,import
+modules/content/tags.ts,auth/authorization.ts,content,Native feature integration,authorizeAccess,unchanged,import
+modules/content/tags.ts,auth/field-access.ts,content,Native feature integration,"actorFieldPermissions, permissionSegment, roleReadableFields",unchanged,import
+modules/content/tags.ts,auth/operation-context.ts,content,Native feature integration,actorOperationContext,unchanged,import
+modules/content/tags.ts,auth/permissions.ts,content,Native feature integration,roleHasEveryFieldGrant,unchanged,import
+modules/content/ui/public-rich-text.tsx,media/ui/public-media.tsx,content,Native feature integration,"Image, Video",unchanged,import
+modules/content/validation.ts,media/framing.ts,content,Native feature integration,normalizeMediaFraming,unchanged,import
+modules/content/validation.ts,media/usage.ts,content,Native feature integration,normalizeAssetUsage,unchanged,import
+modules/jobs/jobs-runtime.ts,content/pagination.ts,jobs,Framework pagination,normalizePagination,,removed
+modules/localization/glossary-query.ts,content/localization.ts,localization,Native feature integration,"fieldValue, localizedFields",unchanged,import
+modules/localization/postgres/localization.ts,comments/public/locale-queries.ts,localization,Native feature integration,"commentLocales, commentLocaleUsage, commentModelLocaleUsage",unchanged,import
+modules/localization/postgres/localization.ts,media/public/locale-queries.ts,localization,Native feature integration,"mediaLocales, mediaLocaleUsage, mediaModelLocaleUsage",unchanged,import
+modules/localization/translation.ts,content/validation.ts,localization,Native feature integration,validateValue,unchanged,import
+modules/media/api.ts,auth/record-access.ts,media,Media record authority,"resolveRecordAccessRule, recordAccessContext",,removed
+modules/media/api.ts,content/pagination.ts,media,Framework pagination,"normalizePagination, pageMetadata",,removed
+modules/media/api.ts,content/public/media-delivery.ts,media,Native feature integration,"allowsPublicMedia, resolvePublicMediaUrl",unchanged,import
+modules/media/api.ts,content/public/outbox.ts,media,Native feature integration,enqueuePublicMediaChange,unchanged,import
+modules/media/api.ts,content/query.ts,media,Native feature integration,compileWhere,unchanged,import
+modules/media/api.ts,content/search.ts,media,Native feature integration,administrativeFields,unchanged,import
+modules/media/api.ts,content/tags.ts,media,Native feature integration,validateTagFilter,unchanged,import
+modules/media/dashboard/index.tsx,media/ui/index.ts,media,Dashboard contribution,MediaPlayer,unchanged,import
+modules/media/dashboard/media/media-editor.tsx,media/image-processing.ts,media,Dashboard contribution,exportFramedImage | processImageInBrowser,unchanged,lazy import
+modules/media/dashboard/media/media-editor.tsx,media/ui/index.ts,media,Dashboard contribution,MediaPlayer,unchanged,import
+modules/media/dashboard/media/media-inspector.tsx,content/dashboard/dependency-graph.tsx,media,Dashboard contribution,*,unchanged,lazy import
+modules/media/dashboard/media/media-inspector.tsx,media/ui/index.ts,media,Dashboard contribution,MediaPlayer,unchanged,import
+modules/media/dashboard/media/media-preview.tsx,media/ui/index.ts,media,Dashboard contribution,MediaPlayer,unchanged,import
+modules/media/postgres/media-catalog.ts,content/pagination.ts,media,Framework pagination,pageMetadata,,removed
+modules/media/references.ts,content/references.ts,media,Native feature integration,inspectReferences,unchanged,import
+modules/media/ui/public-media.tsx,content/public/media-delivery.ts,media,Native feature integration,parsePublicMediaUrl,unchanged,import
+modules/notifications/email-delivery.ts,jobs/jobs.ts,notifications,Native feature integration,"Job, JobError",unchanged,import
+modules/notifications/inbox-access.ts,auth/authorization.ts,notifications,Native feature integration,canReadEditorialDocument,unchanged,import
+modules/notifications/inbox-access.ts,comments/discussion.ts,notifications,Native feature integration,"canReadCommentAnchor, documentAnchor",unchanged,import
+modules/notifications/inbox-access.ts,comments/types.ts,notifications,Native feature integration,commentAnchorKey,unchanged,import
+modules/notifications/inbox-access.ts,localization/localization.ts,notifications,Scoped locale resolution,effectiveModelLocales,,removed
+modules/ordering/dashboard/orderable-organizer.tsx,taxonomy/dashboard/hierarchy-components.tsx,ordering,Dashboard contribution,HierarchyTree,unchanged,import
+modules/ordering/dashboard/orderable-organizer.tsx,taxonomy/dashboard/hierarchy-projection.ts,ordering,Dashboard contribution,placeHierarchyNode,unchanged,import
+modules/ordering/operations.ts,localization/localization.ts,ordering,Native feature integration,effectiveModelLocales,unchanged,import
+modules/ordering/postgres/orderable.ts,content/public/outbox.ts,ordering,Native feature integration,orderingChangedEvent,unchanged,import
+modules/ordering/postgres/orderable.ts,content/public/trash-queries.ts,ordering,Native feature integration,trashedDocuments,unchanged,import
+modules/redirects/redirects.ts,content/pagination.ts,redirects,Framework pagination,normalizePagination,,removed
+modules/taxonomy/dashboard/hierarchy-organizer.tsx,ordering/dashboard/orderable-organizer.tsx,taxonomy,Dashboard contribution,OrderableOrganizeRoute,unchanged,import
+modules/taxonomy/postgres/hierarchy.ts,content/public/trash-queries.ts,taxonomy,Native feature integration,trashedDocuments,unchanged,import
+modules/taxonomy/postgres/hierarchy.ts,localization/public/locale-queries.ts,taxonomy,Native feature integration,"registeredLocales, resolveDisplayLocale",unchanged,import
+modules/workflows/execution.ts,auth/authorization.ts,workflows,Native feature integration,authorizeAccess,unchanged,import
+modules/workflows/execution.ts,auth/operation-context.ts,workflows,Native feature integration,actorOperationContext,unchanged,import
+modules/workflows/runner.ts,jobs/jobs.ts,workflows,Native feature integration,JobError,unchanged,import
+modules/workflows/runtime.ts,auth/authorization.ts,workflows,Native feature integration,authorizeAccess,unchanged,import
+modules/workflows/runtime.ts,jobs/jobs.ts,workflows,Native feature integration,Job,unchanged,import

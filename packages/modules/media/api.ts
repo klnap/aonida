@@ -22,7 +22,7 @@ import type { DatabaseAdapter, DatabaseTransaction } from "aonida/database"
 import type { MediaObjectRecord } from './persistence.js'
 import type { LocalAPI, LocalDocument, OperationContext, Where } from '../content/types.js'
 import { compileWhere } from '../content/query.js'
-import { normalizePagination, pageMetadata } from '../content/pagination.js'
+import { normalizePagination, pageMetadata } from 'aonida/models/pagination'
 import type { StorageAdapter, StorageObjectMetadata } from "aonida/storage"
 import { SANITY_UPLOAD_PROTOCOL_VERSION, signSanityUploadTicket, verifyFinalizableSanityUploadContext, verifySanityUploadTicket } from './protocol/sanity-upload.js'
 

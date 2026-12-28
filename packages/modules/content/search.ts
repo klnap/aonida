@@ -1,5 +1,5 @@
 import type { Paginated, PaginationInput } from '@aonida/sdk/contracts'
-import { normalizePagination, pageMetadata } from './pagination.js'
+import { normalizePagination, pageMetadata } from 'aonida/models/pagination'
 import { roleFieldScope, roleReadPermission } from '../auth/field-access.js'
 import type { OperationContext } from './types.js'
 import { fail, OperationError } from "aonida/errors"

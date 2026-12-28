@@ -1,4 +1,4 @@
-import { normalizePagination } from '../pagination.js'
+import { normalizePagination } from 'aonida/models/pagination'
 import type { Paginated, PaginationConfig, PaginationInput } from '@aonida/sdk/contracts'
 import type { PublicationScheduleFilters } from './persistence.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
