@@ -52,3 +52,4 @@ export { mediaFilterComparison, mediaFilterOperators, parseMediaFilterExpression
 
 export type { ManagementApplication, ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateInput, ManagementCredentialUpdateResponse } from './auth/management-contracts.js'
 export { editorialText, glossaryAdvice } from './localization/glossary.js'
+export { isNotificationTransport } from './notifications/channel-types.js'

@@ -318,7 +318,7 @@ export function resolveModules(input: readonly Module[] = []): readonly Module[]
     if (module.inheritDefaults !== undefined && typeof module.inheritDefaults !== 'boolean')
       fail('INVALID_CONFIG', 'Expected a boolean inheritDefaults for module ' + module.name)
     moduleMetadata(module)
-    checkKeys<Omit<Module, '__requiresConfiguration' | 'contributions'>>(module, 'module.' + module.name, { inheritDefaults: true, enabled: true, options: true, title: true, description: true, version: true, license: true, author: true, services: true, api: true, migrations: true, name: true, modules: true, setup: true, events: true, subscriptions: true, models: true, fields: true, blocks: true, richTextFeatures: true, extensionPoints: true, additions: true, extensions: true, dashboardTranslations: true, searchableFields: true, qualityRules: true, permissions: true, notifications: true, hooks: true, jobs: true, workflows: true, operations: true, redirects: true, initializeImportExport: true })
+    checkKeys<Omit<Module, '__requiresConfiguration' | 'contributions'>>(module, 'module.' + module.name, { inheritDefaults: true, enabled: true, options: true, title: true, description: true, version: true, license: true, author: true, services: true, api: true, migrations: true, name: true, modules: true, setup: true, events: true, subscriptions: true, models: true, fields: true, blocks: true, richTextFeatures: true, extensionPoints: true, additions: true, extensions: true, dashboardTranslations: true, searchableFields: true, qualityRules: true, permissions: true, notificationChannels: true, notifications: true, hooks: true, jobs: true, workflows: true, operations: true, redirects: true, initializeImportExport: true })
     for (const [label, dependencies] of [['modules.required', module.modules?.required], ['modules.optional', module.modules?.optional]] as const) {
       if (dependencies !== undefined && (!Array.isArray(dependencies) || dependencies.some((dependency: unknown) => !validModuleName(dependency)))) {
         fail('INVALID_CONFIG', `Module "${module.name}" ${label} must contain camelCase module names.`)
@@ -329,7 +329,7 @@ export function resolveModules(input: readonly Module[] = []): readonly Module[]
     if (new Set([...(module.modules?.required ?? []), ...(module.modules?.optional ?? [])]).size !== (module.modules?.required?.length ?? 0) + (module.modules?.optional?.length ?? 0)) {
       fail('INVALID_CONFIG', `Module "${module.name}" requirements must be unique and cannot be both required and optional.`)
     }
-    for (const key of ['events', 'subscriptions', 'operations', 'jobs', 'workflows', 'models', 'notifications', 'qualityRules'] as const) {
+    for (const key of ['events', 'subscriptions', 'operations', 'jobs', 'workflows', 'models', 'notifications', 'notificationChannels', 'qualityRules'] as const) {
       if (module[key] !== undefined && !Array.isArray(module[key])) fail('INVALID_CONFIG', `Module "${module.name}" ${key} must be an array.`)
     }
     if (modules.has(module.name)) fail('DUPLICATE_MODULE', `Module name "${module.name}" is registered more than once.`)
@@ -927,6 +927,7 @@ function cloneModule(module: Module): Module {
     ...(module.searchableFields ? { searchableFields: module.searchableFields.map(item => ({ model: item.model, fields: [...item.fields] })) } : {}),
     ...(module.qualityRules ? { qualityRules: module.qualityRules.map(rule => ({ ...rule })) } : {}),
     ...(module.permissions ? { permissions: structuredClone(module.permissions) } : {}),
+    ...(module.notificationChannels ? { notificationChannels: [...module.notificationChannels] } : {}),
     ...(module.notifications ? { notifications: module.notifications.map(definition => {
       if (!Array.isArray(definition?.channels))
         fail('INVALID_CONFIG', `Module "${module.name}" notification channels must be an array.`)

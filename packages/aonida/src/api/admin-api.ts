@@ -1,3 +1,4 @@
+import { isNotificationTransport } from '@aonida/modules/browser'
 import { collectCommittedModels } from 'aonida/execution/transaction'
 import { matchGlossary } from '@aonida/modules/localization'
 import { optionField, requestedOptions } from './field-options.js'
@@ -3081,7 +3082,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const body = await readObjectBody(context.req.raw)
       if (!Array.isArray(body.preferences) || body.preferences.length > 100 || Object.keys(body).some(key => key !== 'preferences')) throw new OperationError('INVALID_OPERATION', 'Invalid notification preferences.')
       const preferences = body.preferences.map(value => {
-        if (!isRecord(value) || typeof value.category !== 'string' || (value.channel !== 'inApp' && value.channel !== 'email') || typeof value.enabled !== 'boolean') throw new OperationError('INVALID_OPERATION', 'Invalid notification preference.')
+        if (!isRecord(value) || typeof value.category !== 'string' || !isNotificationTransport(value.channel) || typeof value.enabled !== 'boolean') throw new OperationError('INVALID_OPERATION', 'Invalid notification preference.')
         return { category: value.category, channel: value.channel, enabled: value.enabled } as const
       })
       await inbox.savePreferences(actor, preferences)
