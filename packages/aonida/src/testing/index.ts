@@ -13,7 +13,7 @@ import type { JobsAPI } from '../../../modules/jobs/jobs.js'
 export { fakeEmail, fakeEvents, fakeNotifications, fakeQueue, fakeStorage, fakeTranslation } from './fakes.js'
 export { createTestDatabase } from './postgres.js'
 export type { CreateTestDatabaseOptions, TestDatabase } from './postgres.js'
-export type { Calls, FakeDispatch, FakeEmail, FakeEvents, FakeNotifications, FakeQueue, FakeStorage, FakeStorageCall, FakeTranslation } from './fakes.js'
+export type { Calls, FakeDispatch, FakeEmail, FakeEmailCall, FakeEvents, FakeNotifications, FakeQueue, FakeStorage, FakeStorageCall, FakeTranslation } from './fakes.js'
 
 export interface TestFakes {
   readonly email: FakeEmail
@@ -37,11 +37,18 @@ export interface CreateTestAppOptions {
 export interface TestApp extends App {
   readonly fake: TestFakes
   /** Authenticate the supplied request through the real authentication boundary and execute with its verified Actor. */
-  as<Input, Output>(request: Request, operationName: string, input: unknown, options?: { readonly locale?: string }): Promise<unknown>
-  as<Input, Output>(request: Request, operation: Operation<Input, Output>, input: unknown, options?: { readonly locale?: string }): Promise<Output>
+  as(request: Request, operationName: string, input: unknown, options?: TestExecutionOptions): Promise<unknown>
+  as<Input, Output, Raw = unknown>(request: Request, operation: Operation<Input, Output, Raw, unknown>, input: NoInfer<RequestInput<Input, Raw>>, options?: TestExecutionOptions): Promise<Output>
   /** Alias for close(), suitable for test-framework afterEach hooks. */
   cleanup(): Promise<void>
 }
+
+interface TestExecutionOptions {
+  readonly locale?: string
+  readonly idempotencyKey?: string
+}
+
+type RequestInput<Input, Raw> = unknown extends Raw ? Input : Raw
 
 /**
  * Compose the real application with isolated provider-boundary fakes.
@@ -98,11 +105,15 @@ export async function createTestApp(config: AppConfig, options: CreateTestAppOpt
   const fake: TestFakes = Object.freeze({ email, notify, events, queue, storage: storageFakes, translation })
   return Object.freeze(Object.assign(Object.create(host.app) as App, {
     fake,
-    async as<Input, Output>(request: Request, operation: Operation<Input, Output> | string, input: unknown, execution?: { readonly locale?: string }): Promise<Output> {
+    async as<Input, Output>(request: Request, operation: Operation<Input, Output> | string, input: unknown, execution?: TestExecutionOptions): Promise<Output> {
       const result = await host.app.auth.authenticate(request)
       if (result.status !== 'ok') throw new Error(`Test request authentication failed: ${result.status}.`)
       const actor: TrustedActor = result.actor
-      return host.app.api.execute(operation as Operation<Input, Output>, input as Input, { actor, ...(execution?.locale ? { locale: execution.locale } : {}) }) as Promise<Output>
+      return host.app.api.execute(operation as Operation<Input, Output>, input as Input, {
+        actor,
+        ...(execution?.locale ? { locale: execution.locale } : {}),
+        ...(execution?.idempotencyKey !== undefined ? { idempotencyKey: execution.idempotencyKey } : {}),
+      }) as Promise<Output>
     },
     cleanup: () => host.app.close(),
   })) as TestApp

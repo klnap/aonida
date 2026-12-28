@@ -27,6 +27,10 @@ export async function createTestDatabase(options: CreateTestDatabaseOptions): Pr
   try { adminUrl = new URL(options.adminUrl) }
   catch { throw new TypeError('adminUrl must be a PostgreSQL connection URL.') }
   if (!['postgres:', 'postgresql:'].includes(adminUrl.protocol)) throw new TypeError('adminUrl must use postgres:// or postgresql://.')
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(adminUrl.hostname) ||
+      !['/postgres', '/template1'].includes(adminUrl.pathname) || adminUrl.search || adminUrl.hash) {
+    throw new TypeError('adminUrl must target the local postgres or template1 database without query options.')
+  }
   if (!options.migrations.trim()) throw new TypeError('An application migrations directory is required.')
 
   const name = `aonida_test_${randomUUID().replaceAll('-', '')}`
