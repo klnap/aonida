@@ -13934,6 +13934,11 @@
           "scheduledAt": {
             "type": "string"
           },
+          "priority": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
           "startedAt": {
             "type": "string"
           },

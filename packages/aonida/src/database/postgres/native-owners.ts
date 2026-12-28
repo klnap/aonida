@@ -217,7 +217,17 @@ nativeMigrations.push({
   },
 })
 
+const jobsMigration = 'Native0002_jobs'
+const jobColumns = 'ADD COLUMN priority smallint NOT NULL DEFAULT 0 CHECK (priority BETWEEN 0 AND 10), ADD COLUMN blocked_by_failure uuid'
+nativeMigrations.push({
+  name: jobsMigration,
+  class: class extends Migration {
+    override up() { this.addSql('ALTER TABLE aonida_jobs.cms_job_execution ' + jobColumns) }
+  },
+})
+
 function historyFor(id: string) {
+  if (id === 'jobs') return ['Native0001_jobs', jobsMigration]
   if (id === 'localization') return ['Native0001_localization', routingMigration]
   if (id === 'auth') return ['Native0001_auth', avatarMigration]
   return ['Native0001_' + id, ...(id === 'content' ? [editMigration, leaseMigration, tagMigration] : [])]
@@ -305,7 +315,9 @@ export async function nativeStatuses(db: Database, hierarchy: boolean, upgrading
       r.columns.includes('avatar') !== ((status.applied ?? 0) >= 2))
     const invalidRouting = id === 'localization' && installed.some(r => r.relname === 'cms_content_locales' &&
       ['language_group', 'fallback_locale'].some(column => r.columns.includes(column) !== ((status.applied ?? 0) >= 2)))
-    const conflict = invalidRouting || (shared && !status.applied && !canCreate) || invalidAvatar || invalidEvidence || (id === 'workflows' || id === 'operations') && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
+    const invalidJobs = id === 'jobs' && installed.some(r => r.relname === 'cms_job_execution' &&
+      ['priority', 'blocked_by_failure'].some(column => r.columns.includes(column) !== ((status.applied ?? 0) >= 2)))
+    const conflict = invalidJobs || invalidRouting || (shared && !status.applied && !canCreate) || invalidAvatar || invalidEvidence || (id === 'workflows' || id === 'operations') && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
       tables[r.relname]!.split(' ').some(column => !r.columns.includes(column)) || status.applied && r.foreign_edge)
       || id === 'auth' && authTables.some(name => !rows.some(r => r.nspname === 'auth' && r.relname === name &&
         r.relkind === 'r' && (!status.applied || !r.foreign_edge)))
@@ -328,6 +340,12 @@ export async function migrateNative(em: EntityManager, migrator: Migrator, hiera
     const migrations = historyFor(owner.slice('native:'.length)).slice(count)
     // After consolidation the original namespace no longer exists. Apply this exact
     // successor and append its receipt to the relocated owner ledger in the same transaction.
+    if (shared && owner === 'native:jobs' && count === 1 && migrations.length === 1 && migrations[0] === jobsMigration) {
+      await db.execute(sql.raw('ALTER TABLE public.cms_job_execution ' + jobColumns))
+      await db.execute(sql`INSERT INTO public.${sql.identifier(nativeHistory('jobs'))} (name) VALUES (${jobsMigration})`)
+      owners.push({ owner, schema, applied: [jobsMigration] })
+      continue
+    }
     if (shared && owner === 'native:localization' && count === 1 && migrations.length === 1 && migrations[0] === routingMigration) {
       await db.execute(sql.raw('ALTER TABLE public.cms_content_locales ' + routingColumns))
       await db.execute(sql`INSERT INTO public.${sql.identifier(nativeHistory('localization'))} (name) VALUES (${routingMigration})`)

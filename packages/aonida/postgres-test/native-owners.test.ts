@@ -123,3 +123,26 @@ test('consolidated locale history upgrades in place and rejects an unrecorded pa
     })
   } finally { await fixture.dispose() }
 }, 30000)
+
+test('jobs upgrade retains existing executions, records one receipt and rejects partial storage', async () => {
+  const fixture = await migrationFolder(undefined, true, nativeBaseline)
+  try {
+    await withDatabase(async (url, sql) => {
+      const folder = fixture.folder
+      await migrate({ url, folder })
+      await sql`ALTER TABLE cms_job_execution DROP COLUMN priority, DROP COLUMN blocked_by_failure`
+      await sql`DELETE FROM mikro_orm_migrations_native_jobs WHERE name = 'Native0002_jobs'`
+      const id = crypto.randomUUID()
+      await sql`INSERT INTO cms_job_execution (id,job_name,input,status,scheduled_at,max_attempts)
+        VALUES (${id},'test.upgrade','{}','queued',now(),3)`
+      await migrate({ url, folder })
+      await migrate({ url, folder })
+      expect(await sql`SELECT priority, blocked_by_failure, status FROM cms_job_execution WHERE id = ${id}`)
+        .toEqual([{ priority: 0, blocked_by_failure: null, status: 'queued' }])
+      expect(await sql`SELECT name FROM mikro_orm_migrations_native_jobs ORDER BY id`)
+        .toEqual([{ name: 'Native0001_jobs' }, { name: 'Native0002_jobs' }])
+      await sql`ALTER TABLE cms_job_execution DROP COLUMN blocked_by_failure`
+      await expect(migrate({ url, folder })).rejects.toThrow('native:jobs')
+    })
+  } finally { await fixture.dispose() }
+}, 30000)

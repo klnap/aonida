@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vite-plus/test'
 import { Job } from './jobs.js'
-import { createJobsAPI } from './jobs-runtime.js'
+import { createJobsAPI, createJobTransactionAPI } from './jobs-runtime.js'
 
 const name = 'reports.issue'
 function runtime({
@@ -72,7 +72,7 @@ test.each([
       retryAvailable: false,
       attempts: options.attempts ?? 1,
     })
-    expect(store.retry).toHaveBeenCalledExactlyOnceWith('execution')
+    expect(store.retry).toHaveBeenCalledExactlyOnceWith('execution', options.attempts ?? 1)
   } else {
     await expect(api.retry('execution')).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
     expect(store.retry).not.toHaveBeenCalled()
@@ -182,4 +182,22 @@ test('retry refusal distinguishes policy restrictions from a lost transition', a
   )
   await expect(runtime({ lost: true }).api.retry('execution')).rejects.toThrow(/Only failed jobs/)
   await expect(runtime().api.list({ pagination: { limit: 0 } })).rejects.toMatchObject({ code: 'INVALID_PAGINATION' })
+})
+
+test('ordinary and transactional enqueue validate the same bounded priority before writing', async () => {
+  const definition = Job({ name: 'test.priority', input: { parse: () => null }, async run() { return null } })
+  const enqueue = vi.fn(async (row) => ({
+    ...row, status: 'queued', attempts: 0, attemptsInBudget: 0,
+  }))
+  const database = { jobs: { enqueue } }
+  const jobs = createJobsAPI([definition], database, new AbortController().signal, () => {}, async (_record, _actor, run) => run())
+  const transaction = createJobTransactionAPI([definition], { enqueue })
+  for (const api of [jobs, transaction]) {
+    for (const priority of [-1, 0.1, 11, NaN]) {
+      await expect(api.enqueue(definition.name, null, { priority })).rejects.toThrow('priority')
+    }
+    expect(await api.enqueue(definition.name, null)).toMatchObject({ priority: 0 })
+    expect(await api.enqueue(definition.name, null, { priority: 10 })).toMatchObject({ priority: 10 })
+  }
+  expect(enqueue.mock.calls.map(([row]) => row.priority)).toEqual([0, 10, 0, 10])
 })

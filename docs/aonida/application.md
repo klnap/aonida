@@ -286,7 +286,20 @@ Register `Job({ name: 'catalog.syncProducts', input: syncProductsSchema, run: as
 
 When `createApp` receives modules with literal job declarations, TypeScript checks job names and inputs for `enqueue`, `schedule`, `batch`, `chain` and `createSchedule`. Keep the inferred config type to retain those checks. A widened `App` or dynamic registry uses runtime validation. Execution results come from durable records and remain JSON values. A void handler completes with a null result. Check status before reading the result. A failed Job can carry partial output. The manual retry flag reflects the current registration, failed state and attempt budget. Check for external side effects even when retry is available.
 
-Use `jobs` for durable Jobs and scheduling. `jobs.batch()` and `jobs.chain()` atomically persist up to 100 executions and return a durable group identity; `getBatch()` and `getChain()` read aggregate state. Batch members may run concurrently. Chain steps are gated on predecessor success; a terminal failure cancels later steps, and retrying the failed step restores them. These APIs use the configured PostgreSQL-backed Jobs store and return `QUEUE_NOT_CONFIGURED` when it is absent. `app.processJobs()` is the bounded worker entrypoint. Its processing limit is distinct from business-job grouping. BullMQ currently provides scheduled wakeups; PostgreSQL remains the authoritative job and schedule store.
+Set an optional integer `priority` from 0 to 10 on enqueue or schedule. The default is 0. Workers consider only due work. Each point moves the ordering time one minute earlier, so a new arrival cannot overtake eligible work more than ten minutes older. Equal priorities preserve scheduled time and execution ID order. Transactional enqueue uses the same bounds.
+
+Use `jobs` for durable Jobs and scheduling. `jobs.batch()` and `jobs.chain()` atomically persist up to 100 executions and return a durable group identity; `getBatch()` and `getChain()` read aggregate state. Batch members may run concurrently. Chain steps wait for predecessor success. Retrying a failed step restores only successors blocked by that failure. Explicit cancellations and earlier attempts remain intact. Historical cancellations without a recorded cause stay cancelled. These APIs use the configured PostgreSQL-backed Jobs store and return `QUEUE_NOT_CONFIGURED` when it is absent. `app.processJobs()` is the bounded worker entrypoint. Its processing limit is distinct from business-job grouping. BullMQ currently provides scheduled wakeups; PostgreSQL remains the authoritative job and schedule store.
+
+| Transition | Actor | Durable change |
+| --- | --- | --- |
+| Schedule | Scheduler | Advance the schedule and enqueue the nominal occurrence once per schedule and fire time. |
+| Enqueue | Caller | Store a queued execution with its input, eligibility time and priority. |
+| Claim | Worker | Lock eligible rows, mark them running and open an attempt with a lease. |
+| Renew | Current worker | Extend the owned lease without starting another attempt. |
+| Complete | Current worker | Commit the result and successful attempt, allowing the next chain member to run. |
+| Fail | Current worker or lease recovery | Record the attempt outcome. Queue a retry with a new due time or mark terminal failure and block later chain members. |
+| Retry | Authorized operator | Requeue the same failed execution once, retaining history. A new attempt starts on claim. |
+| Cancel | Authorized operator | Cancel queued work or signal the running attempt. Explicitly cancelled successors remain ineligible. |
 
 The HTTP Admin API and public Content API remain transport adapters with separate contracts. The Dashboard uses the Admin API, and consumer SDKs use the Content API. The Local API executes in process. See [business operations](business-operations.md) for opt-in Management routes, rate limits and replay.
 
