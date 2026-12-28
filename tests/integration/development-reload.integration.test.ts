@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, statSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, symlinkSync, mkdtempSync, readFileSync, statSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,7 +7,7 @@ import { expect, test } from 'vite-plus/test'
 import { withDatabase } from '../../tooling/testing/postgres/support.js'
 
 test('dev keeps a ready worker serving through invalid edits and replaces it after repair', async () => {
-  await withDatabase(async databaseUrl => {
+  await withDatabase(async (databaseUrl, sql) => {
     const cwd = mkdtempSync(join(tmpdir(), 'aonida-dev-preserve-'))
     const config = join(cwd, 'app.config.ts')
     const status = join(cwd, '.aonida', 'development.json')
@@ -34,7 +34,18 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
     let child: ReturnType<typeof spawn> | undefined
     let exited: Promise<unknown> | undefined
     try {
-      writeFileSync(config, 'export default {}\n')
+      mkdirSync(join(cwd, 'node_modules'))
+      symlinkSync(join(import.meta.dirname, '../../packages/aonida'), join(cwd, 'node_modules/aonida'), 'dir')
+      const owner = join(cwd, 'modules/orders')
+      const dashboard = join(owner, 'dashboard/i18n')
+      const email = join(owner, 'notifications/emails/i18n')
+      for (const directory of [dashboard, email]) {
+        mkdirSync(directory, { recursive: true })
+        writeFileSync(join(directory, 'en.ts'), "export default { save: 'Save' }")
+      }
+      writeFileSync(join(owner, 'index.ts'), "export default { name: 'orders' }")
+      const valid = "import { Config } from 'aonida'\nimport Orders from './modules/orders/index.ts'\nexport default Config({ modules: [Orders] })"
+      writeFileSync(config, valid)
       const migration = spawnSync('bun', [join(import.meta.dirname, '../../packages/aonida/src/cli.ts'), 'migrate', '--json'], {
         cwd, env: { ...process.env, DATABASE_URL: databaseUrl }, stdio: 'ignore',
       })
@@ -51,6 +62,29 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
         const path = join(cwd, '.aonida', name)
         return { name, contents: readFileSync(path, 'utf8'), inode: statSync(path).ino }
       })
+      const connections = () => sql`SELECT pid FROM pg_stat_activity
+        WHERE datname=current_database() AND pid<>pg_backend_pid() ORDER BY pid`
+      const originalPool = await connections()
+      expect(originalPool.length).toBeGreaterThan(0)
+      const catalog = join(cwd, '.aonida/i18n-dashboard.ts')
+      const manifest = join(cwd, '.aonida/features.json')
+      const waitForCatalog = async (check: () => boolean) => {
+        const deadline = Date.now() + 15000
+        while (Date.now() < deadline) {
+          if (check()) return
+          await new Promise(resolve => setTimeout(resolve, 25))
+        }
+        throw new Error('Dashboard resources did not refresh.')
+      }
+      writeFileSync(join(dashboard, 'en.ts'), "export default { save: 'Store' }")
+      await waitForCatalog(() => readFileSync(catalog, 'utf8').includes('Store'))
+      const polish = join(dashboard, 'pl.ts')
+      writeFileSync(polish, "export default { save: 'Zapisz' }")
+      await waitForCatalog(() => readFileSync(manifest, 'utf8').includes('dashboard/i18n/pl.ts'))
+      rmSync(polish)
+      await waitForCatalog(() => !readFileSync(manifest, 'utf8').includes('dashboard/i18n/pl.ts'))
+      expect(await connections()).toEqual(originalPool)
+      expect(JSON.parse(readFileSync(status, 'utf8'))).toMatchObject({ workerPid: ready.workerPid, revision: 1 })
       const before = activeArtifacts()
       const previousWorkerPid = ready.workerPid as number
       expect((await fetch('http://127.0.0.1:' + port + '/health/live')).status).toBe(200)
@@ -69,14 +103,17 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
       expect(activeArtifacts()).toEqual(before)
       expect(missing).toMatchObject({ activeRevision: 1, workerPid: previousWorkerPid, dependencyChain: ['orders', 'inventory'] })
       expect((await fetch('http://127.0.0.1:' + port + '/health/live')).status).toBe(200)
-      writeFileSync(config, 'export default {}\n')
+      writeFileSync(config, valid)
       const recovered = await waitForStatus(value => Number(value.revision) > Number(missing.revision) && value.phase === 'ready')
       expect(recovered).toMatchObject({ activeRevision: recovered.revision, workerPid: expect.any(Number) })
       expect(recovered.workerPid).not.toBe(previousWorkerPid)
       expect(() => process.kill(previousWorkerPid, 0)).toThrow()
+      writeFileSync(join(email, 'en.ts'), "export default { save: 'Confirm' }")
+      const serverEdit = await waitForStatus(value => Number(value.revision) > Number(recovered.revision) && value.phase === 'ready')
+      expect(serverEdit.workerPid).not.toBe(recovered.workerPid)
       writeFileSync(config, 'export default { incomplete: [\n')
-      const afterRepair = await waitForStatus(value => Number(value.revision) > Number(recovered.revision) && value.code === 'SOURCE_SYNTAX_ERROR')
-      expect(afterRepair).toMatchObject({ activeRevision: recovered.revision, workerPid: recovered.workerPid })
+      const afterRepair = await waitForStatus(value => Number(value.revision) > Number(serverEdit.revision) && value.code === 'SOURCE_SYNTAX_ERROR')
+      expect(afterRepair).toMatchObject({ activeRevision: serverEdit.revision, workerPid: serverEdit.workerPid })
       expect((await fetch('http://127.0.0.1:' + port + '/health/live')).status).toBe(200)
     } finally {
       if (child && child.exitCode === null) child.kill('SIGTERM')
