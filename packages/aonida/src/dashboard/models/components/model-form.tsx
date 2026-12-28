@@ -5,7 +5,7 @@ import { EditorState as FormScope, FieldState } from "../view-state.js"
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { GlossaryHints } from './glossary-hints.js'
 import { FieldEditing, patchPaths } from './field-editing.js'
-import { autosaveInterval as intervalFor, scheduleAutosave } from './autosave.js'
+import { autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
 import { useModelContributions } from '../../extensions/model-contributions.js'
 import { ExtensionPoint, InjectionZone, Slot } from '../../extensions/injection-zone.js'
@@ -844,16 +844,14 @@ export function DocumentEditor(props: {
           ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
         })
         if (edit) editing.current.get(saveShared ? '' : currentProps.locale ?? '')?.committed()
-        // Shared responses omit translations. Keep the active locale in the document cache.
-        const document = saveShared && currentProps.locale && response.document
-          ? (await currentProps.client.getDocument(currentProps.model.id, currentProps.document.id, currentProps.locale)).document
-          : response.document
-        if (!document?.version || document.version !== response.document?.version) throw new DashboardMessageError('editor.document.reloadAfterSaveFailed')
+        const committed = response.document
+        if (!committed?.version || committed.id !== currentProps.document.id)
+          throw new DashboardMessageError('editor.document.reloadAfterSaveFailed')
         const assigned = new Map<string, string>()
         visitStructureRows(currentProps.model.fields, snapshot, (item, path) => {
           if (!isTemporaryRowId(item.id)) return
           const serverRow = path.split('.').reduce<unknown>((value, segment) =>
-            Array.isArray(value) ? value[Number(segment)] : isRecord(value) ? value[segment] : undefined, document)
+            Array.isArray(value) ? value[Number(segment)] : isRecord(value) ? value[segment] : undefined, committed)
           if (isRecord(serverRow) && typeof serverRow.id === 'string') assigned.set(item.id, serverRow.id)
         })
         if (assigned.size) {
@@ -873,11 +871,17 @@ export function DocumentEditor(props: {
             } finally { applyingIdentity.current = false }
           }
         }
-        latestDocument.current = document
-        version.current = document.version ?? version.current
+        version.current = committed.version
         acknowledged.current = snapshot
         saved.current = stable(snapshot)
         unconfirmed.current = false
+        // Acknowledge the submitted scope before any fallible follow-up read.
+        const locale = currentProps.locale
+        const document = saveShared && locale
+          ? await refreshCommittedLocale(committed, locale, () =>
+              currentProps.client.getDocument(currentProps.model.id, currentProps.document.id, locale))
+          : committed
+        latestDocument.current = document
         if (mounted.current) currentProps.onDocument(document)
       }
       unconfirmed.current = false
