@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
+import { InspectorTranslations } from './inspector-translations.js'
+import type { DashboardI18nResources } from '../i18n/types.js'
 import type { DashboardRouterInstance } from './dashboard.js'
 
 type QueryLifecycle = Readonly<Record<'pending' | 'success' | 'error' | 'fetching' | 'paused', number>>
@@ -20,7 +22,7 @@ export function queryLifecycle(queryClient: { getQueryCache(): { getAll(): reado
   return result
 }
 
-export function DashboardInspectorRuntime() {
+export function DashboardInspectorRuntime({ resources }: { resources?: DashboardI18nResources | undefined }) {
   const { t } = useTranslation('dashboard')
   const route = useRouterState<DashboardRouterInstance, {
     routeId: string
@@ -49,6 +51,7 @@ export function DashboardInspectorRuntime() {
   }, [queryClient])
 
   return <section aria-label={t('extensionInspector.runtimeTitle')} className="space-y-2">
+    {resources && <InspectorTranslations resources={resources} />}
     <h3 className="text-sm font-semibold">{t('extensionInspector.runtimeTitle')}</h3>
     <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
       <dt>{t('extensionInspector.routeId')}</dt><dd className="break-all font-mono">{route.routeId}</dd>

@@ -258,6 +258,7 @@ function createDashboardRouter() { return createRouter({
 export type DashboardRouterInstance = ReturnType<typeof createDashboardRouter>
 
 const noExtensions: readonly DashboardExtension[] = []
+const InspectorLanguages = createContext<DashboardI18nResources | undefined>(undefined)
 const InspectorSourceExtensionsContext = createContext<readonly DashboardExtension[]>(noExtensions)
 const InspectorRuntime = import.meta.env?.DEV
   ? lazy(() => import('./inspector-runtime.js').then(module => ({ default: module.DashboardInspectorRuntime })))
@@ -459,7 +460,7 @@ function LocalizedDashboard({ instance, resources, documentLanguage }: {
   if (error) throw error
   if (!ready) return <BootstrapState error={null} />
   return <InterfaceLanguages.Provider value={visibleResources?.languages ?? { en: {} }}>
-    <DashboardLanguageRegion documentLanguage={documentLanguage} />
+    <InspectorLanguages.Provider value={visibleResources}><DashboardLanguageRegion documentLanguage={documentLanguage} /></InspectorLanguages.Provider>
   </InterfaceLanguages.Provider>
 }
 
@@ -594,6 +595,7 @@ function RootRoute(): UI {
   const navigate = useNavigate()
   const extensions = useContext(DashboardExtensionsContext)
   const sourceExtensions = useContext(InspectorSourceExtensionsContext)
+  const inspectorLanguages = useContext(InspectorLanguages)
   const uiPlaygroundEnabled = useContext(UIPlaygroundContext)
   const bootstrap = useBootstrap()
   const providedPlan = useContext(DashboardPlanContext)
@@ -942,7 +944,7 @@ function RootRoute(): UI {
     <Toaster theme={theme} />
   </TooltipProvider>
   return import.meta.env?.DEV && providedPlan ? <DashboardInspector plan={providedPlan} extensions={sourceExtensions} enabled={extensions}
-    runtime={InspectorRuntime ? <InspectorRuntime /> : undefined}>{dashboardLayout}</DashboardInspector> : dashboardLayout
+    runtime={InspectorRuntime ? <InspectorRuntime resources={inspectorLanguages} /> : undefined}>{dashboardLayout}</DashboardInspector> : dashboardLayout
 }
 
 function destinationTarget(destination: WorkspaceDestination, search: Pick<SearchState, 'stage' | 'locale'>, collectionNavigation?: CollectionNavigation) {
