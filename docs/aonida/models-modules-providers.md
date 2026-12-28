@@ -276,6 +276,8 @@ Use separate upload collections when fields need different storage policies. For
 
 With multiple destinations, pass a permitted name in `media.upload({ model: 'photo', file, destination: 'images' })`. An omitted choice uses the compatible default or the sole eligible destination. An empty list disables new uploads. Existing objects retain their provider ID and object key. Keep provider IDs stable and restore a missing provider under the original ID to regain access.
 
+The Dashboard applies the same choice to dropped files, video poster uploads and captured frames. When several destinations are available without a default, choose one before uploading. A restricted collection cannot redirect uploads to a different writable collection.
+
 ### Example Usage — upload an editorial attachment
 
 An authenticated editor can attach a file to the configured upload collection. Keep the field declaration distinct from the server upload.
