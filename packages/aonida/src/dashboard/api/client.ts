@@ -337,6 +337,9 @@ export class DashboardClient {
   signIn(email: string, password: string, oauthQuery?: string, code?: string): Promise<unknown> { return this.#auth('/sign-in/email', 'POST', { email, password, ...(oauthQuery ? { oauth_query: oauthQuery } : {}) }, code) }
   sendSignInCode(email: string, combined = false): Promise<unknown> { return this.#auth('/email-otp/send-verification-otp', 'POST', { email, type: combined ? 'email-verification' : 'sign-in' }) }
   signInWithCode(email: string, otp: string): Promise<unknown> { return this.#auth('/sign-in/email-otp', 'POST', { email, otp }) }
+  signInInteractive(method: string, email?: string, otp?: string): Promise<unknown> {
+    return this.#auth('/sign-in/interactive', 'POST', { method, ...(email === undefined ? {} : { email }), ...(otp === undefined ? {} : { otp }) })
+  }
   signOut(): Promise<unknown> { return this.#auth('/sign-out', 'POST', {}) }
   requestPasswordReset(email: string): Promise<unknown> { return this.#auth('/request-password-reset', 'POST', { email }) }
   resetPassword(token: string, newPassword: string): Promise<unknown> { return this.#auth('/reset-password', 'POST', { token, newPassword }) }

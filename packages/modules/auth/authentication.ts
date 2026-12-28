@@ -1,3 +1,4 @@
+import { signInMethods, type SignInMethod } from './interactive-sign-in.js'
 import { authDiagnostics } from './diagnostics.js'
 import { browserSessions } from './browser-sessions.js'
 import { createPasswordCodec, passwordScreen } from './password.js'
@@ -34,6 +35,7 @@ export interface IdentityProvider {
 }
 
 export interface AuthenticationOptions {
+  readonly signInMethods?: readonly SignInMethod[]
   readonly identityProviders?: Readonly<Record<string, IdentityProvider>>
   readonly databaseUrl: string
   /** Stable origin of this application, for example http://127.0.0.1:4173. Never derived from request headers. */
@@ -234,6 +236,7 @@ function safeJson(text: string): unknown { try { return JSON.parse(text) } catch
 export function createAuthentication(options: AuthenticationOptions, applicationPool?: Pool) {
   // Actor identity belongs to this Authentication instance. A structural object supplied by a caller is never
   // promoted into the trusted set, and frozen actors cannot have their authority changed after verification.
+  const methods = signInMethods(options.signInMethods)
   const providers = new Map(Object.entries(options.identityProviders ?? {}).map(([name, provider]) => {
     if (!/^[a-z][a-z0-9-]*$/.test(name) || typeof provider?.verify !== 'function' || typeof provider.session !== 'function')
       throw new Error('Invalid host identity provider.')
@@ -297,7 +300,7 @@ export function createAuthentication(options: AuthenticationOptions, application
   const authPath = (options.apiPath ?? '/api') + '/auth'
   const recoveryEnabled = !requireEmailCode && options.email?.deliveryAvailable === true && options.passwordRecovery !== false
   const otpEnabled = options.email?.deliveryAvailable === true && options.emailOtp === true
-  const browser = browserSessions({ options, pool, secret, lifetime, password: passwordCodec, blocked: blockedPassword, minLength: minPasswordLength,
+  const browser = browserSessions({ options, methods, pool, secret, lifetime, password: passwordCodec, blocked: blockedPassword, minLength: minPasswordLength,
     resume: oauth ? async query => {
       if (!await oauth.verifyOAuthQueryParams(query, secret)) return
       // Resume at the local provider after a fresh password check. It validates
@@ -509,6 +512,7 @@ export function createAuthentication(options: AuthenticationOptions, application
   }
   return {
     recoveryEnabled,
+    signInMethods: Object.freeze([...methods.values()].map(({ id, label }) => Object.freeze({ id, label }))),
     otpEnabled,
     requireEmailCode,
     emailDeliveryAvailable: options.email?.deliveryAvailable === true,
@@ -681,9 +685,11 @@ export function createAuthentication(options: AuthenticationOptions, application
     roleActor: resolveRoleActor,
     /** Dispatches allow-listed browser and development OAuth requests. The client address header is always set by the server. */
     async handle(request: Request, socketAddress: string | undefined): Promise<Response> {
-      const path = new URL(request.url).pathname.replace(/^\/api\/auth/, '') || '/'
+      const pathname = new URL(request.url).pathname
+      const path = pathname.startsWith(authPath + '/') ? pathname.slice(authPath.length) : pathname.replace(/^\/api\/auth/, '') || '/'
       const route = `${request.method} ${path}`
-      if (!allowedRoutes.has(route) && !(recoveryEnabled && recoveryRoutes.has(route)) && !(otpEnabled && otpRoutes.has(route)) && !(requireEmailCode && route === 'POST /email-otp/send-verification-otp') && !(remote && remoteRoutes.has(route))) {
+      const interactive = methods.size > 0 && (route === 'POST /sign-in/interactive' || route === 'GET /sign-in/interactive/callback')
+      if (!interactive && !allowedRoutes.has(route) && !(recoveryEnabled && recoveryRoutes.has(route)) && !(otpEnabled && otpRoutes.has(route)) && !(requireEmailCode && route === 'POST /email-otp/send-verification-otp') && !(remote && remoteRoutes.has(route))) {
         return Response.json({ error: { code: 'NOT_FOUND', message: 'This authentication route is not available.' } }, { status: 404 })
       }
       const headers = new Headers(request.headers)
@@ -950,7 +956,7 @@ export function createAuthentication(options: AuthenticationOptions, application
 
 export type Authentication = ReturnType<typeof createAuthentication>
 /** What the HTTP layer needs. A fixture harness may supply its own; the server always passes the real one. */
-export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'actor' | 'isTrustedActor' | 'currentActor' | 'sessionId' | 'humanActor' | 'listCredentials' | 'createCredential' | 'updateCredential' | 'rotateCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionSuperAdmin' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'> & Partial<Pick<Authentication, 'requireEmailCode' | 'sessionIdentity' | 'roleActor' | 'emailDeliveryAvailable' | 'sendInvitationEmail'>>
+export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'actor' | 'isTrustedActor' | 'currentActor' | 'sessionId' | 'humanActor' | 'listCredentials' | 'createCredential' | 'updateCredential' | 'rotateCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionSuperAdmin' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'> & Partial<Pick<Authentication, 'signInMethods' | 'requireEmailCode' | 'sessionIdentity' | 'roleActor' | 'emailDeliveryAvailable' | 'sendInvitationEmail'>>
 
 /** In-process, per-instance limiter for the setup endpoints. Better Auth's own routes use its database-backed limiter. */
 export function attemptLimiter(limit: number, windowMs: number) {

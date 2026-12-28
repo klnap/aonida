@@ -515,6 +515,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       ...(localProvisioning ? { localProvisioning: true } : {}),
       status: status.schema !== 'available' || (unprovisioned && setupDisabled) ? 'unavailable' : unprovisioned ? 'setup-required'
         : actor ? 'authenticated' : resolved.status === 'unauthenticated' ? 'signed-out' : resolved.status,
+      ...(authentication.signInMethods?.length && { signInMethods: authentication.signInMethods }),
       recovery: authentication.recoveryEnabled, emailOtp: authentication.otpEnabled, ...(authentication.requireEmailCode ? { requireEmailCode: true } : {}), minPasswordLength: authentication.minPasswordLength,
       ...(actor ? { account: { name: actor.name, email: actor.email } } : {}),
     }
