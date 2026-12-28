@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'vite-plus/test'
-import { Readable } from 'node:stream'
 import { sanityStorage, type SanityAssetDocument } from './index.js'
 
 const asset: SanityAssetDocument = {

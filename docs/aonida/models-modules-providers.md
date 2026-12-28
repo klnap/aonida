@@ -341,6 +341,28 @@ try {
 
 The raw API supports byte arrays and streams. Use `get`, `stat`, `exists`, `delete` and asynchronous `list({ limit, after })` on the selected store. The default limit is 100 and the maximum is 1,000. Pass the last key from the previous page as `after`. Managed-only providers can reject unsupported raw operations. Unknown names fail explicitly. Providers must implement an isolated `raw` adapter to support raw operations. LocalStorage keeps managed objects inaccessible to raw keys, limits logical keys to 140 UTF-8 bytes and rejects empty or relative path segments. Use `media` for managed resources.
 
+### S3-compatible storage
+
+Install the optional peer `@aws-sdk/client-s3` in the server application. Import `s3Storage` from `aonida/storage/s3`. Give each application a distinct single-segment prefix and restrict credentials to its bucket prefix.
+
+```ts
+import { s3Storage } from 'aonida/storage/s3'
+
+const assets = s3Storage({
+  id: 'assets',
+  endpoint: 'https://s3.eu-central-1.amazonaws.com',
+  region: 'eu-central-1',
+  bucket: 'application-assets',
+  prefix: 'catalog',
+  accessKeyId: env.S3_ACCESS_KEY_ID!,
+  secretAccessKey: env.S3_SECRET_ACCESS_KEY!,
+})
+```
+
+Register the adapter under a stable name in `providers.storage`. Managed and raw operations use separate paths under the prefix. Uploads stream into a private temporary file within the configured byte limit so the request has a known content length. Allow enough temporary disk space for concurrent uploads. Reads support inclusive byte ranges. Direct uploads, signed delivery and transformations are unavailable. Public readability depends on bucket policy.
+
+For Cloudflare R2, use `compatibility: 'r2'`, region `auto` and the HTTPS account endpoint `https://<account-id>.r2.cloudflarestorage.com`. The contract suite exercises simulated R2 requests, including signing scope and range responses. It does not certify a live account.
+
 ## Stable physical storage
 
 The model name determines the default snake_case table name. Keep the same name when moving a declaration between files, modules or packages. Set `tableName: 'catalog_products'` on a collection or singleton only to choose a different stable storage identity. Review renames of existing storage explicitly. This setting leaves the public name and document ID prefix alone. Module registration by itself leaves migrations with the application.
