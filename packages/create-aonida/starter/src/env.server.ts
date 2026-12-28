@@ -8,7 +8,7 @@ export const env = createEnv({
       const protocol = new URL(value).protocol
       return protocol === 'postgres:' || protocol === 'postgresql:'
     }, 'Expected a PostgreSQL connection URL').optional(),
-    BETTER_AUTH_SECRET: z.string().min(32).optional(),
+    AONIDA_AUTH_SECRET: z.string().min(32).optional(),
     AONIDA_SETUP_TOKEN: z.string().regex(/^[A-Za-z0-9_-]{43,}$/, 'Expected at least 32 random bytes encoded as base64url').optional(),
   },
   runtimeEnv: process.env,

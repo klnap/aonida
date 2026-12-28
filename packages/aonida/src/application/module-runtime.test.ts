@@ -117,8 +117,9 @@ test('runtime-only edges, private lazy services and direct boundaries survive mu
   expect((second.resolver.get('base') as typeof api).value()).not.toBe(api.value())
   expect((resolver.get('feature') as typeof api).value()).toBe('feature')
   const scoped = first.view('consumer').modules
-  for (const method of ['has', 'optional', 'get'] as const)
-    expect(() => scoped[method]('base')).toThrow(/must declare/)
+  expect(() => scoped.has('base')).toThrow(/must declare/)
+  expect(() => scoped.optional('base')).toThrow(/must declare/)
+  expect(() => scoped.get('base')).toThrow(/must declare/)
   let calls = 0
   expect(
     await resolver.optional('base', async (value) => {

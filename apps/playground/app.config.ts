@@ -20,7 +20,7 @@ if (verificationMailpit && process.env.AONIDA_VERIFICATION_DATABASE !== '1') {
 }
 const origin = process.env.AUTH_BASE_URL
 const proxy = process.env.AUTH_TRUSTED_PROXY_HEADER
-const remote = process.env.REMOTE_MCP_URL
+if (process.env.REMOTE_MCP_URL) throw new Error('Disable remoteMcp and use local MCP over stdio.')
 const trustedOrigins = process.env.AUTH_TRUSTED_ORIGINS?.split(',').map(value => value.trim()).filter(Boolean)
 const eventSource = process.env.CMS_EVENT_SOURCE
 const cacheWebhookUrl = process.env.CACHE_INVALIDATION_URL
@@ -79,7 +79,6 @@ export default Config({
     ...(proxy ? { trustedProxyHeader: proxy } : {}),
     ...(trustedOrigins?.length ? { trustedOrigins } : {}),
   } } : {}),
-  ...(remote ? { remoteMcp: { resource: remote } } : {}),
 })
 
 function setting(name: string, fallback: string): boolean {
