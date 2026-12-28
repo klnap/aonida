@@ -30,7 +30,6 @@ import { PermissionRegistry } from "../../../modules/auth/permissions.js"
 import { isDocumentId } from '../models/identity.js'
 import { canReadEditorialDocument } from '../../../modules/auth/authorization.js'
 import { recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
-import { activeUserOperationContext } from "../../../modules/auth/access-management.js"
 import { createPublicationScheduling } from "../../../modules/content/publication/publication-scheduling.js"
 import type { PublicationScheduleAPI } from "../../../modules/content/publication/publication-scheduling.js"
 import { createContentReleases } from "../../../modules/content/publication/content-releases.js"
@@ -82,7 +81,6 @@ export type { DelegatedActor, HumanActor, MachineActor, RestrictedActor, Trusted
 export { authorizeAccess, authorizeHumanPermissions, isPermission, permissions } from "../../../modules/auth/authorization.js"
 export type { AccessContext, AccessDecision, AccessRule, MachineAccess, Permission, PublishableFieldGrant, PublishableModelGrant, PublishableOperation, SecretFieldGrant } from "../../../modules/auth/authorization.js"
 export { PermissionRegistry, authorizeModuleAccess, corePermissions, fieldPermissionId, authorizeRoleFieldWrite, roleHasEveryFieldGrant } from "../../../modules/auth/permissions.js"
-export { createAccessManagementAPI } from "../../../modules/auth/access-management.js"
 export type { AccessManagementAPI, AccessManagementOptions, EffectiveUserAccess } from "../../../modules/auth/access-management.js"
 export type { ActiveAccessUser } from '../database/types.js'
 export { consoleEmailAdapter, createEmailService } from '../providers/email/index.js'
@@ -498,7 +496,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
         // Other resource kinds need their own visibility check before rendering.
         if ((kind !== 'document' && kind !== 'document.comment') || !model || !isDocumentId(id) || (stage !== 'draft' && stage !== 'published') ||
             (stage === 'published' && !model.publishing)) return null
-        const context = await activeUserOperationContext(accessManagement, userId, crypto.randomUUID())
+        const context = await accessManagement.operationContext(userId, crypto.randomUUID())
         if (!context.authorization) return null
         const actor = { type: 'user' as const, id: 'user:' + userId, name: profile.name, email: profile.email, ...context.authorization }
         if (!canReadEditorialDocument(actor, model, stage)) return null
@@ -551,7 +549,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   for (const reserved of [...reservedJobs, ...importExportJobs]) if (registeredJobs.some(job => job.name === reserved.name)) throw new OperationError('INVALID_CONFIG', `Job name "${reserved.name}" is reserved by a native feature.`)
   const buildJobs = () => createJobsAPI([...registeredJobs, ...importExportJobs, ...reservedJobs] as import("../../../modules/jobs/jobs.js").JobDefinition[], database, lifecycle.signal, logger, async (record, actor, run) => {
     const context: OperationContext = actor.type === 'user' && actor.id
-      ? await activeUserOperationContext(accessManagement, actor.id, record.id)
+      ? await accessManagement.operationContext(actor.id, record.id)
       : Object.freeze({ source: 'system', actor: Object.freeze({ type: 'system' }), correlationId: record.id })
     const worker = Object.freeze({ type: 'worker' as const, id: 'job:' + record.id,
       ...(context.actor?.id && { initiatedBy: context.actor.id }) })
