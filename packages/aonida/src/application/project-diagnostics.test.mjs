@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vite-plus/test'
-import { mkdtemp, readFile, writeFile, rm, chmod, readdir } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile, rm, chmod, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fieldCatalog, describeParser, installedVersion } from './cli-discovery.js'
@@ -142,6 +142,17 @@ test('development recovery distinguishes a resolved restart from stale or untrus
       await recordDevelopment({ phase: 'ready', revision: 3, activeRevision: 3, workerPid: process.pid })
       expect(await developmentStatus()).toMatchObject({ status: 'starting', phase: 'configuration', revision: 4 })
       expect(await developmentStatus()).not.toHaveProperty('activeRevision')
+      await recordDevelopment({ phase: 'ready', revision: 5, activeRevision: 5, workerPid: 2147483647 })
+      expect(await developmentStatus()).toMatchObject({ status: 'stale', runtime: 'unknown', revision: 5 })
+      await recordDevelopment({ phase: 'ready', revision: 4, activeRevision: 4, workerPid: process.pid })
+      expect(await developmentStatus()).not.toHaveProperty('activeRevision')
+      await recordDevelopment({ phase: 'ready', revision: 6, activeRevision: 6, workerPid: process.pid })
+      expect(await developmentStatus()).toMatchObject({ status: 'current', activeRevision: 6 })
+      await mkdir(path + '.lock')
+      await writeFile(join(path + '.lock', '2147483647-' + crypto.randomUUID()), '')
+      await Promise.all(Array.from({ length: 64 }, (_, index) =>
+        recordDevelopment({ phase: 'ready', revision: 7 + index, activeRevision: 7 + index, workerPid: process.pid })))
+      expect(await developmentStatus()).toMatchObject({ status: 'current', revision: 70, activeRevision: 70 })
       expect(await readdir(join(root, '.aonida'))).toEqual(['development.json'])
       await chmod(path, 0o644)
       expect((await developmentStatus()).status).toBe('unavailable')
