@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { resolveDashboardText } from 'aonida/models/i18n'
 import type { LocalizedDashboardText } from 'aonida/models/i18n'
 import type { DashboardModel } from 'aonida/contracts/dashboard'
-import { useDashboardBranding } from './branding.js'
+import { useDashboardBranding, useDashboardPortalContainer } from './branding.js'
 
 export interface DashboardMetadata {
   readonly title?: {
@@ -68,7 +68,7 @@ export function createTitleWriter(write: (title: string) => void, fallback: stri
   }
 }
 
-function installHead(metadata: DashboardMetadata | undefined, language: string) {
+function installHead(metadata: DashboardMetadata | undefined, language: string, themeRoot?: HTMLElement | null) {
   const cleanup: (() => void)[] = []
   function set(name: string, content: string) {
     const icon = name === 'icon'
@@ -98,11 +98,11 @@ function installHead(metadata: DashboardMetadata | undefined, language: string) 
   }
   const colors = metadata?.themeColor
   if (colors) {
-    const root = document.documentElement
-    const color = () => root.classList.contains('dark') ? colors.dark : colors.light
+    const root = themeRoot ?? document.documentElement
+    const color = () => root.dataset.mode === 'dark' || root.classList.contains('dark') ? colors.dark : colors.light
     const tag = set('theme-color', color())
     const observer = new MutationObserver(() => tag.setAttribute('content', color()))
-    observer.observe(root, { attributes: true, attributeFilter: ['class'] })
+    observer.observe(root, { attributes: true, attributeFilter: ['class', 'data-mode'] })
     cleanup.push(() => observer.disconnect())
   }
   return () => { for (const dispose of cleanup) dispose() }
@@ -113,6 +113,7 @@ export function MetadataProvider({ metadata, enabled, children }: PropsWithChild
 }>) {
   const { t, i18n } = useTranslation('dashboard')
   const { name } = useDashboardBranding()
+  const themeRoot = useDashboardPortalContainer()
   const language = i18n.language
   const fallback = t('navigation.dashboard')
   const manager = useMemo(() => {
@@ -121,8 +122,8 @@ export function MetadataProvider({ metadata, enabled, children }: PropsWithChild
     return (scope: TitleScope, view?: string, page?: PageMetadata) => write(scope, format(view, page))
   }, [name, language, fallback, metadata])
   useLayoutEffect(() => {
-    if (enabled) return installHead(metadata, language)
-  }, [enabled, metadata, language])
+    if (enabled) return installHead(metadata, language, themeRoot)
+  }, [enabled, metadata, language, themeRoot])
   return <Titles.Provider value={enabled ? manager : null}>{children}</Titles.Provider>
 }
 

@@ -781,6 +781,8 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       createServerRendition: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.createServerRendition(input)),
       createUploadTransfer: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.createUploadTransfer(input)),
       claimUploadTransfer: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.claimUploadTransfer(input)),
+      resumeUploadTransfer: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.resumeUploadTransfer(input)),
+      uploadTransferPart: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.uploadTransferPart(input)),
       completeUploadTransfer: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.completeUploadTransfer(input)),
       cancelUploadTransfer: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.cancelUploadTransfer(input)),
     }),

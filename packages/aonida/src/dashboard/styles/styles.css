@@ -36,6 +36,10 @@
 }
 
 @layer base {
+  .dashboard-theme-root [data-slot="button"][data-variant="destructive"] {
+    --fg-on-color: #fff;
+  }
+
   .dark, [data-mode="dark"] {
     --bg-canvas: #141415;
     --bg-subtle: #18191c;

@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next"
 import { Button } from "./button.js"
 import { Kbd } from "./kbd.js"
 import { ScrollArea } from "./scroll-area.js"
+import { useDashboardPortalContainer } from '../../layouts/branding.js'
 
 type LifecycleHandler = (event: Event) => void;
 
@@ -75,7 +76,8 @@ function DrawerTrigger(props: DrawerPrimitive.Trigger.Props) {
 }
 
 function DrawerPortal({ ...props }: DrawerPrimitive.Portal.Props) {
-  return <DrawerPrimitive.Portal data-slot="drawer-portal" {...props} />
+  const container = useDashboardPortalContainer()
+  return <DrawerPrimitive.Portal data-slot="drawer-portal" container={container ?? undefined} {...props} />
 }
 
 function DrawerClose(props: DrawerPrimitive.Close.Props) {

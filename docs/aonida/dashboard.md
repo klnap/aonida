@@ -23,6 +23,10 @@ Import `aonida/dashboard.css` in the application stylesheet before application o
 
 Without configuration, the Dashboard uses its own wordmark and localized route titles. Set only `branding.name` to change both the default text logo and the name appended to page titles. Supply a React element or component as `branding.logo` for custom graphics.
 
+Set `branding.theme` to customize interactive accents and the initial mode without changing the stylesheet import. For example, use `branding: { name: 'Atlas', theme: { mode: 'system', accent: '#1642a5', storageKey: 'atlas' } }`. Supply a six-digit hex color. The Dashboard adjusts its contrast for the active surface. A saved preference takes precedence over the configured mode. System mode tracks the browser preference.
+
+Give installations sharing an origin distinct storage keys if they share an API URL. Each Dashboard owns its theme and portal container. Package pages can read `useDashboardTheme()` from `aonida/dashboard` and use `useDashboardPortalContainer()` for custom overlays. Render status labels alongside color and preserve visible keyboard focus.
+
 ### Use Cases
 
 - A museum can label browser tabs with the object name and inventory number already loaded in the editor. An inaccessible or missing value falls back to the existing document title or generic page label.

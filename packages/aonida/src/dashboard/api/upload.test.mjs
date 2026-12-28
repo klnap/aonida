@@ -71,6 +71,70 @@ test('direct transfer sends bytes once without session credentials and retries o
   }
 })
 
+test('multipart resume reconciles confirmed provider parts and retries only completion', async () => {
+  const partSize = 8 * 1024 * 1024
+  const largeFile = new File([new Uint8Array(partSize * 2 + 11)], 'archive.bin', { type: 'application/octet-stream' })
+  const multipartTransfer = { ...transfer, filename: largeFile.name, contentType: largeFile.type, size: largeFile.size,
+    protocolVersion: 2, multipart: { partSize, partCount: 3 } }
+  const calls = []
+  let finalizes = 0
+  const client = new DashboardClient('/api/admin', async (url, init) => {
+    calls.push({ url, init })
+    if (url.endsWith('/bootstrap')) return Response.json(bootstrap)
+    if (url.endsWith('/resume')) return Response.json({ partSize, partCount: 3, completedParts: [1, 2] })
+    if (url === '/api/admin/media/upload-intents/photos/' + transfer.id + '/parts/3') return Response.json({ partNumber: 3, size: 11 })
+    if (url.endsWith('/finalize') && ++finalizes === 1) throw Error('response lost')
+    if (url.endsWith('/finalize')) return Response.json(saved)
+    throw Error('unexpected request ' + url)
+  })
+  await client.getBootstrap()
+  const progress = vi.fn()
+  expect(await client.uploadAsset('photos', largeFile, undefined, undefined, { transfer: multipartTransfer, onProgress: progress })).toEqual(saved)
+  expect(calls.map(call => call.url)).toEqual([
+    '/api/admin/bootstrap',
+    '/api/admin/media/upload-intents/photos/' + transfer.id + '/resume',
+    '/api/admin/media/upload-intents/photos/' + transfer.id + '/parts/3',
+    '/api/admin/media/upload-intents/photos/' + transfer.id + '/finalize',
+    '/api/admin/media/upload-intents/photos/' + transfer.id + '/finalize',
+  ])
+  expect(calls[2].init.body.size).toBe(11)
+  expect(calls[2].init.credentials).toBe('same-origin')
+  expect(calls[2].init.headers.authorization).toBe('Bearer ' + transfer.ticket)
+  expect(JSON.parse(calls[1].init.body)).toEqual({ ticket: transfer.ticket })
+  expect(JSON.parse(calls[3].init.body)).toEqual({ ticket: transfer.ticket })
+  expect(progress).toHaveBeenCalledWith(largeFile.size, largeFile.size)
+})
+
+test('a saved multipart transfer reconciles finalization without sending parts again', async () => {
+  const partSize = 8 * 1024 * 1024
+  const largeFile = new File([new Uint8Array(partSize)], 'archive.bin', { type: 'application/octet-stream' })
+  const multipartTransfer = { ...transfer, filename: largeFile.name, contentType: largeFile.type, size: largeFile.size,
+    protocolVersion: 2, multipart: { partSize, partCount: 1 } }
+  const calls = []
+  const client = new DashboardClient('/api/admin', async (url, init) => {
+    calls.push({ url, init })
+    if (url.endsWith('/bootstrap')) return Response.json(bootstrap)
+    if (url.endsWith('/resume')) return Response.json({ partSize, partCount: 1, completedParts: [], finalizing: true })
+    if (url.endsWith('/finalize')) return Response.json(saved)
+    throw Error('unexpected request ' + url)
+  })
+  await client.getBootstrap()
+  expect(await client.uploadAsset('photos', largeFile, undefined, undefined, { transfer: multipartTransfer })).toEqual(saved)
+  expect(calls.map(call => call.url)).toEqual([
+    '/api/admin/bootstrap',
+    '/api/admin/media/upload-intents/photos/' + transfer.id + '/resume',
+    '/api/admin/media/upload-intents/photos/' + transfer.id + '/finalize',
+  ])
+  expect(JSON.parse(calls.at(-1).init.body)).toEqual({ ticket: transfer.ticket })
+})
+
+test('multipart resume rejects a same-sized replacement source', async () => {
+  const { upload, calls } = await setup(() => { throw Error('unexpected request') })
+  await expect(upload({ transfer: { ...transfer, sourceFingerprint: 'original-source' }, sourceFingerprint: 'replacement-source' }))
+    .rejects.toMatchObject({ code: 'UPLOAD_SOURCE_CHANGED' })
+  expect(calls).toHaveLength(0)
+})
+
 test.each([
   'http://outside.test',
   'https://uploads.test/path?secret=1',

@@ -7,18 +7,23 @@
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="__AONIDA_FAVICON__" />
     <title>Dashboard | aonida.</title>
-    <script>
-      try {
-        const theme = localStorage.getItem('tbd-studio-theme') ?? 'system'
-        const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
-        document.documentElement.classList.toggle('dark', dark)
-        document.documentElement.dataset.mode = dark ? 'dark' : 'light'
-      } catch {}
-    </script>
   </head>
   <body class="min-w-[320px] bg-background font-sans text-sm text-foreground
     motion-reduce:[&_*]:scroll-auto! motion-reduce:[&_*]:[animation-duration:.01ms]! motion-reduce:[&_*]:[transition-duration:.01ms]!">
     <div id="root"></div>
+    <script>
+      try {
+        const apiPath = __AONIDA_API_PATH__
+        const key = 'aonida-dashboard-theme:' + new URL(apiPath, location.origin).href
+        const theme = localStorage.getItem(key) ?? localStorage.getItem('tbd-studio-theme') ?? 'system'
+        const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
+        const root = document.getElementById('root')
+        if (root) {
+          root.dataset.mode = dark ? 'dark' : 'light'
+          root.dataset.themeInitialMode = dark ? 'dark' : 'light'
+        }
+      } catch {}
+    </script>
     <script type="module" src="/main.js"></script>
   </body>
 </html>
