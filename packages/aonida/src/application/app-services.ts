@@ -52,7 +52,9 @@ import type { ContentAPI } from "../../../modules/content/public/index.js"
 import { effectiveModelLocales } from "../../../modules/localization/localization.js"
 import { initializeProject } from "../../../modules/localization/project.js"
 import { createTranslationAPI, validateTranslationConfig } from "../../../modules/localization/translation.js"
-import { checkReadiness, collectDiagnostics } from '../execution/health.js'
+import { checkReadiness, collectDiagnostics, moduleDependencyChecks } from '../execution/health.js'
+import { developmentStatus } from './development-status.js'
+import type { DevelopmentDiagnosticStatus } from '../contracts/dashboard/diagnostics.js'
 import type { Readiness, AppDiagnostics } from '../execution/health.js'
 import { createTelemetry } from '../telemetry.js'
 import { operationalLogger, type Logger } from '../logging.js'
@@ -316,7 +318,7 @@ export function compileAppSchema(config: Omit<AppDefinition, 'database'>): Compi
   return compileAppDefinition(config).schema
 }
 
-export async function createAppServices(config: AppDefinition, getApp?: () => import('./instance.js').App): Promise<AppServices> {
+export async function createAppServices(config: AppDefinition, getApp?: () => import('./instance.js').App, projectRoot?: string): Promise<AppServices> {
   const root = createServiceContainer()
   const telemetry = config.telemetry && createTelemetry(config.telemetry)
   const log = operationalLogger(telemetry ? entry => {
@@ -335,7 +337,7 @@ export async function createAppServices(config: AppDefinition, getApp?: () => im
       log(correlationId ? { ...entry, correlationId } : entry)
     })
     database = config.database ? await config.database.initialize(compiled.schema, compiled.encryption) : undefined
-    return await assembleAppServices(root, config, compiled, email, database, execution, log, telemetry, getApp)
+    return await assembleAppServices(root, config, compiled, email, database, execution, log, telemetry, getApp, projectRoot)
   } catch (error) {
     const cleanup = await Promise.allSettled([
       root.dispose(),
@@ -377,7 +379,7 @@ async function closeConfiguredProviders(config: AppDefinition, logger?: Logger):
   if (results.some(result => result.status === 'rejected')) throw new Error('One or more providers failed to close.')
 }
 
-async function assembleAppServices(root: ReturnType<typeof createServiceContainer>, config: AppDefinition, compiled: ReturnType<typeof compileAppDefinition>, email: EmailService, database: DatabaseAdapter | undefined, execution: AppServices['execution'], log: Logger, telemetry: ReturnType<typeof createTelemetry> | undefined, getApp?: () => import('./instance.js').App): Promise<AppServices> {
+async function assembleAppServices(root: ReturnType<typeof createServiceContainer>, config: AppDefinition, compiled: ReturnType<typeof compileAppDefinition>, email: EmailService, database: DatabaseAdapter | undefined, execution: AppServices['execution'], log: Logger, telemetry: ReturnType<typeof createTelemetry> | undefined, getApp?: () => import('./instance.js').App, projectRoot?: string): Promise<AppServices> {
   const { orderedModules, permissions, fields, blocks, richText, models, schema, userFields, notifications } = compiled
   const project = await initializeProject(database, schema, config)
   const redirectsModule = orderedModules.find(module => module.name === 'redirects')
@@ -609,6 +611,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       return 'healthy' as const
     }, storageConfigured: Object.keys(storage).length > 0, storagePurposes: Object.keys(storage), translationConfigured: config.providers?.translation !== undefined, emailDeliveryAvailable: email.deliveryAvailable,
     mediaProcessingConfigured: config.media?.serverProcessor !== undefined, uploadTransportConfigured: config.providers?.upload !== undefined, registeredModules: orderedModules.length,
+    moduleChecks: moduleDependencyChecks(orderedModules),
     registeredWorkflows: orderedModules.flatMap(module => module.workflows ?? []).length,
     importExportConfigured: importExport !== undefined, backgroundImportExportConfigured: importExportBackground !== undefined }
   logger({ level: 'info', component: 'runtime', event: 'started', models: schema.models.length, database: database ? database.id : 'none' })
@@ -661,7 +664,16 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     logger,
     signal: lifecycle.signal,
     ready: () => checkReadiness(health),
-    diagnostics: async () => ({ ...await collectDiagnostics(health), ...(cache && { cache: cache.stats() }), ...(telemetry && { telemetry: telemetry.stats() }) }),
+    diagnostics: async () => {
+      const development = projectRoot && process.env.NODE_ENV !== 'production' && process.env.AONIDA_DEV_SUPERVISOR
+        ? await developmentStatus(projectRoot)
+        : undefined
+      return { ...await collectDiagnostics(health), ...(development ? { development: {
+        status: development.status as DevelopmentDiagnosticStatus['status'],
+        ...('phase' in development ? { phase: development.phase } : {}),
+        ...('diagnostic' in development && development.diagnostic ? { diagnostic: development.diagnostic } : {}),
+      } } : {}), ...(cache && { cache: cache.stats() }), ...(telemetry && { telemetry: telemetry.stats() }) }
+    },
     close() {
       closing ??= (async () => {
         const started = Date.now()

@@ -60,6 +60,8 @@ export interface StorageMultipartOperations {
 }
 
 export interface StorageAdapter {
+  /** Optional read-only Doctor check. Reject on failure and stop pending work on abort. */
+  probe?(signal: AbortSignal): Promise<void>
   /** Optional isolated namespace. Its keys must never address managed objects. */
   readonly raw?: StorageAdapter
   readonly id: string

@@ -37,6 +37,27 @@ describe('Dashboard diagnostics contract', () => {
     expect(requested).toContain('/api/admin/management/v1/diagnostics')
   })
 
+  it('preserves sanitized startup dependency diagnostics for the development view', async () => {
+    const development = {
+      status: 'failed', phase: 'configuration', diagnostic: {
+        code: 'MISSING_DEPENDENCY', severity: 'error', capability: 'application', status: 'misconfigured',
+        phase: 'configuration', owner: 'orders', declarationPath: 'modules.required',
+        dependencyChain: ['orders', 'inventory'], message: 'Missing required module dependency: orders -> inventory.',
+      },
+    }
+    const client = new DashboardClient('/api/admin', async () => Response.json({
+      contractVersion: 1, components: { checks: [], development },
+    }))
+    expect(await client.getDiagnostics()).toMatchObject({ development })
+  })
+
+  it('rejects unrecognized diagnostic evidence', async () => {
+    const client = new DashboardClient('/api/admin', async () => Response.json({ contractVersion: 1, components: { checks: [
+      { code: 'STORAGE', severity: 'info', capability: 'storage', status: 'unknown', message: 'configured', evidence: 'assumed' },
+    ] } }))
+    await expect(client.getDiagnostics()).rejects.toThrow()
+  })
+
   it('rejects malformed or unknown diagnostic statuses', async () => {
     const client = new DashboardClient('/api/admin', async () => Response.json({ contractVersion: 1, components: { checks: [
       { code: 'DATABASE_HEALTHY', severity: 'info', capability: 'database', status: 'fine', message: 'bad contract' },
