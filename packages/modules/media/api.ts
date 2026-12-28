@@ -560,6 +560,113 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       })
     } finally { activeUploads.delete(input.id) }
   }
+  // Unversioned custom processors can share results only for this API instance.
+  const processorIdentity = serverProcessor?.identity?.trim() || randomUUID()
+  async function persistRendition(input: MediaRenditionInput, source?: { key: string; version: string; storage: string; signal?: AbortSignal }): Promise<MediaRendition> {
+    checkIdentity(input)
+    const { model } = modelFor(input.model)
+    requireLifecycleAction(model, 'update')
+    const recipe = validateMediaRecipe(input.recipe)
+    await api.assertRecordAccess({ operation: 'update', model: model.id, id: input.id, ...(input.context ? { context: input.context } : {}) })
+    const originalDocument = await assertDocument(model.id, input.id, input.context)
+    if (!originalDocument) throw new OperationError('OPERATION_NOT_FOUND', 'Asset no longer exists.', { errorReason: 'mediaAssetUnavailable' })
+    const renditionId = createDocumentId()
+    const reservation: import("../../aonida/src/database/types.js").MediaRenditionRecord = {
+      model: model.id, id: input.id, renditionId, recipe, kind: recipe.kind,
+      storage: '', objectKey: randomUUID(), state: 'staged', createdAt: new Date().toISOString(),
+    }
+    const object = await queryMedia().findObject({ model: model.id, id: input.id })
+    if (!object || object.state !== 'ready' || object.kind !== recipe.kind) {
+      throw new OperationError('INVALID_OPERATION', `A ready ${recipe.kind} original is required to create this rendition.`, { errorReason: 'mediaAssetUnavailable' })
+    }
+    const storage = storageFor(object.storage)
+    if (!storage) throw new OperationError('INVALID_OPERATION', 'The original storage provider is unavailable.', { errorReason: 'mediaAssetUnavailable' })
+    const staged = { ...reservation, storage: storage.id }
+    await transaction(async (_tx, db) => {
+      const journal = dbMedia(db)
+      const locked = await journal.lockObject({ model: model.id, id: input.id })
+      if (!locked || locked.state !== 'ready' || locked.storage !== object.storage) throw new OperationError('CONCURRENCY_CONFLICT', 'The original asset changed during rendition creation.')
+      await journal.putRendition(staged)
+    })
+    let storedKey: string | undefined
+    let cancelled = false
+    return transaction(async (_tx, db) => {
+      const journal = dbMedia(db)
+      const original = await journal.lockObject({ model: model.id, id: input.id })
+      const current = await journal.lockRendition({ model: model.id, id: input.id, renditionId })
+      if (!original || original.state !== 'ready' || !current || current.state !== 'staged' || original.storage !== staged.storage) {
+        throw new OperationError('CONCURRENCY_CONFLICT', 'The asset or rendition reservation changed during processing.')
+      }
+      if (source) {
+        const latest = await storage.stat(original.objectKey)
+        if (original.storage !== source.storage || !latest || mediaSourceVersion(latest) !== source.version) {
+          throw new OperationError('CONCURRENCY_CONFLICT', 'The original changed during processing.')
+        }
+        // The asset lock serializes promotion even when different hosts encoded the same recipe.
+        const existing = (await journal.listRenditions(input)).find(entry =>
+          entry.state === 'ready' && entry.file?.renditionKey === source.key)
+        if (existing) {
+          await journal.removeRendition({ model: model.id, id: input.id, renditionId })
+          return publicRendition(existing)
+        }
+      }
+      const filename = renditionFilename(input.filename ?? String(original.file?.filename ?? 'asset'), recipe)
+      const { stream, sample } = await prefix(input.body, 256 * 1024)
+      try {
+        if (!sample.byteLength) throw new OperationError('INVALID_OPERATION', 'The processed rendition is empty.', { errorReason: 'emptyUpload' })
+        const detected = sniff(sample)
+        const expected = recipe.output.format
+        if (!detected || !matchesRecipeFormat(detected.mime, expected)) {
+          throw new OperationError('INVALID_OPERATION', 'The processed rendition does not match the requested output format.', { errorReason: 'mediaFormatInvalid' })
+        }
+        source?.signal?.throwIfAborted()
+        const metadata = await storage.put({ key: staged.objectKey, body: stream, contentType: expected, filename,
+          maxBytes: model.upload!.maxSizeBytes })
+        storedKey = metadata.key
+        source?.signal?.throwIfAborted()
+        const extraction = await inspectStoredMedia(storage, metadata, detected.mime)
+        if (recipe.kind === 'image' && (!extraction.details.width || !extraction.details.height) ||
+          recipe.kind === 'video' && (!extraction.details.videoCodec || !extraction.details.width || !extraction.details.height || !extraction.details.duration) ||
+          recipe.kind === 'audio' && (!extraction.details.audioCodec || !extraction.details.duration)) {
+          throw new OperationError('INVALID_OPERATION', 'The processed output metadata could not be verified.', { errorReason: 'mediaFormatInvalid' })
+        }
+        const file = withInspection({ ...fileDetails(metadata), ...extraction.details }, extraction.inspection)
+        const ready: import("../../aonida/src/database/types.js").MediaRenditionRecord = { ...staged, objectKey: metadata.key, state: 'ready', file: source ? { ...file, renditionKey: source.key } : file }
+        if (source) {
+          source.signal?.throwIfAborted()
+          const latest = await storage.stat(original.objectKey)
+          if (!latest || mediaSourceVersion(latest) !== source.version) {
+            throw new OperationError('CONCURRENCY_CONFLICT', 'The original changed before rendition promotion.')
+          }
+        }
+        source?.signal?.throwIfAborted()
+        await journal.putRendition(ready)
+        return publicRendition(ready)
+      } catch (error) {
+        cancelled = source?.signal?.aborted === true && source.signal.reason === error
+        await stream.cancel(error).catch(() => undefined)
+        throw error
+      }
+    }).catch(async error => {
+      // Re-read after rollback or an ambiguous commit. Never remove a promoted result.
+      await transaction(async (_tx, db) => {
+        const journal = dbMedia(db)
+        const current = await journal.lockRendition({ model: model.id, id: input.id, renditionId })
+        if (current?.state !== 'staged' || current.storage !== staged.storage || current.objectKey !== staged.objectKey) return
+        const key = storedKey ?? staged.objectKey
+        // A provider can return an existing content-addressed key instead of our random key.
+        const ownsKey = (entry: { storage: string; objectKey: string }) =>
+          entry.storage === staged.storage && entry.objectKey === key
+        const shared = key !== staged.objectKey && ((await journal.listObjects()).some(ownsKey) ||
+          (await journal.listAllRenditions()).some(ownsKey))
+        if (!shared && await storage.stat(key)) await storage.delete(key)
+        await journal.removeRendition({ model: model.id, id: input.id, renditionId })
+      }).catch(() => undefined) // Keep unresolved reservations for reconciliation.
+      if (cancelled) source?.signal?.throwIfAborted()
+      throw error
+    })
+  }
+
   const media: MediaAPI = {
     createUploadTransfer,
     resumeUploadTransfer,
@@ -651,66 +758,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const current = await adapter?.stat(stored.objectKey)
       return current && mediaSourceVersion(current) === inspection.sourceVersion ? inspection : null
     },
-    async createRendition(input: MediaRenditionInput): Promise<MediaRendition> {
-      checkIdentity(input)
-      const { model } = modelFor(input.model)
-      requireLifecycleAction(model, 'update')
-      const recipe = validateMediaRecipe(input.recipe)
-      await api.assertRecordAccess({ operation: 'update', model: model.id, id: input.id, ...(input.context ? { context: input.context } : {}) })
-      const originalDocument = await assertDocument(model.id, input.id, input.context)
-      if (!originalDocument) throw new OperationError('OPERATION_NOT_FOUND', 'Asset no longer exists.', { errorReason: 'mediaAssetUnavailable' })
-      const renditionId = createDocumentId()
-      const reservation: import("../../aonida/src/database/types.js").MediaRenditionRecord = {
-        model: model.id, id: input.id, renditionId, recipe, kind: recipe.kind,
-        storage: '', objectKey: randomUUID(), state: 'staged', createdAt: new Date().toISOString(),
-      }
-      const object = await queryMedia().findObject({ model: model.id, id: input.id })
-      if (!object || object.state !== 'ready' || object.kind !== recipe.kind) {
-        throw new OperationError('INVALID_OPERATION', `A ready ${recipe.kind} original is required to create this rendition.`, { errorReason: 'mediaAssetUnavailable' })
-      }
-      const storage = storageFor(object.storage)
-      if (!storage) throw new OperationError('INVALID_OPERATION', 'The original storage provider is unavailable.', { errorReason: 'mediaAssetUnavailable' })
-      const staged = { ...reservation, storage: storage.id }
-      await transaction(async (_tx, db) => {
-        const journal = dbMedia(db)
-        const locked = await journal.lockObject({ model: model.id, id: input.id })
-        if (!locked || locked.state !== 'ready' || locked.storage !== object.storage) throw new OperationError('CONCURRENCY_CONFLICT', 'The original asset changed during rendition creation.')
-        await journal.putRendition(staged)
-      })
-      return transaction(async (_tx, db) => {
-        const journal = dbMedia(db)
-        const original = await journal.lockObject({ model: model.id, id: input.id })
-        const current = await journal.lockRendition({ model: model.id, id: input.id, renditionId })
-        if (!original || original.state !== 'ready' || !current || current.state !== 'staged' || original.storage !== staged.storage) {
-          throw new OperationError('CONCURRENCY_CONFLICT', 'The asset or rendition reservation changed during processing.')
-        }
-        const filename = renditionFilename(input.filename ?? String(original.file?.filename ?? 'asset'), recipe)
-        const { stream, sample } = await prefix(input.body, 256 * 1024)
-        try {
-          if (!sample.byteLength) throw new OperationError('INVALID_OPERATION', 'The processed rendition is empty.', { errorReason: 'emptyUpload' })
-          const detected = sniff(sample)
-          const expected = recipe.output.format
-          if (!detected || !matchesRecipeFormat(detected.mime, expected)) {
-            throw new OperationError('INVALID_OPERATION', 'The processed rendition does not match the requested output format.', { errorReason: 'mediaFormatInvalid' })
-          }
-          const metadata = await storage.put({ key: staged.objectKey, body: stream, contentType: expected, filename,
-            maxBytes: model.upload!.maxSizeBytes })
-          const extraction = await inspectStoredMedia(storage, metadata, detected.mime)
-          if (recipe.kind === 'image' && (!extraction.details.width || !extraction.details.height) ||
-            recipe.kind === 'video' && (!extraction.details.videoCodec || !extraction.details.width || !extraction.details.height || !extraction.details.duration) ||
-            recipe.kind === 'audio' && (!extraction.details.audioCodec || !extraction.details.duration)) {
-            throw new OperationError('INVALID_OPERATION', 'The processed output metadata could not be verified.', { errorReason: 'mediaFormatInvalid' })
-          }
-          const file = withInspection({ ...fileDetails(metadata), ...extraction.details }, extraction.inspection)
-          const ready: import("../../aonida/src/database/types.js").MediaRenditionRecord = { ...staged, objectKey: metadata.key, state: 'ready', file }
-          await journal.putRendition(ready)
-          return publicRendition(ready)
-        } catch (error) {
-          await stream.cancel(error).catch(() => undefined)
-          throw error
-        }
-      })
-    },
+    createRendition: input => persistRendition(input),
     async createServerRendition(input) {
       if (!serverProcessor) throw new OperationError('INVALID_OPERATION', 'Server media processing is not configured for this application.', { errorReason: 'mediaServerProcessingUnavailable' })
       checkIdentity(input)
@@ -724,14 +772,24 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const maxSourceBytes = Math.min(model.upload!.maxSizeBytes, recipe.kind === 'image' ? 25 * 1024 * 1024 : 100 * 1024 * 1024)
       if (!original.file?.size || original.file.size > maxSourceBytes) throw new OperationError('INVALID_OPERATION', 'The original exceeds this processor’s bounded input size.', { errorReason: 'uploadTooLarge', params: { limit: maxSourceBytes } })
       const storage = storageFor(original.storage)
+      await api.assertRecordAccess({ operation: 'update', model: model.id, id: input.id })
+      input.signal?.throwIfAborted()
+      const current = await storage?.stat(original.objectKey)
+      if (!current) throw new OperationError('OPERATION_NOT_FOUND', 'The source is unavailable.', { errorReason: 'mediaAssetUnavailable' })
+      const version = mediaSourceVersion(current)
+      const key = createHash('sha256').update(JSON.stringify([original.storage, version, processorIdentity, recipe])).digest('hex')
+      const existing = (await queryMedia().listRenditions(input)).find(entry =>
+        entry.state === 'ready' && entry.file?.renditionKey === key)
+      if (existing) return publicRendition(existing)
       const object = await storage?.get({ key: original.objectKey })
       if (!object) throw new OperationError('OPERATION_NOT_FOUND', 'The original asset could not be read from its storage provider.', { errorReason: 'mediaAssetUnavailable' })
       const source = await readBoundedSource(object.body, maxSourceBytes, input.signal)
-      if (source.size !== original.file.size) throw new OperationError('INVALID_OPERATION', 'The original asset size changed during processing.', { errorReason: 'mediaAssetUnavailable' })
+      if (mediaSourceVersion(object) !== version || source.size !== original.file.size) throw new OperationError('INVALID_OPERATION', 'The original asset size changed during processing.', { errorReason: 'mediaAssetUnavailable' })
       const output = await serverProcessor.process(source, recipe, { ...(input.signal ? { signal: input.signal } : {}) })
       // A processor can finish after cancellation. Do not start a rendition write in that case.
       input.signal?.throwIfAborted()
-      return media.createRendition({ model: model.id, id: input.id, recipe, ...(input.filename ? { filename: input.filename } : {}), body: output.stream() })
+      return persistRendition({ model: model.id, id: input.id, recipe, ...(input.filename ? { filename: input.filename } : {}), body: output.stream() },
+        { key, version, storage: original.storage, ...(input.signal ? { signal: input.signal } : {}) })
     },
     async deleteMany(input, context) {
       if (!input.length || input.length > 100) throw new OperationError('INVALID_OPERATION', 'Select between 1 and 100 assets.', { errorReason: 'mediaSelectionCountInvalid', params: { count: input.length, limit: 100 } })

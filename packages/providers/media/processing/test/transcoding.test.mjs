@@ -34,9 +34,12 @@ const args=process.argv.slice(2)
 const target=args.at(-1)
 const config=JSON.parse(fs.readFileSync(${JSON.stringify(config)},'utf8'))
 fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify(args)+'\\n')
-if(process.argv[1].endsWith('probe')){
+      if(process.argv[1].endsWith('probe')){
  const data=target.endsWith('source.bin')?config.input:config.output
  process.stdout.write(typeof data==='string'?data:JSON.stringify(data))
+}else if(config.stall){
+ fs.writeFileSync(${JSON.stringify(config)}+'.pid',String(process.pid))
+ setInterval(()=>{},1000)
 }else if(config.fail){
  console.error('encoding failed')
  process.exitCode=2
@@ -50,7 +53,7 @@ if(process.argv[1].endsWith('probe')){
         .trim()
         .split('\n')
         .map((line) => JSON.parse(line))
-    await exercise(createServerMediaProcessor(tools), configure, history)
+    await exercise(createServerMediaProcessor(tools), configure, history, { root, config })
     for (const directory of new Set((await history()).map((args) => dirname(args.at(-1)))))
       await expect(stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
   } finally {
@@ -72,6 +75,8 @@ test('rotated source dimensions drive the crop and muted output must contain onl
       flipHorizontal: true,
       output: { ...video.output, width: 90, frameRate: 24 },
     }
+    const rotated = metadata([{ ...picture, side_data_list: [{ rotation: -90 }] }, sound])
+    await configure({ input: rotated, output: metadata([{ ...picture, width: 90, height: 320 }], 4) })
     const progress = []
     const result = await processor.process(source, recipe, {
       onProgress: (value) => progress.push(value),
@@ -85,7 +90,9 @@ test('rotated source dimensions drive the crop and muted output must contain onl
     expect(args[args.indexOf('-vf') + 1]).toContain('crop=180:640:90:0,hflip,scale=90:320')
     expect(args).toContain('-an')
     expect(args).not.toContain('-c:a')
-    await configure({ output: metadata([picture, sound], 4) })
+    await configure({ input: rotated, output: metadata([picture], 4) })
+    await expect(processor.process(source, recipe)).rejects.toThrow(/video dimensions/)
+    await configure({ input: rotated, output: metadata([{ ...picture, width: 90, height: 320 }, sound], 4) })
     await expect(processor.process(source, recipe)).rejects.toThrow(/audio stream/)
   }))
 
@@ -130,6 +137,31 @@ test('invalid input metadata and impossible effects stop before encoding', () =>
     }
     expect((await history()).every((args) => args.at(-1).endsWith('source.bin'))).toBe(true)
   }))
+
+test('cancellation reaps the owned encoder before releasing its slot or temporary directory', () =>
+  withTools(async (processor, configure, history, { config }) => {
+    await configure({ stall: true })
+    const controller = new AbortController()
+    const cancelled = new Error('stop encoding')
+    const active = processor.process(source, video, {
+      signal: controller.signal,
+    })
+    const pidPath = config + '.pid'
+    let pid
+    for (let attempt = 0; attempt < 200; attempt++) {
+      try { pid = Number(await readFile(pidPath, 'utf8')); break }
+      catch { await new Promise(resolve => setTimeout(resolve, 10)) }
+    }
+    expect(pid).toBeGreaterThan(0)
+    controller.abort(cancelled)
+    await expect(active).rejects.toBe(cancelled)
+    expect(() => process.kill(pid, 0)).toThrow(/ESRCH/)
+    await configure({})
+    const next = await processor.process(source, video)
+    expect(await next.text()).toBe('encoded')
+    expect((await history()).length).toBeGreaterThan(1)
+  }),
+)
 
 test(
   'rejects invalid encoder output and releases the processing slot after every failure',

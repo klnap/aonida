@@ -9,6 +9,7 @@ test('poster admission rejects invalid inputs and cancellation before launching 
   for (const name of Object.keys(options))
     expect(() => createServerMediaProcessor({ ...options, [name]: 'relative' })).toThrow(name)
   const processor = createServerMediaProcessor(options)
+  expect(processor.identity).toBe('aonida-sharp-ffmpeg-v1')
   const video = new Blob(['synthetic'])
   for (const time of [NaN, -1, 601]) await expect(processor.captureVideoPoster(video, time)).rejects.toThrow(RangeError)
   await expect(processor.captureVideoPoster(new Blob(), 0)).rejects.toThrow(RangeError)
