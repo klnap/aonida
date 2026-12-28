@@ -10,6 +10,7 @@ import type { DatabaseMediaOperations, DatabasePredicate, DatabasePredicateCondi
 import type { PhysicalTable, PostgresModelSchema } from 'aonida/database/postgres'
 import { databaseWindow } from 'aonida/database/postgres/pagination'
 import type { KeyColumn } from 'aonida/database/postgres/pagination'
+import { publicMediaFile } from '../metadata.js'
 
 type CatalogInput = Parameters<DatabaseMediaOperations['listCatalog']>[0]
 type UsageInput = Parameters<DatabaseMediaOperations['listUsage']>[0]
@@ -219,10 +220,10 @@ function catalogEntry(row: Row): MediaCatalogEntry {
   return {
     model: String(row.model), id: String(row.id), filename: String(row.filename),
     createdAt: new Date(String(row.created_at)).toISOString(), kind: row.kind as MediaCatalogEntry['kind'],
-    file: row.file as MediaCatalogEntry['file'],
+    file: publicMediaFile(row.file as import('../metadata.js').StoredMediaFileDetails | null),
     ...(row.framing ? { framing: row.framing as NonNullable<MediaCatalogEntry['framing']> } : {}),
     ...(row.poster_id && row.poster_file ? { poster: {
-      model: String(row.poster_model), id: String(row.poster_id), file: row.poster_file as NonNullable<MediaCatalogEntry['file']>,
+      model: String(row.poster_model), id: String(row.poster_id), file: publicMediaFile(row.poster_file as import('../metadata.js').StoredMediaFileDetails)!,
       ...(row.poster_framing ? { framing: row.poster_framing as NonNullable<MediaCatalogEntry['framing']> } : {}),
     } } : {}),
   }
