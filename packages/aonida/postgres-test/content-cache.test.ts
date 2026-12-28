@@ -76,7 +76,7 @@ test('two instances distinguish draft, published and related state without deliv
       const key = { model: 'briefs', locale: 'en' }
       const doc = await writer.api.create({ ...key, data: { title: 'Release', author: author.id, privateNote: 'Private' } })
       const target = { ...key, id: doc.id }
-      const request = { ...key, select: { title: true, author: { name: true } } }
+      const request = { ...key, select: { title: true, author: { name: true } } } as const
       const read = () => reader.content.query(request)
       expect(await read()).toMatchObject({ results: [] })
       await provisionCache(url, schema)
@@ -99,7 +99,16 @@ test('two instances distinguish draft, published and related state without deliv
       expect(await reader.content.query({ ...key, select: { title: true }, draft: true }, { draftGrant: grant }))
         .toMatchObject({ results: [{ title: 'Working' }] })
       await writer.api.update({ atomic: true, model: 'authors', id: author.id, data: { name: 'Lee' } })
-      expect(await read()).toMatchObject({ results: [{ title: 'Release', author: { name: 'Lee' } }] })
+      const committed = await writer.content.query(request)
+      expect(committed).toMatchObject({ results: [{ title: 'Release', author: { name: 'Lee' } }] })
+      expect(await read()).toEqual(committed)
+      await expect(sql.begin(async tx => {
+        await tx`UPDATE authors SET name='Tentative' WHERE id=${author.id}`
+        expect(await read()).toEqual(committed)
+        throw new Error('rollback related change')
+      })).rejects.toThrow('rollback related change')
+      expect(await read()).toEqual(await writer.content.query(request))
+      expect(await read()).toEqual(committed)
       await writer.api.publish({ ...target, expectedVersion: 3 })
       expect(await read()).toMatchObject({ results: [{ title: 'Working' }] })
       await writer.api.unpublish({ ...target, expectedVersion: 4 })
@@ -109,18 +118,27 @@ test('two instances distinguish draft, published and related state without deliv
   })
 }, 30000)
 
-test('commit between reading and filling cannot populate the next generation', async () => {
+test.each(['direct', 'related'])('late %s cache fills cannot cross a commit from another app', async projection => {
   await withDatabase(async (url, sql) => {
     await install(url)
     const plan = await diffSchema({ url, schema: physical })
     await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     await provisionCache(url, schema)
-    const app = await createAppServices({ models, database: postgres({ url }), providers: { cache: memoryCache() } })
+    const reader = await createAppServices({ models, database: postgres({ url }), providers: { cache: memoryCache() } })
+    const writer = await createAppServices({ models, database: postgres({ url }) })
     const release = Promise.withResolvers<void>()
     try {
-      const row = await app.api.create({ model: 'authors', data: { name: 'Before' } })
-      const query = () => app.content.query({ model: 'authors', select: { name: true } })
-      const db = app.database!.content!
+      const author = await writer.api.create({ model: 'authors', data: { name: 'Before' } })
+      const key = { model: 'briefs', locale: 'en' }
+      if (projection === 'related') {
+        const brief = await writer.api.create({ ...key, data: { title: 'Release', author: author.id } })
+        await writer.api.publish({ ...key, id: brief.id, expectedVersion: 1 })
+      }
+      const request = projection === 'related'
+        ? { ...key, select: { title: true, author: { name: true } } } as const
+        : { model: 'authors', select: { name: true } } as const
+      const result = (name: string) => ({ results: [projection === 'related' ? { author: { name } } : { name }] })
+      const db = reader.database!.content!
       const version = db.version!.bind(db)
       const loaded = Promise.withResolvers<void>()
       vi.spyOn(db, 'version').mockImplementationOnce(version).mockImplementationOnce(async ids => {
@@ -128,15 +146,18 @@ test('commit between reading and filling cannot populate the next generation', a
         await release.promise
         return version(ids)
       })
-      const first = query()
+      const first = reader.content.query(request)
       await Promise.race([loaded.promise, first.then(() => { throw Error('missing validation') })])
-      await app.api.update({ atomic: true, model: 'authors', id: row.id, data: { name: 'After' } })
+      await writer.api.update({ atomic: true, model: 'authors', id: author.id, data: { name: 'After' } })
       release.resolve()
-      expect(await first).toMatchObject({ results: [{ name: 'Before' }] })
-      expect((await app.diagnostics()).cache!.fills).toBe(0)
-      for (let i = 0; i < 2; i++) expect(await query()).toMatchObject({ results: [{ name: 'After' }] })
-      expect((await app.diagnostics()).cache).toMatchObject({ hits: 1, fills: 1 })
-    } finally { release.resolve(); await app.close() }
+      expect(await first).toMatchObject(result('Before'))
+      expect((await reader.diagnostics()).cache!.fills).toBe(0)
+      const current = await writer.content.query(request)
+      expect(current).toMatchObject(result('After'))
+      expect(await reader.content.query(request)).toEqual(current)
+      expect(await reader.content.query(request)).toEqual(current)
+      expect((await reader.diagnostics()).cache).toMatchObject({ hits: 1, fills: 1 })
+    } finally { release.resolve(); await reader.close(); await writer.close() }
   })
 }, 30000)
 
@@ -149,15 +170,20 @@ test.skipIf(!process.env.AONIDA_CACHE_REDIS_URL)('shared stores survive applicat
     const options = { url: process.env.AONIDA_CACHE_REDIS_URL!, namespace: crypto.randomUUID(), secret: crypto.randomUUID(), timeoutMs: 500 }
     const provider = redisCache(options)
     let key = ''
+    let offline = false
     const open = () => createAppServices({ models, database: postgres({ url }), providers: { cache: {
       ...provider, open() {
         const store = provider.open()
-        return { ...store, async get(id, size) { key = id; return store.get(id, size) } }
+        return { ...store, async get(id, size) {
+          if (offline) throw new Error('unavailable')
+          key = id
+          return store.get(id, size)
+        } }
       },
     } } })
     const writer = await open()
     const control = provider.open()
-    const request = { model: 'authors', select: { name: true } }
+    const request = { model: 'authors', select: { name: true } } as const
     try {
       const row = await writer.api.create({ model: 'authors', data: { name: 'Initial' } })
       const expected = await writer.content.query(request)
@@ -169,6 +195,21 @@ test.skipIf(!process.env.AONIDA_CACHE_REDIS_URL)('shared stores survive applicat
           expect((await peer.diagnostics()).cache!.hits).toBe(1)
         } finally { await peer.close() }
       }
+      const isolated = await createAppServices({ models, database: postgres({ url }), providers: {
+        cache: redisCache({ ...options, namespace: crypto.randomUUID(), secret: crypto.randomUUID() }),
+      } })
+      try {
+        expect(await isolated.content.query(request)).toEqual(expected)
+        expect((await isolated.diagnostics()).cache).toMatchObject({ hits: 0, misses: 1 })
+      } finally { await isolated.close() }
+      offline = true
+      expect(await writer.content.query(request)).toEqual(expected)
+      expect((await writer.diagnostics()).cache!.providerErrors).toBeGreaterThan(0)
+      offline = false
+      await new Promise(resolve => setTimeout(resolve, 1050))
+      const hits = (await writer.diagnostics()).cache!.hits
+      expect(await writer.content.query(request)).toEqual(expected)
+      expect((await writer.diagnostics()).cache!.hits).toBe(hits + 1)
       expect(key).toMatch(/^aonida:content:v2:[0-9a-f-]{36}:[\w-]{43}$/)
       const signed = await control.get(key, 1024)
       expect(signed).toContain('Initial')

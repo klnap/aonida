@@ -27,7 +27,6 @@
   "modules/comments/discussion.ts": ["auth/authorization.ts", "auth/field-access.ts", "auth/permissions.ts", "localization/localization.ts"],
   "modules/content-transfer/authorization.ts": ["auth/access-management.ts", "auth/authorization.ts", "auth/field-access.ts", "auth/permissions.ts"],
   "modules/content-transfer/content-transfer.ts": ["content/validation.ts", "jobs/jobs.ts"],
-  "modules/content/collection-changes.ts": ["localization/localization.ts"],
   "modules/content/dashboard/editorial-home.tsx": ["media/dashboard/media/media-upload-queue.tsx"],
   "modules/content/dashboard/index.tsx": ["content/diff.ts"],
   "modules/content/dashboard/playground/ui-playground-fixtures.tsx": ["comments/dashboard/comments/comments-drawer.tsx", "media/dashboard/media/media-inspector.tsx", "media/dashboard/media/media-workspace.tsx"],
