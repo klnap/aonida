@@ -32,6 +32,7 @@ export interface MediaInspection {
 }
 
 export interface StoredMediaFileDetails extends MediaFileDetails {
+  readonly renditionKey?: string
   readonly inspection?: MediaInspection
 }
 
@@ -159,7 +160,7 @@ export function withInspection(details: MediaFileDetails, inspection: MediaInspe
 
 export function publicMediaFile(details: StoredMediaFileDetails | MediaFileDetails | null | undefined): MediaFileDetails | null {
   if (!details) return null
-  const { inspection: _inspection, ...safe } = details as StoredMediaFileDetails
+  const { inspection: _inspection, renditionKey: _renditionKey, ...safe } = details as StoredMediaFileDetails
   return safe
 }
 

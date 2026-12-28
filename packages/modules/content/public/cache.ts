@@ -28,9 +28,9 @@ export function readDependencies(query: ContentPlannedQuery, schema: CompiledSch
 
 export type ContentCacheStats = ReturnType<ReturnType<typeof createContentCache>['stats']>
 
-export function createContentCache(provider: CacheProvider, schema: CompiledSchema, encryption?: import('aonida/database').Protection): ReturnType<typeof createCacheCoordinator<ContentQueryPlan>> {
+export function createContentCache(provider: CacheProvider, schema: CompiledSchema, encryption?: import('aonida/database').Protection, logger?: import('aonida/logging').Logger): ReturnType<typeof createCacheCoordinator<ContentQueryPlan>> {
   return createCacheCoordinator<ContentQueryPlan>(provider, {
-    namespace: 'content', ...(encryption && { encryption }),
+    namespace: 'content', ...(logger && { logger }), ...(encryption && { encryption }),
     representation: 'content-json-4',
     dependencies: plan => plan.composite ? undefined : readDependencies(plan.queries[0]!, schema),
     identity: cursorContext,

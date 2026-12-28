@@ -16,7 +16,7 @@ import { useDashboardPortalContainer } from '../../layouts/branding.js'
 
 const ModalDialogContext = React.createContext(true)
 
-function Dialog({ modal = true, ...props }: DialogPrimitive.Root.Props) {
+function DialogRoot({ modal = true, ...props }: DialogPrimitive.Root.Props) {
   return <ModalDialogContext.Provider value={modal === true}>
     <DialogPrimitive.Root data-slot="dialog" modal={modal} {...props} />
   </ModalDialogContext.Provider>
@@ -164,6 +164,17 @@ function DialogDescription({
     />
   )
 }
+
+const Dialog = Object.assign(DialogRoot, {
+  Trigger: DialogTrigger,
+  Content: DialogContent,
+  Header: DialogHeader,
+  Title: DialogTitle,
+  Description: DialogDescription,
+  Body: DialogBody,
+  Footer: DialogFooter,
+  Close: DialogClose,
+})
 
 export {
   Dialog,

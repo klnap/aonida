@@ -9,6 +9,7 @@ test('after-create enqueue shares document rollback and commits one normalized j
   await withDatabase(async (url) => {
     await migrate({ url, folder: playgroundMigrations })
     const received = []
+    const admissions = []
     const job = Job({
       name: 'index.category',
       input: z.object({ label: z.string().trim() }),
@@ -32,6 +33,9 @@ test('after-create enqueue shares document rollback and commits one normalized j
       },
     }
     const runtime = await createAppServices({
+      logger(entry) {
+        if (entry.component === 'jobs' && entry.event === 'enqueued') admissions.push(entry)
+      },
       models: [
         {
           id: 'categories',
@@ -63,7 +67,11 @@ test('after-create enqueue shares document rollback and commits one normalized j
         expect((await runtime.jobs.list()).results).toEqual([])
         expect((await runtime.api.find({ pagination: { total: true }, model: 'categories', locale: 'en' })).pagination.total.items).toBe(0)
       }
+      expect(admissions).toEqual([])
       await create('Business')
+      const [stored] = (await runtime.jobs.list()).results
+      expect(admissions).toMatchObject([{ executionId: stored.id }])
+      expect(JSON.stringify(admissions)).not.toContain('Business')
       expect((await runtime.jobs.list()).results).toMatchObject([{ name: job.name, status: 'queued' }])
       expect(await runtime.jobs.processBatch()).toMatchObject({ claimed: 1, completed: 1 })
       expect(received).toEqual([{ label: 'Business' }])

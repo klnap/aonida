@@ -79,7 +79,7 @@ type RunLocalTransaction = LocalAPI['transaction']
 
 type PublicSnapshot = ReadonlyMap<string | null, JsonValue>
 interface ModelOperationServices {
-  hookJobs(store: DatabaseTransaction['jobs']): OperationHookContext['jobs']
+  hookJobs(store: DatabaseTransaction['jobs'], after: AfterCommit[]): OperationHookContext['jobs']
   persistRedirects(db: DatabaseTransaction, model: string, transitions: readonly RedirectPathTransition[]): Promise<void>
   readonly options: import("../../../modules/content/public/types.js").ContentAPIOptions
   snapshot(db: DatabaseTransaction, model: CompiledModel, id?: string): Promise<PublicSnapshot>
@@ -483,25 +483,25 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     return resolved
   }
 
-  const runHooks = async (model: string, operation: OperationName, phase: 'before', context: Omit<OperationHookContext, 'email'>, transaction: DatabaseTransaction): Promise<Record<string, JsonValue>> => {
+  const runHooks = async (after: AfterCommit[], model: string, operation: OperationName, phase: 'before', context: Omit<OperationHookContext, 'email'>, transaction: DatabaseTransaction): Promise<Record<string, JsonValue>> => {
     let data: Record<string, JsonValue> = { ...context.data }
     for (const registration of hooks) {
       if (registration.model !== model) continue
       const hook = registration[`${phase}${capitalize(operation)}` as keyof typeof registration] as OperationHook | undefined
       if (!hook) continue
-      const transactionalJobs = services?.hookJobs(transaction.jobs)
+      const transactionalJobs = services?.hookJobs(transaction.jobs, after)
       const replacement = await runOwned(registration.owner, () => hook({ ...context, data, transaction, email, ...(getApp ? { app: getApp(registration.owner) } : {}), ...(transactionalJobs ? { jobs: transactionalJobs } : {}) }))
       if (phase === 'before' && replacement !== undefined) data = validateHookData(replacement, model, phase)
     }
     return data
   }
 
-  const runAfterHooks = async (transaction: DatabaseTransaction, model: string, operation: OperationName, context: Omit<OperationHookContext, 'email' | 'transaction' | 'jobs'>): Promise<void> => {
+  const runAfterHooks = async (after: AfterCommit[], transaction: DatabaseTransaction, model: string, operation: OperationName, context: Omit<OperationHookContext, 'email' | 'transaction' | 'jobs'>): Promise<void> => {
     for (const registration of hooks) {
       if (registration.model !== model) continue
       const hook = registration[`after${capitalize(operation)}` as keyof typeof registration] as OperationHook | undefined
       if (hook) {
-        const transactionalJobs = services?.hookJobs(transaction.jobs)
+        const transactionalJobs = services?.hookJobs(transaction.jobs, after)
         await runOwned(registration.owner, () => hook({ ...context, email, transaction, ...(getApp ? { app: getApp(registration.owner) } : {}), ...(transactionalJobs ? { jobs: transactionalJobs } : {}) }))
       }
     }
@@ -720,7 +720,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
         throw new OperationError('RELATIONSHIP_CONFLICT', 'A permanently deleted document identity cannot be reused.', { errorReason: 'mediaIdentityReserved' })
       }
     }
-    return insertInitial(connection, model, input, locale, {
+    return insertInitial(connection, after, model, input, locale, {
       id,
       place: () => hierarchy?.place({ model: model.id, id, parentId: input.parentId ?? null, ...(placementLocale ? { locale: placementLocale } : {}) }),
     })
@@ -730,12 +730,13 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
   // authorization, persistence, revision and hook boundaries.
   async function insertInitial(
     connection: DatabaseTransaction,
+    after: AfterCommit[],
     model: CompiledModel,
     input: CreateInput | SingletonUpdateInput,
     locale: string | undefined,
     target: { id: string; place: () => Promise<unknown> | undefined } | { scope: UpdateInput['scope'] },
   ): Promise<LocalDocument> {
-    const submitted = await runHooks(model.id, 'create', 'before', {
+    const submitted = await runHooks(after, model.id, 'create', 'before', {
       operation: 'create', model: model.id, ...('id' in target && { id: target.id }),
       ...(locale && { locale }), ...(input.metadata && { metadata: input.metadata }), data: input.data,
     }, connection)
@@ -762,7 +763,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       : await connection.getDocument({ model: model.id, id }).then(document => document ? { document } : null)
     if (!result) throw new OperationError('DATABASE_OPERATION_ERROR', `Created document "${id}" could not be read back.`)
     const document = composeDocument(model, result)
-    await runAfterHooks(connection, model.id, 'create', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
+    await runAfterHooks(after, connection, model.id, 'create', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
     return document
   }
 
@@ -779,7 +780,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })) {
       throw new OperationError('DUPLICATE_DOCUMENT_LOCALE', `Document "${input.id}" already has locale "${locale}".`)
     }
-    const submitted = await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
+    const submitted = await runHooks(after, model.id, 'create', 'before', { operation: 'create', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
     const hooked = normalizePatch(model.fields, input.explicitOnly ? submitted : initializeFields(model.fields, submitted, { model: model.id, locale, actor: input.context?.actor, localizedOnly: true }))
     assertNoGeneratedInput(model.fields, hooked)
     assertInputScope(model.fields, hooked, 'localized')
@@ -801,7 +802,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const result = await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
     if (!result) throw new OperationError('DATABASE_OPERATION_ERROR', `Created locale "${locale}" could not be read back.`)
     const document = composeDocument(model, result, nextVersion)
-    await runAfterHooks(connection, model.id, 'create', { operation: 'create', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
+    await runAfterHooks(after, connection, model.id, 'create', { operation: 'create', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
     return document
   }
 
@@ -840,7 +841,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       if (!model.upload) throw new OperationError('INVALID_OPERATION', 'The updated-at precondition is only supported for upload collections.')
       if (current.document.updatedAt !== input.expectedUpdatedAt) throw new OperationError('CONCURRENCY_CONFLICT', 'This asset changed after it was opened. Reload it before saving.', { errorReason: 'documentChanged' })
     }
-    const hooked = normalizePatch(model.fields, await runHooks(model.id, 'update', 'before', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection))
+    const hooked = normalizePatch(model.fields, await runHooks(after, model.id, 'update', 'before', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection))
     if (model.upload && typeof hooked.poster === 'string') {
       const currentAsset = await connection.media?.findObject({ model: model.id, id: input.id })
       if (currentAsset?.kind !== 'video') throw new OperationError('RELATIONSHIP_CONFLICT', 'Only a video asset can have a poster.', { errorReason: 'mediaPosterRequiresVideo' })
@@ -896,7 +897,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!updated) throw new OperationError('DATABASE_OPERATION_ERROR', 'Updated document could not be read back.')
     const document = composeDocument(model, updated, nextVersion)
-    await runAfterHooks(connection, model.id, 'update', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
+    await runAfterHooks(after, connection, model.id, 'update', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
     return document
   }
 
@@ -908,7 +909,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     requireLifecycleAction(model, current ? 'update' : 'create')
     if (!current) {
       if (input.expectedVersion !== undefined) throw new OperationError('CONCURRENCY_CONFLICT', 'The expected singleton no longer exists.')
-      return insertInitial(connection, model, input, locale, { scope })
+      return insertInitial(connection, after, model, input, locale, { scope })
     }
     if (scope !== 'shared' && locale && !current.localeDocument) throw new OperationError('OPERATION_NOT_FOUND', `Singleton "${model.id}" has no locale "${locale}"; use createLocale after the singleton exists.`)
     return updateInternal(connection, after, { ...input, id: current.document.id,
@@ -936,7 +937,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const localized = locale ? await connection.getDocumentWithLocale({ ...identity, locale }) : null
     const beforeData = localized ? contentData(model, composeDocument(model, localized)) : current.data
     const hook = { operation: 'delete' as const, ...identity, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: beforeData }
-    await runHooks(model.id, 'delete', 'before', hook, connection)
+    await runHooks(after, model.id, 'delete', 'before', hook, connection)
     if (model.upload) {
       if (schema.models.some(source => hasOpaqueReferences(source.fields, referenceFree))) {
         throw new OperationError('RELATIONSHIP_CONFLICT', 'Asset deletion is unavailable while retained content may contain unsupported references.', { errorReason: 'mediaReferenceIndexUnavailable' })
@@ -947,7 +948,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       await media.putObject({ ...identity, objectKey: existing?.objectKey ?? input.id, storage: existing?.storage ?? model.upload.storage, state: 'pending', createdAt: new Date().toISOString() })
       const deleted = await connection.deleteDocument(identity)
       if (deleted && cleanupMedia) after.push(() => cleanupMedia(model.id, input.id))
-      if (deleted) await runAfterHooks(connection, model.id, 'delete', hook)
+      if (deleted) await runAfterHooks(after, connection, model.id, 'delete', hook)
       return deleted
     }
     const impact = await previewImpact({ ...identity, operation: 'trash' }, connection)
@@ -957,7 +958,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const actorId = input.context?.actor?.id
     const entry = { ...identity, trashedAt: new Date().toISOString(), ...(actorId ? { actorId } : {}) }
     await requireIntegrity(connection).markTrash(entry)
-    await runAfterHooks(connection, model.id, 'delete', hook)
+    await runAfterHooks(after, connection, model.id, 'delete', hook)
     return true
   }
 
@@ -973,7 +974,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (!current?.localeDocument) return false
     const data = contentData(model, composeDocument(model, current))
     requireRecordAccess(model, 'delete', input.context, data, undefined, locale)
-    await runHooks(model.id, 'delete', 'before', { operation: 'delete', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data }, connection)
+    await runHooks(after, model.id, 'delete', 'before', { operation: 'delete', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data }, connection)
     const wasPublished = model.publishing && (await connection.listPublishedLocales({ model: model.id, id: input.id })).includes(locale)
     if (wasPublished) throw new OperationError('RELATIONSHIP_CONFLICT', 'Unpublish this translation before deleting it.', { errorReason: 'translationUnpublishRequired' })
     await guardIncoming(connection, { model: model.id, id: input.id, locale })
@@ -982,7 +983,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       const next = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
       await recordRevision(connection, model, input.id, locale, 'deleteLocale', next, contentData(model, composeDocument(model, current)), input.context?.operationId)
     }
-    if (deleted) await runAfterHooks(connection, model.id, 'delete', { operation: 'delete', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data })
+    if (deleted) await runAfterHooks(after, connection, model.id, 'delete', { operation: 'delete', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data })
     return deleted
   }
 
@@ -1239,7 +1240,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     return composeDocument(model, reread, nextVersion)
   }
 
-  const restoreInternal = async (connection: DatabaseTransaction, input: RestoreRevisionInput): Promise<LocalDocument> => {
+  const restoreInternal = async (connection: DatabaseTransaction, after: AfterCommit[], input: RestoreRevisionInput): Promise<LocalDocument> => {
     const model = requireHistory(input.model)
     assertTypeId(input.id, 'doc')
     assertRevisionId(input.revisionId)
@@ -1261,7 +1262,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       complete: false, defaults: false, allowGenerated: true, richText, validateCustomField, normalizeRichTextIds: false, normalizeRichTextAnchors: true,
     })
     const recorded = isLocale && !input.includeShared ? projectFieldScope(model.fields, revision.snapshot, 'localized') : revision.snapshot
-    const selected = model.publishing ? recorded : await runHooks(model.id, 'update', 'before', {
+    const selected = model.publishing ? recorded : await runHooks(after, model.id, 'update', 'before', {
       operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), data: recorded,
     }, connection)
     if (!model.publishing) {
@@ -1292,7 +1293,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!reread) throw new OperationError('DATABASE_OPERATION_ERROR', 'Restored content could not be read back.')
     const result = composeDocument(model, reread, nextVersion)
-    if (!model.publishing) await runAfterHooks(connection, model.id, 'update', {
+    if (!model.publishing) await runAfterHooks(after, connection, model.id, 'update', {
       operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), data: contentData(model, result),
     })
     return result
@@ -1395,7 +1396,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     setRevisionCheckpoint: input => runMutation(db => setRevisionCheckpoint(db, input), connection, after),
     findActivity: input => findActivity(input, connection),
     recordActivity: input => recordActivity(input, connection, after),
-    restoreRevision: input => runTrackedMutation('content.restoreRevision', input, (db, _queue, tracked) => restoreInternal(db, tracked), connection, after).then(document => decorateComputed(resolveModel(input.model), document, connection ?? requireDatabase().documents, 'draft', input.context)),
+    restoreRevision: input => runTrackedMutation('content.restoreRevision', input, (db, queue, tracked) => restoreInternal(db, queue, tracked), connection, after).then(document => decorateComputed(resolveModel(input.model), document, connection ?? requireDatabase().documents, 'draft', input.context)),
   })
 
   const withTransaction: RunLocalTransaction = callback => runTransaction(requireDatabase(), (connection, after) =>
