@@ -200,6 +200,7 @@ export type AppImportExport = Pick<ImportExportAPI, 'inspect'> & {
 }
 
 export interface MediaUploadInput {
+  readonly destination?: string
   readonly file: File
   readonly model?: string
   readonly data?: import('../../../modules/media/api.js').MediaUploadInput['data']
@@ -330,7 +331,12 @@ export async function createApp(config: AppConfig, options: { readonly root?: st
       ...instance, services,
       withRequest: <T>(request: Request, work: (context: RequestContext) => T | Promise<T>) =>
         host.app.withRequest(request, () => work(Object.freeze({ ...context, request }))),
-      run: <T>(work: (context: NativeContext) => T | Promise<T>) => host.dispatch(() => work(context)),
+      run: <T>(work: (context: NativeContext) => T | Promise<T>) => {
+        const { execution } = host.services
+        if (execution.current()?.transaction)
+          return Promise.reject(new OperationError('INVALID_OPERATION', 'Background work cannot leave an active transaction.'))
+        return execution.outside(() => host.dispatch(() => work(context)))
+      },
     })
   } catch (error) {
     await host.close()
@@ -470,10 +476,17 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         const run = readOnly ? services.readDocuments : services.api.transaction
         return await run(async (transaction, database) => {
           const ctx = makeContext(transaction, context, actor, execution.locale, () => contextActive)
-          return services.execution.run({ ...services.execution.current(), actor, context, ...(execution.locale && { locale: execution.locale }), transaction,
+          const checkCancellation = () => {
+            if (ctx.signal?.aborted) throw new OperationError('CANCELLED', 'Operation cancelled.')
+          }
+          checkCancellation()
+          const result = await services.execution.run({ ...services.execution.current(), actor, context, ...(execution.locale && { locale: execution.locale }), transaction,
             ...(!readOnly && { tagTransaction: callback => transaction.participate(() => callback(transaction, database)) }),
             ...(database.receipts && { receipts: database.receipts }), ...(database.outbox && { outbox: database.outbox }), isActive: () => contextActive }, () =>
             transaction.participate(() => work(ctx)))
+          // Reject inside the transaction callback so a cancelled write cannot commit.
+          checkCancellation()
+          return result
         })
       } finally { contextActive = false }
     }))
@@ -739,12 +752,12 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     }),
     email: Object.freeze({ ...services.email, send: tracked(services.email.send) }),
     media: Object.freeze<Media>({
-      upload: ({ file, model, data = {} }, options) => {
+      upload: ({ file, model, destination, data = {} }, options) => {
         const uploads = services.schema.models.filter(candidate => candidate.upload)
         const target = model === undefined && uploads.length === 1 ? uploads[0] : uploads.find(item => item.id === model)
         return mediaCall(options, 'uploadMediaFile', [target?.id], context => {
           if (!target) throw new OperationError('INVALID_MODEL', 'Select one registered upload model.')
-          return services.media.upload({ model: target.id, data, context, filename: file.name, contentType: file.type, body: file.stream() })
+          return services.media.upload({ model: target.id, ...(destination !== undefined && { destination }), data, context, filename: file.name, contentType: file.type, get body() { return file.stream() } })
         })
       },
       list: async (input = {}, options) => {

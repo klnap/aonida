@@ -69,15 +69,12 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
         localization: 'none',
         upload: {
           mimeTypes: ['image/png'],
-          ...(transport ? { maxSizeBytes: transport.maxSizeBytes } : {}),
+          ...(transport ? { maxSizeBytes: transport.maxSizeBytes, destinations: ['archive', 'images'] } : {}),
         },
         schema: { title: text({ required: true }) },
       }),
       ...owners,
     ]
-    const schema = compilePostgresSchema(compileAppSchema({ models }))
-    const plan = await diffSchema({ url, schema })
-    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     const storage = fakeStorage()
     const failures = new Set()
     const failedDeletes = new Set()
@@ -114,12 +111,16 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
       },
     }
     if (!enumerate) delete adapter.listKeys
+    const providers = { storage: { default: adapter, ...(transport && { images: adapter, archive: fakeStorage('archive').adapter }) }, ...(transport ? { upload: transport } : {}) }
+    const schema = compilePostgresSchema(compileAppSchema({ models, providers }))
+    const plan = await diffSchema({ url, schema })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     const host = await createAppHost(
       {
         models,
         ...(contentAPI ? { contentAPI } : {}),
         database: { url, migrations: playgroundMigrations },
-        providers: { storage: { default: adapter }, ...(transport ? { upload: transport } : {}) },
+        providers,
       },
       { production: false },
     )
@@ -468,6 +469,11 @@ function directUploads(run, apiPath = '/api') {
   }
   return library(async ({ host, credentials, storage, reads }) => {
     const { origin, fetch, api } = await session(host, credentials, apiPath)
+    const bootstrap = origin + apiPath + '/admin/bootstrap'
+    const signedOut = await (await api.request(bootstrap)).json()
+    expect(signedOut.models).toBeUndefined()
+    const editor = await (await fetch(bootstrap)).json()
+    expect(editor.models.find(model => model.id === 'asset').upload).toMatchObject({ destinations: ['images'], defaultDestination: 'images' })
     const base = origin + apiPath + '/admin/media/upload-intents'
     const post = async (path, data, status = 200) => {
       const response = await fetch(base + path, {
@@ -487,8 +493,8 @@ function directUploads(run, apiPath = '/api') {
       size: bytes.length,
       contentType: 'image/png',
     }
-    async function reserve() {
-      const { ticket, id, endpoint } = await post('', input, 201)
+    async function reserve(destination) {
+      const { ticket, id, endpoint } = await post('', { ...input, destination }, 201)
       const claims = await verifySanityUploadTicket(ticket, secret, { audience: endpoint })
       expect(claims.claimEndpoint).toBe(origin + apiPath + '/media/upload-intents/asset/' + id + '/claim')
       const path = '/asset/' + id
@@ -560,9 +566,12 @@ test(
         { contentType: 'text/html' },
         { contentType: 'image' },
         { subject: 'other' },
+        { destination: 'private' },
+        { destination: 'default' },
+        { destination: 'archive' },
       ])
         await post('', { ...input, ...invalid }, 400)
-      const a = await reserve(),
+      const a = await reserve('images'),
         b = await reserve()
       expect(await a.claim(b.ticket)).toBe(400)
       await a.cancel(400, b.ticket)
@@ -1182,3 +1191,80 @@ test('withdrawal retains rich content and media identifiers independently of new
     ])
   }, undefined, [story])
 }, 60000)
+
+test('named uploads reject private and ambiguous targets and read by persisted storage ID', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const images = fakeStorage('image-store')
+    const documents = fakeStorage('document-store')
+    const transfer = fakeStorage('transfer-store')
+    const asset = destinations => Model({
+      name: 'asset', localization: 'none', upload: { destinations, mimeTypes: ['image/png'] },
+      schema: { title: text({ required: true }) },
+    })
+    // The test owns the backing stores across host shutdown. Both providers use the same object key.
+    const client = ({ adapter }) => {
+      const { close, ...store } = adapter
+      return { ...store, put: input => adapter.put({ ...input, key: 'shared-key' }) }
+    }
+    const publicStore = fakeStorage('public-images')
+    const exposed = { ...publicStore.adapter, capabilities: { ...publicStore.adapter.capabilities, publiclyReadable: true } }
+    const stores = { images: client(images), documents: client(documents), private: transfer.adapter, exposed }
+    const models = [asset(['images', 'documents', 'exposed'])]
+    for (const purpose of ['private', 'unknown']) {
+      expect(() => compileAppSchema({ models: [asset([purpose])], providers: { storage: stores } })).toThrow('non-private')
+    }
+    for (const storage of [
+      { private: transfer.adapter, media: transfer.adapter },
+      { private: transfer.adapter, default: transfer.adapter },
+      { private: { ...transfer.adapter, id: 'local' } },
+    ]) {
+      expect(() => compileAppSchema({ models: [asset(undefined)], providers: { storage } })).toThrow('private transfer storage')
+    }
+    const schema = compilePostgresSchema(compileAppSchema({ models, providers: { storage: stores } }))
+    const plan = await diffSchema({ url, schema })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    const auth = { baseURL: 'http://127.0.0.1:4178', secret: crypto.randomUUID() }
+    const open = (storage, registered = models) => createAppHost({
+      models: registered, authentication: auth, database: { url, migrations: playgroundMigrations }, providers: { storage },
+    }, { production: false })
+    const credentials = { email: 'owner@example.test', password: crypto.randomUUID() }
+    const first = await open(stores)
+    let id
+    try {
+      await first.authentication.provisionSuperAdmin({ name: 'Owner', ...credentials })
+      const options = { actor: await login(first, credentials.email, credentials.password) }
+      const upload = destination => first.app.media.upload({ file: image('a.png'), destination, data: { title: 'A' } }, options)
+      const forbidden = image('blocked.png')
+      forbidden.stream = () => { throw new Error('Rejected uploads must not open the stream') }
+      await expect(first.app.media.upload({ file: forbidden, destination: 'unknown' }, options)).rejects.toThrow('allowed upload destination')
+      await expect(first.app.media.upload({ file: forbidden, destination: 'exposed' }, options)).rejects.toThrow('allowed upload destination')
+      const pdf = new File([bytes], 'private.pdf', { type: 'application/pdf' })
+      pdf.stream = forbidden.stream
+      await expect(first.app.media.upload({ file: pdf, destination: 'images' }, options)).rejects.toThrow('declared file type')
+      await expect(upload('private')).rejects.toThrow('allowed upload destination')
+      await expect(upload(undefined)).rejects.toThrow('allowed upload destination')
+      expect([images, documents, transfer, publicStore].flatMap(store => store.calls.all.filter(call => call.method === 'put'))).toEqual([])
+      id = (await upload('images')).document.id
+    } finally { await first.close() }
+    const offline = await open({ media: stores.documents }, [asset([])])
+    try {
+      const options = { actor: await login(offline, credentials.email, credentials.password) }
+      expect(await offline.app.media.get({ model: 'asset', id }, options)).toBeNull()
+      await expect(offline.app.media.upload({ file: image('disabled.png') }, options)).rejects.toThrow('allowed upload destination')
+      expect(documents.calls.all.filter(call => ['put', 'get'].includes(call.method))).toEqual([])
+    } finally { await offline.close() }
+    const second = await open({ ...stores, media: stores.documents })
+    try {
+      const options = { actor: await login(second, credentials.email, credentials.password) }
+      const other = Buffer.concat([bytes, Buffer.from('second')])
+      const uploaded = await second.app.media.upload({ file: new File([other], 'b.png', { type: 'image/png' }), data: { title: 'B' } }, options)
+      const current = await second.app.media.get({ model: 'asset', id: uploaded.document.id }, options)
+      expect(Buffer.from(await new Response(current.body).arrayBuffer())).toEqual(other)
+      expect(documents.calls.all.filter(call => call.method === 'put')).toHaveLength(1)
+      const file = await second.app.media.get({ model: 'asset', id }, options)
+      expect(Buffer.from(await new Response(file.body).arrayBuffer())).toEqual(bytes)
+      expect(images.calls.all.some(call => call.method === 'get')).toBe(true)
+    } finally { await second.close() }
+  })
+}, 30000)

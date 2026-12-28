@@ -3,7 +3,6 @@ import type { CompiledField, CompiledModel, CompiledSchema } from 'aonida/models
 import type { DatabaseOperations } from 'aonida/database'
 import type { RichTextFeatureRegistry } from './rich-text/features.js'
 import type { LocalTransactionAPI, OperationContext } from './types.js'
-import { effectiveModelLocales } from '../localization/localization.js'
 import { localizationReadiness, overlayFields } from './localization.js'
 import { referenceIssues, referenceProjections } from './integrity.js'
 import { inspectReferences } from './references.js'
@@ -26,12 +25,10 @@ function safe(fields: readonly CompiledField[]): CompiledField[] {
 // Pure, page-bounded preflight. No save hooks, application validators or repairs.
 export async function inspectHealthPage(db: DatabaseOperations, api: LocalTransactionAPI, schema: CompiledSchema,
   richText: RichTextFeatureRegistry, model: CompiledModel, ids: string[], stage: 'draft' | 'published',
-  selected: string | undefined, context: OperationContext, canInspect: (target: CompiledModel) => boolean) {
+  locales: readonly string[], selected: string | undefined, context: OperationContext, canInspect: (target: CompiledModel) => boolean) {
   const issues = new Map(ids.map(id => [id, [] as IntegrityIssue[]]))
   if (!ids.length) return issues
   const fields = safe(model.fields)
-  const state = model.localization !== 'none' ? await db.localization?.read() : undefined
-  const locales = state ? effectiveModelLocales(model, state) : []
   const codes = selected ? [selected] : locales
   if (codes.length > 32) throw new OperationError('QUERY_VALIDATION_ERROR', 'Select one language to inspect a large catalog.')
   const snapshots = await db.getLifecycleSnapshots({ model: model.id, ids })

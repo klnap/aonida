@@ -566,6 +566,8 @@ export interface BaseModel {
 }
 
 export interface UploadOptions {
+  /** Permitted managed storage purposes. An empty list disables new uploads. */
+  readonly destinations?: readonly string[]
   readonly mimeTypes?: readonly string[]
   readonly maxSizeBytes?: number
 }
@@ -816,6 +818,10 @@ export interface AppDefinition {
   readonly encryption?: import('../encryption.js').EncryptionConfig
   readonly inactiveModules?: readonly Module[]
   readonly providers?: {
+    /** Optional worker transport. Never started by a web host or configuration inspection. */
+    readonly queue?: {
+      start(jobs: Pick<import("../../../modules/jobs/jobs.js").JobsAPI, 'processBatch'>): Promise<{ close(): Promise<void> }>
+    }
     readonly cache?: import("../providers/cache/coordinator.js").CacheProvider
     readonly email?: import("../providers/email/index.js").EmailConfig | import("../providers/email/index.js").EmailAdapter
     /** Named storage instances. `media` defaults to LocalStorage at the application composition boundary. */

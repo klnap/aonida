@@ -102,6 +102,26 @@ const availability = Operation.query({
 })
 const stock = Module({ name: 'stock', api: { availability, label: () => 'Stock' } })
 const application = await createApp(Config({ database, modules: [stock] }))
+const requiredOnly = Module<ModulePeers<typeof stock>>()({
+  name: 'requiredOnly', modules: { required: ['stock'] },
+  api: ({ modules }) => ({
+    check: (id: string) => modules.get('stock').availability({ id }),
+  }),
+})
+const optionalOnly = Module<ModulePeers<typeof stock>>()({
+  name: 'optionalOnly', modules: { optional: ['stock'] },
+  api: ({ modules }) => ({
+    check: (id: string) => modules.optional('stock')?.availability({ id }),
+  }),
+})
+const reporting = await createApp(Config({ database, modules: [stock, requiredOnly, optionalOnly] }))
+const reported: boolean = (await reporting.services.requiredOnly.check('book')).available
+const optionalReport: boolean | undefined = (await reporting.services.optionalOnly.check('book'))?.available
+void [reported, optionalReport]
+// @ts-expect-error service methods cannot accept an actor through execution options
+reporting.services.stock.availability({ id: 'book' }, { actor: {} })
+// @ts-expect-error no implicit service methods
+reporting.services.stock.privateCount()
 const stockApi = application.services.stock
 const answer: boolean = (await stockApi.availability({ id: 'book' })).available
 void answer

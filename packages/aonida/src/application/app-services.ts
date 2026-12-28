@@ -26,6 +26,9 @@ import { createModelOperations } from '../execution/model-operations.js'
 import type { LocalAPI, LocalDocument, LocalTransactionAPI } from "../../../modules/content/types.js"
 import { RichTextFeatureRegistry } from "../../../modules/content/rich-text/features.js"
 import { PermissionRegistry } from "../../../modules/auth/permissions.js"
+import { isDocumentId } from '../models/identity.js'
+import { canReadEditorialDocument } from '../../../modules/auth/authorization.js'
+import { recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
 import { activeUserOperationContext } from "../../../modules/auth/access-management.js"
 import { createPublicationScheduling } from "../../../modules/content/publication/publication-scheduling.js"
 import type { PublicationScheduleAPI } from "../../../modules/content/publication/publication-scheduling.js"
@@ -63,7 +66,7 @@ import { createJobsAPI } from "../../../modules/jobs/jobs-runtime.js"
 import { createRedirectAPI, validateRedirectConfiguration } from "../../../modules/redirects/redirects.js"
 import type { RedirectAPI } from "../../../modules/redirects/redirects.js"
 import { NotificationRegistry, createNotificationAPI } from "../../../modules/notifications/registry.js"
-import { createNotificationEmailDelivery, createNotificationEmailJob } from "../../../modules/notifications/email-delivery.js"
+import { canDeliverCommentEmail, createNotificationEmailDelivery, createNotificationEmailJob } from "../../../modules/notifications/email-delivery.js"
 import type { NotificationAPI } from "../../../modules/notifications/registry.js"
 import { nativeModules } from './native-modules.js'
 import { referenceIndexFingerprint } from '../../../modules/content/integrity.js'
@@ -262,7 +265,8 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   const blocks = new BlockRegistry()
   for (const module of orderedModules) for (const block of module.blocks ?? []) blocks.register(block, module.name, fields)
   const richText = new RichTextFeatureRegistry(orderedModules)
-  const notifications = new NotificationRegistry(orderedModules.flatMap(module => module.notifications ?? []))
+  const notifications = new NotificationRegistry(orderedModules.flatMap(module =>
+    (module.notifications ?? []).map(definition => ({ ...definition, owner: module.name }))))
   const models = new ModelRegistry(config.models, orderedModules, fields, config)
   const permissions = new security.rbac.catalog(orderedModules, models.getAll())
   const events = new Set(orderedModules.flatMap(module => module.events ?? []))
@@ -469,7 +473,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const notificationEmailDelivery = email.deliveryAvailable && database?.jobs && database.documents.notifications
     ? createNotificationEmailDelivery() : undefined
   const notificationEmailJob = notificationEmailDelivery && database?.documents.notifications
-    ? createNotificationEmailJob(notifications, async (userId, category) => {
+    ? createNotificationEmailJob(notifications, async (userId, category, resource) => {
       let profile
       try { profile = await accessManagement.getOwnProfile(userId) }
       catch (error) {
@@ -477,6 +481,24 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
         throw error
       }
       if (!profile) return null
+      if (resource) {
+        const { kind, id, stage } = resource
+        const model = schema.models.find(item => item.id === resource.model)
+        // Other resource kinds need their own visibility check before rendering.
+        if ((kind !== 'document' && kind !== 'document.comment') || !model || !isDocumentId(id) || (stage !== 'draft' && stage !== 'published') ||
+            (stage === 'published' && !model.publishing)) return null
+        const context = await activeUserOperationContext(accessManagement, userId, crypto.randomUUID())
+        if (!context.authorization) return null
+        const actor = { type: 'user' as const, id: 'user:' + userId, name: profile.name, email: profile.email, ...context.authorization }
+        if (!canReadEditorialDocument(actor, model, stage)) return null
+        if (kind === 'document.comment' && !await canDeliverCommentEmail(database.documents.comments, actor, model, resource)) return null
+        const state = await project.get()
+        const locale = model.localization === 'none' ? undefined : resource.locale ?? state.defaultLocale
+        if (model.localization === 'none' ? resource.locale !== undefined : !locale || !effectiveModelLocales(model, state).includes(locale)) return null
+        const visible = await api.find({ model: model.id, stage, context, ...(locale && { locale }),
+          where: { id: { eq: id } }, pagination: { limit: 1 } })
+        if (!visible.results.some(record => record.id === id)) return null
+      }
       const preferences = await database.documents.notifications!.preferences(userId)
       return {
         email: profile.email,
@@ -548,7 +570,9 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     api: asValue(api),
     accessManagement: asValue(accessManagement),
     jobs: asFunction(buildJobs).singleton(),
-    mediaRuntime: asFunction(() => createMediaAPI(schema, api, storage, withTransaction, database, contentOptions, config.media?.serverProcessor, config.providers?.upload)).singleton(),
+    mediaRuntime: asFunction(() => createMediaAPI(schema, api, storage, withTransaction,
+      (model, context) => resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context })),
+      database, contentOptions, config.media?.serverProcessor, config.providers?.upload)).singleton(),
     hierarchy: asFunction(({ database, api, schema }) => createHierarchyAPI(database, api, schema.models)).singleton(),
     tags: asFunction(({ api, schema, accessManagement }) => createTags(api, schema.models, accessManagement, contentOptions)).singleton(),
   }).cradle

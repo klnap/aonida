@@ -15,21 +15,21 @@ import { allowsPublicMedia, resolvePublicMediaUrl } from '../content/public/medi
 import { enqueuePublicMediaChange } from '../content/public/outbox.js'
 import { OperationError } from "aonida/errors"
 import { createDocumentId, isDocumentId, searchModels } from 'aonida/models/identity'
-import type { CompiledSchema } from "aonida/models/schema"
+import type { CompiledModel, CompiledSchema } from "aonida/models/schema"
 import type { JsonValue } from 'aonida/models'
 import type { ContentAPIOptions } from '../content/public/types.js'
 import type { DatabaseAdapter, DatabaseTransaction } from "aonida/database"
 import type { MediaObjectRecord } from './persistence.js'
-import type { LocalAPI, LocalDocument } from '../content/types.js'
+import type { LocalAPI, LocalDocument, OperationContext, Where } from '../content/types.js'
 import { compileWhere } from '../content/query.js'
 import { normalizePagination, pageMetadata } from '../content/pagination.js'
-import { resolveRecordAccessRule, recordAccessContext } from "../auth/record-access.js"
 import type { StorageAdapter, StorageObjectMetadata } from "aonida/storage"
 import { SANITY_UPLOAD_PROTOCOL_VERSION, signSanityUploadTicket, verifyFinalizableSanityUploadContext, verifySanityUploadTicket } from './protocol/sanity-upload.js'
 
 export type MediaMetadata = Omit<StorageObjectMetadata, 'key'> & Pick<MediaFileDetails, 'width' | 'height' | 'duration' | 'format' | 'orientation' | 'rotation' | 'videoCodec' | 'audioCodec' | 'trackCount'> & { readonly kind: 'image' | 'video' | 'audio' | 'file' }
 
 export interface MediaUploadInput {
+  readonly destination?: string
   readonly model: string
   readonly filename: string
   readonly contentType: string
@@ -59,7 +59,7 @@ export interface MediaAPI {
   renditions(input: import('./catalog.js').MediaIdentity & { readonly context?: import('../content/types.js').OperationContext }): Promise<readonly import('./rendition.js').MediaRendition[]>
   createRendition(input: import('./rendition.js').MediaRenditionInput): Promise<import('./rendition.js').MediaRendition>
   createServerRendition(input: import('./catalog.js').MediaIdentity & { readonly recipe: import('./recipe.js').MediaRecipe; readonly filename?: string; readonly signal?: AbortSignal }): Promise<import('./rendition.js').MediaRendition>
-  createUploadTransfer(input: { readonly model: string; readonly filename: string; readonly contentType: string; readonly size: number; readonly subject: string; readonly origin: string }): Promise<import('./upload-transport.js').UploadTransfer>
+  createUploadTransfer(input: { readonly destination?: string; readonly model: string; readonly filename: string; readonly contentType: string; readonly size: number; readonly subject: string; readonly origin: string }): Promise<UploadTransfer>
   claimUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string }): Promise<void>
   completeUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string; readonly receipt: string; readonly subject: string }): Promise<{ readonly document: import('../content/types.js').LocalDocument; readonly file: Omit<import('aonida/storage').StorageObjectMetadata, 'key'> & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
   cancelUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string }): Promise<boolean>
@@ -69,6 +69,7 @@ export interface MediaAPI {
 }
 
 export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: Readonly<Record<string, StorageAdapter>>, transaction: LocalAPI['transaction'],
+  readAccess: (model: CompiledModel, context: OperationContext | undefined) => boolean | Where,
   database?: DatabaseAdapter, contentOptions?: ContentAPIOptions, serverProcessor?: import('./processor.js').ServerMediaProcessor,
   uploadTransport?: UploadTransport) {
   const models = new Map(schema.models.map(model => [model.id, model]))
@@ -81,6 +82,24 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
   }
   const storageAdapters = [...new Set(Object.values(storage))]
   const storageFor = (id: string) => storageAdapters.find(adapter => adapter.id === id)
+  function uploadAdapter(model: CompiledModel, fallback: StorageAdapter, choice?: string, directStorage?: string) {
+    const allowed = model.upload!.destinations
+    if (choice === undefined && !allowed) return fallback
+    const names = (allowed ?? []).filter(name => !directStorage || storage[name]?.id === directStorage)
+    const selected = choice ?? names.find(name => storage[name] === fallback) ?? (names.length === 1 ? names[0] : undefined)
+    if (!selected || !names.includes(selected) || !storage[selected] || storage[selected] === storage.private) {
+      throw new OperationError('INVALID_OPERATION', 'Choose an allowed upload destination.')
+    }
+    return storage[selected]
+  }
+  function checkPendingUpload(model: CompiledModel, adapter: StorageAdapter, intent: NonNullable<MediaObjectRecord['uploadIntent']>) {
+    const upload = model.upload!
+    if ((upload.destinations && !upload.destinations.some(name => storage[name] === adapter)) ||
+        !isMimeAllowed(upload.mimeTypes, intent.contentType) ||
+        intent.size > Math.min(upload.maxSizeBytes, uploadTransport?.maxSizeBytes ?? 90_000_000)) {
+      throw new OperationError('INVALID_OPERATION', 'The pending upload no longer meets the collection policy.', { errorReason: 'mediaUploadIntentUnavailable' })
+    }
+  }
   const uploadEndpoint = () => `${uploadTransport?.endpoint.replace(/\/$/, '')}/sanity-storage/upload`
   const modelFor = (id: string) => {
     const model = models.get(id)
@@ -149,9 +168,10 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       throw new OperationError('INVALID_DOCUMENT_ID', 'Invalid asset identity.', { errorReason: 'mediaAssetUnavailable' })
     }
   }
-  const createUploadTransfer = async (input: { model: string; filename: string; contentType: string; size: number; subject: string; origin: string }): Promise<UploadTransfer> => {
+  const createUploadTransfer: MediaAPI['createUploadTransfer'] = async input => {
     if (!uploadTransport) throw new OperationError('INVALID_OPERATION', 'An external upload transport is not configured.', { errorReason: 'mediaUploadTransportUnavailable' })
-    const { model, adapter } = modelFor(input.model)
+    const { model, adapter: fallback } = modelFor(input.model)
+    const adapter = uploadAdapter(model, fallback, input.destination, uploadTransport.storage)
     requireLifecycleAction(model, 'create')
     if (adapter.id !== uploadTransport.storage || !adapter.capabilities.directUpload) throw new OperationError('INVALID_OPERATION', `Storage provider "${adapter.id}" does not support configured external uploads.`, { errorReason: 'mediaUploadTransportUnavailable' })
     const filename = sanitizeFilename(input.filename)
@@ -194,9 +214,11 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     const claims = await verifySanityUploadTicket(input.ticket, uploadTransport.secret, { audience: uploadEndpoint() })
     if (claims.collection !== input.model || claims.nonce !== intent.nonce || claims.subject !== intent.subject || claims.claimEndpoint !== intent.claimEndpoint || claims.filename !== intent.filename || claims.mimeType !== intent.contentType || claims.size !== intent.size) throw new OperationError('INVALID_OPERATION', 'The upload ticket does not match the persisted intent.', { errorReason: 'mediaUploadIntentUnavailable' })
     if (Date.parse(intent.expiresAt) <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent has expired.', { errorReason: 'mediaUploadIntentExpired' })
-    const { model, adapter } = modelFor(input.model)
+    const { model } = modelFor(input.model)
+    const adapter = storageFor(object.storage)
     if (activeIntent) requireLifecycleAction(model, 'create')
-    if (adapter.id !== object.storage || adapter.id !== uploadTransport.storage || !adapter.capabilities.directUpload) throw new OperationError('INVALID_OPERATION', 'The upload destination no longer matches the authorized provider.', { errorReason: 'mediaUploadTransportUnavailable' })
+    if (!adapter || adapter.id !== uploadTransport.storage || !adapter.capabilities.directUpload) throw new OperationError('INVALID_OPERATION', 'The upload destination no longer matches the authorized provider.', { errorReason: 'mediaUploadTransportUnavailable' })
+    if (activeIntent) checkPendingUpload(model, adapter, intent)
     await transaction(async (_tx, db) => {
       const journal = dbMedia(db)
       const current = await journal.lockObject(input)
@@ -233,9 +255,10 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     if (context.ticket.collection !== input.model || context.ticket.subject !== input.subject || context.ticket.nonce !== intent.nonce || intent.subject !== input.subject || context.receipt.assetId !== intent.providerObjectKey && intent.providerObjectKey !== undefined) throw new OperationError('INVALID_OPERATION', 'The upload receipt does not match the authorized intent.', { errorReason: 'mediaUploadCompletionInvalid' })
     const objectKey = context.receipt.assetId
     if (typeof objectKey !== 'string' || objectKey.length > 255 || !/^(?:image|file)-[A-Za-z0-9_-]+-[A-Za-z0-9._-]+$/.test(objectKey)) throw new OperationError('INVALID_OPERATION', 'The provider object identity is invalid.', { errorReason: 'mediaUploadCompletionInvalid' })
-    const { model, adapter } = modelFor(input.model)
+    const { model } = modelFor(input.model)
+    const adapter = storageFor(initial.storage)
     requireLifecycleAction(model, 'create')
-    if (adapter.id !== initial.storage || adapter.id !== uploadTransport?.storage || !adapter.capabilities.directUpload) throw new OperationError('INVALID_OPERATION', 'The completion destination does not match the authorized provider.', { errorReason: 'mediaUploadTransportUnavailable' })
+    if (!adapter || adapter.id !== uploadTransport?.storage || !adapter.capabilities.directUpload) throw new OperationError('INVALID_OPERATION', 'The completion destination does not match the authorized provider.', { errorReason: 'mediaUploadTransportUnavailable' })
     const receiptHash = createHash('sha256').update(input.receipt).digest('hex')
     if (intent.status === 'completed') {
       if (intent.receiptHash !== receiptHash && intent.providerObjectKey !== objectKey) throw new OperationError('INVALID_OPERATION', 'The receipt identifies a different provider object than the completed upload.', { errorReason: 'mediaUploadCompletionInvalid' })
@@ -244,6 +267,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       if (document && metadata) return { document, file: enrich(metadata) }
       throw new OperationError('UPLOAD_FAILED', 'The completed upload is not available for recovery.', { errorReason: 'mediaUploadOutcomeUnknown' })
     }
+    checkPendingUpload(model, adapter, intent)
     if (intent.status !== 'claimed' || Date.parse(intent.expiresAt) + 15 * 60_000 <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent is not claimed or its receipt has expired.', { errorReason: 'mediaUploadIntentUnavailable' })
     if (context.receipt.size !== intent.size || context.receipt.filename !== intent.filename || context.receipt.mimeType !== intent.contentType || context.receipt.dataset !== context.ticket.dataset || context.receipt.projectId !== context.ticket.projectId) throw new OperationError('INVALID_OPERATION', 'The signed upload receipt does not match the persisted intent.', { errorReason: 'mediaUploadCompletionInvalid' })
     const metadata = await adapter.stat(objectKey)
@@ -325,7 +349,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const modelsToQuery = requestedModels.filter(id => {
         const model = models.get(id)
         if (!model) return false
-        const result = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: id, context: input.context }))
+        const result = readAccess(model, input.context)
         if (result === false) return false
         const where = typeof result === 'boolean' ? undefined : compileWhere(model, result)
         recordWhereByModel.push({ model: id, ...(where ? { where } : {}) })
@@ -363,7 +387,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const page = mediaInteger(input.page ?? 1, 1, 10000)
       const recordWhereByModel: { model: string; where?: import("../../aonida/src/database/types.js").DatabasePredicate; deny?: boolean }[] = []
       for (const source of schema.models) {
-        const access = resolveRecordAccessRule(source.access?.read, recordAccessContext({ operation: 'read', model: source.id, context: input.context }))
+        const access = readAccess(source, input.context)
         if (access === false) recordWhereByModel.push({ model: source.id, deny: true })
         else if (typeof access === 'object') {
           const where = compileWhere(source, access)
@@ -503,7 +527,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       if (plan.page > 10000 || (input.search?.length ?? 0) > 200) {
         throw new OperationError('INVALID_OPERATION', 'Invalid asset search.', { errorReason: 'mediaSearchInvalid' })
       }
-      const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context }))
+      const access = readAccess(model, input.context)
       if (access === false) return { results: [], pagination: pageMetadata(plan, 0, { total: 0, prev: false, next: false }) }
       const where = typeof access === 'boolean' ? undefined : compileWhere(model, access)
       const searchFields = metadataFields(model.id, input.context)
@@ -651,9 +675,14 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       return { indexed, cleaned, issues }
     },
     async upload(input: MediaUploadInput) {
-      const { model, adapter } = modelFor(input.model)
+      const { model, adapter: fallback } = modelFor(input.model)
+      const adapter = uploadAdapter(model, fallback, input.destination)
       requireLifecycleAction(model, 'create')
       const filename = sanitizeFilename(input.filename)
+      const declared = input.contentType?.split(';', 1)[0]?.trim().toLowerCase()
+      if (model.upload!.destinations && declared && declared !== 'application/octet-stream' && !isMimeAllowed(model.upload!.mimeTypes, declared)) {
+        throw new OperationError('INVALID_OPERATION', 'The declared file type is not allowed.', { errorReason: 'mediaTypeNotAllowed', params: { mime: declared } })
+      }
       const { stream, sample } = await prefix(input.body, 256 * 1024)
       const id = createDocumentId(model.idPrefix)
       activeUploads.add(id)
