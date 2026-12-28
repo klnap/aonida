@@ -1,3 +1,5 @@
+import { submitChannel } from './channel-delivery.js'
+import type { DeliveryStore } from './channel-types.js'
 import { renderNotificationEmail } from './localized-email.js'
 import { z } from 'zod'
 import { Job, JobError } from '../jobs/jobs.js'
@@ -17,7 +19,8 @@ const jobInput = z.object({
 
 /** Durable, one-recipient-at-a-time email delivery using the application's shared Email Service. */
 export function createNotificationEmailJob(registry: NotificationRegistry,
-  resolveRecipient: (userId: string, category: string, resource: NotificationEmailJobInput['resource']) => Promise<NotificationEmailRecipient | null>) {
+  resolveRecipient: (userId: string, category: string, resource: NotificationEmailJobInput['resource']) => Promise<NotificationEmailRecipient | null>,
+  deliveries?: DeliveryStore) {
   return Job({
     name: jobName,
     input: jobInput,
@@ -31,7 +34,12 @@ export function createNotificationEmailJob(registry: NotificationRegistry,
       }
       const resource = input.resource as NotificationEmailJobInput['resource']
       const recipient = await resolveRecipient(input.recipientId, definition.category, resource)
-      if (!recipient || !recipient.emailEnabled) return { accepted: true, skipped: true }
+      const deliveryKey = ctx?.idempotencyKey && await idempotencyIdentity(input.recipientId, ctx.idempotencyKey)
+      const identity = deliveryKey ? { channel: 'email' as const, deliveryId: deliveryKey.slice('notification-email:'.length) } : undefined
+      if (!recipient || !recipient.emailEnabled) {
+        if (deliveries && identity) await submitChannel(deliveries, identity)
+        return { accepted: true, skipped: true }
+      }
       if (!/^[^\s@<>\r\n]+@[^\s@<>\r\n]+\.[^\s@<>\r\n]+$/.test(recipient.email) || recipient.email.length > 320) {
         throw new JobError('The active notification recipient has an invalid email address.', { retryable: false, code: 'NOTIFICATION_RECIPIENT_INVALID' })
       }
@@ -46,17 +54,21 @@ export function createNotificationEmailJob(registry: NotificationRegistry,
         throw new JobError(message, { retryable: false, code: 'EMAIL_RENDER_FAILED' })
       }
       const { subject, html, text } = rendered
-      let result
-      try {
-        result = await app.email.send({ to: recipient.email, subject, html, text,
-          ...(ctx?.idempotencyKey && { deliveryKey: await idempotencyIdentity(input.recipientId, ctx.idempotencyKey) }) })
-      } catch {
-        throw new JobError('Email submission requires reconciliation.', { retryable: false, code: 'EMAIL_OUTCOME_UNKNOWN' })
+      const send = async () => {
+        let result
+        try {
+          result = await app.email.send({ to: recipient.email, subject, html, text,
+            ...(deliveryKey && { deliveryKey }) })
+        } catch {
+          throw new JobError('Email submission requires reconciliation.', { retryable: false, code: 'EMAIL_OUTCOME_UNKNOWN' })
+        }
+        const address = recipient.email.toLowerCase()
+        return result.outcomes?.find(item => item.address.toLowerCase() === address)?.disposition ??
+          (result.rejectedRecipients?.some(item => item.toLowerCase() === address) ? 'terminal' :
+            result.disposition ?? (result.accepted ? 'accepted' : 'unknown'))
       }
-      const address = recipient.email.toLowerCase()
-      const outcome = result.outcomes?.find(item => item.address.toLowerCase() === address)?.disposition ??
-        (result.rejectedRecipients?.some(item => item.toLowerCase() === address) ? 'terminal' :
-          result.disposition ?? (result.accepted ? 'accepted' : 'unknown'))
+      const outcome = deliveries && identity ? await submitChannel(deliveries, identity, send) : await send()
+      if (outcome === 'delivered') return { accepted: true }
       if (outcome === 'skipped') return { accepted: true, skipped: true }
       if (outcome !== 'accepted') {
         throw new JobError('The email provider did not confirm acceptance.', {

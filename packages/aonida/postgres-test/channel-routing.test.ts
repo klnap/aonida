@@ -69,6 +69,8 @@ test('routes each occurrence independently, rechecks consent and correlates term
       await runtime.jobs.processBatch({ limit: 10 })
       expect(attempts).toHaveLength(2)
       const states = await sql`SELECT channel, state, attempts FROM public.cms_notification_deliveries`
+      expect(states).toContainEqual({ channel: 'email', state: 'accepted', attempts: 1 })
+      expect(states).toContainEqual({ channel: 'email', state: 'skipped', attempts: 0 })
       expect(states).toContainEqual({ channel: 'sms', state: 'skipped', attempts: 0 })
       expect(states).toContainEqual({ channel: 'orders:chat', state: 'unknown', attempts: 1 })
     } finally { await runtime.close() }

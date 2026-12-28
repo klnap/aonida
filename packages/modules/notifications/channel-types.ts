@@ -20,7 +20,7 @@ export interface DeliveryStatus extends DeliveryAttempt {
 export interface DeliveryStore {
   /** Insert unknown before calling transport. Only a proven retryable failure permits another claim. */
   claim(input: DeliveryAttempt & { readonly skipped: boolean }): Promise<boolean>
-  settle(input: DeliveryAttempt & { readonly state: Exclude<DeliveryState, 'skipped' | 'delivered'> }): Promise<void>
+  settle(input: DeliveryAttempt & { readonly state: Exclude<DeliveryState, 'delivered'> }): Promise<void>
   /** Called by trusted adapters after authenticating the provider receipt. */
   confirm(input: DeliveryAttempt): Promise<boolean>
   status(input: DeliveryIdentity): Promise<DeliveryStatus | null>

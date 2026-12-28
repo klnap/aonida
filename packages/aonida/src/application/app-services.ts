@@ -522,11 +522,11 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       emailEnabled: preferences.some(preference => preference.category === category && preference.channel === 'email' && preference.enabled),
     }
   }
-  const notificationEmailJob = notificationEmailDelivery ? createNotificationEmailJob(notifications, resolveRecipient) : undefined
+  const notificationEmailJob = notificationEmailDelivery ? createNotificationEmailJob(notifications, resolveRecipient, notificationStore?.deliveries) : undefined
   if (notifications.hasExtensions && (!notificationStore?.deliveries || !database?.jobs))
     throw new OperationError('INVALID_CONFIG', 'Notification channel extensions require durable notification and job storage.')
   const extensionJob = notifications.hasExtensions && notificationStore?.deliveries
-    ? channelJob(notifications, { ...notificationStore, deliveries: notificationStore.deliveries }, resolveRecipient) : undefined
+    ? channelJob(notifications, notificationStore, notificationStore.deliveries, resolveRecipient) : undefined
   const notificationAPI = createNotificationAPI(notifications, database?.documents.notifications,
     database ? callback => database.transaction(callback) : undefined, notificationEmailDelivery)
   // These factories contribute handlers to Jobs. Resolve Jobs only when a handler runs.

@@ -23,7 +23,7 @@ export async function enqueueChannel(jobs: NonNullable<DatabaseTransaction['jobs
   })
 }
 
-type Submission = Exclude<DeliveryState, 'skipped' | 'delivered'>
+type Submission = Exclude<DeliveryState, 'delivered'>
 
 /** Commit a one-use attempt before external IO. A lost response remains unknown, even on worker restart. */
 export async function submitChannel(store: DeliveryStore, identity: DeliveryIdentity,
@@ -38,16 +38,16 @@ export async function submitChannel(store: DeliveryStore, identity: DeliveryIden
   let state: Submission
   try {
     const result = await submit(attempt)
-    state = ['accepted', 'retryable', 'terminal'].includes(result) ? result : 'unknown'
+    state = ['accepted', 'retryable', 'terminal', 'skipped'].includes(result) ? result : 'unknown'
   } catch { state = 'unknown' }
   await store.settle({ ...attempt, state })
-  if (state !== 'accepted') throw new JobError('Notification channel did not confirm acceptance.', {
+  if (state !== 'accepted' && state !== 'skipped') throw new JobError('Notification channel did not confirm acceptance.', {
     retryable: state === 'retryable', code: 'CHANNEL_' + state.toUpperCase(),
   })
   return state
 }
 
-export function channelJob(registry: NotificationRegistry, storage: NotificationStorage & { deliveries: DeliveryStore },
+export function channelJob(registry: NotificationRegistry, storage: NotificationStorage, deliveries: DeliveryStore,
   eligible: (userId: string, category: string, resource: NotificationEmailJobInput['resource']) => Promise<unknown>) {
   return Job({
     name, input: inputSchema, maxAttempts: 5, timeoutMs: 60_000, manualRetry: false,
@@ -62,7 +62,7 @@ export function channelJob(registry: NotificationRegistry, storage: Notification
       const consent = async () => (await storage.preferences(recipientId)).some(item =>
         item.category === definition.category && item.channel === adapter.id && item.enabled)
       if (!await eligible(recipientId, definition.category, resource) || !await consent())
-        return { state: await submitChannel(storage.deliveries, identity) }
+        return { state: await submitChannel(deliveries, identity) }
       let destination: string | undefined
       try {
         const target = await adapter.resolve(recipientId)
@@ -72,10 +72,10 @@ export function channelJob(registry: NotificationRegistry, storage: Notification
       } catch {
         throw new JobError('Notification destination unavailable.', { retryable: false, code: 'CHANNEL_RESOLUTION_FAILED' })
       }
-      if (!destination || !await consent()) return { state: await submitChannel(storage.deliveries, identity) }
+      if (!destination || !await consent()) return { state: await submitChannel(deliveries, identity) }
       const verified = destination
       ctx.signal.throwIfAborted()
-      return { state: await submitChannel(storage.deliveries, identity, attempt =>
+      return { state: await submitChannel(deliveries, identity, attempt =>
         adapter.send({ ...attempt, type, destination: verified, data, resource, signal: ctx.signal })) }
     },
   })

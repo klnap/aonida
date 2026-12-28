@@ -8,7 +8,7 @@ const rows = async (db: Executor, query: SQL) => await db.execute(query) as Row[
 const deliveryIdPattern = /^[0-9a-f]{64}$/
 const channelPattern = /^(?:email|sms|[a-z][a-z0-9-]{0,62}:[a-z][a-z0-9-]{0,62})$/
 const attemptIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const settlementStates = new Set<DeliveryState>(['accepted', 'retryable', 'terminal', 'unknown'])
+const settlementStates = new Set<DeliveryState>(['accepted', 'retryable', 'terminal', 'unknown', 'skipped'])
 
 function identity(input: DeliveryIdentity) {
   if (!input || !deliveryIdPattern.test(input.deliveryId) || !channelPattern.test(input.channel))
@@ -45,7 +45,8 @@ export function postgresNotificationDeliveries(db: Executor): DeliveryStore {
     async settle(input) {
       attempt(input)
       if (!settlementStates.has(input.state)) throw new TypeError('Invalid notification delivery settlement state.')
-      const result = await rows(db, sql`update public.cms_notification_deliveries set state = ${input.state}, updated_at = clock_timestamp()
+      const result = await rows(db, sql`update public.cms_notification_deliveries set state = ${input.state},
+        attempts = attempts - ${input.state === 'skipped' ? 1 : 0}, updated_at = clock_timestamp()
         where delivery_id = ${input.deliveryId} and channel = ${input.channel} and attempt_id = ${input.attemptId}::uuid
           and state = 'unknown' returning delivery_id`)
       if (result.length !== 1) {
