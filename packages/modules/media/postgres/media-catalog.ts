@@ -128,6 +128,12 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
           : sql`false`
         ownerAccess.push(sql`(owner_model <> ${access.model} OR ${working} OR ${published})`)
       }
+      const hiddenUsage = (input.visibility ?? []).flatMap(access => access.paths.map(path => {
+        const normalized = sql`regexp_replace(media_reference.path, '\\[[^]]*\\]|\\{[^}]*\\}', '', 'g')`
+        return sql`(media_reference.owner_model = ${access.model} AND (
+          ${normalized} = ${path} OR left(${normalized}, length(${path}) + 1) = ${path} || '.'
+        ))`
+      }))
       const titleBranches: SQL[] = []
       for (const [model, entry] of models) {
         for (const scope of ['working', 'published', 'revision'] as const) {
@@ -150,7 +156,8 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
         WITH refs AS (
           SELECT *, (path LIKE '%.poster' OR ${assetPoster}) AS poster
           FROM public.media_reference WHERE asset_model = ${input.model} AND asset_id = ${input.id}
-            ${ownerAccess.length ? sql`AND ${sql.join(ownerAccess, sql` AND `)}` : sql``}
+          ${ownerAccess.length ? sql`AND ${sql.join(ownerAccess, sql` AND `)}` : sql``}
+          ${hiddenUsage.length ? sql`AND NOT (${sql.join(hiddenUsage, sql` OR `)})` : sql``}
         ), page AS (
           SELECT *, row_number() OVER (ORDER BY scope, owner_model, owner_id, locale, record_id, path) AS page_ordinal
           FROM refs ORDER BY scope, owner_model, owner_id, locale, record_id, path
@@ -230,9 +237,15 @@ function catalogEntry(row: Row): MediaCatalogEntry {
 }
 
 function referenceEntry(row: Row): MediaReferenceEntry {
+  const model = String(row.owner_model)
+  const id = String(row.owner_id)
+  const recordId = String(row.record_id)
+  const locale = row.locale ? String(row.locale) : null
+  const scope = row.scope as MediaReferenceEntry['scope']
+  const path = String(row.path)
   return {
-    model: String(row.owner_model), id: String(row.owner_id), recordId: String(row.record_id),
-    locale: row.locale ? String(row.locale) : null, scope: row.scope as MediaReferenceEntry['scope'],
-    path: String(row.path), title: typeof row.title === 'string' ? row.title : null, poster: Boolean(row.poster),
+    occurrenceId: JSON.stringify([model, id, recordId, locale, scope, path]),
+    model, id, recordId, locale, scope, path,
+    title: typeof row.title === 'string' ? row.title : null, poster: Boolean(row.poster),
   }
 }

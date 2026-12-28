@@ -1078,6 +1078,7 @@ test('asset usage redacts restricted paths and counts only authorized owners bef
     schema: {
       title: text({ required: false }),
       cover: mediaField({ required: false }),
+      copy: mediaField({ required: false }),
       info: group({ required: false, fields: { internal: mediaField({ required: false, trackChanges: false }) } }),
     },
   })
@@ -1094,7 +1095,7 @@ test('asset usage redacts restricted paths and counts only authorized owners bef
       const create = (title) =>
         host.services.api.create({
           model: 'gallery',
-          data: { title, cover, info: { internal: cover } },
+          data: { title, cover, copy: cover, info: { internal: cover } },
         })
       const visible = await create('Visible')
       await create('Private')
@@ -1114,12 +1115,10 @@ test('asset usage redacts restricted paths and counts only authorized owners bef
           total: 2,
           working: 2,
           documents: 1,
-          docs: [{ id: visible.id, title: 'Visible', model: 'gallery' }],
         })
-      expect([first.docs[0].path, second.docs[0].path].sort()).toEqual([
-        'Restricted field',
-        'cover',
-      ])
+      expect([first.docs[0].path, second.docs[0].path]).toEqual(['copy', 'cover'])
+      expect([first.docs[0].id, second.docs[0].id]).toEqual([visible.id, visible.id])
+      expect(new Set([first.docs[0].occurrenceId, second.docs[0].occurrenceId]).size).toBe(2)
       expect((await read(3)).docs).toEqual([])
       expect(await media.deleteMany([asset], options)).toMatchObject([
         { status: 'blocked', reason: 'assetReferenced' },
@@ -1236,7 +1235,6 @@ test('Management pages media and redacted references consistently with the authe
         expect(response.headers.get('cache-control')).toContain('no-store')
         return response.json()
       }
-      const paths = []
       for (const [page, asset] of [
         [1, first],
         [2, second],
@@ -1246,16 +1244,14 @@ test('Management pages media and redacted references consistently with the authe
         expect(catalog.result).toEqual(
           await client.mediaCatalog({ model: ['asset'], sort: 'filename', pagination: { limit: 1, page, total: true } }),
         )
-        const result = await read(usage + '?limit=1&page=' + page)
-        expect(result).toMatchObject({
-          contractVersion: 1,
-          usage: { total: 2, documents: 1, docs: [{ id: owner.id }] },
-        })
-        paths.push(result.usage.docs[0].path)
-        expect(JSON.stringify(result)).not.toContain('internal')
       }
-      expect(paths.sort()).toEqual(['Restricted field', 'photo'])
-      expect((await read(usage + '?limit=1&page=3')).usage.docs).toEqual([])
+      const result = await read(usage + '?limit=1&page=1')
+      expect(result).toMatchObject({
+        contractVersion: 1,
+        usage: { total: 1, documents: 1, docs: [{ id: owner.id, path: 'photo' }] },
+      })
+      expect(JSON.stringify(result)).not.toContain('internal')
+      expect((await read(usage + '?limit=1&page=2')).usage.docs).toEqual([])
       for (const url of [
         usage + '?page=1&page=2',
         usage + '?limit=51',

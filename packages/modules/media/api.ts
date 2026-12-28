@@ -3,6 +3,7 @@ import { administrativeFields } from '../content/search.js'
 import { validateTagFilter } from '../content/tags.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { parseMediaFilterExpression } from './catalog.js'
+import { hiddenMediaUsagePaths } from './usage-paths.js'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { mediaKinds, mediaSorts } from './catalog.js'
 import type { MediaDeleteResult, MediaFileDetails, MediaIdentity } from './catalog.js'
@@ -741,12 +742,12 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
           }
         }
       }
-      const result = await queryMedia().listUsage({ model: input.model, id: input.id, limit, offset: (page - 1) * limit, recordWhereByModel })
-      return { ...result, docs: result.docs.map(ref => {
-        const path = ref.path.replace(/\[[^\]]*\]|\{[^}]*\}/g, '')
-        const fields = models.get(ref.model)?.fields
-        return hiddenPath(fields, path.split('.')) ? { ...ref, path: 'Restricted field' } : ref
-      }) }
+      const visibility = schema.models.map(source => ({
+        model: source.id,
+        paths: hiddenMediaUsagePaths(source.fields).map(path => path.replaceAll('[*]', '')),
+      }))
+      const result = await queryMedia().listUsage({ model: input.model, id: input.id, limit, offset: (page - 1) * limit, recordWhereByModel, visibility })
+      return result
     },
     async renditions(input): Promise<readonly MediaRendition[]> {
       checkIdentity(input)
@@ -1142,13 +1143,6 @@ function mediaDate(value?: string): string | undefined {
     throw new OperationError('INVALID_OPERATION', 'Invalid media date.', { errorReason: 'mediaDateRangeInvalid' })
   }
   return value
-}
-function hiddenPath(fields: readonly import("../../aonida/src/models/schema.js").CompiledField[] | undefined, segments: readonly string[]): boolean {
-  const field = fields?.find(field => field.name === segments[0])
-  if (!field) return false
-  if (field.trackChanges === false) return true
-  const rest = segments.slice(1)
-  return rest.length > 0 && (hiddenPath(field.fields, rest) || !!field.blocks?.some(block => hiddenPath(block.fields, rest)))
 }
 function sanitizeFilename(value: string): string {
   if (typeof value !== 'string' || value.length > 255 || /[\u0000-\u001f\u007f]/.test(value)) throw new OperationError('INVALID_OPERATION', 'The original filename is invalid.', { errorReason: 'mediaFileNameInvalid' })
