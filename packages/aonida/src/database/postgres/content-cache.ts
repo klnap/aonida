@@ -86,9 +86,11 @@ export async function provisionCache(url: string, logical: CompiledSchema) {
         }
       }
       const layout = cacheLayout(schema)
-      // A conflicting, application-owned trigger must cause provisioning to fail.
+      // pg_restore resolves regclass names but copies plain trigger OIDs verbatim.
+      // Only accept a changed OID when the trigger carries our persisted ownership mark.
       const previous = await tx.execute(sql`SELECT n.nspname, c.relname FROM public.aonida_cache_sources s
-        JOIN pg_trigger t ON t.oid=s.handler AND t.tgrelid=s.relation
+        JOIN pg_trigger t ON t.tgrelid=s.relation AND
+          (t.oid=s.handler OR obj_description(t.oid, 'pg_trigger')='aonida:content-cache:v1')
         JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE t.tgname='aonida_cache_version' AND t.tgfoid='public.aonida_cache_advance()'::regprocedure`)
       for (const row of previous) {
@@ -108,6 +110,7 @@ export async function provisionCache(url: string, logical: CompiledSchema) {
         const table = sql.identifier(...name.split('.'))
         await tx.execute(sql`CREATE TRIGGER aonida_cache_version AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE
           ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION public.aonida_cache_advance()`)
+        await tx.execute(sql`COMMENT ON TRIGGER aonida_cache_version ON ${table} IS 'aonida:content-cache:v1'`)
         await tx.execute(sql`INSERT INTO public.aonida_cache_sources SELECT ${model},tgrelid,oid,${layout}
           FROM pg_trigger WHERE tgrelid=to_regclass(${name}) AND tgname='aonida_cache_version'`)
         await tx.execute(sql`INSERT INTO public.aonida_cache_versions(model,slot) VALUES (${model},-1) ON CONFLICT DO NOTHING`)

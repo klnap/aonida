@@ -642,12 +642,12 @@ function diagnostic(error: unknown): ReturnType<typeof diagnosticFromError> {
 }
 
 async function watchDevelopment(): Promise<number> {
-  type Worker = { exited: Promise<number>; close(): Promise<void> }
+  type Worker = { exited: Promise<number>; pid: number; revision: number; close(): Promise<void> }
   let worker: Worker | undefined
   let revision = 0
   const host = new DevelopmentHost<Worker>(async () => {
     if (!revision) revision = 1
-    const process = Bun.spawn([globalThis.process.execPath, '--watch', import.meta.path, '__dev-worker'], {
+    const process = Bun.spawn([globalThis.process.execPath, import.meta.path, '__dev-worker'], {
       cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit',
       env: { ...globalThis.process.env, AONIDA_DEV_SUPERVISOR: String(globalThis.process.pid), AONIDA_DEV_REVISION: String(revision) },
     })
@@ -656,6 +656,7 @@ async function watchDevelopment(): Promise<number> {
     let closing: Promise<void> | undefined
     return {
       exited,
+      pid: process.pid, revision,
       close() {
         if (!closing) {
           if (running) process.kill('SIGTERM')
@@ -666,10 +667,81 @@ async function watchDevelopment(): Promise<number> {
     }
   })
   let changed = false
+  let candidate = 0
+  let candidateTimer: ReturnType<typeof setTimeout> | undefined
+  let cancelCandidate: (() => void) | undefined
   let resumeChange: (() => void) | undefined
   let watchers: ReturnType<typeof watch>[] = []
+  const candidateWork = new Set<Promise<void>>()
   const stop = new AbortController()
-  const shutdown = () => { stop.abort(); resumeChange?.(); void host.active?.resource.close() }
+  const shutdown = () => {
+    stop.abort()
+    if (candidateTimer) clearTimeout(candidateTimer)
+    cancelCandidate?.()
+    resumeChange?.()
+    void host.active?.resource.close()
+  }
+  const validateCandidate = async (requested: number, requestedRevision: number) => {
+    let directory: string | undefined
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    let timedOut = false
+    try {
+      directory = await mkdtemp(join(tmpdir(), 'aonida-dev-candidate-'))
+      const resultFile = join(directory, 'result.json')
+      if (stop.signal.aborted || requested !== candidate) return
+      const environment: NodeJS.ProcessEnv = { ...process.env, AONIDA_CLI_RESULT: resultFile }
+      delete environment.AONIDA_DEV_SUPERVISOR
+      const validation = Bun.spawn([process.execPath, fileURLToPath(import.meta.url), 'config:validate', '--json'], {
+        cwd: root, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', env: environment,
+      })
+      cancelCandidate = () => validation.kill('SIGKILL')
+      timeout = setTimeout(() => {
+        timedOut = true
+        validation.kill('SIGKILL')
+      }, 45_000)
+      const exit = await validation.exited
+      clearTimeout(timeout)
+      if (stop.signal.aborted || requested !== candidate) return
+      cancelCandidate = undefined
+      let diagnostic: ReturnType<typeof diagnosticFromError> | undefined
+      let valid = false
+      try {
+        const result = JSON.parse(readFileSync(resultFile, 'utf8'))
+        diagnostic = result.diagnostic
+        valid = result.checks?.some((check: { capability: string; status: string }) =>
+          check.capability === 'configuration' && check.status === 'healthy') === true
+      } catch { /* Missing or malformed output cannot authorize a restart. */ }
+      if (exit !== 0 || !valid || timedOut) {
+        const previous = await developmentStatus(root)
+        if (stop.signal.aborted || requested !== candidate) return
+        const serving = worker && 'activeRevision' in previous &&
+          previous.activeRevision === worker.revision && previous.workerPid === worker.pid
+        await recordDevelopment({
+          phase: 'configuration',
+          code: timedOut ? 'CONFIGURATION_VALIDATION_TIMEOUT' : diagnostic?.code ?? 'CONFIGURATION_INVALID',
+          ...(!timedOut && diagnostic ? { diagnostic } : {}),
+          revision: requestedRevision,
+          ...(serving && worker ? { activeRevision: worker.revision, workerPid: worker.pid } : {}),
+        }, root)
+        return
+      }
+      if (changed) return
+      await recordDevelopment({ phase: 'configuration', revision: requestedRevision }, root)
+      if (stop.signal.aborted || requested !== candidate || changed) return
+      changed = true
+      host.invalidate()
+      resumeChange?.()
+      void host.active?.resource.close()
+    } catch {
+      if (!stop.signal.aborted && requested === candidate) {
+        void recordDevelopment({ phase: 'configuration', code: 'CONFIGURATION_VALIDATION_FAILED', revision: requestedRevision }, root)
+      }
+    } finally {
+      if (timeout) clearTimeout(timeout)
+      if (requested === candidate) cancelCandidate = undefined
+      if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined)
+    }
+  }
   const refreshWatchers = async () => {
     for (const watcher of watchers) watcher.close()
     const moduleRoots = await registeredModuleRoots(source)
@@ -678,16 +750,20 @@ async function watchDevelopment(): Promise<number> {
       const changedPath = file?.toString().replaceAll('\\', '/')
       if (changedPath && /(?:^|\/)(?:\.git|\.aonida|\.tbd|node_modules)(?:\/|$)/.test(changedPath)) return
       if (changedPath && !(/\.([cm]?[jt]sx?|json)$|(?:^|\/)\.env(?:\.|$)/.test(changedPath))) return
-      // Bun watches server imports and Vite handles browser HMR. Restart only for
-      // discovery inputs, or for any repair while a failed worker is waiting.
-      if (worker && changedPath && !developmentChangeRequiresWorkerRestart(changedPath)) return
       if (changed) return
-      changed = true
+      if (worker && changedPath && !developmentChangeRequiresWorkerRestart(changedPath)) return
+      candidate++
       revision++
-      void recordDevelopment({ phase: 'configuration', revision }, root)
-      host.invalidate()
-      resumeChange?.()
-      void host.active?.resource.close()
+      cancelCandidate?.()
+      if (candidateTimer) clearTimeout(candidateTimer)
+      const requested = candidate
+      const requestedRevision = revision
+      candidateTimer = setTimeout(() => {
+        candidateTimer = undefined
+        const work = validateCandidate(requested, requestedRevision)
+        candidateWork.add(work)
+        void work.then(() => candidateWork.delete(work), () => candidateWork.delete(work))
+      }, 100)
     }))
   }
   process.once('SIGINT', shutdown)
@@ -722,8 +798,10 @@ async function watchDevelopment(): Promise<number> {
     }
     return 0
   } finally {
-    await host.close()
     for (const watcher of watchers) watcher.close()
+    shutdown()
+    await Promise.allSettled(candidateWork)
+    await host.close()
     process.off('SIGINT', shutdown)
     process.off('SIGTERM', shutdown)
   }

@@ -244,6 +244,8 @@ Repeat preparation after physical, model or owner changes, restores, bulk import
 
 For point-in-time recovery, a reset, a clone or failover with possible data loss, fence the former primary and drain all clients before reopening traffic. Run preparation on the new writable primary and verify that `SELECT epoch FROM public.aonida_cache_history WHERE singleton` returns a fresh UUID. If preparation fails, keep caching disabled until recovery succeeds. For epoch rotation alone, the maintenance role can run `UPDATE public.aonida_cache_history SET epoch = gen_random_uuid() WHERE singleton RETURNING epoch` under the same barrier on an intact installation. Never reset counters independently. Standbys bypass cache validation.
 
+For logical backups, preserve trigger comments. PostgreSQL restores trigger IDs differently from the plain OIDs in cache registrations. Preparation recognizes restored triggers by their registered relation, name, function and ownership comment. Before taking a new backup of a legacy installation, rerun preparation on the drained source to install the marker. If an old backup lacks it and preparation reports a conflicting trigger, keep caching off and verify ownership before repair.
+
 A delayed fill keeps its original epoch. Retired entries expire without a key scan, at most one configured TTL after the last write. Memory also enforces its entry and byte limits. Keep remote storage bounded with a server memory limit.
 
 ## Shared provider
