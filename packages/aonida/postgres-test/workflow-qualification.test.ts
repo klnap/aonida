@@ -242,12 +242,20 @@ test('revision mismatch blocks partial replay until the matching worker returns'
   await fixture(feature,async ({ app,actor,reopen }) => {
     const id = await app.workflows.start(flow,'first',{ actor })
     await app.processJobs()
-    const changed = await reopen({ ...feature,operations: [Operation.mutation({ ...action,revision: 'other' })] })
+    const reordered = Workflow({ name: 'revision.flow',version: 1,revision: 'original',input: z.string(),access,
+      async run({ step,input }) {
+        await step.run('finish',action,'last')
+        return step.run('start',action,input)
+      } })
+    const changed = await reopen({ ...feature,workflows: [reordered] })
     await processReady(changed.app)
     expect(await changed.app.workflows.get(id,changed)).toMatchObject({
       status: 'failed',code: 'INCOMPATIBLE',outcome: 'notStarted',retryable: true,committedEffects: 1,
     })
     await expect(changed.app.workflows.retry(id,changed)).rejects.toThrow()
+    expect(calls).toEqual(['first'])
+    const revised = await reopen({ ...feature,operations: [Operation.mutation({ ...action,revision: 'other' })] })
+    await expect(revised.app.workflows.retry(id,revised)).rejects.toThrow()
     const other = await reopen({ ...feature,workflows: [Workflow({ ...flow,revision: 'changed' })] })
     await expect(other.app.workflows.retry(id,other)).rejects.toThrow()
     const original = await reopen(feature)
