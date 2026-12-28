@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { authenticationSecret } from './application/auth-secret.js'
+import { authenticationSecret, authenticationSecretCheck } from './application/auth-secret.js'
 import { workerBatch } from './application/worker-batch.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { suggestion } from './declaration-checks.js'
@@ -211,6 +211,13 @@ async function run(): Promise<number> {
   if (features && command !== 'build') {
     await writeFeatureManifest(root, features.manifest)
   }
+  const authChecks = ['config:validate', 'app:info', 'doctor'].includes(command ?? '')
+    ? [authenticationSecretCheck(config.authentication?.secret, process.env.NODE_ENV === 'production')] : []
+  const invalidSecret = authChecks.find(check => check.severity === 'error')
+  if (invalidSecret) {
+    present({ diagnostic: invalidSecret, phase: 'configuration', checks: authChecks }, 'Authentication configuration')
+    return 1
+  }
   if (process.env.NODE_ENV === 'production' && (command === 'config:validate' || command === 'doctor' || command === 'auth:reset-password')) {
     requireProductionLogin(config)
   }
@@ -249,7 +256,7 @@ async function run(): Promise<number> {
   }
   if (command === 'config:validate') {
     const schema = compileAppSchema(config)
-    present({ development: await developmentStatus(root), checks: [...moduleDependencyChecks(diagnosticModules), diagnosticCheck('configuration', 'healthy', `Configuration is valid; ${schema.models.length} models and ${activeModules.length} custom modules compiled.`)] }, 'Configuration')
+    present({ development: await developmentStatus(root), checks: [...authChecks, ...moduleDependencyChecks(diagnosticModules), diagnosticCheck('configuration', 'healthy', `Configuration is valid; ${schema.models.length} models and ${activeModules.length} custom modules compiled.`)] }, 'Configuration')
     return 0
   }
 
@@ -318,7 +325,7 @@ async function run(): Promise<number> {
       schema: schema.models.map(model => ({ id: model.id, singleton: model.singleton, localization: model.localization, fields: fieldCatalog(model.fields) })),
       nativeOwners: (await import('./database/postgres/native-owners.js')).nativeOwnerIds,
       dependencies: activeModules.map(module => ({ name: module.name, required: module.modules?.required ?? [], optional: module.modules?.optional ?? [] })),
-      checks: moduleDependencyChecks(diagnosticModules),
+      checks: [...authChecks, ...moduleDependencyChecks(diagnosticModules)],
       owners: schema.owners?.map(entry => entry.owner) ?? [],
       modules: activeModules.map(module => module.name).sort(),
       eventSchemas: activeModules.flatMap(module => (module.events ?? []).map(event => ({
@@ -395,7 +402,18 @@ async function run(): Promise<number> {
     const schema = compileAppSchema(config)
     const migration = migrationOptions(config, root)
     const database = await postgres({ url: migration.url, maintenance: true, migrations: { folder: migration.folder },
-      ...(config.delivery?.outbox ? { outbox: { ...config.delivery.outbox, logger: () => undefined } } : {}) }).initialize(schema, config.encryption && protection(config.encryption))
+      ...(config.delivery?.outbox ? { outbox: { ...config.delivery.outbox, logger: () => undefined } } : {}) }).initialize(schema, config.encryption && protection(config.encryption)).catch(async error => {
+        const failure = diagnostic(error)
+        if (failure.status !== 'unavailable') throw error
+        const checks = [...authChecks, ...moduleDependencyChecks(diagnosticModules),
+          diagnosticCheck('authentication', 'unknown', 'Live account readiness is unverified.'),
+          diagnosticCheck('database', 'unavailable', 'Database initialization failed.', failure.remediation, failure.code),
+          ...await inspectStorage(config.providers?.storage)]
+        present({ database: 'unavailable', schema: 'unknown', project: 'unknown', diagnostic: failure, checks,
+          development: await developmentStatus(root) }, 'Diagnostics')
+        return undefined
+      })
+    if (!database) return 1
     try {
       const email = config.providers?.email
       const emailAdapter = email ? ('send' in email ? email : email.adapter) : undefined
@@ -414,7 +432,7 @@ async function run(): Promise<number> {
         importExportConfigured: activeModules.some(module => module.initializeImportExport !== undefined) ?? false,
         backgroundImportExportConfigured: Boolean(activeModules.some(module => module.initializeImportExport !== undefined) && config.providers?.storage?.private?.durable),
       })
-      const checks = [...report.checks, ...await inspectStorage(config.providers?.storage)]
+      const checks = [...authChecks, ...report.checks, ...await inspectStorage(config.providers?.storage)]
       const diagnostics = { ...report, checks }
       const development = await developmentStatus(root)
       const pending = development.status === 'failed' || development.status === 'starting'
@@ -656,6 +674,10 @@ function present(value: unknown, title: string): void {
 
 function diagnostic(error: unknown): ReturnType<typeof diagnosticFromError> {
   const check = diagnosticFromError(error, root, phase)
+  if (check.subject === 'remoteMcp') return {
+    ...check, message: 'Remote MCP is unsupported. Local MCP over stdio is independent.',
+    remediation: 'Remove remoteMcp from the configuration and use local stdio.',
+  }
   const catalog = catalogDiagnostic(error)
   if (catalog) return { ...check, code: 'INVALID_CONFIG', message: catalog, remediation: 'Compare the locale file with its English catalog.' }
   const feature = featureDiagnostic(error)
