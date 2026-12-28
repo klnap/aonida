@@ -335,6 +335,14 @@ const cover = mediaField()
 const uploadCover = (file: File) => media.upload({ file, model: 'asset' })
 ```
 
+### Private delivery and revocation
+
+Use the authenticated file route for immediate revocation. Each GET or HEAD checks the current actor and the selected original or rendition before revealing length or reading bytes. Revocation affects the next request. Responses use `private, no-store`, support a single byte range, and omit validators. Conditional headers are ignored and never grant access. Cancelling a download releases the storage stream.
+
+Server code may call `app.media.signRead({ model, id, renditionId, ttlSeconds: 30 }, options)` with the viewer's authorization context when a short revocation delay is acceptable. Omit `renditionId` for the original. The provider must guarantee private storage, immutable representation keys and HTTPS read-only grants. A capability flag alone cannot issue a grant. A missing or unready representation or unsupported provider returns `null`. Keep the requested representation when falling back to authorized streaming.
+
+Treat the returned URL as a bearer credential. Never log or cache it. After a role change, a previously issued link can remain usable until the returned `expiresAt` (Unix milliseconds), at most 300 seconds from issuance. The application rechecks access for every new grant. Provider implementations must enforce the exact requested key and expiry.
+
 ## Raw storage
 
 Use `providers: { storage: localStorage() }` for one store. For separate destinations, assign stable provider IDs and distinct directories.
