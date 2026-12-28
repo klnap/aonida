@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, rm, lstat, writeFile } from 'node:fs/promises'
+import { readdir, rmdir, mkdir, readFile, rename, rm, lstat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
@@ -10,13 +10,58 @@ export type DevelopmentAttempt = {
   activeRevision?: number
   workerPid?: number
 }
-const filename = join(process.cwd(), '.aonida', 'development.json')
+const directory = join(process.cwd(), '.aonida')
+const filename = join(directory, 'development.json')
+const lock = filename + '.lock'
+
+// Publish a nonempty directory atomically. A stale observer may only remove the
+// exact marker it saw. rmdir cannot remove a replacement owner's nonempty lock.
+async function releaseWriter(marker: string) {
+  await rm(join(lock, marker), { force: true })
+  await rmdir(lock).catch(() => undefined)
+}
+
+async function acquireWriteLock() {
+  const marker = process.pid + '-' + randomUUID()
+  const candidate = lock + '.' + marker
+  await mkdir(candidate, { mode: 0o700 })
+  try {
+    await writeFile(join(candidate, marker), '', { flag: 'wx', mode: 0o600 })
+    const deadline = Date.now() + 10_000
+    while (Date.now() < deadline) {
+      try {
+        await rename(candidate, lock)
+        return () => releaseWriter(marker)
+      } catch (error) {
+        if (!['EEXIST', 'ENOTEMPTY', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+      }
+      const [owner] = await readdir(lock).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+        return []
+      })
+      if (owner && /^[1-9]\d{0,9}-[a-f0-9-]{36}$/.test(owner)) {
+        try { process.kill(Number(owner.split('-')[0]), 0) }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ESRCH') await releaseWriter(owner)
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    throw new Error('Timed out waiting for development status writer')
+  } catch (error) {
+    await rm(join(candidate, marker), { force: true })
+    await rmdir(candidate)
+    throw error
+  }
+}
 
 // One latest attempt per project. Never persist messages, environment, stack or source.
 export async function recordDevelopment(attempt: DevelopmentAttempt) {
   const temp = filename + '.' + randomUUID()
+  let release: (() => Promise<void>) | undefined
   try {
-    await mkdir(join(process.cwd(), '.aonida'), { recursive: true, mode: 0o700 })
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    release = await acquireWriteLock()
     const previous = await developmentStatus()
     const previousRevision = 'revision' in previous ? previous.revision : undefined
     if (attempt.revision !== undefined && previousRevision !== undefined && attempt.revision < previousRevision) return
@@ -27,6 +72,8 @@ export async function recordDevelopment(attempt: DevelopmentAttempt) {
   } catch {
     await rm(temp, { force: true }).catch(() => undefined)
     // A failed writer never owns the published file. Another worker may already be serving.
+  } finally {
+    await release?.().catch(() => undefined)
   }
 }
 
