@@ -331,6 +331,10 @@ The Jobs limit bounds claims per batch. Lease duration is 5–300 seconds, with 
 
 Configure provider-neutral email under `providers.email`. Authentication-specific branding, translations, locale resolution, and template overrides belong under `authentication.email`. Password recovery stays disabled when the adapter does not deliver, and email OTP remains opt-in.
 
+Account mail resolves each translation key from the requested locale, its language and then English. Keep action URLs and codes in their dedicated components. Auth supplies the issued expiry, recipient and purpose. A passwordless account receives the set-password presentation when requesting recovery. Accounts with a password receive the recovery presentation. Both use the same one-time verification boundary.
+
+The service renders once and retries once only when the transport explicitly reports a pre-submission failure. It reuses the rendered content and delivery key. Unknown outcomes never trigger a second submission. Account messages bypass notification preferences, inbox storage and durable jobs. Use a delivering adapter for authentication flows.
+
 Context-bound work belongs in Operations, Jobs, hooks, or Events according to its transaction and delivery guarantees. Do not retain an `AppContext` after the current operation or use in-process Events when durable delivery is required.
 
 ### Recovery checks

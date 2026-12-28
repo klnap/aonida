@@ -23,12 +23,21 @@ export async function renderAuthenticationEmail(config: AuthenticationEmailConfi
     try { logo = new URL(config.logoUrl) } catch { throw new TypeError('Email logo URL must be an absolute HTTP(S) URL.') }
     if (logo.protocol !== 'https:' && logo.protocol !== 'http:') throw new TypeError('Email logo URL must use HTTP or HTTPS.')
   }
-  const appName = config?.brandName?.trim() || 'aonida.'
+  const branding = config?.branding
+  const appName = config?.brandName?.trim() || branding?.name || 'aonida.'
+  const logoUrl = config?.logoUrl ?? branding?.logoUrl
   const data = formatDateValues(input.kind, input.data, locale)
-  const requested = config?.translations?.[locale]?.[input.kind]
-    ?? config?.translations?.[locale.split('-')[0]?.toLowerCase() ?? '']?.[input.kind]
-  const copy = interpolateCopy({ ...english[input.kind], ...requested }, { appName, ...data })
-  const props = { ...input, data, locale, appName, ...(config?.logoUrl ? { logoUrl: config.logoUrl } : {}), copy } as AuthenticationEmailTemplateInput
+  const language = locale.split('-')[0]!
+  const translations = config?.translations
+  const requested = { ...english[input.kind], ...translations?.[language]?.[input.kind], ...translations?.[locale]?.[input.kind] }
+  // Credentials are rendered only by the action or code component, never interpolated into headers.
+  const copy = interpolateCopy(requested, {
+    appName, ...('expiresInMinutes' in data ? { expiresInMinutes: data.expiresInMinutes } : {
+      name: data.name ?? '', expiresAt: data.expiresAt ?? '',
+    }),
+  })
+  const props = { ...input, data: Object.freeze({ ...input.data }), locale, appName, branding,
+    ...(logoUrl ? { logoUrl } : {}), copy: Object.freeze(copy) } as AuthenticationEmailTemplateInput
   const override = config?.templates?.[input.kind] as ((value: AuthenticationEmailTemplateInput) => ReactElement) | undefined
   const component = override ? createElement(override, props as never) : defaultTemplate(props)
   return { to: input.to, subject: copy.subject, react: component }
@@ -54,7 +63,7 @@ function validateTemplateData(input: AuthenticationEmailInput): void {
   }
   let url: URL
   try { url = new URL(input.data.url) } catch { throw new TypeError('Email action URLs must be absolute HTTP(S) URLs.') }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new TypeError('Email action URLs must use HTTP or HTTPS.')
+  if (url.username || url.password || (url.protocol !== 'https:' && url.protocol !== 'http:')) throw new TypeError('Email action URLs must use HTTP or HTTPS.')
   if (input.data.expiresAt !== undefined && Number.isNaN(new Date(input.data.expiresAt).getTime())) throw new TypeError('Email expiry dates must be valid ISO date strings.')
 }
 
@@ -65,8 +74,7 @@ function formatDateValues(kind: AuthenticationEmailInput['kind'], data: Authenti
   return { ...data, expiresAt: formatted }
 }
 
-function interpolateCopy(copy: Partial<AuthenticationEmailCopy>, vars: Readonly<Record<string, string | number>>): AuthenticationEmailCopy {
-  const complete = { ...english.invitation, ...copy }
-  if (Object.values(complete).some(value => typeof value !== 'string')) throw new TypeError('Email translation values must be strings.')
-  return Object.fromEntries(Object.entries(complete).map(([key, value]) => [key, value.replace(/\{\{([A-Za-z][A-Za-z0-9]*)\}\}/g, (_match, variable: string) => String(vars[variable] ?? ''))])) as unknown as AuthenticationEmailCopy
+function interpolateCopy(copy: AuthenticationEmailCopy, vars: Readonly<Record<string, string | number>>): AuthenticationEmailCopy {
+  if (Object.values(copy).some(value => typeof value !== 'string')) throw new TypeError('Email translation values must be strings.')
+  return Object.fromEntries(Object.entries(copy).map(([key, value]) => [key, value.replace(/\{\{([A-Za-z][A-Za-z0-9]*)\}\}/g, (_match: string, variable: string) => String(vars[variable] ?? ''))])) as unknown as AuthenticationEmailCopy
 }

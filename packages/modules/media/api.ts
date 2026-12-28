@@ -62,9 +62,11 @@ export interface MediaAPI {
   createServerRendition(input: import('./catalog.js').MediaIdentity & { readonly recipe: import('./recipe.js').MediaRecipe; readonly filename?: string; readonly signal?: AbortSignal }): Promise<import('./rendition.js').MediaRendition>
   createUploadTransfer(input: { readonly destination?: string; readonly model: string; readonly filename: string; readonly contentType: string; readonly size: number; readonly subject: string; readonly origin: string }): Promise<UploadTransfer>
   claimUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string }): Promise<void>
-  completeUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string; readonly receipt: string; readonly subject: string }): Promise<{ readonly document: import('../content/types.js').LocalDocument; readonly file: Omit<import('aonida/storage').StorageObjectMetadata, 'key'> & Pick<MediaFileDetails, 'width' | 'height' | 'orientation' | 'duration' | 'format' | 'rotation' | 'videoCodec' | 'audioCodec' | 'trackCount' | 'channels' | 'sampleRate' | 'colorProfileId'> & { readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
+  completeUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string; readonly receipt: string; readonly subject: string }): Promise<{ readonly document: import('../content/types.js').LocalDocument; readonly file: MediaMetadata }>
   cancelUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string }): Promise<boolean>
-  upload(input: MediaUploadInput): Promise<{ readonly document: import('../content/types.js').LocalDocument; readonly file: Omit<import('aonida/storage').StorageObjectMetadata, 'key'> & Pick<MediaFileDetails, 'width' | 'height' | 'orientation' | 'duration' | 'format' | 'rotation' | 'videoCodec' | 'audioCodec' | 'trackCount' | 'channels' | 'sampleRate' | 'colorProfileId'> & { readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
+  upload(input: MediaUploadInput): Promise<{ readonly document: import('../content/types.js').LocalDocument; readonly file: MediaMetadata }>
+  /** Server-only grant. Use get instead when the next request must honor revocation. */
+  signRead(input: import('./catalog.js').MediaIdentity & { readonly renditionId?: string; readonly ttlSeconds: number; readonly context?: OperationContext }): Promise<{ readonly url: string; readonly expiresAt: number } | null>
   get(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly start?: number; readonly end?: number; readonly context?: import('../content/types.js').OperationContext }): Promise<Omit<import('aonida/storage').StorageObjectBody, 'key'> | null>
   stat(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly context?: import('../content/types.js').OperationContext }): Promise<MediaMetadata | null>
   inspect(input: { readonly model: string; readonly id: string; readonly context?: import('../content/types.js').OperationContext }): Promise<import('./metadata.js').MediaInspection | null>
@@ -739,6 +741,30 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
         activeUploads.delete(id)
         await stream.cancel().catch(() => undefined)
       }
+    },
+    async signRead(input) {
+      const { model } = modelFor(input.model)
+      if (!Number.isSafeInteger(input.ttlSeconds) || input.ttlSeconds < 1 || input.ttlSeconds > 300)
+        throw new OperationError('INVALID_OPERATION', 'Signed read lifetime must be between 1 and 300 seconds.')
+      if (!await assertDocument(model.id, input.id, input.context)) return null
+      const identity = { model: model.id, id: input.id }
+      const record = input.renditionId === undefined
+        ? await queryMedia().findObject(identity)
+        : await queryMedia().findRendition({ ...identity, renditionId: input.renditionId })
+      if (!record || record.state !== 'ready') return null
+      const adapter = storageFor(record.storage)
+      if (!adapter?.capabilities.signedDelivery || !adapter.signRead || adapter.capabilities.publiclyReadable !== false) return null
+      const expiresAt = Date.now() + input.ttlSeconds * 1000
+      try {
+        const grant = await adapter.signRead({ key: record.objectKey, expiresAt })
+        const url = new URL(grant.url)
+        if (grant.key === record.objectKey && url.protocol === 'https:' && !url.username && !url.password &&
+            Number.isSafeInteger(grant.expiresAt) && grant.expiresAt <= expiresAt && grant.expiresAt > Date.now())
+          return { url: url.href, expiresAt: grant.expiresAt }
+      } catch {
+        // Provider errors can contain credentials or a signed URL.
+      }
+      throw new OperationError('INVALID_OPERATION', 'Storage could not issue a bounded read grant.')
     },
     async get(input) {
       const { model, adapter: fallback } = modelFor(input.model)

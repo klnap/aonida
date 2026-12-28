@@ -41,6 +41,32 @@ describe('Authentication Email Service integration', () => {
     expect(captured?.text).toContain('Custom en: https://example.test/invite')
   })
 
+  test('app branding styles shared transactional layouts without changing trusted links or OTP data', async () => {
+    let captured: import('aonida/email').EmailMessage | undefined
+    const delivery = createEmailService({
+      from: 'cms@example.test',
+      branding: { name: 'Łąka Studio', logoUrl: 'https://example.test/brand.png', theme: {
+        backgroundColor: '#f0f4f8', foregroundColor: '#202124', accentColor: '#143d59',
+        button: { backgroundColor: '#143d59', foregroundColor: '#ffffff', borderRadius: 4 },
+      } },
+      adapter: { name: 'capture', delivers: true, async send(message) { captured = message; return { accepted: true } } },
+    })
+    const email = createAuthenticationEmailService(delivery)
+    const trustedUrl = 'https://example.test/recover?token=trusted-secret&continue=%2Faccount'
+    await email.sendTemplate({ kind: 'password-recovery', to: 'user@example.test', data: { url: trustedUrl } })
+    expect(captured?.html).toContain('Łąka Studio')
+    expect(captured?.html).toContain('background-color:#f0f4f8')
+    expect(captured?.html).toContain('border-radius:4px')
+    expect(captured?.html).toContain(trustedUrl.replaceAll('&', '&amp;'))
+    expect(captured?.text).toContain(trustedUrl)
+    expect(captured?.text).toContain('Łąka Studio')
+
+    await email.sendTemplate({ kind: 'email-otp', to: 'user@example.test', data: { otp: '000042', expiresInMinutes: 9 } })
+    expect(captured?.html).toContain('000042')
+    expect(captured?.text).toContain('000042')
+    expect(captured?.text).toContain('9 minutes')
+  })
+
   test('console adapter never logs transactional secrets or message bodies', async () => {
     const entries: LogEntry[] = []
     const delivery = createEmailService({ adapter: consoleEmailAdapter(entry => entries.push(entry)), from: 'cms@example.test' })
@@ -664,3 +690,42 @@ test('development OAuth registration accepts only a live Aonida browser session'
     } finally { await auth.close() }
   })
 }, 30000)
+
+test('retries preserve recovery issuance, while supersession and expiry revoke it', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const origin = 'https://account.example.test'
+    const email = 'recovery@example.test'
+    const logs: LogEntry[] = []
+    const tokens: string[] = []
+    const delivery = createEmailService({
+      from: 'sender@example.test',
+      adapter: { name: 'capture', delivers: true, async send(message) {
+        expect(message.to).toBe(email)
+        tokens.push(/reset-password#token=([\w-]+)/.exec(message.html ?? '')?.[1] ?? '')
+        return tokens.length === 1 ? { accepted: false, disposition: 'retryable' } : { accepted: true }
+      } },
+    })
+    const auth = createAuthentication({
+      databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: true, dashboardPath: '/control',
+      secret: crypto.randomUUID(), logger: entry => logs.push(entry), email: createAuthenticationEmailService(delivery),
+    })
+    const post = (path: string, body: object) => auth.handle(new Request(origin + '/api/auth/' + path, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }), '127.0.0.1')
+    try {
+      await auth.provisionSuperAdmin({ name: 'Recovery', email, password: crypto.randomUUID() })
+      const issue = () => post('request-password-reset', { email })
+      const reset = (token: string) => post('reset-password', { token, newPassword: crypto.randomUUID() })
+      expect((await issue()).status).toBe(200)
+      expect(tokens.length === 2 && !!tokens[0] && tokens[0] === tokens[1]).toBe(true)
+      expect(await sql`SELECT id FROM public.verification WHERE identifier LIKE 'recovery:%'`).toHaveLength(1)
+      expect((await issue()).status).toBe(200)
+      expect(!!tokens[2] && tokens[2] !== tokens[0]).toBe(true)
+      expect((await reset(tokens[0]!)).status).toBe(400)
+      await sql`UPDATE public.verification SET "expiresAt" = clock_timestamp() - interval '1 minute' WHERE identifier LIKE 'recovery:%'`
+      expect((await reset(tokens[2]!)).status).toBe(400)
+      expect(tokens.some(token => JSON.stringify(logs).includes(token))).toBe(false)
+    } finally { await auth.close() }
+  })
+}, 30_000)
