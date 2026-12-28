@@ -1,3 +1,5 @@
+import { resolveUploadTarget } from './upload-target.js'
+import { UploadDestination } from './upload-destination.js'
 import { Icon, StatusBadge, Button, Input, Label, Select, Heading, Text, FocusModal } from 'aonida/ui'
 import { icons } from 'aonida/dashboard/components/icons.js'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -97,10 +99,8 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
   const activeUploads = useRef(new Map<string, AbortController>())
   const consumed = useRef<readonly File[] | undefined>(undefined)
   const stop = useRef(false)
-  const model = models.find(item => item.id === (collection ?? target)) ?? (models.length === 1 ? models[0] : undefined)
-  const destinations = model?.upload?.destinations
-  const destination = destinations?.length === 1 ? destinations[0] : destinations?.includes(choice) ? choice : model?.upload?.defaultDestination
-  const needsDestination = destinations !== undefined && !destination
+  const upload = resolveUploadTarget(models, collection ?? target, choice)
+  const { model, destination, enabled } = upload
   const complete = uploads.filter(item => item.status === 'complete').length
 
   async function run(items: Upload[]) {
@@ -181,7 +181,7 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
   }
   function add(files: FileList | readonly File[]) {
     if (running.current || !files.length) return
-    if (!model || needsDestination) { setStatusMessage(message('media.chooseDestination')); return }
+    if (!model || !enabled) { setStatusMessage(message('media.chooseDestination')); return }
     if (files.length > 100) { setStatusMessage(message('media.uploadLimit')); return }
     setStatusMessage(undefined)
     const batch = [...files].map((file): Upload => ({
@@ -191,10 +191,10 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
     void run(batch)
   }
   useEffect(() => {
-    if (!model || needsDestination || !droppedFiles || consumed.current === droppedFiles) return
+    if (!model || !enabled || !droppedFiles || consumed.current === droppedFiles) return
     consumed.current = droppedFiles
     add(droppedFiles)
-  }, [droppedFiles, model?.id, needsDestination, destination])
+  }, [droppedFiles, model?.id, enabled, destination])
   const retryable = uploads.filter(item => item.status === 'failed' || item.status === 'stopped' || item.status === 'unknown' && item.transfer !== undefined)
   const accept = kinds?.length && !kinds.includes('file')
     ? kinds.map(kind => `${kind}/*`).join(',') : model?.upload?.mimeTypes.join(',')
@@ -214,14 +214,10 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
           <Select.Content>{models.map(option => <Select.Item key={option.id} value={option.id}>{option.label}</Select.Item>)}</Select.Content>
         </Select>
       </div>}
-      {destinations && destinations.length > 1 && <Select size="small" value={destination ?? ''} onValueChange={setChoice} disabled={busy}>
-        <Select.Trigger aria-label={t('media.destination')}><Select.Value placeholder={t('media.destination')} /></Select.Trigger>
-        <Select.Content>{destinations.map(name => <Select.Item key={name} value={name}>{name}</Select.Item>)}</Select.Content>
-      </Select>}
-      {destinations?.length === 0 && <Text size="small">{t('media.unavailableValue')}</Text>}
+      <UploadDestination target={upload} busy={busy} onChange={setChoice} />
       <Input ref={fileInput} type="file" multiple hidden aria-label={t('media.chooseFiles')} accept={accept}
         onChange={event => { if (event.currentTarget.files) add(event.currentTarget.files); event.currentTarget.value = '' }} />
-      <Button type="button" size="sm" disabled={!model || needsDestination || busy} onClick={() => fileInput.current?.click()}><Icon icon={icons.action.upload} />{t('media.uploadFiles')}</Button>
+      <Button type="button" size="sm" disabled={!model || !enabled || busy} onClick={() => fileInput.current?.click()}><Icon icon={icons.action.upload} />{t('media.uploadFiles')}</Button>
       <span className="text-sm text-ui-fg-subtle">{t('media.dropFiles')}</span>
       {statusMessage !== undefined && <Text size="small" role="alert" className="wrap-anywhere text-ui-fg-error">{messageText(t, statusMessage)}</Text>}
     </div>
