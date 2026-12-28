@@ -140,7 +140,8 @@ export async function withPairedRestore({ adminUrl, sourceUrl, storageDirectory,
     await cp(storage, objectTarget, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true })
     const restored = await storageManifest(objectTarget)
     assertStorageManifest(before, restored)
-    const snapshotElapsedMs = Math.round(performance.now() - snapshotStarted)
+    const snapshotCompletedAt = performance.now()
+    const snapshotElapsedMs = Math.round(snapshotCompletedAt - snapshotStarted)
     const restoreStarted = performance.now()
     await command('pg_restore', [...connectionArgs(new URL(database, admin)), '--exit-on-error', '--single-transaction', '--no-owner', '--no-acl', archive], { password: decodeURIComponent(admin.password) })
     const restoreElapsedMs = Math.round(performance.now() - restoreStarted)
@@ -152,6 +153,7 @@ export async function withPairedRestore({ adminUrl, sourceUrl, storageDirectory,
       storageDirectory: objectTarget,
       manifest: before,
       snapshotId: dumpHash.update(before.sha256).digest('hex'),
+      snapshotCompletedAt,
       snapshotElapsedMs,
       restoreElapsedMs,
     })
