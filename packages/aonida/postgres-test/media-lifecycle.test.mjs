@@ -6,6 +6,7 @@ import { createAdminAPI } from '../src/api/admin-api.js'
 import { atApiPath } from '../src/api/route-prefix.js'
 import { DashboardClient } from '../src/dashboard/api/client.js'
 import { expect, test } from 'vite-plus/test'
+import { createHash } from 'node:crypto'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { createAppHost } from '../src/application/instance.js'
 import { Model, text, media as mediaField, group, richText } from '../src/models/declarations.js'
@@ -60,7 +61,7 @@ async function session(host, credentials, apiPath = '/api') {
   return { origin, fetch, api }
 }
 
-async function library(run, transport, owners = [], contentAPI, enumerate = true) {
+async function library(run, transport, owners = [], contentAPI, enumerate = true, multipart = false) {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const models = [
@@ -76,6 +77,68 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
       ...owners,
     ]
     const storage = fakeStorage()
+    const uploads = new Map()
+    const multipartCalls = { complete: 0, abort: 0, completeStarted: Promise.withResolvers(), completeRelease: Promise.withResolvers(),
+      partStarted: Promise.withResolvers(), partRelease: Promise.withResolvers() }
+    const multipartOperations = multipart ? {
+      async create(input) {
+        const uploadId = crypto.randomUUID()
+        uploads.set(uploadId, { ...input, parts: new Map() })
+        return uploadId
+      },
+      async uploadPart(input) {
+        const upload = uploads.get(input.uploadId)
+        if (!upload || upload.key !== input.key) throw new Error('Unknown multipart upload')
+        if (multipartCalls.blockPart) {
+          multipartCalls.partStarted.resolve()
+          await multipartCalls.partRelease.promise
+          multipartCalls.blockPart = false
+        }
+        let body
+        try { body = Buffer.from(await new Response(input.body).arrayBuffer()) }
+        catch (error) { multipartCalls.uploadPartError = String(error); throw error }
+        if (body.length !== input.size) throw new Error('Invalid multipart part size')
+        const etag = createHash('sha256').update(body).digest('hex')
+        upload.parts.set(input.partNumber, { partNumber: input.partNumber, size: body.length, etag, body })
+        return { partNumber: input.partNumber, size: body.length, etag }
+      },
+      async listParts(input) {
+        const upload = uploads.get(input.uploadId)
+        if (!upload || upload.key !== input.key) throw new Error('Unknown multipart upload')
+        return [...upload.parts.values()].sort((a, b) => a.partNumber - b.partNumber)
+      },
+      async complete(input) {
+        const upload = uploads.get(input.uploadId)
+        if (!upload || upload.key !== input.key) throw new Error('Unknown multipart upload')
+        multipartCalls.complete++
+        if (multipartCalls.blockComplete) {
+          multipartCalls.completeStarted.resolve()
+          await multipartCalls.completeRelease.promise
+          multipartCalls.blockComplete = false
+        }
+        const data = Buffer.concat(input.parts.map(part => {
+          const stored = upload.parts.get(part.partNumber)
+          if (!stored || stored.etag !== part.etag) throw new Error('Multipart evidence mismatch')
+          return stored.body
+        }))
+        await storage.adapter.put({ key: input.key, contentType: upload.contentType, filename: upload.filename,
+          maxBytes: 90_000_000, body: new Blob([data]).stream() })
+        uploads.delete(input.uploadId)
+        if (multipartCalls.failAfterComplete) {
+          multipartCalls.failAfterComplete = false
+          multipartCalls.failNextStat = true
+          throw new Error('completion response lost')
+        }
+      },
+      async abort(input) {
+        multipartCalls.abort++
+        if (multipartCalls.failAbort) {
+          multipartCalls.failAbort = false
+          throw new Error('abort failed')
+        }
+        uploads.delete(input.uploadId)
+      },
+    } : undefined
     const failures = new Set()
     const failedDeletes = new Set()
     const listing = { keys: [], failed: false, scans: 0 }
@@ -95,6 +158,7 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
               directUploadProtocols: [transport.protocol],
             },
             directUploadContext: { projectId: 'testproject', dataset: 'testdataset' },
+            ...(multipartOperations ? { multipart: multipartOperations } : {}),
           }
         : {}),
       async get(input) {
@@ -106,6 +170,10 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
         return storage.adapter.delete(key)
       },
       async stat(key) {
+        if (multipartCalls.failNextStat) {
+          multipartCalls.failNextStat = false
+          throw new Error('provider temporarily unavailable')
+        }
         if (failures.has(key)) throw new Error('Storage unavailable')
         return storage.adapter.stat(key)
       },
@@ -145,6 +213,8 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
         failedDeletes,
         reads,
         listing,
+        multipartCalls,
+        uploads,
       })
     } finally {
       await host.close()
@@ -630,6 +700,147 @@ test(
     }),
   30000,
 )
+
+test('multipart resumes confirmed provider parts and reconciles lost completion without duplicate assets', async () => {
+  const partSize = 8 * 1024 * 1024
+  const size = partSize * 2 + 11
+  const source = Buffer.concat([bytes, Buffer.alloc(size - bytes.length)])
+  const transport = { id: 's3', storage: 'local', protocol: 's3-multipart-v1', maxSizeBytes: 90_000_000 }
+  await library(async ({ host, credentials, options, multipartCalls, uploads, sql }) => {
+    const { origin, fetch } = await session(host, credentials)
+    const base = origin + '/api/admin/media/upload-intents'
+    const reserve = await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'asset', filename: 'large.png', contentType: 'image/png', size }) })
+    const transfer = await reserve.json()
+    expect(reserve.status, transfer.error?.message).toBe(201)
+    const resume = async () => {
+      const response = await fetch(base + '/asset/' + transfer.id + '/resume', { method: 'POST',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: transfer.ticket }) })
+      return { status: response.status, body: await response.json() }
+    }
+    const sendPart = async partNumber => {
+      const start = (partNumber - 1) * partSize
+      const body = source.subarray(start, Math.min(source.length, start + partSize))
+      return fetch(base + '/asset/' + transfer.id + '/parts/' + partNumber, { method: 'PUT',
+        headers: { authorization: 'Bearer ' + transfer.ticket, 'content-type': 'application/octet-stream', 'content-length': String(body.length) }, body })
+    }
+    expect((await resume()).body).toMatchObject({ partCount: 3, completedParts: [] })
+    const firstPart = await sendPart(1)
+    expect(firstPart.status, `${await firstPart.clone().text()} ${multipartCalls.uploadPartError ?? ''}`).toBe(200)
+    const secondPart = await sendPart(2)
+    expect(secondPart.status, await secondPart.clone().text()).toBe(200)
+    expect(await host.services.media.get({ model: 'asset', id: transfer.id })).toBeNull()
+    await expect(host.services.media.resumeUploadTransfer({ model: 'asset', id: transfer.id,
+      ticket: transfer.ticket, subject: options.actor.id, origin: 'https://attacker.example.test' })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    await expect(host.services.media.resumeUploadTransfer({ model: 'asset', id: transfer.id,
+      ticket: transfer.ticket, subject: 'another-actor', origin })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    await expect(host.services.media.uploadTransferPart({ model: 'asset', id: transfer.id, ticket: transfer.ticket,
+      subject: 'another-actor', origin, partNumber: 1, size: partSize, body: new Blob([source.subarray(0, partSize)]).stream() }))
+      .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    await expect(host.services.media.uploadTransferPart({ model: 'asset', id: transfer.id, ticket: transfer.ticket,
+      subject: options.actor.id, origin, partNumber: 1, size: partSize - 1, body: new Blob([source.subarray(0, partSize - 1)]).stream() }))
+      .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    await expect(host.services.media.uploadTransferPart({ model: 'asset', id: transfer.id, ticket: transfer.ticket,
+      subject: options.actor.id, origin: 'https://attacker.example.test', partNumber: 1, size: partSize,
+      body: new Blob([source.subarray(0, partSize)]).stream() })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    expect((await resume()).body).toMatchObject({ partCount: 3, completedParts: [1, 2] })
+    expect(await sql`SELECT upload_intent->'multipart'->'confirmedParts'->0 ? 'body' AS retained FROM public.media WHERE id=${transfer.id}`).toEqual([{ retained: false }])
+    await expect(host.services.media.completeUploadTransfer({ model: 'asset', id: transfer.id, ticket: transfer.ticket,
+      subject: options.actor.id, origin })).rejects.toMatchObject({ code: 'INVALID_OPERATION', errorReason: 'mediaUploadCompletionInvalid' })
+    expect((await resume()).body).toMatchObject({ partCount: 3, completedParts: [1, 2] })
+    expect((await sendPart(3)).status).toBe(200)
+    await expect(host.services.media.completeUploadTransfer({ model: 'asset', id: transfer.id, ticket: transfer.ticket,
+      subject: options.actor.id, origin: 'https://attacker.example.test' })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    await expect(host.services.media.cancelUploadTransfer({ model: 'asset', id: transfer.id, ticket: transfer.ticket,
+      subject: options.actor.id, origin: 'https://attacker.example.test' })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    const finish = () => fetch(base + '/asset/' + transfer.id + '/finalize', { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: transfer.ticket }) })
+    multipartCalls.blockComplete = true
+    const firstFinalize = finish()
+    await multipartCalls.completeStarted.promise
+    expect(await (await finish()).json()).toMatchObject({ error: { code: 'UPLOAD_FAILED' } })
+    const finalizeRaceCancel = await fetch(base + '/asset/' + transfer.id + '/cancel', { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: transfer.ticket }) })
+    expect((await finalizeRaceCancel.json()).cancelled).toBe(false)
+    multipartCalls.failAfterComplete = true
+    multipartCalls.completeRelease.resolve()
+    expect((await firstFinalize).ok).toBe(false)
+    // The provider consumed the upload ID. Recover from the object after the previous lease lapses.
+    await sql`UPDATE public.media SET upload_intent=jsonb_set(upload_intent, '{finalizingAt}', to_jsonb('2000-01-01T00:00:00Z'::text)) WHERE id=${transfer.id}`
+    expect((await finish()).status).toBe(200)
+    expect((await finish()).status).toBe(200)
+    expect(multipartCalls.complete).toBe(1)
+    expect((await resume()).body).toMatchObject({ partCount: 3, finalizing: true })
+    expect((await host.services.api.find({ model: 'asset', pagination: { total: true } })).pagination.total.items).toBe(1)
+    const stored = await host.services.media.get({ model: 'asset', id: transfer.id })
+    expect(Buffer.from(await new Response(stored.body).arrayBuffer()).equals(source)).toBe(true)
+
+    const cancelledResponse = await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'asset', filename: 'cancelled.png', contentType: 'image/png', size }) })
+    const cancelled = await cancelledResponse.json()
+    expect(cancelledResponse.status).toBe(201)
+    expect((await fetch(base + '/asset/' + cancelled.id + '/parts/1', { method: 'PUT',
+      headers: { authorization: 'Bearer ' + cancelled.ticket, 'content-type': 'application/octet-stream', 'content-length': String(partSize) },
+      body: source.subarray(0, partSize) })).status).toBe(200)
+    multipartCalls.failAbort = true
+    const cancel = await fetch(base + '/asset/' + cancelled.id + '/cancel', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ticket: cancelled.ticket }) })
+    expect((await cancel.json()).cancelled).toBe(false)
+    expect(await host.services.media.get({ model: 'asset', id: cancelled.id })).toBeNull()
+    expect(await sql`SELECT upload_intent->'multipart'->>'cleanupStatus' AS status FROM public.media WHERE id=${cancelled.id}`)
+      .toEqual([{ status: 'failed' }])
+    expect((await fetch(base + '/asset/' + cancelled.id + '/finalize', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ticket: cancelled.ticket }) })).status).toBe(400)
+    const retryCancel = await fetch(base + '/asset/' + cancelled.id + '/cancel', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ticket: cancelled.ticket }) })
+    expect((await retryCancel.json()).cancelled).toBe(true)
+    expect(multipartCalls.abort).toBe(2)
+    expect(await sql`SELECT upload_intent->'multipart'->>'cleanupStatus' AS status FROM public.media WHERE id=${cancelled.id}`)
+      .toEqual([])
+    expect(uploads.size).toBe(0)
+
+    const racingResponse = await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'asset', filename: 'racing.png', contentType: 'image/png', size }) })
+    const racing = await racingResponse.json()
+    multipartCalls.blockPart = true
+    const inFlightPart = host.services.media.uploadTransferPart({ model: 'asset', id: racing.id, ticket: racing.ticket,
+      subject: options.actor.id, origin, partNumber: 1, size: partSize, body: new Blob([source.subarray(0, partSize)]).stream() })
+    await multipartCalls.partStarted.promise
+    let cancelFinished = false
+    const racingCancel = host.services.media.cancelUploadTransfer({ model: 'asset', id: racing.id, ticket: racing.ticket,
+      subject: options.actor.id, origin }).then(result => { cancelFinished = true; return result })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(cancelFinished).toBe(false)
+    multipartCalls.partRelease.resolve()
+    await inFlightPart
+    expect(await racingCancel).toBe(true)
+    expect(uploads.size).toBe(0)
+    expect(await host.services.media.get({ model: 'asset', id: racing.id })).toBeNull()
+
+    const expiredResponse = await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'asset', filename: 'expired.png', contentType: 'image/png', size }) })
+    const expired = await expiredResponse.json()
+    await sql`UPDATE public.media SET upload_intent=jsonb_set(upload_intent, '{expiresAt}', to_jsonb('2000-01-01T00:00:00.000Z'::text)) WHERE id=${expired.id}`
+    expect((await fetch(base + '/asset/' + expired.id + '/resume', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ticket: expired.ticket }) })).status).toBe(400)
+    expect(multipartCalls.abort).toBe(4)
+    expect(uploads.size).toBe(0)
+
+    const sweptResponse = await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'asset', filename: 'swept.png', contentType: 'image/png', size }) })
+    const swept = await sweptResponse.json()
+    await sql`UPDATE public.media SET upload_intent=jsonb_set(upload_intent, '{expiresAt}', to_jsonb('2000-01-01T00:00:00.000Z'::text)) WHERE id=${swept.id}`
+    multipartCalls.failAbort = true
+    const failedCleanup = await host.app.media.reconcile({ stagedGraceMs: 1000 }, options)
+    expect(failedCleanup.issues).toContainEqual(expect.objectContaining({ model: 'asset', id: swept.id, status: 'cleanup-failed' }))
+    expect(await sql`SELECT upload_intent->'multipart'->>'cleanupStatus' AS status FROM public.media WHERE id=${swept.id}`)
+      .toEqual([{ status: 'failed' }])
+    const retriedCleanup = await host.app.media.reconcile({ stagedGraceMs: 1000 }, options)
+    expect(retriedCleanup.cleaned).toContainEqual({ model: 'asset', id: swept.id })
+    expect(await sql`SELECT id FROM public.media WHERE id=${swept.id}`).toEqual([])
+    expect(uploads.size).toBe(0)
+  }, transport, [], undefined, true, true)
+}, 120000)
 
 test(
   'Management raw uploads enforce kind constraints and conditional metadata updates preserve the file',

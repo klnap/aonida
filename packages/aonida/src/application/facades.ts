@@ -83,6 +83,8 @@ export const media: Runtime['media'] = methods(() => resolveApp('media').media, 
   createServerRendition: true,
   createUploadTransfer: true,
   claimUploadTransfer: true,
+  resumeUploadTransfer: true,
+  uploadTransferPart: true,
   completeUploadTransfer: true,
   cancelUploadTransfer: true,
 })
