@@ -210,7 +210,7 @@ bun run aonida status --url http://127.0.0.1:4173 --json
 bun run aonida mcp --url http://127.0.0.1:4173
 ```
 
-Remote MCP is incompatible with combined login and unavailable on the built-in production server. Local MCP remains available with its own authorization checks. Remote MCP requires `remoteMcp: { resource: 'http://127.0.0.1:4173/mcp' }` on the same origin as `AUTH_BASE_URL`. Each connection uses an administrator-approved OAuth grant limited by permission, model and locale. See the [official Agent Skill](skills/aonida/SKILL.md) for editorial workflows and tool contracts.
+Remote MCP is unavailable. Remove the `remoteMcp` setting and use local MCP over stdio with a scoped Management API credential. Remote access requires a separately approved authorization design. See the [official Agent Skill](skills/aonida/SKILL.md) for editorial workflows and tool contracts.
 
 ## Headless SDK
 

@@ -4,7 +4,7 @@ import { legacyDeadline, validateExclusions } from '../../../modules/auth/passwo
 import { validateOutboxOptions } from '../../../modules/content/postgres/outbox.js'
 import { checkKeys, unknownDeclaration } from '../declaration-checks.js'
 import { resolve } from 'node:path'
-import type { AppDefinition, Permission } from 'aonida/internal'
+import type { AppDefinition } from 'aonida/internal'
 import type { AuthenticationEmailConfig } from '@aonida/modules/auth/email'
 import type { PostgresOptions } from 'aonida/database/postgres'
 import { compileAppSchema } from './app-services.js'
@@ -62,10 +62,8 @@ export interface AppConfig extends Omit<AppDefinition, 'database' | 'dashboard' 
     readonly authorizePasswordRecovery?: (account: { readonly userId: string; readonly email: string }) => Promise<boolean>
     readonly trustedProxyHeader?: string
   }
-  readonly remoteMcp?: {
-    readonly resource: string
-    readonly permissions?: readonly Permission[]
-  }
+  /** Remote authorization is disabled. Use local MCP over stdio. */
+  readonly remoteMcp?: never
 }
 
 function deploymentPath(option: string, value: string | undefined, fallback: string): string {
@@ -151,7 +149,7 @@ export function Config(input: ConfigInput) {
       unknownDeclaration('INVALID_CONFIG', 'Check the Outbox source URL, targets, dispatcher and timeout.', 'delivery.outbox', '', [])
     }
   }
-  if (input.remoteMcp !== undefined) checkKeys(input.remoteMcp, 'remoteMcp', { resource: true, permissions: true })
+  if (input.remoteMcp !== undefined) unknownDeclaration('INVALID_CONFIG', 'Disable remoteMcp and use local MCP over stdio.', 'remoteMcp', '', [])
   if (input.media !== undefined) checkKeys(input.media, 'media', { serverProcessor: true })
   if (input.accessManagement !== undefined) checkKeys(input.accessManagement, 'accessManagement', { userFields: true })
   if (input.initialization !== undefined) checkKeys(input.initialization, 'initialization', { projectName: true, locale: true })
@@ -174,7 +172,7 @@ export function Config(input: ConfigInput) {
   const { providers, ...rest } = input
   const email = validateEmailAdapter(providers?.email)
   if (input.authentication?.requireEmailCode && (!email?.adapter?.delivers || typeof input.authentication.authorizePasswordRecovery !== 'function' ||
-    input.authentication.emailOtp || input.authentication.passwordRecovery || input.remoteMcp)) {
+    input.authentication.emailOtp || input.authentication.passwordRecovery)) {
     throw new ConfigurationError('Combined login requires email delivery and operator proofing without alternative authentication paths.')
   }
   const stores = providers?.storage

@@ -24,16 +24,16 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { inspectHealthPage, healthCategory } from 'aonida/internal'
 import { inspectReferences } from '@aonida/modules/content'
 import { importExportAuthorization } from '@aonida/modules/content-transfer'
-import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/modules/auth'
+import { attemptLimiter, ProvisioningError } from '@aonida/modules/auth'
 import type { AdminAuthentication } from '@aonida/modules/auth'
 import type { RunAppRequest } from './execution.js'
-import { authorizeHumanPermissions, fieldPermissionId, isPermission } from 'aonida/internal'
+import { authorizeHumanPermissions, fieldPermissionId } from 'aonida/internal'
 import { authorizeRoleFieldWrite, roleHasEveryFieldGrant } from 'aonida/internal'
-import type { RestrictedActor, HumanActor } from 'aonida/internal'
+import type { HumanActor } from 'aonida/internal'
 import { effectiveModelLocales, modelLocalePolicy, publicQuerySchema } from 'aonida/internal'
 import { matchManagementOperation } from 'aonida/contracts/management'
 import { managementOpenApi } from './management-openapi.js'
-import type { ManagementAccessAssignableTeamRolesResponse, ManagementAccessBulkChangeResponse, ManagementAccessRoleTeamsResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCollectionChangeResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentLocalizationResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentQualityResponse, ManagementDocumentResponse, ManagementDocumentTrashResponse, ManagementDocumentUpdateInput, ManagementInputName, ManagementJobResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleVariantDeleteResponse, ManagementLocalesResponse, ManagementMediaDeleteResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementPublicationScheduleResponse, ManagementPublicationSchedulesResponse, ManagementPublishAllResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
+import type { ManagementAccessAssignableTeamRolesResponse, ManagementAccessBulkChangeResponse, ManagementAccessRoleTeamsResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementCollectionChangeResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentLocalizationResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentQualityResponse, ManagementDocumentResponse, ManagementDocumentTrashResponse, ManagementDocumentUpdateInput, ManagementInputName, ManagementJobResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleVariantDeleteResponse, ManagementLocalesResponse, ManagementMediaDeleteResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementPublicationScheduleResponse, ManagementPublicationSchedulesResponse, ManagementPublishAllResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
 import { managementLocale, routingMediaType, managementLocalesResponse, managementModelSchema, managementModelSummaries, managementProjectResponse, validateManagementInput } from './management.js'
 import { mediaKinds, mediaSorts } from '@aonida/modules/media'
 import type { MediaCatalogQuery, MediaKind, MediaSort } from '@aonida/modules/media'
@@ -57,14 +57,6 @@ class PayloadTooLargeError extends Error {}
 
 // One server-generated id per request. A caller-supplied X-Request-Id is never trusted as an identity.
 const requests = new AsyncLocalStorage<{ id: string; logger: AppServices['logger'] }>()
-// Requests the server itself built after authenticating a actor elsewhere (Remote MCP). Membership is by object
-// identity, so nothing a caller sends, in any header or body, can place a request here.
-const trustedRequests = new WeakMap<Request, RestrictedActor>()
-export function trustInternalRequest(request: Request, actor: RestrictedActor): Request {
-  trustedRequests.set(request, actor)
-  return request
-}
-
 // Image source Blobs are held only while the single bounded thumbnail slot is active.
 let thumbnailProcessing = false
 const thumbnailWaiters: Array<() => void> = []
@@ -294,12 +286,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (setupRequest && !authorizedSetup) return errorResponse(context, 403, 'SETUP_AUTHORITY_REQUIRED', 'Project initialization requires the operator-provisioned setup credential.')
       const readOnlyPlanning = path === '/api/admin/management/v1/configuration/plan'
       const jobAdministration = /^\/api\/admin\/management\/v1\/(?:jobs\/[^/]+\/(?:cancel|retry)|content-transfer\/jobs\/[^/]+\/cancel|schedules(?:\/[^/]+(?:\/active)?)?)$/.test(path)
-      // Deciding on a connection request changes no content, so a read-only installation can still connect read-only clients.
-      const consentDecision = path === '/api/admin/oauth/consent'
       // Layout preferences are personal Dashboard settings, not content, so they stay editable on a read-only installation.
       const layoutPreference = path.startsWith('/api/admin/layouts/')
       const tablePerspective = path.startsWith('/api/admin/perspectives/') || path === '/api/admin/notifications/read-state' || path === '/api/admin/notification-preferences'
-      if (!authorizedSetup && !readOnlyPlanning && !consentDecision && !layoutPreference && !jobAdministration && !tablePerspective && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Dashboard content mutations are disabled for this installation.')
+      if (!authorizedSetup && !readOnlyPlanning && !layoutPreference && !jobAdministration && !tablePerspective && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Dashboard content mutations are disabled for this installation.')
       if (authorizedSetup && path === '/api/admin/setup' && (await runtime.project.get()).initialized) return errorResponse(context, 409, 'PROJECT_ALREADY_INITIALIZED', 'This project is already initialized. The setup credential can no longer be used.')
       if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
       const fetchSite = context.req.header('sec-fetch-site')
@@ -336,12 +326,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   // further; none of them grants identity or authority.
   app.use('/api/admin/*', async (context, next) => {
     if (publicAdminPaths.has(new URL(context.req.url).pathname)) return next()
-    const trusted = trustedRequests.get(context.req.raw)
-    let resolved = trusted
-      ? authentication.isTrustedActor(trusted)
-        ? { status: 'ok' as const, actor: trusted, setCookies: [] as readonly string[] }
-        : { status: 'forbidden' as const }
-      : await authentication.actor(context.req.raw)
+    let resolved = await authentication.actor(context.req.raw)
     const requestUrl = new URL(context.req.raw.url)
     // This exact POST is authorized by the registered Operation inside the authenticated request scope.
     const business = context.req.method === 'POST' && /^\/api\/admin\/management\/v1\/operations\/[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/.test(requestUrl.pathname)
@@ -1003,52 +988,11 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
 
-  // OAuth applications for Remote MCP. Human administrators only (the operation table marks these human, and restricted
-  // actors are refused by the gate). Without Remote MCP configured the list reports it disabled and the rest answer 404.
-  const remoteOf = () => {
-    if (!authentication.remote) throw new OperationError('OPERATION_NOT_FOUND', 'Remote MCP is not enabled for this installation.')
-    return authentication.remote
-  }
-  app.get('/api/admin/management/v1/applications', async context => {
-    try {
-      const remote = authentication.remote
-      return context.json({ contractVersion: 1, remote: { enabled: Boolean(remote), resource: remote?.resource ?? null, permissions: remote?.permissions ?? [] }, applications: remote ? await remote.listApplications() : [] } satisfies ManagementApplicationListResponse)
-    } catch (error) { return handleError(context, error) }
-  })
-  app.post('/api/admin/management/v1/applications', async context => {
-    try {
-      const remote = remoteOf()
-      humanIssuer()
-      const input = await managementBody(context.req.raw, 'applicationRegister')
-      try { return context.json({ contractVersion: 1, application: await remote.registerApplication(context.req.raw.headers, input) } satisfies ManagementApplicationRegisterResponse, 201) }
-      catch (error) { if (error instanceof RangeError) throw new OperationError('INVALID_OPERATION', error.message); throw error }
-    } catch (error) { return handleError(context, error) }
-  })
-  app.delete('/api/admin/management/v1/applications/:id', async context => {
-    try {
-      const remote = remoteOf()
-      humanIssuer()
-      const id = context.req.param('id')
-      if (!await remote.removeApplication(id)) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such application.')
-      return context.json({ contractVersion: 1, removed: true, id } satisfies ManagementApplicationRemoveResponse)
-    } catch (error) { return handleError(context, error) }
-  })
+  // The existing human administrator gate still protects this capability response.
+  app.get('/api/admin/management/v1/applications', context => context.json({
+    contractVersion: 1, remote: { enabled: false, resource: null, permissions: [] }, applications: [],
+  } satisfies ManagementApplicationListResponse))
 
-  // Consent for a Remote MCP connection request. Dashboard-only (not a Management operation, so restricted actors are
-  // refused by the gate). The signed query is the only source of truth about the request; the browser's own parameters are
-  // never trusted. CSRF protection is the same-origin, JSON-only, Origin-checked mutation gate above.
-  app.get('/api/admin/oauth/authorization', async context => {
-    context.header('Cache-Control', 'private, no-store')
-    try {
-      const remote = remoteOf()
-      humanIssuer()
-      const query = context.req.query('oauth_query') ?? ''
-      const request = await remote.describeAuthorization(query)
-      if (!request) return errorResponse(context, 400, 'INVALID_AUTHORIZATION_REQUEST', 'This authorization request is no longer valid. Start again from the application.')
-      const project = await runtime.project.get()
-      return context.json({ contractVersion: 1, request, models: runtime.schema.models.map(model => ({ id: model.id })), locales: managementLocalesResponse(project).locales.map(locale => ({ code: locale.code })) })
-    } catch (error) { return handleError(context, error) }
-  })
   // Dashboard layout customization. Humans only: the gate refuses restricted actors on every non-Management route.
   // A personal layout belongs to the signed-in administrator; the project default is shared and uses a revision check.
   const layoutScope = (context: { req: { param(name: string): string } }): string => {
@@ -1124,40 +1068,6 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const saved = await authentication.layouts.saveTable(scope, user, perspectives, expectedRevision as number | null)
       return saved === 'conflict' ? errorResponse(context, 409, 'CONCURRENCY_CONFLICT', 'Personal perspectives changed in another session. Reload them before saving.')
         : context.json({ contractVersion: 1, saved })
-    } catch (error) { return handleError(context, error) }
-  })
-
-  app.post('/api/admin/oauth/consent', async context => {
-    try {
-      const remote = remoteOf()
-      const human = currentActor()
-      if (human?.type !== 'user') throw new OperationError('INVALID_OPERATION', 'Connections are approved by signed-in administrators.')
-      const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['oauthQuery', 'accept', 'permissions', 'models', 'locales', 'offlineAccess'])
-      if (typeof body.oauthQuery !== 'string' || typeof body.accept !== 'boolean') throw new OperationError('INVALID_OPERATION', 'oauthQuery and accept are required.')
-      const strings = (value: unknown, name: string): string[] => {
-        if (!Array.isArray(value) || value.length > 100 || value.some(item => typeof item !== 'string' || item.length > 128)) throw new OperationError('INVALID_OPERATION', `${name} must be a list of strings.`)
-        return value as string[]
-      }
-      const scope = (value: unknown, name: 'models' | 'locales', known: (item: string) => boolean): '*' | string[] => {
-        if (value === '*') return '*'
-        const entries = strings(value, name)
-        const list = name === 'locales' ? entries.map(canonicalLocaleCode) : entries
-        if (!list.length || new Set(list).size !== list.length || !list.every(known)) throw new OperationError('INVALID_OPERATION', `Choose existing ${name}, or all.`)
-        return list
-      }
-      const project = await runtime.project.get()
-      const registered = new Set(managementLocalesResponse(project).locales.map(locale => locale.code))
-      const input = body.accept ? {
-        oauthQuery: body.oauthQuery, accept: true,
-        permissions: strings(body.permissions, 'permissions').filter(isPermission),
-        models: scope(body.models, 'models', item => models.has(item)),
-        locales: scope(body.locales, 'locales', item => registered.has(item)),
-        offlineAccess: body.offlineAccess === true,
-      } : { oauthQuery: body.oauthQuery, accept: false, permissions: [], models: '*' as const, locales: '*' as const, offlineAccess: false }
-      if (input.accept && input.permissions.length !== strings(body.permissions, 'permissions').length) throw new OperationError('INVALID_OPERATION', 'permissions contains an unknown permission.')
-      try { return context.json({ contractVersion: 1, redirectUrl: (await remote.decideAuthorization(context.req.raw.headers, human, input)).url }) }
-      catch (error) { if (error instanceof ConsentError) throw new OperationError('INVALID_OPERATION', error.message); throw error }
     } catch (error) { return handleError(context, error) }
   })
 

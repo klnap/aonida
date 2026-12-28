@@ -25,6 +25,7 @@ export async function createAppResources(
   config: AppConfig,
   options: { readonly activeHandlers?: () => string[]; readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean; readonly deliverEvent?: import('../database/postgres/index.js').PostgresOptions['deliverEvent']; readonly getApp?: () => import('./instance.js').App } = {},
 ): Promise<AppResources> {
+  if (config.remoteMcp !== undefined) throw new OperationError('INVALID_CONFIG', 'Disable remoteMcp and use local MCP over stdio.')
   const paths = deploymentPaths(config)
   const logger = config.logger ?? jsonLogger()
   const production = options.production ?? process.env.NODE_ENV === 'production'
@@ -77,8 +78,7 @@ export async function createAppResources(
       production,
       logger,
       email: security.auth.email(services.email, config.authentication?.email),
-      ...(config.remoteMcp ? { remote: config.remoteMcp } : {}),
-    }, config.remoteMcp ? undefined : await applicationPool(services.database))
+    }, await applicationPool(services.database))
     const [ready, authStatus, migration] = await Promise.all([
       services.ready(), authentication.status(), services.database?.operations?.migrationStatus(),
     ])

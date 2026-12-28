@@ -144,3 +144,8 @@ test('rejects ambiguous mounts, protocol-relative paths, traversal and route con
     expect(() => Config({ dashboard: { path: '/studio' }, api: { path } })).toThrow('must not overlap')
   }
 })
+
+test('legacy Remote MCP settings fail before any host starts', () => {
+  const legacy = { database: { url: 'postgres://cms@127.0.0.1/cms' }, remoteMcp: { resource: 'https://example.test/mcp' } }
+  expect(() => Config(legacy as unknown as Pick<typeof legacy, 'database'>)).toThrow(/remoteMcp.*stdio/)
+})

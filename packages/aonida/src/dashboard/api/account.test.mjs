@@ -15,10 +15,9 @@ function transport() {
   return { client, calls }
 }
 const email = 'member@example.test'
-test('sign-in keeps the verification header local to one request and preserves a pending signed connection', async () => {
+test('sign-in keeps the verification header local to one request and sends no connection parameters', async () => {
   const { client, calls } = transport()
-  const query = 'client_id=demo&state=abc%2Bdef'
-  await client.signIn(email, 'sample', query, '012345')
+  await client.signIn(email, 'sample', '012345')
   await client.signIn(email, 'next')
   await client.signOut()
   expect(calls).toEqual([
@@ -26,7 +25,7 @@ test('sign-in keeps the verification header local to one request and preserves a
       url: '/studio/api/auth/sign-in/email',
       method: 'POST',
       code: '012345',
-      body: { email, password: 'sample', oauth_query: query },
+      body: { email, password: 'sample' },
     },
     {
       url: '/studio/api/auth/sign-in/email',

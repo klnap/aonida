@@ -6,7 +6,7 @@ license: Apache-2.0
 
 # Operating aonida.
 
-Project-local Bun CLI for development. Local MCP needs a running loopback Management API and a scoped Secret Key supplied by the operator. Remote MCP is development-only.
+Project-local Bun CLI for development. Local MCP needs a running loopback Management API and a scoped Secret Key supplied by the operator. Remote MCP is disabled.
 
 ## Choose the task
 
@@ -31,7 +31,7 @@ Write (`--allow-writes`): `aonida_create_document`, `aonida_update_document`, `a
 
 Translation (`--allow-translation`): `aonida_translate`.
 
-Binary transfer stays in the Management CLI. Locale administration requires human authority. Remote MCP acts under a delegated grant, omits both bulk tools and configuration apply, and cannot use combined login. The tool list may include actions the grant cannot execute.
+Binary transfer stays in the Management CLI. Locale administration requires human authority. Each tool call requires appropriate Management API permissions.
 
 ## Editorial workflows
 

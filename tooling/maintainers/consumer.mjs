@@ -13,6 +13,8 @@ import assert from 'node:assert/strict'
 
 const run = promisify(execFile)
 const root = await mkdtemp(join(tmpdir(), 'aonida-consumers-'))
+const removedAuth = /["'`](?:better-auth(?:[/@"'`])|@better-auth\/)/
+assert.doesNotMatch(await readFile('bun.lock', 'utf8'), removedAuth, 'Removed Auth dependency in locked graph')
 const packages = new Map()
 const requests = new Set()
 const publicNames = new Set(['@t3-oss/env-core'])
@@ -160,7 +162,7 @@ try {
     await run(manager, args, options)
     assert.deepEqual(requests, new Set(packages.keys()))
     if (manager === 'bun') await packLoans(options)
-    // Check nested and isolated layouts too. Optional OAuth must require an explicit install.
+    // The native runtime must stay free of provider packages in nested and isolated layouts.
     const tree = await readdir(join(cwd, 'node_modules'), { recursive: true })
     assert.deepEqual(tree.filter(path => /(?:^|[\\/])(?:better-auth|@better-auth[\\/][^\\/]+)[\\/]package\.json$/.test(path)), [])
     for (const [name, { manifest }] of packages) {
@@ -169,6 +171,12 @@ try {
       )
       assert.equal(installed.version, manifest.version)
       assert.equal(installed.name, name)
+      assert.doesNotMatch(JSON.stringify(installed), removedAuth, name + ' declares a removed Auth package')
+      const directory = join(cwd, 'node_modules', name)
+      for (const path of await readdir(directory, { recursive: true })) {
+        if (!/\.(?:d\.[cm]?ts|[cm]?js)$/.test(path) || path.split(sep).includes('node_modules')) continue
+        assert.doesNotMatch(await readFile(join(directory, path), 'utf8'), removedAuth, name + '/' + path)
+      }
     }
     await run(join(cwd, 'node_modules/.bin/create-aonida'), ['starter', '--no-install'], options)
     const starter = join(cwd, 'starter')
