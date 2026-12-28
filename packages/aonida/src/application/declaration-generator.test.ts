@@ -98,10 +98,14 @@ test('resumes an interrupted registration only after a new preview of the identi
     await writeFile(config, original)
     await expect(generate(preview.revision)).rejects.toThrow('Stale preview')
     const recovery = await generate()
-    expect(recovery.status).toBe('resume')
+    expect(recovery).toMatchObject({ status: 'resume', files: [
+      { path: 'models/article.ts', status: 'unchanged' }, { path: 'app.config.ts', status: 'update' },
+    ] })
     if (!('revision' in recovery)) throw Error('Expected recovery preview')
     await generate(recovery.revision)
-    expect(await generate()).toMatchObject({ status: 'unchanged' })
+    expect(await generate()).toMatchObject({ status: 'unchanged', files: [{ status: 'unchanged' }, { status: 'unchanged' }] })
+    await writeFile(join(root, 'models/article.ts'), '// custom model')
+    expect(await generate()).toMatchObject({ status: 'conflict', files: [{ status: 'conflict' }, { status: 'unchanged' }] })
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 

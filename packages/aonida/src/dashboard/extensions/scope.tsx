@@ -8,8 +8,8 @@ export const TargetRendererContext = createContext<TargetRenderer | undefined>(u
 /** Keep model and field selection local to the current view, including explicit Slots. */
 export function ExtensionScope({ children, ...scope }: DashboardInjectionContext & { children: ReactNode }) {
   const parent = useContext(ExtensionScopeContext)
-  const { model, documentId, field, locale, view, stage, revision, canWrite, query, selection } = scope
+  const { model, documentId, field, schemaField, locale, view, stage, revision, canWrite, query, selection } = scope
   const context = useMemo(() => ({ ...parent, ...scope }),
-    [parent, model, documentId, field, locale, view, stage, revision, canWrite, query, selection])
+    [parent, model, documentId, field, schemaField, locale, view, stage, revision, canWrite, query, selection])
   return <ExtensionScopeContext.Provider value={context}>{children}</ExtensionScopeContext.Provider>
 }

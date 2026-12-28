@@ -9,7 +9,7 @@ import { watch, writeFileSync, readFileSync } from 'node:fs'
 import { developmentStatus, recordDevelopment } from './application/development-status.js'
 import { describeParser, fieldCatalog, installedVersion } from './application/cli-discovery.js'
 import { discoverFeatures, featureDiagnostic, registeredModuleRoots, writeFeatureManifest, writeFeatureManifestTo } from './application/feature-discovery.js'
-import { mergeDashboardDefaults, writeTranslationCatalogs, type DashboardDefaults } from './application/translation-catalogs.js'
+import { catalogDiagnostic, mergeDashboardDefaults, writeTranslationCatalogs, type DashboardDefaults } from './application/translation-catalogs.js'
 import { ConfigurationError } from './errors.js'
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -597,6 +597,8 @@ function present(value: unknown, title: string): void {
 
 function diagnostic(error: unknown): ReturnType<typeof diagnosticFromError> {
   const check = diagnosticFromError(error, root)
+  const catalog = catalogDiagnostic(error)
+  if (catalog) return { ...check, code: 'INVALID_CONFIG', message: catalog, remediation: 'Compare the locale file with its English catalog.' }
   const feature = featureDiagnostic(error)
   if (feature) return { ...check, code: 'INVALID_CONFIG', message: feature, remediation: 'Check the registered feature entries and their Dashboard imports.' }
   if (phase === 'configuration' && typeof Bun === 'undefined' && check.code === 'IMPORT_FAILED' && command !== 'start' && !(command === 'dev' && argument === '--built'))

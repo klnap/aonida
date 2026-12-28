@@ -2767,7 +2767,7 @@ function FieldAvailability(props: FieldRendererProps) {
 function FieldWithInjections(props: FieldRendererProps) {
   const context = { model: props.modelId, field: props.field.path, locale: props.locale, canWrite: !props.disabled, view: 'document' }
   return <FieldState.Provider value={{ field: props.field, disabled: !!props.disabled }}><InjectionZone name="field.before" context={context} />
-    <ExtensionScope field={props.field.path} model={props.modelId} locale={props.locale} canWrite={!props.disabled}>
+    <ExtensionScope field={props.field.path} schemaField={props.historyPath ?? props.field.path} model={props.modelId} locale={props.locale} canWrite={!props.disabled && props.field.admin?.readOnly !== true}>
       <ExtensionPoint name="field.control"><FieldContent name={props.field.name}><FieldControl {...props} /></FieldContent></ExtensionPoint>
       <ExtensionPoint name="field.actions" />
     </ExtensionScope>

@@ -1,6 +1,6 @@
 import { compileDashboardPlan } from './plan.js'
 import type { DashboardPlanTarget } from './plan-targets.js'
-export { dashboardPlanTargets, type DashboardPlanTarget } from './plan-targets.js'
+export { dashboardPlanTargets, dashboardPlanTargetInventory, type DashboardPlanTarget } from './plan-targets.js'
 import { normalizeSlots, slotRegistry } from './slots.js'
 import type { DashboardSlots, Position, SlotOverrides } from './slots.js'
 import type { DashboardModelContributions } from './model-contributions.js'
@@ -94,6 +94,7 @@ export interface DashboardInjectionContext {
   readonly stage?: 'draft' | 'published' | undefined
   readonly view?: string
   readonly field?: string
+  readonly schemaField?: string | undefined
   readonly selection?: readonly string[]
   readonly query?: string
   readonly revision?: number
