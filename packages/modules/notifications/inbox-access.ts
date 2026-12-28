@@ -2,15 +2,21 @@ import { OperationError } from "aonida/errors"
 import { isDocumentId } from 'aonida/models/identity'
 import type { CompiledModel } from "aonida/models/schema"
 import type { HumanActor } from 'aonida/contracts/actor'
-import type { DatabaseTransaction, ProjectLocalizationState } from "aonida/database"
+import type { DatabaseTransaction } from "aonida/database"
 import { canReadEditorialDocument } from "../auth/authorization.js"
-import { effectiveModelLocales } from '../localization/localization.js'
 import type { LocalAPI, LocalTransactionAPI, OperationContext } from '../content/types.js'
 import { canReadCommentAnchor, documentAnchor } from "../comments/discussion.js"
 import type { CommentAccess } from "../comments/discussion.js"
 import { commentAnchorKey } from "../comments/types.js"
 import type { NotificationAPI } from './registry.js'
 import type { NotificationPreference, NotificationQuery, NotificationResource } from './types.js'
+
+interface InboxLocales {
+  readonly defaultLocale: string | undefined
+  forModel(model: CompiledModel): readonly string[]
+}
+
+type ReadLocales = (database: DatabaseTransaction) => Promise<InboxLocales | undefined>
 
 interface InboxScope {
   readonly actor: HumanActor
@@ -28,7 +34,7 @@ async function visibleNotificationResources(options: {
   readonly context: OperationContext
   readonly recipientId: string
   readonly models: ReadonlyMap<string, CompiledModel>
-  readonly project?: ProjectLocalizationState | undefined
+  readonly project?: InboxLocales | undefined
   readonly comments?: CommentAccess | undefined
   readonly ids?: readonly string[]
   readonly unread?: boolean
@@ -51,7 +57,7 @@ async function visibleNotificationResources(options: {
       if (resource.kind === 'document.comment' && (!comments || comments.actor.id !== actor.id ||
           !resource.threadId || !commentId.test(resource.threadId) || !resource.commentId || !commentId.test(resource.commentId))) return []
       const locale = resource.locale ?? project?.defaultLocale ?? undefined
-      if (model.localization === 'none' ? resource.locale !== undefined : !locale || !project || !effectiveModelLocales(model, project).includes(locale)) return []
+      if (model.localization === 'none' ? resource.locale !== undefined : !locale || !project || !project.forModel(model).includes(locale)) return []
       const key = JSON.stringify([model.id, stage, model.localization === 'none' ? null : locale])
       let group = groups.get(key)
       if (!group) {
@@ -92,7 +98,7 @@ async function visibleNotificationResources(options: {
 
 /** Keep resource visibility and the Inbox operation on the same connection. */
 function withInboxAccess<T>(api: Pick<LocalAPI, 'transaction'>,
-  scope: InboxScope,
+  readLocales: ReadLocales, scope: InboxScope,
   models: readonly CompiledModel[], selection: { readonly ids?: readonly string[]; readonly unread?: boolean },
   run: (store: NonNullable<DatabaseTransaction['notifications']>, recipientId: string, resources: readonly NotificationResource[]) => Promise<T>,
 ): Promise<T> {
@@ -100,7 +106,7 @@ function withInboxAccess<T>(api: Pick<LocalAPI, 'transaction'>,
   return api.transaction(async (documents, database) => {
     const store = database.notifications
     if (!store) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Notifications are not supported by this database adapter.')
-    const project = await database.localization?.read()
+    const project = await readLocales(database)
     const resources = await visibleNotificationResources({ ...selection, ...scope, database, api: documents, recipientId,
       models: new Map(models.map(model => [model.id, model])), project })
     return run(store, recipientId, resources)
@@ -108,7 +114,7 @@ function withInboxAccess<T>(api: Pick<LocalAPI, 'transaction'>,
 }
 
 export function createInboxOperations(api: Pick<LocalAPI, 'transaction'>, models: readonly CompiledModel[],
-  registry: Pick<NotificationAPI, 'categories' | 'types'>) {
+  registry: Pick<NotificationAPI, 'categories' | 'types'>, readLocales: ReadLocales) {
   function preferencesFor(recipient: string, store: NonNullable<DatabaseTransaction['notifications']>) {
     return store.preferences(recipient).then(items => {
       const saved = new Map(items.map(item => [`${item.category}:${item.channel}`, item.enabled]))
@@ -128,15 +134,15 @@ export function createInboxOperations(api: Pick<LocalAPI, 'transaction'>, models
   }
   return {
     list(scope: InboxScope, input: Omit<NotificationQuery, 'recipientId' | 'visibleResources'>) {
-      return withInboxAccess(api, scope, models, { ...(input.id ? { ids: [input.id] } : {}), ...(input.unread ? { unread: true } : {}) },
+      return withInboxAccess(api, readLocales, scope, models, { ...(input.id ? { ids: [input.id] } : {}), ...(input.unread ? { unread: true } : {}) },
         (store, recipientId, visibleResources) => store.list({ ...input, recipientId, visibleResources }))
     },
     markAllRead(scope: InboxScope) {
-      return withInboxAccess(api, scope, models, { unread: true },
+      return withInboxAccess(api, readLocales, scope, models, { unread: true },
         (store, recipientId, visibleResources) => store.markAllRead(recipientId, visibleResources))
     },
     setRead(scope: InboxScope, ids: readonly string[], read: boolean) {
-      return withInboxAccess(api, scope, models, { ids },
+      return withInboxAccess(api, readLocales, scope, models, { ids },
         (store, recipientId, visibleResources) => store.setRead({ ids, read, recipientId, visibleResources }))
     },
     preferences(actor: HumanActor) {
