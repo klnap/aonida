@@ -1,3 +1,4 @@
+import { createContext } from 'react'
 import { DashboardRequestError, type DashboardDocument, type DashboardDocumentResult, type DashboardModel } from 'aonida/contracts/dashboard'
 
 export function autosaveInterval(model: Pick<DashboardModel, 'lifecycle'>) {
@@ -6,16 +7,17 @@ export function autosaveInterval(model: Pick<DashboardModel, 'lifecycle'>) {
 }
 
 export function scheduleAutosave(timer: { current: number | undefined; deadline?: number | undefined }, interval: number | undefined,
-  save: () => void, clock: Pick<Window, 'setTimeout' | 'clearTimeout'> = window, maxWait?: number, now = Date.now()) {
+  save: (reason: 'debounce' | 'maxWait') => void, clock: Pick<Window, 'setTimeout' | 'clearTimeout'> = window, maxWait?: number, now = Date.now()) {
   if (timer.current === undefined || maxWait === undefined) timer.deadline = undefined
   if (timer.current !== undefined) clock.clearTimeout(timer.current)
   timer.current = undefined
   if (interval === undefined) return
   if (maxWait !== undefined) timer.deadline ??= now + maxWait
+  const capped = timer.deadline !== undefined && timer.deadline - now <= interval
   const token = clock.setTimeout(() => {
     if (timer.current !== token) return
     timer.current = undefined
-    save()
+    save(capped ? 'maxWait' : 'debounce')
   }, timer.deadline === undefined ? interval : Math.max(0, Math.min(interval, timer.deadline - now)))
   timer.current = token
 }
@@ -32,3 +34,49 @@ export async function refreshCommittedLocale(
   throw new DashboardRequestError(0, 'DOCUMENT_REFRESH_FAILED', 'Saved document could not be refreshed.',
     [], undefined, undefined, undefined, undefined, [], 'committed')
 }
+
+type SavePhase = 'debounce' | 'maxWait' | 'pending' | 'sending' | 'acknowledged' | 'failed' | 'conflict' | 'retry' | 'unknown' | 'refreshFailed' | 'newer'
+export type SaveObservation = {
+  phase: SavePhase
+  attempt: number
+  baseline: number
+  elapsed: number
+}
+
+/** One mounted editor, no request, document, error or field data. */
+export function saveObservations(now = () => performance.now()) {
+  let attempt = 0
+  let started = 0
+  let baseline = 0
+  let history: readonly SaveObservation[] = []
+  const listeners = new Set<() => void>()
+  return {
+    snapshot: () => history,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+        if (!listeners.size) history = []
+      }
+    },
+    record(phase: SavePhase, version: number) {
+      if (!listeners.size) return
+      const time = now()
+      if (phase === 'sending') {
+        attempt++
+        baseline = version
+        started = time
+      }
+      const active = phase !== 'debounce' && phase !== 'maxWait' && phase !== 'retry' && phase !== 'newer' && attempt > 0
+      history = [...history.slice(-31), {
+        phase, attempt, baseline: active ? baseline : version, elapsed: active ? Math.round(time - started) : 0,
+      }]
+      for (const listener of listeners) listener()
+    },
+  }
+}
+
+export type SaveTrace = ReturnType<typeof saveObservations>
+export const EditorSaveInspector = import.meta.env?.DEV
+  ? createContext<((trace: SaveTrace) => () => void) | null>(null)
+  : null

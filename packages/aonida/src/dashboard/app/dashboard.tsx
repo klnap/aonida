@@ -76,6 +76,7 @@ import { normalizeMediaView } from '../api/media-state.js'
 import { DashboardExtensionsContext, DashboardModelIconsContext, registerDashboardExtensions } from '../extensions/dashboard-actions.js'
 import type { DashboardActionIcon, DashboardExtension } from '../extensions/dashboard-actions.js'
 import { InspectorExtensionsContext } from '../extensions/inspector-extensions.js'
+import { SaveInspectorScope } from '../models/components/save-inspector.js'
 import { DashboardInspector } from '../extensions/dashboard-inspector.js'
 import { CommandPalette } from '../navigation/command-palette.js'
 import type { CommandEntry } from '../extensions/dashboard-actions.js'
@@ -943,8 +944,8 @@ function RootRoute(): UI {
     <CommandPalette {...productivity.overlay} />
     <Toaster theme={theme} />
   </TooltipProvider>
-  return import.meta.env?.DEV && providedPlan ? <DashboardInspector plan={providedPlan} extensions={sourceExtensions} enabled={extensions}
-    runtime={InspectorRuntime ? <InspectorRuntime resources={inspectorLanguages} /> : undefined}>{dashboardLayout}</DashboardInspector> : dashboardLayout
+  return import.meta.env?.DEV && providedPlan ? <SaveInspectorScope><DashboardInspector plan={providedPlan} extensions={sourceExtensions} enabled={extensions}
+    runtime={InspectorRuntime ? <InspectorRuntime resources={inspectorLanguages} /> : undefined}>{dashboardLayout}</DashboardInspector></SaveInspectorScope> : dashboardLayout
 }
 
 function destinationTarget(destination: WorkspaceDestination, search: Pick<SearchState, 'stage' | 'locale'>, collectionNavigation?: CollectionNavigation) {

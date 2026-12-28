@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
+import { InspectorSaves } from '../models/components/save-inspector.js'
 import { InspectorTranslations } from './inspector-translations.js'
 import type { DashboardI18nResources } from '../i18n/types.js'
 import type { DashboardRouterInstance } from './dashboard.js'
@@ -51,6 +52,7 @@ export function DashboardInspectorRuntime({ resources }: { resources?: Dashboard
   }, [queryClient])
 
   return <section aria-label={t('extensionInspector.runtimeTitle')} className="space-y-2">
+    <InspectorSaves />
     {resources && <InspectorTranslations resources={resources} />}
     <h3 className="text-sm font-semibold">{t('extensionInspector.runtimeTitle')}</h3>
     <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
