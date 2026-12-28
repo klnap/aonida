@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vite-plus/test'
 import { OperationError } from '../errors.js'
-import { collectDiagnostics, diagnosticFromError } from './health.js'
+import { collectDiagnostics, diagnosticFromError, moduleDependencyChecks } from './health.js'
 
 describe('shared runtime diagnostics', () => {
   test('only explains exact workflow declaration failures in local inspection', () => {
@@ -29,6 +29,29 @@ describe('shared runtime diagnostics', () => {
       code: 'INVALID_FIELD', subject: 'article.kind', remediation: expect.stringContaining('option objects'),
     })
     expect(diagnosticFromError(error).subject).toBeUndefined()
+  })
+
+  test('attaches required and absent optional module dependencies to their declaring owner', () => {
+    expect(moduleDependencyChecks([
+      { name: 'orders', modules: { required: ['inventory'], optional: ['mail'] } },
+      { name: 'inventory' },
+    ])).toMatchObject([
+      { code: 'MODULE_DEPENDENCY_AVAILABLE', owner: 'orders', declarationPath: 'modules.required', dependencyChain: ['orders', 'inventory'], status: 'healthy' },
+      { code: 'OPTIONAL_DEPENDENCY_ABSENT', owner: 'orders', declarationPath: 'modules.optional', dependencyChain: ['orders', 'mail'], status: 'disabled' },
+    ])
+  })
+
+  test('extracts only controlled missing-module chains from startup failures', () => {
+    const error = new OperationError('MISSING_DEPENDENCY', 'Missing module dependency: orders -> inventory.')
+    expect(diagnosticFromError(error, '/project', 'configuration')).toMatchObject({
+      code: 'MISSING_DEPENDENCY', phase: 'configuration', owner: 'orders', declarationPath: 'modules.required',
+      dependencyChain: ['orders', 'inventory'], remediation: expect.stringContaining('modules.required'),
+    })
+    const trailing = new OperationError('MISSING_DEPENDENCY', 'Missing module dependency: orders -> inventory. secret-sentinel')
+    expect(JSON.stringify(diagnosticFromError(trailing, '/project'))).not.toContain('secret-sentinel')
+    expect(diagnosticFromError(error)).not.toHaveProperty('dependencyChain')
+    const unsafe = new OperationError('MISSING_DEPENDENCY', 'Missing module dependency: orders -> token-secret.')
+    expect(JSON.stringify(diagnosticFromError(unsafe, '/project'))).not.toContain('token-secret')
   })
 
   test('distinguishes intentionally disabled features from unavailable infrastructure', async () => {
@@ -89,20 +112,21 @@ describe('shared runtime diagnostics', () => {
   })
 
   test('reports active, stale, and unreadable worker heartbeat evidence independently', async () => {
+    const jobs = { list: async () => [], workerStatus: async () => ({ active: 2, stale: 0 }) }
     const database = {
       operations: { ping: async () => undefined, migrationStatus: async () => ({ state: 'up-to-date' as const }) },
       localization: { read: async () => ({ initialized: true, defaultLocale: 'en' }) },
-      jobs: { list: async () => [], workerStatus: async () => ({ active: 2, stale: 0 }) },
+      jobs,
     } as never
     const active = await collectDiagnostics({ database, storageConfigured: false, translationConfigured: false })
     expect(active.worker).toEqual({ state: 'active', active: 2, stale: 0 })
     expect(active.checks.find(item => item.capability === 'worker')?.status).toBe('healthy')
 
-    database.jobs.workerStatus = async () => ({ active: 0, stale: 1 })
+    jobs.workerStatus = async () => ({ active: 0, stale: 1 })
     const stale = await collectDiagnostics({ database, storageConfigured: false, translationConfigured: false })
     expect(stale.checks.find(item => item.capability === 'worker')?.status).toBe('degraded')
 
-    database.jobs.workerStatus = async () => { throw new Error('probe failed') }
+    jobs.workerStatus = async () => { throw new Error('probe failed') }
     const unavailable = await collectDiagnostics({ database, storageConfigured: false, translationConfigured: false })
     expect(unavailable.checks.find(item => item.capability === 'worker')?.status).toBe('unavailable')
   })
@@ -117,7 +141,7 @@ describe('shared runtime diagnostics', () => {
   })
 
   test('redacts environment-style and JSON secret assignments from diagnostic messages', () => {
-    const error = new Error('Failure BETTER_AUTH_SECRET=super-secret, {"AONIDA_API_KEY":"private-key"}')
+    const error = new Error('Failure AONIDA_AUTH_SECRET=super-secret, {"AONIDA_API_KEY":"private-key"}')
     const message = diagnosticFromError(error).message
     expect(message).not.toContain('super-secret')
     expect(message).not.toContain('private-key')
@@ -149,8 +173,8 @@ test('local startup diagnostics identify production prerequisites without reflec
     'The authentication base URL must be an absolute HTTP(S) origin.',
     'The authentication base URL must be an HTTP(S) origin without credentials or a path; production requires HTTPS.',
     'Production LocalStorage requires an explicitly configured durable filesystem provider.',
-    'Production authentication requires BETTER_AUTH_SECRET (at least 32 random characters).',
-    'BETTER_AUTH_SECRET must contain at least 32 characters.',
+    'Production authentication requires AONIDA_AUTH_SECRET (at least 32 random characters).',
+    'AONIDA_AUTH_SECRET must contain at least 32 characters.',
   ]) {
     const error = new OperationError('INVALID_CONFIG', message)
     expect(diagnosticFromError(error, process.cwd())).toMatchObject({ code: 'INVALID_CONFIG', message })

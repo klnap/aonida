@@ -19,10 +19,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ReferenceProjectionError } from './database/postgres/reference-pairs.js'
 import { createRegisteredMigrations, migrateRegisteredOwners, registeredOwners } from './database/postgres/registered-owners.js'
 import { protection } from './encryption.js'
+import { storageInventory, inspectStorage } from './execution/storage-diagnostics.js'
+import { nativeModules } from './application/native-modules.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { agentRulesCurrent, InvalidAgentMarkers, UnsafeAgentFile, updateAgentRules } from './application/agent-rules.js'
 import * as p from '@clack/prompts'
-import { collectDiagnostics, diagnosticCheck, diagnosticFromError } from './execution/health.js'
+import { collectDiagnostics, diagnosticCheck, diagnosticFromError, moduleDependencyChecks } from './execution/health.js'
 
 const commands = [
   'encryption:key:generate <new-file>  Write a new random key to an exclusive private file.',
@@ -157,7 +159,7 @@ async function run(): Promise<number> {
   if (command === 'dev' && !localPreview && !watchWorker) return watchDevelopment()
   if (watchWorker) {
     const revision = Number(process.env.AONIDA_DEV_REVISION)
-    await recordDevelopment({ phase, ...(Number.isSafeInteger(revision) && revision > 0 ? { revision } : {}) })
+    await recordDevelopment({ phase, ...(Number.isSafeInteger(revision) && revision > 0 ? { revision } : {}) }, root)
   }
   const { Config, migrationOptions, requireProductionLogin } = await import('./application/config.js')
   const [{ compileAppSchema }, { generateContentTypes }, { migrate, postgres }] = await Promise.all([
@@ -196,6 +198,7 @@ async function run(): Promise<number> {
   // method was known. Re-link captured references before starting any services.
   if (watchWorker && changed && imports.length && !restore) return reloadFacades
   const activeModules = (config.modules ?? []).filter(module => module.enabled !== false)
+  const diagnosticModules = [...nativeModules, ...activeModules]
   const discoveryCommand = ['config:validate', 'app:info', 'types:generate', 'build'].includes(command) || watchWorker
   const features = discoveryCommand ? await discoverFeatures({ root, source, config }) : undefined
   if (command === 'build') compileAppSchema(config)
@@ -241,7 +244,7 @@ async function run(): Promise<number> {
   }
   if (command === 'config:validate') {
     const schema = compileAppSchema(config)
-    present({ development: await developmentStatus(), checks: [diagnosticCheck('configuration', 'healthy', `Configuration is valid; ${schema.models.length} models and ${activeModules.length} custom modules compiled.`)] }, 'Configuration')
+    present({ development: await developmentStatus(root), checks: [...moduleDependencyChecks(diagnosticModules), diagnosticCheck('configuration', 'healthy', `Configuration is valid; ${schema.models.length} models and ${activeModules.length} custom modules compiled.`)] }, 'Configuration')
     return 0
   }
 
@@ -277,16 +280,17 @@ async function run(): Promise<number> {
     const schema = compileAppSchema(config)
     const email = config.providers?.email
     const emailAdapter = email ? ('send' in email ? email : email.adapter) : undefined
-    const storagePurposes = [...new Set(['default', 'media', ...Object.keys(config.providers?.storage ?? {})])].sort()
+    const storageProviders = storageInventory(config.providers?.storage)
     present({
       version: await installedVersion(),
       commands: commandNames,
-      development: await developmentStatus(),
+      development: await developmentStatus(root),
       models: schema.models.map(model => model.id).sort(),
       features: features?.manifest.entries ?? [],
       schema: schema.models.map(model => ({ id: model.id, singleton: model.singleton, localization: model.localization, fields: fieldCatalog(model.fields) })),
       nativeOwners: (await import('./database/postgres/native-owners.js')).nativeOwnerIds,
       dependencies: activeModules.map(module => ({ name: module.name, required: module.modules?.required ?? [], optional: module.modules?.optional ?? [] })),
+      checks: moduleDependencyChecks(diagnosticModules),
       owners: schema.owners?.map(entry => entry.owner) ?? [],
       modules: activeModules.map(module => module.name).sort(),
       eventSchemas: activeModules.flatMap(module => (module.events ?? []).map(event => ({
@@ -307,7 +311,8 @@ async function run(): Promise<number> {
         .sort((left, right) => left.name.localeCompare(right.name) || left.module.localeCompare(right.module)),
       providers: {
         database: 'postgres',
-        storage: storagePurposes,
+        storage: storageProviders.map(item => item.purpose),
+        storageDetails: storageProviders,
         email: emailAdapter ? (emailAdapter.delivers ? 'configured' : 'non-delivering') : 'console (non-delivering)',
         translation: config.providers?.translation ? 'configured' : 'disabled',
         uploadTransport: config.providers?.upload ? 'configured' : 'disabled',
@@ -367,7 +372,7 @@ async function run(): Promise<number> {
       const email = config.providers?.email
       const emailAdapter = email ? ('send' in email ? email : email.adapter) : undefined
       const storagePurposes = [...new Set(['default', 'media', ...Object.keys(config.providers?.storage ?? {})])].sort()
-      const diagnostics = await collectDiagnostics({
+      const report = await collectDiagnostics({
         database,
         storageConfigured: true,
         storagePurposes,
@@ -376,11 +381,14 @@ async function run(): Promise<number> {
         mediaProcessingConfigured: config.media?.serverProcessor !== undefined,
         uploadTransportConfigured: config.providers?.upload !== undefined,
         registeredModules: activeModules.length,
+        moduleChecks: moduleDependencyChecks(diagnosticModules),
         registeredWorkflows: activeModules.flatMap(module => module.workflows ?? []).length ?? 0,
         importExportConfigured: activeModules.some(module => module.initializeImportExport !== undefined) ?? false,
         backgroundImportExportConfigured: Boolean(activeModules.some(module => module.initializeImportExport !== undefined) && config.providers?.storage?.private?.durable),
       })
-      const development = await developmentStatus()
+      const checks = [...report.checks, ...await inspectStorage(config.providers?.storage)]
+      const diagnostics = { ...report, checks }
+      const development = await developmentStatus(root)
       const pending = development.status === 'failed' || development.status === 'starting'
       if (jsonOutput) present({ ...diagnostics, development }, 'Diagnostics')
       else {
@@ -587,7 +595,7 @@ async function run(): Promise<number> {
     if (watchWorker) {
       const revision = Number(process.env.AONIDA_DEV_REVISION)
       await recordDevelopment({ phase: 'ready', ...(Number.isSafeInteger(revision) && revision > 0
-        ? { revision, activeRevision: revision, workerPid: process.pid } : {}) })
+        ? { revision, activeRevision: revision, workerPid: process.pid } : {}) }, root)
     }
     p.log.info(`aonida. listening on http://127.0.0.1:${port}${config.dashboard.path}`)
     await new Promise<void>(done => {
@@ -605,7 +613,7 @@ function present(value: unknown, title: string): void {
 }
 
 function diagnostic(error: unknown): ReturnType<typeof diagnosticFromError> {
-  const check = diagnosticFromError(error, root)
+  const check = diagnosticFromError(error, root, phase)
   const catalog = catalogDiagnostic(error)
   if (catalog) return { ...check, code: 'INVALID_CONFIG', message: catalog, remediation: 'Compare the locale file with its English catalog.' }
   const feature = featureDiagnostic(error)
@@ -675,7 +683,7 @@ async function watchDevelopment(): Promise<number> {
       if (changed) return
       changed = true
       revision++
-      void recordDevelopment({ phase: 'configuration', revision })
+      void recordDevelopment({ phase: 'configuration', revision }, root)
       host.invalidate()
       resumeChange?.()
       void host.active?.resource.close()
@@ -702,7 +710,7 @@ async function watchDevelopment(): Promise<number> {
       if (changed) continue
       if (invalidateDevelopmentHostAfterFacadeReload(exit, reloadFacades, () => host.invalidate())) {
         revision++
-        void recordDevelopment({ phase: 'configuration', revision })
+        void recordDevelopment({ phase: 'configuration', revision }, root)
         continue
       }
       if (exit !== 75) return exit
@@ -763,13 +771,16 @@ try {
   const result = diagnostic(error)
   if (watchWorker) {
     const revision = Number(process.env.AONIDA_DEV_REVISION)
-    await recordDevelopment({ phase, code: result.code,
-      ...(Number.isSafeInteger(revision) && revision > 0 ? { revision } : {}) })
+    await recordDevelopment({ phase, code: result.code, diagnostic: result,
+      ...(Number.isSafeInteger(revision) && revision > 0 ? { revision } : {}) }, root)
   }
-  if (jsonOutput) present({ diagnostic: result, phase, development: await developmentStatus() }, 'Diagnostics')
+  if (jsonOutput) present({ diagnostic: result, phase, development: await developmentStatus(root) }, 'Diagnostics')
   else {
     p.log.error(`${result.code}: ${result.message}`)
     if (result.subject) p.log.message(`Declaration: ${result.subject}`)
+    if (result.owner) p.log.message(`Owner: ${result.owner}`)
+    if (result.declarationPath) p.log.message(`Declaration: ${result.declarationPath}`)
+    if (result.dependencyChain) p.log.message(`Dependency: ${result.dependencyChain.join(' → ')}`)
     if (result.suggestion) p.log.message(`Did you mean "${result.suggestion}"?`)
     if (result.causeCode) p.log.message(`Cause: ${result.causeCode}`)
     if (result.location) {
