@@ -67,6 +67,14 @@ The [scale probe](../../tooling/maintainers/model-scale.mjs) measures configurat
 
 Reproduce either case with `node tooling/maintainers/model-scale.mjs 1000 minimal` or `node tooling/maintainers/model-scale.mjs 1000 nested` after building the distribution. Timings are single observations on a shared host. They establish neither an editor latency guarantee nor production capacity. See the [qualification register](outstanding-qualification.md#engineering-limitations) for remaining constraints.
 
+### Installed contracts
+
+After building packages, run `node tooling/maintainers/consumer.mjs bun`. The external consumer expands shipped wildcard targets and checks each advertised runtime with Node and Bun and each declaration with TypeScript NodeNext. Its temporary `installed-exports.json` records package versions, paths and audience. Dashboard implementation files, module adapters, model and execution wildcards and internal PostgreSQL helpers remain compatibility imports for existing staged code. Prefer documented entry points in application code. The optional server media entry must load without Sharp, and the SDK must remain dependency-free.
+
+The consumer checks model, field and service completions before and after registration changes. A private content field must be absent from public query metadata, generated SDK types and completion results. The negative cases check diagnostic codes and positions so a broken import cannot satisfy them.
+
+Run `node tooling/maintainers/model-scale.mjs 1000 nested --inferred-export` to reproduce TS7056 at the inferred runtime export on TypeScript 5.9.3. Repeat without the flag to emit the bounded contract. The annotation loses the exact model tuple and per-model literal keys through the default export. Locally inferred Config and separate model exports retain them.
+
 ## Local verification boundary
 
 The original baseline recorded 13 build tasks, 207 focused checks and 17 PostgreSQL checks. The model branch builds 14 tasks. The following focused runs cover different and sometimes overlapping sets of tests. Their counts are independent.
