@@ -3,11 +3,21 @@ import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { test, expect } from 'vite-plus/test'
 import { migrate } from 'aonida/database/postgres'
+import { Model } from '../src/index.js'
+import { text } from '../src/fields.js'
+import { compileAppSchema } from '../src/application/app-services.js'
+import { compilePostgresSchema } from '../src/database/postgres/schema.js'
+import { diffSchema } from '../src/database/postgres/migrations.js'
 import { playgroundMigrations as migrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 test('native continuation survives worker death before and after the Operation commits', async () => {
   await withDatabase(async (url,sql) => {
     await migrate({ url,folder: migrations })
+    const model = Model({ name: 'items',localization: 'none',lifecycle: { drafts: true,revisions: true },
+      schema: { title: text({ required: true }) } })
+    const schema = compilePostgresSchema(compileAppSchema({ models: [model] }))
+    const plan = await diffSchema({ url,schema })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     const worker = async (phase: string) => {
       const child = fork(fileURLToPath(new URL('./workflow-worker.ts',import.meta.url)),[], {
         execArgv: [],stdio: ['ignore','ignore','inherit','ipc'],
@@ -27,16 +37,26 @@ test('native continuation survives worker death before and after the Operation c
       }
     }
     const effects = () => sql`SELECT * FROM public.content_outbox_event`
+    const drafts = () => sql`SELECT document_id FROM items_revisions WHERE status='draft'`
     await worker('before')
+    expect(await drafts()).toHaveLength(0)
     expect(await effects()).toHaveLength(0)
-    await sql`UPDATE public.cms_job_execution SET lease_until=now() - interval '1 second' WHERE status='running'`
+    expect(await sql`UPDATE public.cms_job_execution SET lease_until=now() - interval '1 second' WHERE status='running' RETURNING id`).toHaveLength(1)
     await worker('after')
-    expect(await effects()).toHaveLength(1)
-    expect(await sql`SELECT status, body->'commands'->0->>'result' AS receipt FROM public.workflow_run`)
-      .toEqual([{ status: 'queued',receipt: 'HAT' }])
+    expect(await effects()).toHaveLength(0)
+    const [checkpoint] = await sql`SELECT status, body->'commands'->1->'result' AS receipt FROM public.workflow_run`
+    expect(checkpoint?.status).toBe('queued')
+    expect(checkpoint?.receipt).toMatchObject({ version: 1 })
+    const receipt = checkpoint!.receipt as { id: string; version: number }
+    expect(await sql`SELECT resource_id,action FROM public.operation_logs WHERE resource_model='items' AND resource_id=${receipt.id}`)
+      .toEqual([{ resource_id: receipt.id,action: 'content.create' }])
+    expect(await drafts()).toEqual([{ document_id: receipt.id }])
     await worker('recover')
+    expect(await drafts()).toEqual([{ document_id: receipt.id }])
+    expect(await sql`SELECT status, body->'output' AS output FROM public.workflow_run`)
+      .toEqual([{ status: 'succeeded',output: receipt }])
+    expect(await sql`SELECT resource_id,action FROM public.operation_logs WHERE resource_model='items'`)
+      .toEqual([{ resource_id: receipt.id,action: 'content.create' }])
     expect(await effects()).toHaveLength(1)
-    expect(await sql`SELECT status, body->>'output' AS output FROM public.workflow_run`)
-      .toEqual([{ status: 'succeeded',output: 'HAT' }])
   })
 },120000)
