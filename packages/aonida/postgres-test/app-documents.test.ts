@@ -470,10 +470,18 @@ test('failed or cancelled server processing preserves the original and creates n
     const plan = await diffSchema({ url, schema })
     await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     const controller = new AbortController()
+    const late = new AbortController()
+    const storage = fakeStorage().adapter
+    let cancelWrite = false
+    let cancelledKey = ''
     let calls = 0
     const host = await createAppHost({
       models, database: { url, migrations: playgroundMigrations },
-      providers: { storage: { default: fakeStorage().adapter } },
+      providers: { storage: { default: { ...storage, async put(input) {
+        const result = await storage.put(input)
+        if (cancelWrite) { cancelledKey = result.key; late.abort() }
+        return result
+      } } } },
       media: { serverProcessor: {
         async process(source, _recipe, control) {
           calls++
@@ -502,9 +510,27 @@ test('failed or cancelled server processing preserves the original and creates n
       expect(await host.app.media.renditions(asset, options)).toEqual([])
       const original = await host.app.media.get(asset, options)
       expect(Buffer.from(await new Response(original!.body).arrayBuffer())).toEqual(bytes)
-      await host.app.media.createServerRendition(input, options)
+      cancelWrite = true
+      await expect(host.app.media.createServerRendition({ ...input, signal: late.signal }, options))
+        .rejects.toMatchObject({ name: 'AbortError' })
+      cancelWrite = false
+      expect(cancelledKey).not.toBe('')
+      expect(await storage.stat(cancelledKey)).toBeNull()
+      expect(await sql`SELECT state FROM public.media_renditions`).toEqual([])
+      const render = () => host.app.media.createServerRendition(input, options)
+      const [first, second] = await Promise.all([render(), render()])
+      expect(first.renditionId).toBe(second.renditionId)
+      expect(first.file).not.toHaveProperty('renditionKey')
+      const completed = calls
+      const same = await host.app.media.createServerRendition({ ...asset,
+        recipe: { output: { format: 'image/png' }, kind: 'image' } }, options)
+      expect(same.renditionId).toBe(first.renditionId)
+      expect(calls).toBe(completed)
       expect(await host.app.media.renditions(asset, options)).toHaveLength(1)
-      expect(calls).toBe(3)
+      const different = await host.app.media.createServerRendition({ ...asset,
+        recipe: { ...input.recipe, rotation: 1 } }, options)
+      expect(different.renditionId).not.toBe(first.renditionId)
+      expect(await sql`SELECT state FROM public.media_renditions ORDER BY rendition_id`).toEqual([{ state: 'ready' }, { state: 'ready' }])
     } finally { await host.close() }
   })
 }, 30_000)

@@ -33,6 +33,7 @@ export function createServerMediaProcessor(options: ServerMediaProcessingOptions
     try { return await operation() } finally { busy = false }
   }
   return {
+    identity: 'aonida-sharp-ffmpeg-v1',
     async process(source, recipeInput, control = {}) {
       const recipe = validateMediaRecipe(recipeInput)
       if (!source.size) throw new RangeError('Media processing does not accept an empty source.')
@@ -145,6 +146,7 @@ async function processAudioVideo(source: Blob, recipe: Extract<MediaRecipe, { ki
     const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y']
     if (start > 0) args.push('-ss', String(start))
     args.push('-i', input, '-t', String(end - start))
+    let expectedVideo: { width: number; height: number } | undefined
     if (recipe.kind === 'video') {
       const filters = videoFilters(recipe, probe.width, probe.height)
       const sourceWidth = probe.width ?? 0, sourceHeight = probe.height ?? 0
@@ -154,17 +156,26 @@ async function processAudioVideo(source: Blob, recipe: Extract<MediaRecipe, { ki
         outputSourceWidth = Math.max(1, Math.round(outputSourceWidth * recipe.crop.width))
         outputSourceHeight = Math.max(1, Math.round(outputSourceHeight * recipe.crop.height))
       }
+      expectedVideo = { width: outputSourceWidth, height: outputSourceHeight }
       if ((recipe.output.width || recipe.output.height || recipe.resize) && outputSourceWidth > 0 && outputSourceHeight > 0) {
-        const width = recipe.output.width ?? recipe.resize?.width ?? (outputSourceWidth ? Math.round(outputSourceWidth * (recipe.output.height ?? recipe.resize?.height ?? outputSourceHeight) / outputSourceHeight) : undefined)
-        const height = recipe.output.height ?? recipe.resize?.height ?? (outputSourceHeight ? Math.round(outputSourceHeight * (recipe.output.width ?? recipe.resize?.width ?? outputSourceWidth) / outputSourceWidth) : undefined)
-          if (width && height) {
-            if (width * height > MAX_VIDEO_PIXELS) throw new RangeError('Video output dimensions exceed the safe 40 megapixel processing limit.')
+        const targetWidth = recipe.output.width ?? recipe.resize?.width
+        const targetHeight = recipe.output.height ?? recipe.resize?.height
+        // Preserve explicit dimensions and round only the inferred axis to a chroma pair.
+        const nearestEven = (pixels: number) => Math.max(2, 2 * Math.round(pixels / 2))
+        const width = targetWidth ?? nearestEven(outputSourceWidth * (targetHeight ?? outputSourceHeight) / outputSourceHeight)
+        const height = targetHeight ?? nearestEven(outputSourceHeight * (targetWidth ?? outputSourceWidth) / outputSourceWidth)
+        if (width && height) {
+          expectedVideo = { width, height }
+          if (width * height > MAX_VIDEO_PIXELS) throw new RangeError('Video output dimensions exceed the safe 40 megapixel processing limit.')
           const fit = recipe.resize?.fit ?? 'contain'
           const mode = fit === 'cover' ? 'increase' : 'decrease'
           const resizeFilter = `scale=${width}:${height}:force_original_aspect_ratio=${mode}:force_divisible_by=2`
           const finish = fit === 'cover' ? `crop=${width}:${height}` : `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`
           filters.push(resizeFilter, finish)
         }
+      }
+      if (expectedVideo.width % 2 !== 0 || expectedVideo.height % 2 !== 0) {
+        throw new RangeError('Video output dimensions must be even.')
       }
       if (filters.length) args.push('-vf', filters.join(','))
       args.push('-map', '0:v:0')
@@ -199,6 +210,10 @@ async function processAudioVideo(source: Blob, recipe: Extract<MediaRecipe, { ki
     if (!Number.isFinite(outputProbe.duration) || outputProbe.duration <= 0 || outputProbe.duration > end - start + .1) throw new Error('The encoded media output failed duration verification.')
     if (recipe.kind === 'video') {
       if (!outputProbe.hasVideo || outputProbe.videoCodec !== (recipe.output.format === 'video/mp4' ? 'h264' : 'vp9')) throw new Error('FFmpeg produced a video stream with an unexpected codec.')
+      if (!expectedVideo || !expectedVideo.width || !expectedVideo.height ||
+        outputProbe.width !== expectedVideo.width || outputProbe.height !== expectedVideo.height) {
+        throw new Error('FFmpeg produced unexpected video dimensions.')
+      }
       const expectedAudio = !recipe.mute && probe.hasAudio
       if (outputProbe.hasAudio !== expectedAudio || expectedAudio && outputProbe.audioCodec !== (recipe.output.format === 'video/mp4' ? 'aac' : 'opus')) throw new Error('FFmpeg produced an audio stream with an unexpected codec.')
     }
@@ -301,7 +316,7 @@ function run(executable: string, args: readonly string[], signal?: AbortSignal):
   return new Promise((resolve, reject) => {
     const child = spawn(executable, [...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     const stdout: Buffer[] = [], stderr: Buffer[] = []
-    let stdoutBytes = 0, stderrBytes = 0, settled = false
+    let stdoutBytes = 0, stderrBytes = 0, settled = false, terminationError: Error | undefined
     const finish = (error?: Error, value = '') => {
       if (settled) return
       settled = true
@@ -310,16 +325,24 @@ function run(executable: string, args: readonly string[], signal?: AbortSignal):
       if (error) reject(error)
       else resolve(value)
     }
-    const abort = () => { child.kill('SIGKILL'); finish(signal?.reason instanceof Error ? signal.reason : new DOMException('Processing cancelled.', 'AbortError')) }
-    const timer = setTimeout(() => { child.kill('SIGKILL'); finish(new Error('Media processing exceeded the five minute limit.')) }, PROCESS_TIMEOUT_MS)
+    const terminate = (error: Error) => {
+      if (settled || terminationError) return
+      terminationError = error
+      child.kill('SIGKILL')
+    }
+    const abort = () => terminate(signal?.reason instanceof Error ? signal.reason : new DOMException('Processing cancelled.', 'AbortError'))
+    const timer = setTimeout(() => terminate(new Error('Media processing exceeded the five minute limit.')), PROCESS_TIMEOUT_MS)
     child.stdout.on('data', chunk => {
       stdoutBytes += chunk.byteLength
-      if (stdoutBytes > 1024 * 1024) { child.kill('SIGKILL'); finish(new Error('Media tool output exceeded its metadata limit.')); return }
+      if (stdoutBytes > 1024 * 1024) { terminate(new Error('Media tool output exceeded its metadata limit.')); return }
       stdout.push(Buffer.from(chunk))
     })
     child.stderr.on('data', chunk => { if (stderrBytes < 64 * 1024) { const limited = Buffer.from(chunk).subarray(0, 64 * 1024 - stderrBytes); stderr.push(limited); stderrBytes += limited.byteLength } })
     child.once('error', error => finish(error))
-    child.once('close', code => finish(code === 0 ? undefined : new Error(Buffer.concat(stderr).toString('utf8').trim() || `${executable} exited with code ${code}.`), Buffer.concat(stdout).toString('utf8')))
+    child.once('close', code => {
+      const error = terminationError ?? (code === 0 ? undefined : new Error(Buffer.concat(stderr).toString('utf8').trim() || `${executable} exited with code ${code}.`))
+      finish(error, Buffer.concat(stdout).toString('utf8'))
+    })
     signal?.addEventListener('abort', abort, { once: true })
     if (signal?.aborted) abort()
   })
