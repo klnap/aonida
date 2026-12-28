@@ -268,7 +268,8 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   const richText = new RichTextFeatureRegistry(orderedModules)
   const notifications = new NotificationRegistry(orderedModules.flatMap(module =>
     (module.notifications ?? []).map(definition => ({ ...definition, owner: module.name }))),
-    orderedModules.flatMap(module => (module.notificationChannels ?? []).map(channel => ({ owner: module.name, channel }))))
+    orderedModules.flatMap(module => (module.notificationChannels ?? []).map(channel => ({ owner: module.name, channel }))),
+    orderedModules.flatMap(module => (module.notificationOverrides ?? []).map(override => ({ source: module.name, override }))))
   const models = new ModelRegistry(config.models, orderedModules, fields, config)
   const permissions = new security.rbac.catalog(orderedModules, models.getAll())
   const events = new Set(orderedModules.flatMap(module => module.events ?? []))
@@ -692,6 +693,7 @@ function copyModule(module: Module): Module {
     ...(module.workflows ? { workflows: [...module.workflows] } : {}),
     ...(module.jobs ? { jobs: [...module.jobs] } : {}),
     ...(module.operations ? { operations: [...module.operations] } : {}),
+    ...(module.notificationOverrides ? { notificationOverrides: [...module.notificationOverrides] } : {}),
     ...(module.notificationChannels ? { notificationChannels: [...module.notificationChannels] } : {}),
     ...(module.notifications ? { notifications: module.notifications.map(definition => ({ ...definition, channels: [...definition.channels] })) } : {}),
     ...(module.subscriptions ? { subscriptions: [...module.subscriptions] } : {}),

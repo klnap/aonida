@@ -1,3 +1,5 @@
+export { NotificationOverride } from './overrides.js'
+export type { EmailOverride } from './overrides.js'
 import type { NotificationDefinition } from './types.js'
 export { NotificationRegistry, createNotificationAPI } from './registry.js'
 export type { ChannelDefinition, DeliveryAttempt, DeliveryIdentity, DeliveryStatus, DeliveryState, ExtensionChannel, TransportChannel } from './channel-types.js'
@@ -9,14 +11,13 @@ export type {
   StoredNotificationInput, NotificationEmailDelivery, NotificationEmailEnqueueInput, NotificationEmailJobInput, NotificationEmailRecipient, NotificationEmailTemplate,
 } from './types.js'
 
-// In-app definitions have no email callback that can narrow the accepted data.
-type InAppNotice<T> = NotificationDefinition<T> & { readonly channels: readonly 'inApp'[]; readonly email?: never }
+import { checkedTemplate } from './overrides.js'
 
-/** Module helper for a serializable notification contract. The app validates every field at registration and send. */
-export function Notification<T>(definition: InAppNotice<T>): NotificationDefinition<T> & { readonly email?: never }
-export function Notification<T>(definition: NotificationDefinition<T>): NotificationDefinition<T>
-export function Notification<T>(definition: NotificationDefinition<T>): NotificationDefinition<T> {
-  return definition
+/** Narrow at authoring time and guard the erased module boundary at render time. */
+export function Notification<T extends Readonly<Record<string, unknown>>>(definition: NotificationDefinition<T>):
+  Omit<NotificationDefinition, 'validate'> & Pick<NotificationDefinition<T>, 'validate'> {
+  const { email, ...contract } = definition
+  return email ? { ...contract, email: checkedTemplate(definition.validate, email) } : contract
 }
 export { localizedEmail, renderNotificationEmail } from './localized-email.js'
 export type { EmailPresentation, LocalizedEmail } from './localized-email.js'

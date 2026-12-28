@@ -9,6 +9,7 @@ import type { DeliveryAttempt, DeliveryIdentity, DeliveryState, DeliveryStore, E
 
 const name = 'notifications.channel.deliver'
 const inputSchema = z.object({
+  owner: z.string().min(1).optional(),
   recipientId: z.string().min(1).max(128), type: z.string().min(1).max(120),
   data: z.record(z.string(), z.unknown()), resource: z.unknown().nullable(),
   channel: z.string().min(1).max(127), deliveryId: z.string().regex(/^[a-f0-9]{64}$/),
@@ -52,9 +53,11 @@ export function channelJob(registry: NotificationRegistry, storage: Notification
   return Job({
     name, input: inputSchema, maxAttempts: 5, timeoutMs: 60_000, manualRetry: false,
     async run({ input, ctx }) {
-      const definition = registry.get(input.type)
+      const definition = registry.queued(input.type, input.owner)
+      if (!definition)
+        throw new JobError('The original notification owner is unavailable.', { retryable: false, code: 'NOTIFICATION_OWNER_UNAVAILABLE' })
       const adapter = registry.channel(input.channel)
-      if (!definition || !adapter || !definition.channels.includes(adapter.id) || !definition.validate(input.data))
+      if (!adapter || !definition.channels.includes(adapter.id) || !definition.validate(input.data))
         throw new JobError('Notification channel unavailable.', { retryable: false, code: 'CHANNEL_INVALID' })
       const { recipientId, data, type, deliveryId } = input
       const resource = input.resource as NotificationEmailJobInput['resource']
