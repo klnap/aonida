@@ -159,10 +159,20 @@ describe('persistent notifications', () => {
           throw Error('rollback shipment')
         })).rejects.toThrow('rollback shipment')
         expect(await totals()).toMatchObject([{ inbox: 0, jobs: 0 }])
+        // Start both database transactions before either writer can claim an occurrence.
+        const ready = Promise.withResolvers<void>()
+        let writers = 0
         const results = await Promise.all([event, { ...event, recipients: ['user:reviewer', 'user:buyer'] }]
-          .map(input => runtime.notifications.send(input)))
-        expect(results.map(result => result.created).sort()).toEqual([0, 2])
+          .map(input => runtime.database!.transaction(async transaction => {
+            if (++writers === 2) ready.resolve()
+            await ready.promise
+            return runtime.notifications.send(input, { transaction })
+          })))
+        expect(results.map(result => result.created).sort((a, b) => a - b)).toEqual([0, 2])
+        expect(results.map(result => result.duplicates).sort((a, b) => a - b)).toEqual([0, 2])
         expect(await totals()).toMatchObject([{ inbox: 2, jobs: 1 }])
+        expect(await sql`SELECT recipient_id FROM public.cms_notifications ORDER BY recipient_id`)
+          .toEqual([{ recipient_id: 'buyer' }, { recipient_id: 'reviewer' }])
         await runtime.notifications.send({ ...event, type: 'orders.returned' })
         await runtime.notifications.send({ ...event, idempotencyKey: 'shipment-43' })
         expect(await totals()).toMatchObject([{ inbox: 6, jobs: 3 }])
