@@ -1,3 +1,4 @@
+import { installedFacades } from './installed-facades.mjs'
 import { installedProjection } from './installed-projection.mjs'
 import { installedExports } from './installed-exports.mjs'
 import { packLoans } from './packed-loans.mjs'
@@ -164,6 +165,7 @@ try {
     if (manager === 'bun') await packLoans(options)
     if (manager === 'bun') await installedExports(options)
     if (manager === 'bun') await installedProjection(cwd)
+    if (manager === 'bun') await installedFacades(cwd)
     // Check nested and isolated layouts too. Optional OAuth must require an explicit install.
     const tree = await readdir(join(cwd, 'node_modules'), { recursive: true })
     assert.deepEqual(tree.filter(path => /(?:^|[\\/])(?:better-auth|@better-auth[\\/][^\\/]+)[\\/]package\.json$/.test(path)), [])

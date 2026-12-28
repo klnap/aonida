@@ -42,13 +42,14 @@ if (!process.argv[2]) {
   const schema = nested
     ? "title: text(), details: group({ fields: { code: text().optional() } }), tier: select({ options: ['low','high'] })"
     : 'title: text()'
+  const inferred = process.argv[4] === '--inferred-export'
   const source = `
 import { Config, Model, createApp, type AppConfig } from 'aonida'
 import { text, group, select } from 'aonida/fields'
 ${shapes.map(({ name }) => 'export const ' + name + " = Model({ name: '" + name + "', schema: { " + schema + ' } })').join('\n')}
 const config = Config({ models: [${shapes.map(({ name }) => name).join(', ')}] })
 // Keep literal inference in this application. Publish a bounded declaration to the host.
-const runtimeConfig: AppConfig = config
+const runtimeConfig${inferred ? '' : ': AppConfig'} = config
 export default runtimeConfig
 const app = await createApp(config)
 const row = await app.api.create({ model: 'recordaaa', data: { title: 'X'${nested ? ", details: {}, tier: 'low'" : ''} } })
@@ -83,6 +84,13 @@ row.title
     ...service.getSemanticDiagnostics(file),
   ]
   const diagnosticsMs = performance.now() - before
+  if (inferred) {
+    assert.deepEqual(diagnostics.map(error => error.code), [7056])
+    assert.equal(source.slice(diagnostics[0].start, diagnostics[0].start + diagnostics[0].length), 'runtimeConfig')
+    console.log(JSON.stringify({ kind, size, diagnostic: 'TS7056' }))
+    service.dispose()
+    process.exit(0)
+  }
   assert.deepEqual(
     diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n')),
     [],
