@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -28,7 +28,7 @@ export async function packLoans(options) {
   const declaration = await readFile(join(options.cwd, 'node_modules/@fixture/loans/dist/index.d.ts'), 'utf8')
   assert.match(declaration, /export default loans/)
   await writeFile(join(options.cwd, 'loan-types.mts'), `
-    import type { ModulePeers } from 'aonida'
+    import { Module, type ModulePeers } from 'aonida'
     import loans, { inventory, calendar } from '@fixture/loans'
     import { loansDashboard } from '@fixture/loans/dashboard'
     type Peers = ModulePeers<typeof loans | typeof inventory | typeof calendar>
@@ -39,8 +39,13 @@ export async function packLoans(options) {
     await service.approve({ id: 'loan' })
     // @ts-expect-error private implementation is outside the export map
     await import('@fixture/loans/dist/index.js')
-    // @ts-expect-error this consumer has no payments peer
-    type Missing = Peers['payments']
+    Module<Peers>()({
+      name: 'desk', modules: { required: ['loans'] },
+      api: ({ modules }) => ({
+        // @ts-expect-error knowing an inventory type does not declare a dependency
+        stock: () => modules.get('inventory').available(),
+      }),
+    })
     void [result, label, loansDashboard]
   `)
   await run(resolve('node_modules/.bin/tsc'), [
@@ -58,5 +63,47 @@ export async function packLoans(options) {
       }
       await assert.rejects(import('@fixture/loans/dist/index.js'), error => ['ERR_PACKAGE_PATH_NOT_EXPORTED', 'ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'].includes(error.code))
     `], options)
+  }
+
+  // Generate bindings from the installed package before the synthetic facade tests.
+  const host = join(options.cwd, 'loan-host')
+  await mkdir(host)
+  await writeFile(join(host, 'package.json'), JSON.stringify({
+    type: 'module',
+    imports: {
+      '#aonida/facades': './.aonida/facades.js',
+      '#aonida/dashboard/facades': './.aonida/dashboard-facades.js',
+    },
+  }))
+  const cli = join(options.cwd, 'node_modules/.bin/aonida')
+  await writeFile(join(host, 'desk.tsx'), `
+    import { loansDashboard } from '@fixture/loans/dashboard'
+    import { auth, loans } from '#aonida/dashboard/facades'
+    export default { modules: [loansDashboard({ auth, loans })] }
+  `)
+  const browser = join(host, '.aonida/dashboard-facades.d.ts')
+  for (const registrations of ['inventory, loans, calendar', 'inventory, loans', '']) {
+    await writeFile(join(host, 'app.config.ts'), `
+      import { Config } from 'aonida'
+      ${registrations ? "import loans, { inventory, calendar } from '@fixture/loans'" : ''}
+      export default Config({
+        modules: [${registrations}],
+        dashboard: { path: '/studio', ${registrations ? "entry: './desk.tsx'" : ''} },
+      })
+    `)
+    await run('bun', [cli, 'build'], { ...options, cwd: host })
+    const assets = join(host, '.aonida/build/dashboard/_assets')
+    let desk = false
+    for (const file of await readdir(assets)) {
+      if (!file.endsWith('.js')) continue
+      const code = await readFile(join(assets, file), 'utf8')
+      assert.doesNotMatch(code, /AONIDA_LOANS_SERVER_ONLY_68J/)
+      if (code.includes('Loan desk')) desk = true
+    }
+    assert.equal(desk, Boolean(registrations))
+    const bindings = await readFile(browser, 'utf8')
+    assert.equal(bindings.includes('readonly useApprove:'), Boolean(registrations))
+    const server = await readFile(join(host, '.aonida/facades.js'), 'utf8')
+    assert.equal(server.includes('modules.get("loans")'), Boolean(registrations))
   }
 }
