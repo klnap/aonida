@@ -54,6 +54,7 @@ import { initializeProject } from "../../../modules/localization/project.js"
 import { createTranslationAPI, validateTranslationConfig } from "../../../modules/localization/translation.js"
 import { checkReadiness, collectDiagnostics } from '../execution/health.js'
 import type { Readiness, AppDiagnostics } from '../execution/health.js'
+import { createTelemetry } from '../telemetry.js'
 import { operationalLogger, type Logger } from '../logging.js'
 import { createEmailService } from '../providers/email/index.js'
 import type { EmailService } from '../providers/email/index.js'
@@ -226,7 +227,7 @@ export interface AppServices {
   /** Bounded readiness evidence: database reachable and schema readable. An uninitialized project is ready for first-run setup. */
   ready(): Promise<Readiness>
   /** Bounded, read-only operational evidence for protected diagnostics. */
-  diagnostics(): Promise<AppDiagnostics & { cache?: import('../../../modules/content/public/cache.js').ContentCacheStats }>
+  diagnostics(): Promise<AppDiagnostics & { telemetry?: ReturnType<ReturnType<typeof createTelemetry>['stats']>; cache?: import('../../../modules/content/public/cache.js').ContentCacheStats }>
   /**
    * Stops new outbox work, then closes the database connections this app opened. Safe to call more than once.
    * In-flight deliveries are left leased and are recovered by the lease expiry, so their outcomes stay uncertain, never lost.
@@ -317,7 +318,11 @@ export function compileAppSchema(config: Omit<AppDefinition, 'database'>): Compi
 
 export async function createAppServices(config: AppDefinition, getApp?: () => import('./instance.js').App): Promise<AppServices> {
   const root = createServiceContainer()
-  const log = operationalLogger(config.logger)
+  const telemetry = config.telemetry && createTelemetry(config.telemetry)
+  const log = operationalLogger(telemetry ? entry => {
+    telemetry.record(entry)
+    return config.logger?.(entry)
+  } : config.logger)
   let email: EmailService | undefined
   let database: DatabaseAdapter | undefined
   try {
@@ -330,7 +335,7 @@ export async function createAppServices(config: AppDefinition, getApp?: () => im
       log(correlationId ? { ...entry, correlationId } : entry)
     })
     database = config.database ? await config.database.initialize(compiled.schema, compiled.encryption) : undefined
-    return await assembleAppServices(root, config, compiled, email, database, execution, getApp)
+    return await assembleAppServices(root, config, compiled, email, database, execution, log, telemetry, getApp)
   } catch (error) {
     const cleanup = await Promise.allSettled([
       root.dispose(),
@@ -340,6 +345,7 @@ export async function createAppServices(config: AppDefinition, getApp?: () => im
     for (const result of cleanup) if (result.status === 'rejected') {
       log({ level: 'error', component: 'runtime', event: 'provider.cleanup.failed', code: 'PROVIDER_CLEANUP_FAILED' })
     }
+    await telemetry?.close()
     throw error
   }
 }
@@ -371,7 +377,7 @@ async function closeConfiguredProviders(config: AppDefinition, logger?: Logger):
   if (results.some(result => result.status === 'rejected')) throw new Error('One or more providers failed to close.')
 }
 
-async function assembleAppServices(root: ReturnType<typeof createServiceContainer>, config: AppDefinition, compiled: ReturnType<typeof compileAppDefinition>, email: EmailService, database: DatabaseAdapter | undefined, execution: AppServices['execution'], getApp?: () => import('./instance.js').App): Promise<AppServices> {
+async function assembleAppServices(root: ReturnType<typeof createServiceContainer>, config: AppDefinition, compiled: ReturnType<typeof compileAppDefinition>, email: EmailService, database: DatabaseAdapter | undefined, execution: AppServices['execution'], log: Logger, telemetry: ReturnType<typeof createTelemetry> | undefined, getApp?: () => import('./instance.js').App): Promise<AppServices> {
   const { orderedModules, permissions, fields, blocks, richText, models, schema, userFields, notifications } = compiled
   const project = await initializeProject(database, schema, config)
   const redirectsModule = orderedModules.find(module => module.name === 'redirects')
@@ -483,7 +489,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   }
   const storage = normalized.providers?.storage ?? {}
   const artifactStorage = storage.private
-  const logger = operationalLogger(config.logger, () => execution.current()?.context.correlationId)
+  const logger = operationalLogger(log, () => execution.current()?.context.correlationId)
   const lifecycle = new AbortController()
   const accessManagement = security.rbac.open(database, permissions, { logger, userFields, fieldTypes: fields, richText })
   const notificationEmailDelivery = email.deliveryAvailable && database?.jobs && database.documents.notifications
@@ -652,7 +658,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     logger,
     signal: lifecycle.signal,
     ready: () => checkReadiness(health),
-    diagnostics: async () => ({ ...await collectDiagnostics(health), ...(cache && { cache: cache.stats() }) }),
+    diagnostics: async () => ({ ...await collectDiagnostics(health), ...(cache && { cache: cache.stats() }), ...(telemetry && { telemetry: telemetry.stats() }) }),
     close() {
       closing ??= (async () => {
         const started = Date.now()
@@ -664,6 +670,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
           root.dispose(),
         ]))
         logger({ level: 'info', component: 'runtime', event: 'stopped', durationMs: Date.now() - started })
+        await telemetry?.close()
         const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
         if (failure) throw failure.reason
       })()
