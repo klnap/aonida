@@ -35,7 +35,7 @@ export interface ContentAPI {
 
 export function createContentAPI(schema: CompiledSchema, database: ContentDatabase | undefined, options: ContentAPIOptions | undefined,
   features: readonly RichTextFeatureDefinition[], localization?: LocalizationDatabaseOperations, redirects?: RedirectDatabaseOperations,
-  redirectsEnabled = false, cache?: ReturnType<typeof import('./cache.js').createContentCache>): ContentAPI {
+  redirectsEnabled = false, cache?: ReturnType<typeof import('./cache.js').createContentCache>, trace?: import('aonida/logging').Logger): ContentAPI {
   for (const id of options?.publicMediaCollections ?? []) {
     if (!schema.models.some(model => model.id === id && model.upload)) {
       throw new OperationError('INVALID_CONFIG', 'Content API publicMediaCollections must list configured upload collections.')
@@ -162,12 +162,28 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
           throw new ContentError(401, 'DRAFT_UNAUTHORIZED', 'The preview grant expired.')
         }
       }
-      check()
-      if (requests < capacity) requests++
-      else await waitForSlot(deadline, context.signal)
+      const requestId = trace && crypto.randomUUID()
+      const observe = trace && ((event: string, outcome: string, durationMs: number, count?: number) => {
+        try {
+          trace({ level: 'debug', component: 'content', event, outcome, durationMs, ...(requestId && { requestId }),
+            ...(count === undefined ? {} : event === 'admission' ? { remainingMs: count } : { count }) })
+        } catch { /* Diagnostics cannot consume an admission slot. */ }
+      })
+      const admission = observe ? performance.now() : 0
+      const queued = requests >= capacity
       try {
         check()
-        const load = () => database.read({ ...internal, deadline,
+        if (queued) await waitForSlot(deadline, context.signal)
+        else requests++
+      } catch (error) {
+        observe?.('admission', context.signal?.aborted ? 'cancelled' : error instanceof ContentError && error.status === 503 ? 'overloaded' : 'denied',
+          performance.now() - admission)
+        throw error
+      }
+      try {
+        observe?.('admission', queued ? 'queued' : 'immediate', performance.now() - admission, Math.max(0, deadline - Date.now()))
+        check()
+        const load = () => database.read({ ...internal, deadline, ...(observe && { observe }),
           allowsLocale: (model, code) => {
             if (keyScope?.locales && keyScope.locales !== '*' && !keyScope.locales.includes(code)) return false
             if (!publishableGrants) return true
@@ -239,6 +255,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
                 }
               }
             }
+            const projectionStart = observe ? performance.now() : 0
             await projection.load(check)
             const results = await Promise.all(window.results.map(async ({ model, id }) => {
               const query = plan.queries.find(item => item.model.id === model)!
@@ -246,6 +263,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               if (value === undefined) throw new Error('Missing ranked document in snapshot.')
               return hit(query, await projection.render(query, value))
             }))
+            observe?.('projection', 'success', performance.now() - projectionStart)
             const response = { results, pagination: window.pagination } as JsonValue
             if (Buffer.byteLength(JSON.stringify(response)) > CONTENT_QUERY_LIMITS.responseBytes) throw responseLimit()
             check()
@@ -297,6 +315,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               acquired.push({ query, result, ...(boundary ? { anchor: boundary.keys } : {}), ...(binding ? { binding } : {}) })
             } catch (error) { throw errorAt(query, error) }
           }
+          const projectionStart = observe ? performance.now() : 0
           await projection.load(check)
           const payload = await Promise.all(acquired.map(async ({ query, result, binding, anchor }) => {
             try {
@@ -331,6 +350,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               return { results, pagination }
             } catch (error) { throw errorAt(query, error) }
           }))
+          observe?.('projection', 'success', performance.now() - projectionStart)
           const listings = payload as { results: JsonValue[]; pagination: JsonValue }[]
           const response = (plan.search ? plan.search.groupByModel ? {
             results: Object.fromEntries(acquired.map(({ query }, index) => [query.model.id, listings[index]!.results])),
@@ -350,9 +370,12 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
           publishableGrants?.every(grant => grant.locales === '*')
           ? cursorContext(['publishable', context.publishableIdentity, keyScope, publishableGrants]) : undefined
         return await cache.read(requestPlan, anonymous || partition !== undefined, database, deadline, check, load,
-          context.signal, anonymous ? context.onRepresentation : undefined, partition)
+          context.signal, anonymous ? context.onRepresentation : undefined, partition, requestId)
       } catch (error) { throw asContentError(error) }
-      finally { release() }
+      finally {
+        release()
+        observe?.('released', context.signal?.aborted ? 'cancelled' : 'settled', performance.now() - admission)
+      }
     },
   }
 }

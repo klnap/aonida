@@ -71,9 +71,13 @@ test('two instances distinguish draft, published and related state without deliv
     let calls = 0
     const provider = memoryCache()
     const trace: import('../src/logging.js').LogEntry[] = []
+    const lifecycle: typeof trace = []
     const reader = await createAppServices({ models, database: postgres({ url, onQuery: () => { calls++ } }),
       providers: { cache: provider },
-      telemetry(entry) { if (entry.component === 'content-cache') trace.push(entry) },
+      telemetry(entry) {
+        if (entry.component === 'content-cache') trace.push(entry)
+        if (entry.component === 'content') lifecycle.push(entry)
+      },
     })
     const writer = await createAppServices({ models, database: postgres({ url }) })
     try {
@@ -86,15 +90,27 @@ test('two instances distinguish draft, published and related state without deliv
       expect(await read()).toMatchObject({ results: [] })
       await provisionCache(url, schema)
       await writer.api.publish({ ...target, expectedVersion: 1 })
-      trace.length = 0
-      const initial = await read()
+      trace.length = lifecycle.length = 0
+      const correlationId = crypto.randomUUID()
+      const initial = await reader.execution.run({ context: { source: 'local-api', correlationId } }, read)
       expect(initial).toEqual(await writer.content.query(request))
       expect(initial).toMatchObject({ results: [{ title: 'Release', author: { name: 'Ana' } }] })
       calls = 0
       expect(await read()).toEqual(initial)
       expect(calls).toBe(1)
       await vi.waitFor(() => expect(trace.at(-1)?.outcome).toBe('hit'))
+      await vi.waitFor(() => expect(lifecycle.filter(entry => entry.event === 'released')).toHaveLength(2))
+      expect(lifecycle.map(entry => entry.event)).toEqual([
+        'admission', 'transaction.enter', 'transaction.setup', 'locale', 'projection', 'driver.dispatch', 'transaction', 'released',
+        'admission', 'released',
+      ])
+      expect(lifecycle.find(entry => entry.event === 'driver.dispatch')?.count).toBeGreaterThan(3)
+      expect(lifecycle.find(entry => entry.event === 'transaction')?.outcome).toBe('committed')
       const reads = new Set(trace.map(entry => entry.requestId))
+      expect(new Set(lifecycle.map(entry => entry.requestId))).toEqual(reads)
+      const firstRead = [...lifecycle, ...trace].filter(entry => entry.requestId === lifecycle[0]?.requestId)
+      expect(new Set(firstRead.map(entry => entry.correlationId))).toEqual(new Set([correlationId]))
+      expect(lifecycle[0]?.remainingMs).toBeGreaterThan(0)
       expect([...reads].map(id => trace.filter(entry => entry.requestId === id).map(entry => entry.event))).toEqual([
         ['version', 'lookup', 'origin', 'revalidate', 'fill'], ['version', 'lookup'],
       ])
@@ -606,7 +622,9 @@ test('HTTP cancellation precedes pool recovery both while queued and during a bl
     await install(url)
     const plan = await diffSchema({ url, schema: physical })
     await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
-    const reader = await createAppServices({ models, database: postgres({ url, maxConnections: 1 }) })
+    const reader = await createAppServices({ models, database: postgres({ url, maxConnections: 1 }),
+      telemetry() { throw Error('export unavailable') },
+    })
     const peer = await createAppServices({ models, database: postgres({ url, maxConnections: 1 }) })
     try {
       const pool = await applicationPool(reader.database)
@@ -657,6 +675,41 @@ test('HTTP cancellation precedes pool recovery both while queued and during a bl
       expect(phases).toEqual(['acquired', 'running-cancelled', 'released'])
       expect((await read()).status).toBe(200)
       expect(phases.slice(3)).toEqual(['acquired', 'released'])
+      expect((await reader.diagnostics()).telemetry?.dropped).toBeGreaterThan(0)
     } finally { await Promise.all([reader.close(), peer.close()]) }
+  })
+}, 30000)
+
+test('overlapping applications borrow their own one-client pool for PostgreSQL cache reads', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await provisionCache(url, schema)
+    await preparePostgresCache(url)
+    const sessions = async () => (await sql`SELECT pid FROM pg_stat_activity WHERE datname=current_database()
+      AND backend_type='client backend' AND pid<>pg_backend_pid()`).length
+    await vi.waitFor(async () => expect(await sessions()).toBe(0))
+    const cache = postgresCache({ url, namespace: 'shared', secret: crypto.randomUUID(), timeoutMs: 500 })
+    const start = () => createAppServices({ models, database: postgres({ url, maxConnections: 1 }), providers: { cache } })
+    const apps = await Promise.allSettled([start(), start()])
+    try {
+      const [reader, peer] = apps.map(result => {
+        if (result.status === 'rejected') throw result.reason
+        return result.value
+      })
+      if (!reader || !peer) throw Error('Expected two applications')
+      const query = { model: 'authors', select: { name: true } } as const
+      await reader.content.query(query)
+      await peer.content.query(query)
+      expect((await peer.diagnostics()).cache).toMatchObject({ hits: 1 })
+      const pools = await Promise.all([applicationPool(reader.database), applicationPool(peer.database)])
+      expect(new Set(pools).size).toBe(2)
+      expect(pools.map(pool => pool?.totalCount)).toEqual([1, 1])
+      await vi.waitFor(async () => expect(await sessions()).toBe(2))
+    } finally {
+      await Promise.all(apps.filter(result => result.status === 'fulfilled').map(result => result.value.close()))
+    }
+    await vi.waitFor(async () => expect(await sessions()).toBe(0))
   })
 }, 30000)
