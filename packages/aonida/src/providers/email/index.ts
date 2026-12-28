@@ -1,6 +1,12 @@
 import { ConfigurationError, OperationError } from '../../errors.js'
 import type { Logger } from '../../logging.js'
 import type { ReactElement } from 'react'
+import { validateEmailBranding } from './branding.js'
+import type { EmailBranding } from './branding.js'
+
+export type { EmailBranding, EmailBrandingTheme } from './branding.js'
+export { EmailAction, EmailCode, EmailLayout } from './layout.js'
+export type { EmailLayoutProps } from './layout.js'
 
 export interface EmailAddress {
   readonly address: string
@@ -56,12 +62,14 @@ export interface EmailAdapter {
 export interface EmailConfig {
   readonly adapter?: EmailAdapter
   readonly from?: EmailAddress | string
+  readonly branding?: EmailBranding
 }
 
 export interface EmailService {
   readonly adapterName: string
   /** False means the adapter is a non-delivering development sink. */
   readonly deliveryAvailable: boolean
+  readonly branding?: EmailBranding
   /**
    * Renders React Email input and calls the configured provider before resolving. This is synchronous delivery
    * from the caller's perspective, not a queue operation. Features needing deferred delivery must enqueue explicitly.
@@ -76,6 +84,7 @@ export function validateEmailAdapter(config: EmailConfig | EmailAdapter | undefi
   if (adapter !== undefined && (!adapter || typeof adapter.name !== 'string' || !adapter.name.trim() || typeof adapter.send !== 'function' || typeof adapter.delivers !== 'boolean')) {
     throw new ConfigurationError('Email adapters must provide a name, delivers flag, and send function.')
   }
+  if (resolved?.branding !== undefined) return { ...resolved, branding: validateEmailBranding(resolved.branding) }
   return resolved
 }
 
@@ -109,6 +118,7 @@ export function createEmailService(config: EmailConfig | EmailAdapter | undefine
   return {
     adapterName: adapter.name,
     deliveryAvailable: adapter.delivers,
+    ...(resolved?.branding === undefined ? {} : { branding: resolved.branding }),
     send,
   }
 }

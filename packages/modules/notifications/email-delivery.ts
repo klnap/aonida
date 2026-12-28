@@ -37,6 +37,7 @@ export function createNotificationEmailJob(registry: NotificationRegistry,
       }
       const { subject, html, text } = await renderNotificationEmail(input.type, definition.email, {
         data: input.data, resource, ...(recipient.locale && { locale: recipient.locale }),
+        ...(app.email.branding === undefined ? {} : { branding: app.email.branding }),
       })
       const result = await app.email.send({ to: recipient.email, subject, html, text })
       if (!result.accepted || result.rejectedRecipients?.some(address => address.toLowerCase() === recipient.email.toLowerCase())) {

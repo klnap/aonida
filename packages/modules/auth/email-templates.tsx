@@ -23,12 +23,14 @@ export async function renderAuthenticationEmail(config: AuthenticationEmailConfi
     try { logo = new URL(config.logoUrl) } catch { throw new TypeError('Email logo URL must be an absolute HTTP(S) URL.') }
     if (logo.protocol !== 'https:' && logo.protocol !== 'http:') throw new TypeError('Email logo URL must use HTTP or HTTPS.')
   }
-  const appName = config?.brandName?.trim() || 'aonida.'
+  const branding = config?.branding
+  const appName = config?.brandName?.trim() || branding?.name || 'aonida.'
+  const logoUrl = config?.logoUrl ?? branding?.logoUrl
   const data = formatDateValues(input.kind, input.data, locale)
   const requested = config?.translations?.[locale]?.[input.kind]
     ?? config?.translations?.[locale.split('-')[0]?.toLowerCase() ?? '']?.[input.kind]
   const copy = interpolateCopy({ ...english[input.kind], ...requested }, { appName, ...data })
-  const props = { ...input, data, locale, appName, ...(config?.logoUrl ? { logoUrl: config.logoUrl } : {}), copy } as AuthenticationEmailTemplateInput
+  const props = { ...input, data, locale, appName, branding, ...(logoUrl ? { logoUrl } : {}), copy } as AuthenticationEmailTemplateInput
   const override = config?.templates?.[input.kind] as ((value: AuthenticationEmailTemplateInput) => ReactElement) | undefined
   const component = override ? createElement(override, props as never) : defaultTemplate(props)
   return { to: input.to, subject: copy.subject, react: component }
