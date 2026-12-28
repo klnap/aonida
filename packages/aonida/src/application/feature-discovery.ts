@@ -2,7 +2,7 @@ import { parse } from 'acorn'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 // Only diagnostics created at the discovery boundary are safe to show in the CLI.
 const diagnostics = new WeakMap<Error, string>()
@@ -46,6 +46,7 @@ export interface FeatureManifest {
 }
 
 interface ResolvedFeature extends FeatureEntry {
+  readonly specifier?: string
   readonly file: string
 }
 
@@ -280,11 +281,34 @@ function manifestEntry(entry: ResolvedFeature): FeatureEntry {
     source: entry.source, ...(entry.channel && { channel: entry.channel }) }
 }
 
+// Package exports are the ordered browser registrations. Never enumerate source folders.
+async function frameworkDashboardEntries(config: ConfigLike): Promise<ResolvedFeature[]> {
+  const directory = dirname(fileURLToPath(import.meta.url))
+  const source = extname(import.meta.url) === '.ts'
+  const root = resolve(directory, source ? '../..' : '../../../../..')
+  const metadata = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8')) as {
+    exports: Record<string, { import?: string }>
+  }
+  const entries: ResolvedFeature[] = []
+  for (const [path, target] of Object.entries(metadata.exports)) {
+    const name = /^\.\/dashboard\/modules\/([a-z-]+)$/.exec(path)?.[1]
+    if (!name || config.modules?.some(item => item.name === name && item.enabled === false)) continue
+    const specifier = 'aonida' + path.slice(1)
+    const file = source
+      ? await safeFile(resolve(root, '../modules', name, 'dashboard/index.tsx'), resolve(root, '../modules', name))
+      : target.import && await safeFile(resolve(root, target.import), root)
+    if (!file) throw failure(`Missing Dashboard entry for module:${name} at ${specifier}.`)
+    entries.push({ owner: 'module:' + name, kind: 'dashboard', name: 'dashboard', environment: 'browser', source: specifier, file, specifier })
+  }
+  return entries
+}
+
 export async function discoverFeatures(input: { root: string; source: string; config: ConfigLike }): Promise<FeatureDiscovery> {
   const root = await realpath(input.root)
   const configPath = await realpath(input.source)
   const references = await registeredModuleReferences(configPath, input.config.modules ?? []) ?? []
-  const resolved: ResolvedFeature[] = []
+  const registered = await frameworkDashboardEntries(input.config)
+  const resolved: ResolvedFeature[] = [...registered]
   const explicit = input.config.dashboard?.entry
   const appEntry = explicit ? resolve(root, explicit) : resolve(root, 'dashboard.tsx')
   const appSource = await safeFile(appEntry, root)
@@ -319,11 +343,12 @@ export async function discoverFeatures(input: { root: string; source: string; co
     if (previous && previous.file !== entry.file) {
       throw failure(`Ambiguous ${entry.kind} for ${displayPath(entry.owner)} (${entry.name}). ${displayPath(previous.source)} conflicts with ${displayPath(entry.source)}.`)
     }
-    identities.set(key, entry)
+    if (!previous) identities.set(key, entry)
   }
   // Order by the complete identity using code units, independent of the host locale.
   const unique = [...identities.keys()].sort().map(key => identities.get(key)!)
-  return { manifest: { version: 1, entries: unique.map(manifestEntry) }, resolved: unique }
+  const ordered = [...registered, ...unique.filter(entry => !entry.specifier)]
+  return { manifest: { version: 1, entries: ordered.map(manifestEntry) }, resolved: ordered }
 }
 
 export async function writeFeatureManifest(directory: string, manifest: FeatureManifest): Promise<void> {
