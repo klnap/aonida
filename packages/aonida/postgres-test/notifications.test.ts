@@ -137,11 +137,14 @@ describe('persistent notifications', () => {
           return typeof value === 'object' && value !== null && 'number' in value && typeof value.number === 'string'
         },
       })
-      const runtime = await createAppServices({
+      const deliveries: import('../src/providers/email/index.js').EmailMessage['to'][] = []
+      let runtime!: Awaited<ReturnType<typeof createAppServices>>
+      runtime = await createAppServices({
         models: [], database: postgres({ url, maxConnections: 4 }),
         modules: [{ name: 'orders', notifications: [shipped, { ...shipped, name: 'orders.returned' }] }],
-        providers: { email: { name: 'test-capture', delivers: true, async send() { throw Error('unexpected delivery') } } },
-      })
+        providers: { email: { name: 'test-capture', delivers: true, defaultFrom: 'orders@example.test',
+          async send(message) { deliveries.push(message.to); return { accepted: true } } } },
+      }, () => ({ email: runtime.email }) as App)
       try {
         const store = runtime.database!.documents.notifications!
         const event = { type: shipped.name, recipients: ['user:buyer', 'user:reviewer', 'user:buyer'],
@@ -180,6 +183,13 @@ describe('persistent notifications', () => {
         expect(await totals()).toMatchObject([{ inbox: 7, jobs: 5 }])
         await runtime.notifications.send({ ...event, type: 'orders.returned', idempotencyKey: 'legacy' })
         expect(await totals()).toMatchObject([{ inbox: 8, jobs: 6 }])
+        expect(deliveries).toEqual([])
+        expect(await runtime.jobs.processBatch({ limit: 10 })).toMatchObject({ completed: 6 })
+        expect(deliveries).toEqual(Array(6).fill('buyer@example.test'))
+        await runtime.notifications.send({ ...event, idempotencyKey: 'legacy' })
+        await runtime.notifications.send(email)
+        expect((await runtime.jobs.processBatch()).claimed).toBe(0)
+        expect(deliveries).toHaveLength(6)
       } finally { await runtime.close() }
     })
   }, 30000)
