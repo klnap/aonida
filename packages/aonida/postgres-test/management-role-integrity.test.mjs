@@ -307,3 +307,49 @@ test('a Management mutation requires both a live session and a current module gr
     expect(calls).toBe(2)
   }, [loans])
 }, 45000)
+
+test('revoking publication leaves the current draft and previous publication intact', async () => {
+  await scenario(async (f) => {
+    const { request, services, sql } = f
+    const read = await create(request, 'Editor', [
+      'schema:read', 'documents:read', 'model.categories:read',
+      ...['identifier', 'name', 'slug'].flatMap(field =>
+        ['read', 'write'].map(action => 'field.categories.' + field + ':' + action)),
+    ])
+    const publish = await create(request, 'Publisher', ['publication:publish', 'model.categories:publish'])
+    const user = await member(f, read)
+    const assign = roleIds => request(user.path + '/roles', 'PUT', { roleIds })
+    await assign([read.id, publish.id])
+    const session = await f.login(user.email)
+    const model = 'categories'
+    const locale = 'en'
+    const { id, version } = await services.api.create({
+      model, locale, data: { name: 'First', identifier: 'first', slug: 'first' },
+    })
+    const path = 'models/categories/documents/' + id + '/publish'
+    const { result } = await session(path, 'POST', { locale, expectedVersion: version })
+    const draft = await services.api.update({
+      model, id, locale, scope: 'localized', expectedVersion: result.version, data: { name: 'Second' },
+    })
+    const publications = () => sql`SELECT id FROM public.content_outbox_event
+      WHERE event->>'type' = 'tbd.cms.content.changed.v1' AND event->'data'->>'id' = ${id}`
+    const before = await publications()
+    expect(before).toHaveLength(1)
+    await assign([read.id])
+    await session(path, 'POST', { locale, expectedVersion: draft.version }, 403)
+    expect(await publications()).toEqual(before)
+    const readStage = stage => services.api.findById({ model, id, locale, stage })
+    expect(await readStage('draft')).toMatchObject({ version: draft.version, name: 'Second' })
+    expect(await readStage('published')).toMatchObject({ name: 'First' })
+  }, [], {
+    outbox: {
+      source: 'https://cms.example.test/',
+      targets: ['site'],
+      dispatcher: {
+        async dispatch({ targets }) {
+          return { status: 'accepted', results: targets.map(target => ({ target, status: 'accepted' })) }
+        },
+      },
+    },
+  })
+}, 60000)
