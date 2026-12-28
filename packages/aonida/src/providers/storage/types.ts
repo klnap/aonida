@@ -55,6 +55,10 @@ export interface StorageAdapter {
   readonly durable?: boolean
   put(input: StoragePutInput): Promise<StorageObjectMetadata>
   get(input: StorageGetInput): Promise<StorageObjectBody | null>
+  /** Issue HTTPS read access to this immutable object only. Never log the returned bearer URL. */
+  signRead?(input: { readonly key: string; readonly expiresAt: number }): Promise<{
+    readonly key: string; readonly url: string; readonly expiresAt: number
+  }>
   stat(key: string): Promise<StorageObjectMetadata | null>
   /** Optional inventory for reporting unjournaled objects without deleting them. */
   listKeys?(): AsyncIterable<string>
