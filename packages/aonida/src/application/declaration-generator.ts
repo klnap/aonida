@@ -143,21 +143,30 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
   await checkDirectories(false)
   const current = await existing(target)
   const snippet = { imported, registration: `${key}: [${symbol}]`, removeRootModel: model }
-  const plan = { file, config: 'app.config.ts', binding: symbol, owner: kind === 'module' ? name : 'application', content, ...snippet }
+  function plan(status: 'new' | 'resume' | 'created' | 'manual' | 'unchanged' | 'conflict') {
+    const config = 'app.config.ts'
+    const declaration = current === undefined ? 'new' : current === content ? 'unchanged' : 'conflict'
+    const registration = declaration === 'conflict' || status === 'unchanged' ? 'unchanged'
+      : status === 'manual' || status === 'conflict' ? status : 'update'
+    return {
+      status, file, config, binding: symbol, owner: kind === 'module' ? name : 'application', content, ...snippet,
+      files: [{ path: file, status: declaration }, { path: config, status: registration }] as const,
+    }
+  }
   if (current !== undefined) {
     try {
-      if (current === content && registered(source, key, symbol, specifier)) return { ...plan, status: 'unchanged' }
+      if (current === content && registered(source, key, symbol, specifier)) return plan('unchanged')
       // A model extracted into a module is no longer imported by the root.
       // Without proving module ownership, never offer to register that model again.
       if (kind === 'model' && literalConfig(source)?.config.properties.some(property =>
         property.type === 'Property' && property.key.type === 'Identifier' && property.key.name === 'modules' &&
         (property.value.type !== 'ArrayExpression' || property.value.elements.length > 0))) {
-        return { ...plan, status: 'conflict' }
+        return plan('conflict')
       }
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error
     }
-    if (current !== content || source.includes(specifier)) return { ...plan, status: 'conflict' }
+    if (current !== content || source.includes(specifier)) return plan('conflict')
   }
   async function modelSource() {
     if (!move) return ''
@@ -170,7 +179,7 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
   let change: ReturnType<typeof registration>
   try {
     const collision = await registeredName(root, source, key, name)
-    if (collision) return { ...plan, status: 'conflict' }
+    if (collision) return plan('conflict')
     const original = move && literalConfig(source)?.tree.body.find(node =>
       node.type === 'ImportDeclaration' && node.source.value === `./models/${move}.js` &&
       node.specifiers.length === 1 && node.specifiers[0]?.type === 'ImportDefaultSpecifier' &&
@@ -189,14 +198,14 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
       if (change) parse(imported + '\n' + change.source, { ecmaVersion: 'latest', sourceType: 'module' })
     }
   } catch { change = undefined }
-  if (!change || symbol === model) return { ...plan, status: current === undefined ? 'manual' : 'conflict' }
+  if (!change || symbol === model) return plan(current === undefined ? 'manual' : 'conflict')
   const edits = [...change.edits, { start: 0, end: 0, text: imported + '\n' }]
     .sort((a, b) => b.start - a.start || b.end - a.end)
   const updated = edits.reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), source)
   if (updated !== imported + '\n' + change.source) throw new Error('Ambiguous configuration edits.')
   const movedSource = await modelSource()
   const revision = createHash('sha256').update(JSON.stringify([source, content, movedSource, current, edits])).digest('hex')
-  if (apply === undefined) return { ...plan, status: current === undefined ? 'new' : 'resume', edits, revision }
+  if (apply === undefined) return { ...plan(current === undefined ? 'new' : 'resume'), edits, revision }
   if (apply !== revision) throw new Error('Stale preview.')
   await checkDirectories(true)
   const temporary = config + '.' + randomUUID()
@@ -210,5 +219,5 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
   } finally {
     await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error })
   }
-  return { ...plan, status: 'created' }
+  return plan('created')
 }
