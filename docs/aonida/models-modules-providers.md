@@ -258,6 +258,23 @@ Authentication is the native `auth` module. Configure [browser sessions and acce
 
 The scoped `notifications` service owns persistent in-app notifications. Configured email delivery uses a durable job per recipient and rechecks preferences and visibility before sending. Direct `app.email.send(...)` waits for provider acceptance. A missing adapter uses a development sink.
 
+### Application email branding
+
+Set `providers.email.branding` alongside `adapter` and `from` to share a visual identity across account messages and notifications. Use a readable sender name even when an email client blocks the logo.
+
+```ts
+const branding = {
+  name: 'Northwind',
+  logoUrl: 'https://assets.example.org/northwind.png',
+  theme: {
+    accentColor: '#1946ad',
+    button: { backgroundColor: '#1946ad', foregroundColor: '#ffffff', borderRadius: 6 },
+  },
+}
+```
+
+Use six-digit hex colors with sufficient contrast and an HTTPS image URL without credentials, query or fragment. The application validates and snapshots these settings. Templates own action destinations, labels, code validity and security guidance. Keep codes as strings to preserve leading zeroes.
+
 ### Email transport outcomes
 
 Configure `providers.email` with a server-side adapter and a sender. The same rendered message works with SMTP, Resend and custom adapters.

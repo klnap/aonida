@@ -41,6 +41,32 @@ describe('Authentication Email Service integration', () => {
     expect(captured?.text).toContain('Custom en: https://example.test/invite')
   })
 
+  test('app branding styles shared transactional layouts without changing trusted links or OTP data', async () => {
+    let captured: import('aonida/email').EmailMessage | undefined
+    const delivery = createEmailService({
+      from: 'cms@example.test',
+      branding: { name: 'Łąka Studio', logoUrl: 'https://example.test/brand.png', theme: {
+        backgroundColor: '#f0f4f8', foregroundColor: '#202124', accentColor: '#143d59',
+        button: { backgroundColor: '#143d59', foregroundColor: '#ffffff', borderRadius: 4 },
+      } },
+      adapter: { name: 'capture', delivers: true, async send(message) { captured = message; return { accepted: true } } },
+    })
+    const email = createAuthenticationEmailService(delivery)
+    const trustedUrl = 'https://example.test/recover?token=trusted-secret&continue=%2Faccount'
+    await email.sendTemplate({ kind: 'password-recovery', to: 'user@example.test', data: { url: trustedUrl } })
+    expect(captured?.html).toContain('Łąka Studio')
+    expect(captured?.html).toContain('background-color:#f0f4f8')
+    expect(captured?.html).toContain('border-radius:4px')
+    expect(captured?.html).toContain(trustedUrl.replaceAll('&', '&amp;'))
+    expect(captured?.text).toContain(trustedUrl)
+    expect(captured?.text).toContain('Łąka Studio')
+
+    await email.sendTemplate({ kind: 'email-otp', to: 'user@example.test', data: { otp: '000042', expiresInMinutes: 9 } })
+    expect(captured?.html).toContain('000042')
+    expect(captured?.text).toContain('000042')
+    expect(captured?.text).toContain('9 minutes')
+  })
+
   test('console adapter never logs transactional secrets or message bodies', async () => {
     const entries: LogEntry[] = []
     const delivery = createEmailService({ adapter: consoleEmailAdapter(entry => entries.push(entry)), from: 'cms@example.test' })

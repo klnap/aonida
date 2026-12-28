@@ -82,7 +82,10 @@ describe('notification email delivery', () => {
       return { email: `${userId}@example.test`, emailEnabled: true }
     })
     const sent: unknown[] = []
-    const app = { email: { async send(message: unknown) { sent.push(message); return { accepted: true } } } }
+    const app = { email: {
+      branding: { name: 'Notifications App', theme: { accentColor: '#143d59' } },
+      async send(message: unknown) { sent.push(message); return { accepted: true } },
+    } }
     const result = await job.run({
       input: { recipientId: 'alice', type: 'comment.mentioned', data: {}, resource: null },
       app,
@@ -93,6 +96,7 @@ describe('notification email delivery', () => {
     } as never)
     expect(result).toEqual({ accepted: true })
     expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({ html: expect.stringContaining('Notifications App'), text: expect.stringContaining('Notifications App') })
     expect(resolved).toEqual([{ userId: 'alice', category: 'collaboration.mentions' }])
 
     const suppressed = createNotificationEmailJob(registry, async () => ({ email: 'alice@example.test', emailEnabled: false }))
