@@ -6,7 +6,7 @@ import { renderAuthenticationEmail } from './email-templates.js'
 export type AuthenticationEmailKind = 'invitation' | 'email-otp' | 'password-recovery' | 'set-password'
 export interface AuthenticationEmailDataByKind {
   invitation: { readonly url: string; readonly expiresAt?: string; readonly name?: string }
-  'email-otp': { readonly otp: string; readonly expiresInMinutes: number }
+  'email-otp': { readonly otp: string; readonly expiresInMinutes: number; readonly expiresAt?: string }
   'password-recovery': { readonly url: string; readonly expiresAt?: string; readonly name?: string }
   'set-password': { readonly url: string; readonly expiresAt?: string; readonly name?: string }
 }
@@ -62,7 +62,7 @@ export function createAuthenticationEmailService(email: EmailService, config?: A
         const outcome = result.outcomes?.find(item => item.address.toLowerCase() === to.toLowerCase())?.disposition ??
           result.disposition ?? (result.accepted ? 'accepted' : 'unknown')
         if (attempt === 0 && outcome === 'retryable' && email.deliveryAvailable &&
-            (!('expiresAt' in input.data) || !input.data.expiresAt || Date.parse(input.data.expiresAt) > Date.now())) continue
+            (!input.data.expiresAt || Date.parse(input.data.expiresAt) > Date.now())) continue
         return { ...result, accepted: email.deliveryAvailable && outcome === 'accepted' }
       }
     },

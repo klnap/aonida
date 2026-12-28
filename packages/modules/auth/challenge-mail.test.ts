@@ -1,5 +1,5 @@
 import { createElement } from 'react'
-import { expect, test } from 'vite-plus/test'
+import { expect, test, vi } from 'vite-plus/test'
 import { createEmailService, type EmailMessage } from 'aonida/email'
 import { createAuthenticationEmailService, type AuthenticationEmailInput } from './email.js'
 
@@ -63,4 +63,25 @@ test('custom presentation cannot redirect a trusted invitation or replace its co
   await expect(service.sendTemplate({ kind: 'invitation', to, data: link })).rejects.toThrow('issued action')
   await expect(service.sendTemplate(code)).rejects.toThrow('issued action')
   expect(calls).toBe(0)
+})
+
+test('a slow submission cannot retry an OTP past its database deadline', async () => {
+  const deadline = Date.now() + 30_000
+  const clock = vi.spyOn(Date, 'now')
+  let attempts = 0
+  try {
+    const service = createAuthenticationEmailService(createEmailService({
+      from: 'sender@example.test',
+      adapter: { name: 'capture', delivers: true, async send() {
+        attempts++
+        clock.mockReturnValue(deadline)
+        return { accepted: false, disposition: 'retryable' }
+      } },
+    }))
+    const result = await service.sendTemplate({
+      ...code, data: { ...code.data, expiresAt: new Date(deadline).toISOString() },
+    })
+    expect(result.accepted).toBe(false)
+    expect(attempts).toBe(1)
+  } finally { clock.mockRestore() }
 })

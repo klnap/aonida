@@ -211,7 +211,7 @@ export function browserSessions({ options, methods, pool, secret, lifetime, pass
       const result = reset
         ? await options.email!.sendTemplate({ kind: user.password ? 'password-recovery' : 'set-password', to: user.email,
           data: { name: user.name, expiresAt: user.expiresAt, url: origin + (options.dashboardPath ?? '/dashboard') + '/reset-password#token=' + id + binding } })
-        : await options.email!.sendTemplate({ kind: 'email-otp', to: user.email, data: { otp, expiresInMinutes: 5 } })
+        : await options.email!.sendTemplate({ kind: 'email-otp', to: user.email, data: { otp, expiresInMinutes: 5, expiresAt: user.expiresAt } })
       if (!result.accepted) throw new Error('Rejected delivery.')
     } catch {
       options.logger({ level: 'error', component: 'authentication', event: reset ? 'recovery-email.failed' : 'otp-email.failed',
