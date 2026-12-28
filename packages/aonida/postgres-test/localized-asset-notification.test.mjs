@@ -3,7 +3,9 @@ import { Model, media, text } from '../src/models/declarations.js'
 import { fakeStorage } from '../src/testing/fakes.js'
 import { scenario } from './testing/management.mjs'
 
-test('a localized cover, reviewer mention and inbox intent commit or roll back together', async () => {
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+
+function models() {
   const asset = Model({
     name: 'asset', localization: 'none', upload: { mimeTypes: ['image/png'] },
     schema: { title: text({ required: false }) },
@@ -12,6 +14,10 @@ test('a localized cover, reviewer mention and inbox intent commit or roll back t
     name: 'story', localization: 'field',
     schema: { title: text({ localized: true }), cover: media({ to: 'asset', localized: true }) },
   })
+  return [asset, article]
+}
+
+test('a localized cover, reviewer mention and inbox intent commit or roll back together', async () => {
   await scenario(async ({ services, owner, sql, authentication, password, login }) => {
     const access = services.accessManagement
     const email = 'reviewer@example.test'
@@ -24,7 +30,6 @@ test('a localized cover, reviewer mention and inbox intent commit or roll back t
     await access.acceptInvitation({ ...names, token: invite.token, userId })
     const session = await login(email)
     const inbox = () => session('/api/admin/notifications?type=comment.mentioned')
-    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
     const { document } = await services.media.upload({
       model: 'asset', filename: 'cover.png', contentType: 'image/png', body: new Blob([png]).stream(), data: {},
     })
@@ -68,5 +73,35 @@ test('a localized cover, reviewer mention and inbox intent commit or roll back t
   }, [], undefined, (_request, actor) => ({
     actor: { id: actor.id, name: actor.name },
     allows: (_subject, action) => action === 'read',
-  }), { storage: { media: fakeStorage('images').adapter } }, { models: [asset, article] })
+  }), { storage: { media: fakeStorage('images').adapter } }, { models: models() })
 }, 30000)
+
+test('live installations resolve localized covers against their own policy and storage', async () => {
+  const installation = exercise => scenario(exercise, [], undefined, undefined,
+    { storage: { media: fakeStorage('images').adapter } }, { models: models() })
+  const save = async ({ request, services }, locale) => {
+    await request('models/story/locales', 'PUT', {
+      policy: { mode: 'selected', locales: [locale] }, expectedPolicy: { mode: 'all' },
+    })
+    const bytes = Buffer.concat([png, Buffer.from(locale)])
+    const { document } = await services.media.upload({
+      model: 'asset', filename: 'cover.png', contentType: 'image/png', body: new Blob([bytes]).stream(), data: {},
+    })
+    const cover = { model: 'asset', assetId: document.id }
+    const { id } = await services.api.create({ model: 'story', locale, data: { title: locale, cover } })
+    return async () => {
+      expect(await services.api.findById({ model: 'story', id, locale })).toMatchObject({ title: locale, cover })
+      const file = await services.media.get({ model: 'asset', id: document.id })
+      expect(Buffer.from(await new Response(file.body).arrayBuffer())).toEqual(bytes)
+      expect(await request('models/story/locales')).toMatchObject({ effectiveLocales: [locale] })
+    }
+  }
+  await installation(async first => {
+    const readFirst = await save(first, 'pl')
+    await installation(async second => {
+      const readSecond = await save(second, 'en')
+      await Promise.all([readFirst(), readSecond()])
+    })
+    await readFirst()
+  })
+}, 60000)
