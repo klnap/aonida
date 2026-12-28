@@ -1,5 +1,6 @@
+import { z } from 'zod'
 import { describe, expect, test, vi } from 'vite-plus/test'
-import { Job } from './jobs.js'
+import { Job, JobError } from './jobs.js'
 import { createJobsAPI } from './jobs-runtime.js'
 import type { Logger } from 'aonida/logging'
 import type { DatabaseAdapter } from "aonida/database"
@@ -8,9 +9,9 @@ const logger: Logger = () => undefined
 
 describe('Jobs API without a durable store', () => {
   test('keeps composition optional and rejects dispatch with QUEUE_NOT_CONFIGURED', async () => {
-    const job = Job({
+    const job = Job<unknown>({
       name: 'test.noStore',
-      input: { parse(value: unknown) { return value as { value: string } } },
+      input: z.object({ value: z.string() }),
       async run() { return { ok: true } },
     })
     const jobs = createJobsAPI([job], undefined, new AbortController().signal, logger, async (_record, _actor, run) => run())
@@ -23,12 +24,9 @@ test('calculates schedule dates from a fixed clock and validates before storing'
   const createSchedule = vi.fn(async (input: { id: string; nextRunAt: string }) => ({
     id: input.id, nextRunAt: input.nextRunAt,
   }))
-  const job = Job({
+  const job = Job<unknown>({
     name: 'test.schedule',
-    input: { parse(value: unknown) {
-      if (typeof value !== 'string') throw new TypeError('Expected a string')
-      return value.trim()
-    } },
+    input: z.string().trim(),
     async run() { return null },
   })
   // Only the persistence port is simulated. Recurrence, clock and parser handling use the runtime.
@@ -64,8 +62,8 @@ test('calculates schedule dates from a fixed clock and validates before storing'
 test('shutdown cannot turn an independent handler failure into permission to retry', async () => {
   const shutdown = new AbortController()
   const fail = vi.fn(async (_failure: unknown) => true)
-  const job = Job({
-    name: 'test.provider', input: { parse: () => null },
+  const job = Job<unknown>({
+    name: 'test.provider', input: z.null(),
     async run() {
       shutdown.abort()
       throw new Error('Uncertain provider response')
@@ -84,8 +82,8 @@ test('shutdown cannot turn an independent handler failure into permission to ret
 test('short jobs persist one completion update without disabling progress throttling or lease fencing', async () => {
   const events: number[] = []
   const complete = vi.fn(async () => true)
-  const job = Job({
-    name: 'test.progress', input: { parse: () => null },
+  const job = Job<unknown>({
+    name: 'test.progress', input: z.null(),
     async run({ ctx }) {
       for (const percent of [0, 25, 50, 100, 100, 100]) await ctx.reportProgress({ percent })
       return null
@@ -110,4 +108,32 @@ test('short jobs persist one completion update without disabling progress thrott
     expect(events).toEqual([0, 100, 0, 100])
     expect(complete).toHaveBeenCalledTimes(1)
   } finally { vi.useRealTimers() }
+})
+
+test('job admission and attempts share the accepted execution ID without recording private input', async () => {
+  const events: Parameters<Logger>[0][] = []
+  const id = crypto.randomUUID()
+  let attempts = 0
+  const job = Job<unknown>({ name: 'test.retry', input: z.string(),
+    async run() {
+      if (attempts === 1) throw new JobError('private-marker', { retryable: true })
+      return null
+    } })
+  const database = { jobs: {
+    enqueue: async () => ({ id, name: job.name, status: 'queued', attempts: 0 }),
+    processSchedules: async () => 0, pruneExecutions: async () => 0,
+    claim: async () => [{ id, name: job.name, input: 'private-marker', attempts: ++attempts, attemptsInBudget: attempts, maxAttempts: 2 }],
+    fail: async () => true, complete: async () => true,
+  } } as unknown as DatabaseAdapter
+  const jobs = createJobsAPI([job], database, new AbortController().signal, entry => events.push(entry),
+    async (_record, _actor, run) => run())
+  await jobs.enqueue(job.name, 'private-marker')
+  expect(await jobs.processBatch()).toMatchObject({ failed: 1 })
+  expect(await jobs.processBatch()).toMatchObject({ completed: 1 })
+  expect(events).toMatchObject([
+    { event: 'enqueued', executionId: id },
+    { event: 'attempt.finished', executionId: id, attempt: 1, outcome: 'failed', retryClass: 'scheduled' },
+    { event: 'attempt.finished', executionId: id, attempt: 2, outcome: 'completed', retryClass: 'none' },
+  ])
+  expect(JSON.stringify(events)).not.toContain('private-marker')
 })

@@ -311,15 +311,16 @@ test('worker shutdown reaches the transactional Operation and leaves its occurre
 },60000)
 
 test('cancellation during an idempotent retry delay preserves the uncertain provider receipt', async () => {
-  const accepted = new Set<string>()
+  let submissions = 0
   const charge = Step({ name: 'billing.charge',mode: 'idempotent',input: z.string(),output: z.string(),
-    async run({ key }) {
-      accepted.add(key)
+    async run() {
+      submissions++
       throw new WorkflowRetry()
     } })
   const flow = Workflow({ name: 'billing.collect',version: 1,input: z.string(),access,
     async run({ step,input }) { return step.run('charge',charge,input) } })
-  await fixture({ name: 'billing',workflows: [flow] },async ({ app,actor }) => {
+  const feature = { name: 'billing',workflows: [flow] }
+  await fixture(feature,async ({ app,actor,sql,reopen }) => {
     const id = await app.workflows.start(flow,'invoice',{ actor })
     await app.processJobs()
     expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'queued',attempts: 1 })
@@ -329,7 +330,15 @@ test('cancellation during an idempotent retry delay preserves the uncertain prov
     expect(state).toMatchObject({ status: 'reconcile',outcome: 'unknown',committedEffects: 0,pending: ['["charge"]'] })
     expect(await app.workflows.reconcile(id,{ actor,key: '["charge"]',invocation: 1,outcome: 'committed',
       output: 'charged',evidence: 'receipt-1' })).toMatchObject({ status: 'compensationFailed',code: 'IRREVERSIBLE' })
-    expect(accepted.size).toBe(1)
+    const terminal = await persisted(sql,id)
+    await sql`UPDATE public.cms_job_execution SET scheduled_at=now() WHERE status='queued'`
+    await app.jobs.enqueue('workflows.resume',{ id })
+    const fresh = await reopen(feature)
+    await processReady(fresh.app)
+    await expect(fresh.app.workflows.reconcile(id,{ actor: fresh.actor,key: '["charge"]',invocation: 1,
+      outcome: 'noEffect',evidence: 'late' })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    expect(await persisted(sql,id)).toEqual(terminal)
+    expect(submissions).toBe(1)
   })
 },60000)
 
