@@ -1021,6 +1021,50 @@ test(
   60000,
 )
 
+test('dry runs inventory duplicate originals and stale objects without changing the journal, index or storage', () =>
+  library(async ({ sql, media, options, upload, storage, listing }) => {
+    const first = await upload('one.png', 'One')
+    const second = await upload('two.png', 'Two')
+    const missing = await upload('missing.png', 'Missing')
+    const keys = storage.calls.all.filter(call => call.method === 'put').map(call => call.key)
+    await storage.adapter.delete(keys[2])
+    for (const filename of ['expired.png', 'live.png']) {
+      await expect(media.upload({ file: image(filename), data: { title: null } }, options)).rejects.toThrow(/title/i)
+    }
+    await sql`UPDATE public.media SET created_at=now()-interval '2 hours'
+      WHERE id=(SELECT id FROM public.media WHERE state='staged' ORDER BY created_at LIMIT 1)`
+    listing.keys = [...storage.calls.all.filter(call => call.method === 'put').map(call => call.key), 'orphan', 'orphan']
+    const snapshot = () => sql`SELECT id, xmin::text AS version FROM public.media
+      UNION ALL SELECT id, xmin::text FROM public.media_index_state ORDER BY id`
+    const before = await snapshot()
+    storage.calls.clear()
+    const inspect = () => media.reconcile({ dryRun: true, compareBytes: true }, options)
+    const report = await inspect()
+    expect(await inspect()).toEqual(report)
+    expect(report.indexed).toBe(0)
+    expect(report.cleaned).toEqual([])
+    expect(report.duplicates).toHaveLength(1)
+    expect(report.duplicates[0]).toHaveLength(2)
+    expect(report.duplicates[0]).toEqual(expect.arrayContaining([first, second].map(item => ({ ...item, storage: 'local' }))))
+    expect(report.issues).toHaveLength(3)
+    expect(report.issues).toEqual(expect.arrayContaining([
+      { ...missing, storage: 'local', status: 'missing' },
+      { id: 'orphan', storage: 'local', status: 'orphan' },
+      expect.objectContaining({ status: 'cleanup-candidate' }),
+    ]))
+    expect(await snapshot()).toEqual(before)
+    expect(storage.calls.all.every(call => ['stat', 'get'].includes(call.method))).toBe(true)
+    await expect(media.reconcile({ dryRun: 'true' }, options)).rejects.toThrow(/boolean/)
+    await expect(media.reconcile({ dryRun: true })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+  }), 60_000)
+
+test('dry run reports incomplete inventory when the adapter cannot list keys', () =>
+  library(async ({ media, options }) => {
+    expect((await media.reconcile({ dryRun: true }, options)).issues).toEqual([
+      { storage: 'local', id: 'local', status: 'listing-unavailable' },
+    ])
+  }, undefined, [], undefined, false), 60_000)
+
 test(
   'reconciliation distinguishes known objects from duplicate orphans and repairs recovered metadata',
   () =>
@@ -1078,6 +1122,7 @@ test('asset usage redacts restricted paths and counts only authorized owners bef
     schema: {
       title: text({ required: false }),
       cover: mediaField({ required: false }),
+      copy: mediaField({ required: false }),
       info: group({ required: false, fields: { internal: mediaField({ required: false, trackChanges: false }) } }),
     },
   })
@@ -1094,7 +1139,7 @@ test('asset usage redacts restricted paths and counts only authorized owners bef
       const create = (title) =>
         host.services.api.create({
           model: 'gallery',
-          data: { title, cover, info: { internal: cover } },
+          data: { title, cover, copy: cover, info: { internal: cover } },
         })
       const visible = await create('Visible')
       await create('Private')
@@ -1114,12 +1159,10 @@ test('asset usage redacts restricted paths and counts only authorized owners bef
           total: 2,
           working: 2,
           documents: 1,
-          docs: [{ id: visible.id, title: 'Visible', model: 'gallery' }],
         })
-      expect([first.docs[0].path, second.docs[0].path].sort()).toEqual([
-        'Restricted field',
-        'cover',
-      ])
+      expect([first.docs[0].path, second.docs[0].path]).toEqual(['copy', 'cover'])
+      expect([first.docs[0].id, second.docs[0].id]).toEqual([visible.id, visible.id])
+      expect(new Set([first.docs[0].occurrenceId, second.docs[0].occurrenceId]).size).toBe(2)
       expect((await read(3)).docs).toEqual([])
       expect(await media.deleteMany([asset], options)).toMatchObject([
         { status: 'blocked', reason: 'assetReferenced' },
@@ -1236,7 +1279,6 @@ test('Management pages media and redacted references consistently with the authe
         expect(response.headers.get('cache-control')).toContain('no-store')
         return response.json()
       }
-      const paths = []
       for (const [page, asset] of [
         [1, first],
         [2, second],
@@ -1246,16 +1288,14 @@ test('Management pages media and redacted references consistently with the authe
         expect(catalog.result).toEqual(
           await client.mediaCatalog({ model: ['asset'], sort: 'filename', pagination: { limit: 1, page, total: true } }),
         )
-        const result = await read(usage + '?limit=1&page=' + page)
-        expect(result).toMatchObject({
-          contractVersion: 1,
-          usage: { total: 2, documents: 1, docs: [{ id: owner.id }] },
-        })
-        paths.push(result.usage.docs[0].path)
-        expect(JSON.stringify(result)).not.toContain('internal')
       }
-      expect(paths.sort()).toEqual(['Restricted field', 'photo'])
-      expect((await read(usage + '?limit=1&page=3')).usage.docs).toEqual([])
+      const result = await read(usage + '?limit=1&page=1')
+      expect(result).toMatchObject({
+        contractVersion: 1,
+        usage: { total: 1, documents: 1, docs: [{ id: owner.id, path: 'photo' }] },
+      })
+      expect(JSON.stringify(result)).not.toContain('internal')
+      expect((await read(usage + '?limit=1&page=2')).usage.docs).toEqual([])
       for (const url of [
         usage + '?page=1&page=2',
         usage + '?limit=51',
@@ -1480,3 +1520,45 @@ test('named uploads reject private and ambiguous targets and read by persisted s
     } finally { await second.close() }
   })
 }, 30000)
+
+test('asset retirement waits for an incoming reference and rechecks it after commit', () => {
+  const story = Model({
+    name: 'story',
+    localization: 'none',
+    schema: { cover: mediaField({ required: false }) },
+  })
+  return library(async ({ host, media, options, upload, sql }) => {
+    const asset = await upload('incoming.png', 'Incoming')
+    const inserted = Promise.withResolvers()
+    const commit = Promise.withResolvers()
+    const writing = host.services.api.transaction(async api => {
+      const row = await api.create({
+        model: 'story',
+        data: { cover: { model: asset.model, assetId: asset.id } },
+      })
+      inserted.resolve()
+      await commit.promise
+      return row
+    })
+    await Promise.race([inserted.promise, writing])
+    const retirement = media.deleteMany([asset], options)
+    let blocked = false
+    try {
+      const deadline = Date.now() + 5000
+      while (Date.now() < deadline) {
+        const waiting = await sql`SELECT pid FROM pg_stat_activity
+          WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`
+        if (waiting.length) {
+          blocked = true
+          break
+        }
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+    } finally { commit.resolve() }
+    const [owner, result] = await Promise.all([writing, retirement])
+    expect(result).toMatchObject([{ status: 'blocked', reason: 'assetReferenced' }])
+    expect(blocked).toBe(true)
+    expect((await media.usage(asset, options)).docs).toMatchObject([{ id: owner.id, path: 'cover' }])
+    expect(await media.stat(asset, options)).not.toBeNull()
+  }, undefined, [story])
+}, 60000)

@@ -7,7 +7,7 @@ import { compress } from 'hono/compress'
 import { resolve } from 'node:path'
 import { createHealthHandler } from '../execution/health.js'
 import { atApiPath } from '../api/route-prefix.js'
-import { createAdminAPI, createContentHTTPAPI, createLocalPublicMediaAPI, localPublicMediaPolicy, mountRemoteMcp } from '../api/index.js'
+import { createAdminAPI, createContentHTTPAPI, createLocalPublicMediaAPI, localPublicMediaPolicy } from '../api/index.js'
 import { dashboardRedirect } from './dashboard-redirect.js'
 import { createAppHost } from './instance.js'
 import { deploymentPaths, requireProductionLogin, type AppConfig } from './config.js'
@@ -31,7 +31,6 @@ export async function startApp(config: AppConfig, options: AppServerOptions) {
   if (options.production && delivery?.localAssetIds?.length) throw new Error('Loopback media delivery is available only in development.')
   const publicMediaUrl = delivery?.localAssetIds?.length ? localPublicMediaPolicy(options.port, delivery.localAssetIds.join(','), apiPath) : undefined
   let application: Awaited<ReturnType<typeof createAppHost>> | undefined
-  let endpoint: ReturnType<typeof mountRemoteMcp> | undefined
   let server: ReturnType<typeof createServer> | undefined
   let closed: Promise<void> | undefined
 
@@ -40,9 +39,8 @@ export async function startApp(config: AppConfig, options: AppServerOptions) {
       server!.close(error => error ? reject(error) : done())
     }) : Promise.resolve()
     const serverResult = await Promise.allSettled([stopped])
-    const endpointResult = await Promise.allSettled([endpoint?.close()])
     const resourceResult = await Promise.allSettled([application?.close()])
-    for (const result of [...serverResult, ...endpointResult, ...resourceResult]) if (result.status === 'rejected') throw result.reason
+    for (const result of [...serverResult, ...resourceResult]) if (result.status === 'rejected') throw result.reason
   })()
 
   try {
@@ -74,10 +72,7 @@ export async function startApp(config: AppConfig, options: AppServerOptions) {
     })
     const health = createHealthHandler(async () => ({ ready: await appInstance.ready() }))
     app.on(['GET', 'HEAD'], ['/health/live', '/health/ready'], context => health(context.req.raw))
-    if (auth.remote) endpoint = mountRemoteMcp(app, auth.remote, {
-      port: options.port, origin, allowLocalMutations: allowWrites, logger: services.logger,
-    })
-    app.route('/', createContentHTTPAPI(services, auth, appInstance.runRequest, config.contentAPI?.anonymous !== false))
+    app.route('/', createContentHTTPAPI(services, auth, appInstance.runRequest, config.contentAPI?.anonymous !== false, config.telemetry ? services.logger : undefined))
     if (publicMediaUrl) app.route('/', createLocalPublicMediaAPI(services))
     if (options.assets) {
       const assets = options.assets

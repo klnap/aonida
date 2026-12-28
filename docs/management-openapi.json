@@ -3,7 +3,7 @@
   "info": {
     "title": "aonida. Management API",
     "version": "1",
-    "description": "Management transport of an aonida application. Callers are signed-in administrators (cookie issued by Aonida at /api/auth/sign-in/email) or machine credentials (header x-api-key). A credential is its own actor with explicit permissions, models and locales; it never becomes its issuer and cannot create human sessions. Remote MCP clients act through an OAuth grant (separate, documented by the OAuth metadata and the MCP endpoint, not by this API) and are bound by the same permissions, models and locales. Operations marked human-only refuse credentials and OAuth applications. The server verifies the configured application Host. Mutations require the matching Origin and application/json except for uploads, and respect the installation’s read-only setting. Sending both a session cookie and a key is rejected as ambiguous. Every result and body is versioned by contractVersion 1. Mutations are never retried by clients: an unknown outcome must be inspected before retrying."
+    "description": "Management transport of an aonida application. Callers are signed-in administrators (cookie issued by Aonida at /api/auth/sign-in/email) or machine credentials (header x-api-key). A credential is its own actor with explicit permissions, models and locales; it never becomes its issuer and cannot create human sessions. Remote MCP is disabled. Human-only operations reject machine credentials. The server verifies the configured application Host. Mutations require the matching Origin and application/json except for uploads, and respect the installation’s read-only setting. Sending both a session cookie and a key is rejected as ambiguous. Every result and body is versioned by contractVersion 1. Mutations are never retried by clients: an unknown outcome must be inspected before retrying."
   },
   "servers": [
     {
@@ -20,7 +20,7 @@
       "get": {
         "operationId": "listEditorialCalendar",
         "summary": "Read authorized editorial schedule projections for a bounded date range.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1032,7 +1032,7 @@
       "get": {
         "operationId": "getOwnProfile",
         "summary": "The current human user’s editable profile.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1083,7 +1083,7 @@
       "put": {
         "operationId": "updateOwnProfile",
         "summary": "Update the current human user’s own profile with optimistic concurrency.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1152,7 +1152,7 @@
       "get": {
         "operationId": "listAccessRoles",
         "summary": "Roles and registered permission grants.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1203,7 +1203,7 @@
       "post": {
         "operationId": "createAccessRole",
         "summary": "Create a role. Only the protected Super Admin may change roles.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1272,7 +1272,7 @@
       "put": {
         "operationId": "updateAccessRole",
         "summary": "Replace a role using optimistic concurrency.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1350,7 +1350,7 @@
       "delete": {
         "operationId": "deleteAccessRole",
         "summary": "Delete an unassigned role.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1420,7 +1420,7 @@
       "get": {
         "operationId": "listAccessRoleMembers",
         "summary": "List users directly assigned to a role.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1569,7 +1569,7 @@
       "put": {
         "operationId": "replaceUserRoles",
         "summary": "Replace a user’s direct role assignments and return effective role provenance.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1648,7 +1648,7 @@
       "put": {
         "operationId": "changeUsersDirectRoles",
         "summary": "Add or remove specified direct role assignments for a bounded set of users without changing other assignments.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1717,7 +1717,7 @@
       "put": {
         "operationId": "changeUserMemberships",
         "summary": "Atomically add or remove exact user and team membership pairs while preserving unrelated memberships. Adds to role-bearing teams require delegation.",
-        "description": "Requires a signed-in user with teams:write; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in user with teams:write; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1786,7 +1786,7 @@
       "get": {
         "operationId": "listAccessUsers",
         "summary": "Search and page native users with direct and inherited role sources, team membership and effective grants.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1905,7 +1905,7 @@
       "get": {
         "operationId": "lookupActiveIdentities",
         "summary": "Search active native identities for a specific model field. Human actors need model create or update and field write grants. Returns only stable IDs and display names.",
-        "description": "Requires a signed-in user and the applicable current resource grants. Machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in user and the applicable current resource grants. Machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -2379,7 +2379,7 @@
       "put": {
         "operationId": "changeAccessTeamMembers",
         "summary": "Bulk change team members. Adding members to a role-bearing team requires permission delegation.",
-        "description": "Requires a signed-in user with teams:write; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in user with teams:write; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -2524,7 +2524,7 @@
       "put": {
         "operationId": "changeAccessTeamRoles",
         "summary": "Assign or remove existing native roles. New grants must be within the administrator’s current permissions.",
-        "description": "Requires a signed-in user with teams:write; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in user with teams:write; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -2604,7 +2604,7 @@
       "get": {
         "operationId": "listAssignableTeamRoles",
         "summary": "List roles the current administrator may delegate to a team.",
-        "description": "Requires a signed-in user with teams:write; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in user with teams:write; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -2817,7 +2817,7 @@
       "put": {
         "operationId": "changeAccessUserTeams",
         "summary": "Bulk add and remove team memberships for a user. Adding role-bearing teams requires permission delegation.",
-        "description": "Requires a signed-in user with teams:write; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in user with teams:write; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -2896,7 +2896,7 @@
       "get": {
         "operationId": "listAccessInvitations",
         "summary": "List invitations by lifecycle state.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -2971,7 +2971,7 @@
       "post": {
         "operationId": "createAccessInvitation",
         "summary": "Create an invitation with optional direct roles and team memberships, then send its acceptance email.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -3040,7 +3040,7 @@
       "get": {
         "operationId": "listAccessUserSessions",
         "summary": "List bounded session metadata for a user without exposing session tokens.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -3103,7 +3103,7 @@
       "delete": {
         "operationId": "revokeAccessUserSession",
         "summary": "Revoke one of a user’s sessions.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -3180,7 +3180,7 @@
       "delete": {
         "operationId": "revokeAccessInvitation",
         "summary": "Revoke a pending invitation.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -3250,7 +3250,7 @@
       "put": {
         "operationId": "updateAccessUser",
         "summary": "Update a user profile with optimistic concurrency.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -3329,7 +3329,7 @@
       "put": {
         "operationId": "setAccessUserStatus",
         "summary": "Activate or deactivate a user without changing their credentials.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -3408,7 +3408,7 @@
       "get": {
         "operationId": "getDiagnostics",
         "summary": "Bounded, read-only application diagnostics with normalized capability checks, current authentication provisioning state, and actionable remediation where known.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -3517,7 +3517,7 @@
       "get": {
         "operationId": "listJobs",
         "summary": "List recent job executions without their inputs.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -3595,7 +3595,7 @@
       "get": {
         "operationId": "getJob",
         "summary": "Inspect one job execution and its bounded attempt history.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -3659,7 +3659,7 @@
       "post": {
         "operationId": "cancelJob",
         "summary": "Request cooperative cancellation of a queued or running job.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -3739,7 +3739,7 @@
       "post": {
         "operationId": "retryJob",
         "summary": "Retry one terminal failed job with a fresh attempt budget.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -3819,7 +3819,7 @@
       "get": {
         "operationId": "listSchedules",
         "summary": "List registered recurring schedules without their input payloads.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -3870,7 +3870,7 @@
       "post": {
         "operationId": "createSchedule",
         "summary": "Create a recurring schedule for a registered handler.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -3939,7 +3939,7 @@
       "put": {
         "operationId": "updateSchedule",
         "summary": "Update a recurring schedule.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -4017,7 +4017,7 @@
       "delete": {
         "operationId": "cancelSchedule",
         "summary": "Cancel a recurring schedule.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -4087,7 +4087,7 @@
       "post": {
         "operationId": "activateSchedule",
         "summary": "Activate or deactivate a recurring schedule.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -4167,7 +4167,7 @@
       "get": {
         "operationId": "listPublicationSchedules",
         "summary": "List publication operations visible to the signed-in editor.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -4263,7 +4263,7 @@
       "get": {
         "operationId": "getPublicationSchedule",
         "summary": "Inspect one publication schedule and its execution outcomes.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -4325,7 +4325,7 @@
       "put": {
         "operationId": "updatePublicationSchedule",
         "summary": "Reschedule a pending publication operation.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -4405,7 +4405,7 @@
       "post": {
         "operationId": "createPublicationSchedule",
         "summary": "Schedule publication or unpublication of reviewed content.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -4494,7 +4494,7 @@
       "post": {
         "operationId": "cancelPublicationSchedule",
         "summary": "Cancel a pending publication operation.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -4574,7 +4574,7 @@
       "post": {
         "operationId": "retryPublicationSchedule",
         "summary": "Retry an eligible failed publication operation.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -4654,7 +4654,7 @@
       "get": {
         "operationId": "listContentReleases",
         "summary": "List content releases owned by the signed-in editor.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -4724,7 +4724,7 @@
       "post": {
         "operationId": "createContentRelease",
         "summary": "Create a multi-document editorial release.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -4793,7 +4793,7 @@
       "get": {
         "operationId": "getContentRelease",
         "summary": "Read one release owned by the signed-in editor.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -4855,7 +4855,7 @@
       "put": {
         "operationId": "updateContentRelease",
         "summary": "Update a draft release using optimistic concurrency.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -4935,7 +4935,7 @@
       "post": {
         "operationId": "reviewContentRelease",
         "summary": "Revalidate frozen release entries and publication impacts.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -5015,7 +5015,7 @@
       "post": {
         "operationId": "publishContentRelease",
         "summary": "Publish a reviewed release in one transaction.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -5095,7 +5095,7 @@
       "post": {
         "operationId": "retryContentRelease",
         "summary": "Retry an eligible failed release after permission and content revalidation.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -5175,7 +5175,7 @@
       "post": {
         "operationId": "scheduleContentRelease",
         "summary": "Schedule a reviewed release through native Jobs.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -5253,7 +5253,7 @@
       "put": {
         "operationId": "rescheduleContentRelease",
         "summary": "Reschedule a pending release.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -5333,7 +5333,7 @@
       "post": {
         "operationId": "cancelContentRelease",
         "summary": "Cancel a pending release.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -5413,7 +5413,7 @@
       "post": {
         "operationId": "archiveContentRelease",
         "summary": "Archive a completed or failed release.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -6163,7 +6163,7 @@
       "get": {
         "operationId": "getOutboxStatus",
         "summary": "Persisted Outbox queue counts (bounded) and the age of the oldest due delivery.",
-        "description": "Read-only. Says nothing about whether a worker is running. 404 when no Outbox is configured. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Read-only. Says nothing about whether a worker is running. 404 when no Outbox is configured. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -6216,7 +6216,7 @@
       "get": {
         "operationId": "listOutboxFailures",
         "summary": "Terminal deliveries (rejected or exhausted), newest first, without payloads.",
-        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -6293,7 +6293,7 @@
       "post": {
         "operationId": "retryOutboxDelivery",
         "summary": "Requeue one terminal delivery.",
-        "description": "Explicit operator action. The event identity is kept (receivers deduplicate on source and id), attempts restart at zero for a fresh bounded budget, and the delivery stays subject to the normal lease and retry rules. 409 for an active or non-terminal delivery; successful deliveries are never touched. Delivery can repeat; this is not exactly-once. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Explicit operator action. The event identity is kept (receivers deduplicate on source and id), attempts restart at zero for a fresh bounded budget, and the delivery stays subject to the normal lease and retry rules. 409 for an active or non-terminal delivery; successful deliveries are never touched. Delivery can repeat; this is not exactly-once. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -6362,7 +6362,7 @@
       "get": {
         "operationId": "listCredentials",
         "summary": "Safe metadata of Publishable and Secret Keys. Full key values are never returned.",
-        "description": "Human administrators only. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Human administrators only. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -6413,7 +6413,7 @@
       "post": {
         "operationId": "createCredential",
         "summary": "Issue a Publishable Key or scoped Secret Key.",
-        "description": "Human administrators only. Publishable Keys (pk_) require explicit public model, field, operation, query and locale grants. Secret Keys (sk_) require operation/model/locale scopes and explicit nested-field read/write grants. Draft reads require content:draft. The complete key value is returned once. A key is its own machine actor, never inherits issuer authority and cannot create human sessions. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Human administrators only. Publishable Keys (pk_) require explicit public model, field, operation, query and locale grants. Secret Keys (sk_) require operation/model/locale scopes and explicit nested-field read/write grants. Draft reads require content:draft. The complete key value is returned once. A key is its own machine actor, never inherits issuer authority and cannot create human sessions. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -6482,7 +6482,7 @@
       "patch": {
         "operationId": "updateCredential",
         "summary": "Update key name, expiry, operation scopes and field grants.",
-        "description": "Human administrators only. Updates take effect on the next credential verification. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Human administrators only. Updates take effect on the next credential verification. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -6562,7 +6562,7 @@
       "post": {
         "operationId": "rotateCredential",
         "summary": "Issue a replacement key and revoke the previous key.",
-        "description": "Human administrators only. The replacement secret is returned once; the prior key is revoked before the response. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Human administrators only. The replacement secret is returned once; the prior key is revoked before the response. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -6632,7 +6632,7 @@
       "post": {
         "operationId": "revokeCredential",
         "summary": "Revoke a credential.",
-        "description": "Human administrators only. Takes effect on the next verification; work already authorized and in progress is not cancelled. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Human administrators only. Takes effect on the next verification; work already authorized and in progress is not cancelled. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -6701,8 +6701,8 @@
     "/api/admin/management/v1/applications": {
       "get": {
         "operationId": "listApplications",
-        "summary": "Registered OAuth applications for Remote MCP and the access each administrator granted them.",
-        "description": "Human administrators only. Never returns client secrets or tokens. remote.enabled is false when Remote MCP is not configured. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "summary": "Report that Remote MCP is disabled.",
+        "description": "Human administrators only. Never returns client secrets or tokens. remote.enabled is false when Remote MCP is not configured. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -6749,143 +6749,6 @@
           }
         },
         "x-mutates": false
-      },
-      "post": {
-        "operationId": "registerApplication",
-        "summary": "Register a public OAuth application (authorization code with PKCE).",
-        "description": "Human administrators only. Registration grants no access: an administrator must still consent, choosing permissions, models and locales. 404 when Remote MCP is not configured. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "x-permission": "human",
-        "tags": [
-          "applications"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ApplicationRegisterInput"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Success.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApplicationRegisterResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Error404"
-          },
-          "409": {
-            "$ref": "#/components/responses/Error409"
-          },
-          "413": {
-            "$ref": "#/components/responses/Error413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Error415"
-          },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Error500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Error503"
-          }
-        },
-        "x-mutates": true
-      }
-    },
-    "/api/admin/management/v1/applications/{id}": {
-      "delete": {
-        "operationId": "removeApplication",
-        "summary": "Remove an application and every grant, refresh token and consent it holds.",
-        "description": "Human administrators only. The next Remote MCP request with an existing access token is refused, and no new token can be issued. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "x-permission": "human",
-        "tags": [
-          "applications"
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Logical document ID (singletons: use /singleton)."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApplicationRemoveResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Error404"
-          },
-          "409": {
-            "$ref": "#/components/responses/Error409"
-          },
-          "413": {
-            "$ref": "#/components/responses/Error413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Error415"
-          },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Error500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Error503"
-          }
-        },
-        "x-mutates": true
       }
     },
     "/api/admin/management/v1/locales": {
@@ -6946,7 +6809,7 @@
       "post": {
         "operationId": "createLocale",
         "summary": "Register a locale.",
-        "description": "Adds the locale to the registry. Creates no translations and publishes nothing. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Adds the locale to the registry. Creates no translations and publishes nothing. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -7079,7 +6942,7 @@
       "put": {
         "operationId": "updateLocale",
         "summary": "Update locale label, direction or flag.",
-        "description": "Presentation metadata only. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Presentation metadata only. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -7156,7 +7019,7 @@
       "delete": {
         "operationId": "deleteLocale",
         "summary": "Delete an unused, non-default locale.",
-        "description": "Rejected while the locale is the default or holds content. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Rejected while the locale is the default or holds content. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -7225,7 +7088,7 @@
       "put": {
         "operationId": "setDefaultLocale",
         "summary": "Change the global default locale.",
-        "description": "Changes which locale Framework resolves when a request omits one. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Changes which locale Framework resolves when a request omits one. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -7359,7 +7222,7 @@
       "put": {
         "operationId": "setModelLocalePolicy",
         "summary": "Replace the model locale policy.",
-        "description": "Rejected with 409 when expectedPolicy is stale or the change would orphan content. Creates no variants. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Rejected with 409 when expectedPolicy is stale or the change would orphan content. Creates no variants. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -7437,7 +7300,7 @@
       "delete": {
         "operationId": "resetModelLocalePolicy",
         "summary": "Return the model to the dynamic All policy.",
-        "description": "Same conflict protection as setModelLocalePolicy. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Same conflict protection as setModelLocalePolicy. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -9164,7 +9027,7 @@
       "post": {
         "operationId": "queueContentImport",
         "summary": "Queue an import owned by the initiating editor. The worker rechecks current authorization.",
-        "description": "Requires a signed-in user with transfer:import; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in user with transfer:import; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -9258,7 +9121,7 @@
       "post": {
         "operationId": "queueContentExport",
         "summary": "Queue a private export owned by the initiating editor.",
-        "description": "Requires a signed-in user with transfer:export; machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in user with transfer:export; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -9338,7 +9201,7 @@
       "get": {
         "operationId": "getContentTransferJob",
         "summary": "Read an owned transfer execution with current authority.",
-        "description": "Requires a signed-in user and the applicable current resource grants. Machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in user and the applicable current resource grants. Machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -9402,7 +9265,7 @@
       "post": {
         "operationId": "cancelContentTransferJob",
         "summary": "Request cooperative cancellation for an owned transfer.",
-        "description": "Requires a signed-in user and the applicable current resource grants. Machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in user and the applicable current resource grants. Machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -9482,7 +9345,7 @@
       "get": {
         "operationId": "downloadContentTransferJob",
         "summary": "Download an owned private export after current record and field authorization is revalidated.",
-        "description": "Requires a signed-in user and the applicable current resource grants. Machine credentials and delegated OAuth applications are refused.",
+        "description": "Requires a signed-in user and the applicable current resource grants. Machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -11566,7 +11429,7 @@
       "post": {
         "operationId": "previewCollectionChange",
         "summary": "Review a bounded bulk change (up to 50 documents) without writing.",
-        "description": "Read-only. Returns a signed token bound to the reviewed versions. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Read-only. Returns a signed token bound to the reviewed versions. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -11646,7 +11509,7 @@
       "post": {
         "operationId": "executeCollectionChange",
         "summary": "Apply a previously reviewed bulk change independently per document.",
-        "description": "Each record reports its own outcome; stale versions conflict and nothing is retried. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Each record reports its own outcome; stale versions conflict and nothing is retried. Requires a signed-in administrator; machine credentials are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -17178,110 +17041,6 @@
         ],
         "additionalProperties": false
       },
-      "Application": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "The OAuth client_id."
-          },
-          "name": {
-            "type": "string"
-          },
-          "redirectUris": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "registeredAt": {
-            "type": "string"
-          },
-          "grants": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "administrator": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "email": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "name",
-                    "email"
-                  ],
-                  "additionalProperties": false
-                },
-                "permissions": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "models": {
-                  "oneOf": [
-                    {
-                      "const": "*"
-                    },
-                    {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  ]
-                },
-                "locales": {
-                  "oneOf": [
-                    {
-                      "const": "*"
-                    },
-                    {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  ]
-                },
-                "offlineAccess": {
-                  "type": "boolean"
-                },
-                "grantedAt": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "administrator",
-                "permissions",
-                "models",
-                "locales",
-                "offlineAccess",
-                "grantedAt"
-              ],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "redirectUris",
-          "registeredAt",
-          "grants"
-        ],
-        "additionalProperties": false
-      },
       "ApplicationListResponse": {
         "type": "object",
         "properties": {
@@ -17292,19 +17051,14 @@
             "type": "object",
             "properties": {
               "enabled": {
-                "type": "boolean"
+                "const": false
               },
               "resource": {
-                "type": [
-                  "string",
-                  "null"
-                ]
+                "type": "null"
               },
               "permissions": {
                 "type": "array",
-                "items": {
-                  "type": "string"
-                }
+                "maxItems": 0
               }
             },
             "required": [
@@ -17316,51 +17070,13 @@
           },
           "applications": {
             "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Application"
-            }
+            "maxItems": 0
           }
         },
         "required": [
           "contractVersion",
           "remote",
           "applications"
-        ],
-        "additionalProperties": false
-      },
-      "ApplicationRegisterResponse": {
-        "type": "object",
-        "properties": {
-          "contractVersion": {
-            "const": 1
-          },
-          "application": {
-            "$ref": "#/components/schemas/Application"
-          }
-        },
-        "required": [
-          "contractVersion",
-          "application"
-        ],
-        "additionalProperties": false
-      },
-      "ApplicationRemoveResponse": {
-        "type": "object",
-        "properties": {
-          "contractVersion": {
-            "const": 1
-          },
-          "removed": {
-            "const": true
-          },
-          "id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "contractVersion",
-          "removed",
-          "id"
         ],
         "additionalProperties": false
       },
@@ -19203,32 +18919,6 @@
           "firstName",
           "lastName",
           "password"
-        ],
-        "additionalProperties": false
-      },
-      "ApplicationRegisterInput": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64
-          },
-          "redirectUris": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 5,
-            "uniqueItems": true,
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 2048
-            }
-          }
-        },
-        "required": [
-          "name",
-          "redirectUris"
         ],
         "additionalProperties": false
       },

@@ -1,3 +1,4 @@
+import { authenticationSecret } from './auth-secret.js'
 import { applicationPool } from '../database/postgres/owned-pool.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { bounded } from '../execution/health.js'
@@ -23,6 +24,7 @@ export async function createAppResources(
   config: AppConfig,
   options: { readonly activeHandlers?: () => string[]; readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean; readonly deliverEvent?: import('../database/postgres/index.js').PostgresOptions['deliverEvent']; readonly getApp?: () => import('./instance.js').App } = {},
 ): Promise<AppResources> {
+  if (config.remoteMcp !== undefined) throw new OperationError('INVALID_CONFIG', 'Disable remoteMcp and use local MCP over stdio.')
   const paths = deploymentPaths(config)
   const production = options.production ?? process.env.NODE_ENV === 'production'
   const originValue = config.authentication?.baseURL ?? process.env.AUTH_BASE_URL ??
@@ -70,12 +72,11 @@ export async function createAppResources(
       trustedOrigins: config.authentication?.trustedOrigins ?? [origin.origin],
       availablePermissions: services.permissions.all().map(permission => permission.id),
       resolveUserAccess: userId => services.accessManagement.resolveUser(userId),
-      secret: config.authentication?.secret ?? process.env.BETTER_AUTH_SECRET,
+      secret: authenticationSecret(config.authentication?.secret, production),
       production,
       logger: services.logger,
       email: security.auth.email(services.email, config.authentication?.email),
-      ...(config.remoteMcp ? { remote: config.remoteMcp } : {}),
-    }, config.remoteMcp ? undefined : await applicationPool(services.database))
+    }, await applicationPool(services.database))
     const [ready, authStatus, migration] = await Promise.all([
       services.ready(), authentication.status(), services.database?.operations?.migrationStatus(),
     ])

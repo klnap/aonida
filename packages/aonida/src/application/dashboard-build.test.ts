@@ -38,10 +38,11 @@ test('Dashboard catalog edits refresh browser resources through HMR', async () =
     const plugin = dashboardTranslationHmr({ modules: [{ name: 'orders', dashboardTranslations: { en: { save: 'Custom' } } }] } as never, root, features)
     const send = vi.fn()
     const update = () => {
-      const hook = plugin.handleHotUpdate
+      const hook = plugin.hotUpdate
       if (!hook) throw new Error('Dashboard translation HMR hook is missing.')
       const handler = typeof hook === 'function' ? hook : hook.handler
-      return handler.call(undefined as never, {
+      return handler.call({ environment: { name: 'client' } } as never, {
+        type: 'update',
         file,
         modules: [],
         timestamp: Date.now(),
@@ -63,5 +64,36 @@ test('Dashboard catalog edits refresh browser resources through HMR', async () =
         moduleTranslations: { en: { modules: { orders: { save: 'Custom', cancel: 'Close' } } } },
       }),
     }))
+  } finally { await rm(root, { force: true, recursive: true }) }
+})
+
+test('Dashboard locale membership follows registered owners and recovers after invalid additions', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'aonida-dashboard-membership-'))
+  const directory = join(root, 'modules/orders/dashboard/i18n')
+  const file = join(directory, 'pl.ts')
+  try {
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(root, 'app.config.ts'), "import { Config } from 'aonida'\nimport Orders from './modules/orders/index.js'\nexport default Config({ modules: [Orders] })")
+    await writeFile(join(root, 'modules/orders/index.ts'), "export default Module({ name: 'orders' })")
+    await writeFile(join(directory, 'en.ts'), "export default { save: 'Save' }")
+    const plugin = dashboardTranslationHmr({ modules: [{ name: 'orders' }] } as never, root,
+      { manifest: { version: 1, entries: [] }, resolved: [] })
+    const send = vi.fn()
+    const hook = plugin.hotUpdate!
+    const handler = typeof hook === 'function' ? hook : hook.handler
+    const update = (type: string) => handler.call({ environment: { name: 'client' } } as never,
+      { type, file, server: { ws: { send } } } as never)
+    const manifest = () => readFile(join(root, '.aonida/features.json'), 'utf8')
+    await writeFile(file, "export default { save: 123 }")
+    await expect(update('create')).rejects.toThrow()
+    expect(send).not.toHaveBeenCalled()
+    await writeFile(file, "export default { save: 'Zapisz' }")
+    await update('update')
+    expect(await manifest()).toContain('dashboard/i18n/pl.ts')
+    expect(send.mock.calls[0]![0].data.moduleTranslations.pl.modules.orders.save).toBe('Zapisz')
+    await rm(file)
+    await update('delete')
+    expect(await manifest()).not.toContain('dashboard/i18n/pl.ts')
+    expect(send.mock.calls[1]![0].data.moduleTranslations.pl).toBeUndefined()
   } finally { await rm(root, { force: true, recursive: true }) }
 })

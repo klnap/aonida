@@ -14,21 +14,13 @@ vi.mock('pg', () => ({ Pool: class {
   on() {}
   async end() {}
 } }))
-vi.mock('./development-oauth.js', async importOriginal => {
-  const { developmentOAuth } = await importOriginal<typeof import('./development-oauth.js')>()
-  return { developmentOAuth: () => ({
-    ...developmentOAuth(),
-    betterAuth: () => ({ api: {} }),
-    verifyOAuthQueryParams: async () => true,
-  }) }
-})
 vi.mock('./machine-keys.js', () => ({ machineKeys: () => ({ verify: verifyApiKey, issue: createApiKey }) }))
 
 const baseURL = 'https://editor.example.test'
 const resource = baseURL + '/mcp'
 const options = {
   baseURL, databaseUrl: 'unused', trustedOrigins: [baseURL], production: false,
-  logger: () => {}, remote: { resource, permissions: ['schema:read'] },
+  logger: () => {},
 } as const
 const administrator: HumanActor = {
   type: 'user', id: 'user:editor', name: 'Editor', email: 'editor@example.test', superAdmin: true, permissions: [],
@@ -40,30 +32,15 @@ beforeEach(() => {
   createApiKey.mockReset()
 })
 
-test('Remote MCP requires a same-origin resource and explicit valid permission bounds', () => {
-  expect(() => createAuthentication({ ...options, secret: crypto.randomUUID(), production: true })).toThrow('only in development')
-  expect(() => createAuthentication({ ...options, remote: { resource: 'https://other.example.test/mcp' } })).toThrow('same origin')
-  expect(() => createAuthentication({ ...options, remote: { resource, permissions: [] } })).toThrow('non-empty')
-  expect(() => createAuthentication({ ...options, remote: { resource, accessTokenSeconds: 0 } })).toThrow('60 to 3600')
-})
-
-test('consent requires exactly one resource equal to the configured audience', async () => {
+test('remote authorization fails before startup and native routes stay closed', async () => {
+  const legacy = { ...options, remote: { resource } }
+  expect(() => createAuthentication(legacy as unknown as typeof options)).toThrow('Disable remoteMcp')
   const auth = createAuthentication(options)
   try {
-    const remote = auth.remote!
-    query.mockResolvedValue({ rows: [{ name: 'Reader', redirectUris: [] }] })
-    const request = 'client_id=reader&scope=schema%3Aread'
-    const target = '&resource=' + encodeURIComponent(resource)
-    expect(await remote.describeAuthorization(request + target)).toMatchObject({
-      resourceMatches: true, requested: ['schema:read'], available: ['schema:read'],
-    })
-    for (const suffix of ['', target + '-other', target + target]) {
-      const oauthQuery = request + suffix
-      expect(await remote.describeAuthorization(oauthQuery)).toMatchObject({ resourceMatches: false })
-      await expect(remote.decideAuthorization(new Headers(), administrator, {
-        oauthQuery, accept: true, permissions: ['schema:read'], models: '*', locales: '*', offlineAccess: false,
-      })).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    for (const [method, path] of [['GET', 'oauth2/authorize'], ['POST', 'oauth2/token'], ['GET', 'jwks']] as const) {
+      expect((await auth.handle(new Request(baseURL + '/api/auth/' + path, { method }), '127.0.0.1')).status).toBe(404)
     }
+    expect(query).not.toHaveBeenCalled()
   } finally { await auth.close() }
 })
 

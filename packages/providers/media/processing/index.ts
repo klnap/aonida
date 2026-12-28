@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { mediaCropPixels } from '../../../modules/media/framing.js'
 import { applyMediaImageAdjustments, validateMediaRecipe } from '../../../modules/media/recipe.js'
 import type { MediaRecipe } from '../../../modules/media/recipe.js'
 import type { ServerMediaProcessControl, ServerMediaProcessor } from '../../../modules/media/processor.js'
@@ -77,12 +78,9 @@ async function processImage(source: Blob, recipe: Extract<MediaRecipe, { kind: '
   if (metadata.orientation && metadata.orientation >= 5 && metadata.orientation <= 8) [width, height] = [height, width]
   if (recipe.rotation === 1 || recipe.rotation === 3) [width, height] = [height, width]
   if (recipe.crop) {
-    const left = Math.min(width - 1, Math.round(recipe.crop.x * width))
-    const top = Math.min(height - 1, Math.round(recipe.crop.y * height))
-    const cropWidth = Math.max(1, Math.min(width - left, Math.round(recipe.crop.width * width)))
-    const cropHeight = Math.max(1, Math.min(height - top, Math.round(recipe.crop.height * height)))
-    region = { left, top, width: cropWidth, height: cropHeight }
-    width = cropWidth; height = cropHeight
+    region = mediaCropPixels(width, height, recipe.crop)
+    width = region.width
+    height = region.height
   }
   const targetWidth = recipe.resize?.width ?? (recipe.resize?.height ? Math.max(1, Math.round(width * recipe.resize.height / height)) : width)
   const targetHeight = recipe.resize?.height ?? (recipe.resize?.width ? Math.max(1, Math.round(height * recipe.resize.width / width)) : height)

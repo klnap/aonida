@@ -1,5 +1,5 @@
 export type { MediaCrop, MediaFocalPoint, MediaFraming } from './framing.js'
-export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from './framing.js'
+export { mediaCropPixels, mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from './framing.js'
 
 export { normalizeAssetUsage } from './usage.js'
 export type { AssetReference, AssetUsage, PosterUsage } from './usage.js'

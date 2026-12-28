@@ -89,13 +89,9 @@ function SignIn({ recovery, emailOtp, combined, signInMethods, onForgot }: { rec
     setBusy(true)
     setError(undefined)
     try {
-      // A pending Remote MCP connection request reaches this screen with its signed query: sign-in then resumes it.
-      const params = new URLSearchParams(window.location.search)
-      const resume = params.has('sig') && params.has('client_id') ? window.location.search.replace(/^\?/, '') : undefined
-      const result = method === 'otp' ? await client.signInWithCode(email.trim(), code.trim()) : await client.signIn(email.trim(), password, resume, combined ? code.trim() : undefined)
+      if (method === 'otp') await client.signInWithCode(email.trim(), code.trim())
+      else await client.signIn(email.trim(), password, combined ? code.trim() : undefined)
       setPassword('')
-      const next = resume && typeof result === 'object' && result !== null && (result as { redirect?: unknown }).redirect === true ? (result as { url?: unknown }).url : undefined
-      if (typeof next === 'string' && /^(https?:\/\/|\/)/.test(next)) { window.location.assign(next); return }
       await queryClient.invalidateQueries({ queryKey: bootstrapKey })
     } catch (reason) {
       // One message for every credential failure, so the screen never says whether an account exists.

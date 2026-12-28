@@ -37,6 +37,30 @@ test('compiles extension-owned metadata and deterministic positions independent 
   expect(a.byTarget.get('page.aside')).toHaveLength(3)
 })
 
+test('orders each target independently and requires local anchors or a move', () => {
+  const aside = entry('aside', 'zone', { order: 20 })
+  const asideFirst = entry('asideFirst', 'zone', { order: 10 })
+  const toolbar = entry('toolbar', 'zone', { target: 'page.toolbar', order: 100 })
+  const a = compileDashboardPlan([{ id: 'app', plan: [aside, toolbar, asideFirst] }])
+  const b = compileDashboardPlan([{ id: 'app', plan: [
+    aside, { ...toolbar, order: -100 }, asideFirst,
+  ] }])
+  expect(a.byTarget.get('page.aside').map(item => item.identity))
+    .toEqual(b.byTarget.get('page.aside').map(item => item.identity))
+  expect(() => compileDashboardPlan([{ id: 'app', plan: [
+    entry('aside', 'zone', { after: 'app.toolbar' }),
+    entry('toolbar', 'zone', { target: 'page.toolbar' }),
+  ] }])).toThrow(/anchor app\.toolbar.*page\.toolbar.*page\.aside/)
+  expect(() => compileDashboardPlan([{ id: 'app', plan: [
+    entry('aside', 'zone', { after: '?app.toolbar' }),
+    entry('toolbar', 'zone', { target: 'page.toolbar' }),
+  ] }])).not.toThrow()
+  expect(() => compileDashboardPlan([{ id: 'app', plan: [
+    entry('move', 'move', { target: 'editor.publish', to: 'page.toolbar', after: 'app.toolbar' }),
+    entry('toolbar', 'zone', { target: 'page.toolbar' }),
+  ] }])).not.toThrow()
+})
+
 test('exports a complete stable inventory with the actual element and zone kinds', () => {
   expect(dashboardPlanTargetInventory.map(target => target.id)).toEqual(dashboardPlanTargets)
   expect(new Set(dashboardPlanTargetInventory.map(target => target.id)).size).toBe(dashboardPlanTargets.length)
