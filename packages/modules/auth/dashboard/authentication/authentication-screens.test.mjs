@@ -127,7 +127,7 @@ test('recovery request does not reveal delivery failures and permits a return to
   expect(input('#auth-email').value).toBe('')
 })
 
-test('sign-in retries preserve the signed resume query but do not refresh access after failure', async () => {
+test('sign-in retries ignore obsolete authorization parameters but do not refresh access after failure', async () => {
   const signIn = vi.fn().mockRejectedValueOnce(new Error('private cause')).mockResolvedValue({})
   const query = 'client_id=client&sig=example&state=a%2Bb'
   const { refresh } = await open({ signIn }, '/admin/?' + query)
@@ -137,7 +137,7 @@ test('sign-in retries preserve the signed resume query but do not refresh access
   expect(refresh).not.toHaveBeenCalled()
   expect(document.body.textContent).not.toContain('private cause')
   await submit()
-  expect(signIn).toHaveBeenLastCalledWith(email, password, query, undefined)
+  expect(signIn).toHaveBeenLastCalledWith(email, password, undefined)
   expect(input(secret).value).toBe('')
   expect(refresh).toHaveBeenCalledTimes(1)
 })
@@ -166,7 +166,7 @@ test('combined verification resends for the same identity and retains leading ze
   ])
   await fill('#auth-code', '00 1234')
   await submit()
-  expect(signIn).toHaveBeenCalledWith(email, password, undefined, '001234')
+  expect(signIn).toHaveBeenCalledWith(email, password, '001234')
 })
 
 test('passwordless sign-in clears the previous password and uses the code endpoint', async () => {

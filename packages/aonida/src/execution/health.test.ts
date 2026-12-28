@@ -89,20 +89,21 @@ describe('shared runtime diagnostics', () => {
   })
 
   test('reports active, stale, and unreadable worker heartbeat evidence independently', async () => {
+    const jobs = { list: async () => [], workerStatus: async () => ({ active: 2, stale: 0 }) }
     const database = {
       operations: { ping: async () => undefined, migrationStatus: async () => ({ state: 'up-to-date' as const }) },
       localization: { read: async () => ({ initialized: true, defaultLocale: 'en' }) },
-      jobs: { list: async () => [], workerStatus: async () => ({ active: 2, stale: 0 }) },
+      jobs,
     } as never
     const active = await collectDiagnostics({ database, storageConfigured: false, translationConfigured: false })
     expect(active.worker).toEqual({ state: 'active', active: 2, stale: 0 })
     expect(active.checks.find(item => item.capability === 'worker')?.status).toBe('healthy')
 
-    database.jobs.workerStatus = async () => ({ active: 0, stale: 1 })
+    jobs.workerStatus = async () => ({ active: 0, stale: 1 })
     const stale = await collectDiagnostics({ database, storageConfigured: false, translationConfigured: false })
     expect(stale.checks.find(item => item.capability === 'worker')?.status).toBe('degraded')
 
-    database.jobs.workerStatus = async () => { throw new Error('probe failed') }
+    jobs.workerStatus = async () => { throw new Error('probe failed') }
     const unavailable = await collectDiagnostics({ database, storageConfigured: false, translationConfigured: false })
     expect(unavailable.checks.find(item => item.capability === 'worker')?.status).toBe('unavailable')
   })
@@ -117,7 +118,7 @@ describe('shared runtime diagnostics', () => {
   })
 
   test('redacts environment-style and JSON secret assignments from diagnostic messages', () => {
-    const error = new Error('Failure BETTER_AUTH_SECRET=super-secret, {"AONIDA_API_KEY":"private-key"}')
+    const error = new Error('Failure AONIDA_AUTH_SECRET=super-secret, {"AONIDA_API_KEY":"private-key"}')
     const message = diagnosticFromError(error).message
     expect(message).not.toContain('super-secret')
     expect(message).not.toContain('private-key')
@@ -149,8 +150,8 @@ test('local startup diagnostics identify production prerequisites without reflec
     'The authentication base URL must be an absolute HTTP(S) origin.',
     'The authentication base URL must be an HTTP(S) origin without credentials or a path; production requires HTTPS.',
     'Production LocalStorage requires an explicitly configured durable filesystem provider.',
-    'Production authentication requires BETTER_AUTH_SECRET (at least 32 random characters).',
-    'BETTER_AUTH_SECRET must contain at least 32 characters.',
+    'Production authentication requires AONIDA_AUTH_SECRET (at least 32 random characters).',
+    'AONIDA_AUTH_SECRET must contain at least 32 characters.',
   ]) {
     const error = new OperationError('INVALID_CONFIG', message)
     expect(diagnosticFromError(error, process.cwd())).toMatchObject({ code: 'INVALID_CONFIG', message })

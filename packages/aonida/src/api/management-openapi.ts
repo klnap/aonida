@@ -192,11 +192,10 @@ const schemas: Record<string, Schema> = {
   CredentialCreateResponse: envelope({ credential: ref('Credential'), secret: { type: 'string', description: 'The complete credential, shown once. Store it in a secret manager; it cannot be read again.' } }),
   CredentialRevokeResponse: envelope({ revoked: { const: true }, id: str }),
   CredentialUpdateResponse: envelope({ credential: ref('Credential') }),
-  Application: obj({ id: { type: 'string', description: 'The OAuth client_id.' }, name: str, redirectUris: list(str), registeredAt: str,
-    grants: list(obj({ administrator: obj({ id: str, name: str, email: str }), permissions: list({ type: 'string' }), models: { oneOf: [{ const: '*' }, list(str)] }, locales: { oneOf: [{ const: '*' }, list(str)] }, offlineAccess: bool, grantedAt: str })) }),
-  ApplicationListResponse: envelope({ remote: obj({ enabled: bool, resource: { type: ['string', 'null'] }, permissions: list({ type: 'string' }) }), applications: list(ref('Application')) }),
-  ApplicationRegisterResponse: envelope({ application: ref('Application') }),
-  ApplicationRemoveResponse: envelope({ removed: { const: true }, id: str }),
+  ApplicationListResponse: envelope({
+    remote: obj({ enabled: { const: false }, resource: { type: 'null' }, permissions: { type: 'array', maxItems: 0 } }),
+    applications: { type: 'array', maxItems: 0 },
+  }),
   OpenApiDocument: { type: 'object', additionalProperties: true },
 }
 
@@ -246,10 +245,10 @@ export function managementOpenApi(business?: import('../models/registry.js').Mod
         summary: operation.summary,
         description: [operation.effect, operation.access.permission === 'human'
           ? operation.access.humanOnly
-            ? 'Requires a signed-in user and the applicable current resource grants. Machine credentials and delegated OAuth applications are refused.'
-            : 'Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.'
+            ? 'Requires a signed-in user and the applicable current resource grants. Machine credentials are refused.'
+            : 'Requires a signed-in administrator; machine credentials are refused.'
           : operation.access.humanOnly
-            ? `Requires a signed-in user with ${operation.access.permission}; machine credentials and delegated OAuth applications are refused.`
+            ? `Requires a signed-in user with ${operation.access.permission}; machine credentials are refused.`
             : `Credential or grant permission: ${operation.access.permission}${operation.access.model ? '; the model must be included' : ''}${operation.access.allModels ? '; needs a credential with all models' : ''}${operation.access.allLocales ? '; needs a credential with all locales' : ''}${operation.access.locale || operation.access.locales ? '; the locale must be named and included' : ''}${operation.access.draft ? '; reading the working perspective also requires content:draft' : ''}.`].filter(Boolean).join(' '),
         security: operation.access.permission === 'human' || operation.access.humanOnly ? [{ sessionCookie: [] }] : [{ sessionCookie: [] }, { apiKey: [] }],
         'x-permission': operation.access.permission,
@@ -299,7 +298,7 @@ export function managementOpenApi(business?: import('../models/registry.js').Mod
     info: {
       title: 'aonida. Management API',
       version: '1',
-      description: `Management transport of an aonida application. Callers are signed-in administrators (cookie issued by Aonida at ${apiBase}/auth/sign-in/email) or machine credentials (header x-api-key). A credential is its own actor with explicit permissions, models and locales; it never becomes its issuer and cannot create human sessions. Remote MCP clients act through an OAuth grant (separate, documented by the OAuth metadata and the MCP endpoint, not by this API) and are bound by the same permissions, models and locales. Operations marked human-only refuse credentials and OAuth applications. The server verifies the configured application Host. Mutations require the matching Origin and application/json except for uploads, and respect the installation’s read-only setting. Sending both a session cookie and a key is rejected as ambiguous. Every result and body is versioned by contractVersion 1. Mutations are never retried by clients: an unknown outcome must be inspected before retrying.`,
+      description: `Management transport of an aonida application. Callers are signed-in administrators (cookie issued by Aonida at ${apiBase}/auth/sign-in/email) or machine credentials (header x-api-key). A credential is its own actor with explicit permissions, models and locales; it never becomes its issuer and cannot create human sessions. Remote MCP is disabled. Human-only operations reject machine credentials. The server verifies the configured application Host. Mutations require the matching Origin and application/json except for uploads, and respect the installation’s read-only setting. Sending both a session cookie and a key is rejected as ambiguous. Every result and body is versioned by contractVersion 1. Mutations are never retried by clients: an unknown outcome must be inspected before retrying.`,
     },
     servers: [{ url: 'http://127.0.0.1:{port}', variables: { port: { default: '4173' } } }],
     paths,

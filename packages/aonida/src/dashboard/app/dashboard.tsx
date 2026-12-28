@@ -436,8 +436,7 @@ function LocalizedDashboard({ instance, resources, documentLanguage }: {
   const [visibleResources, setVisibleResources] = useState(initialResources)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<Error>()
-  const consent = ready && window.location.pathname.replace(/\/+$/, '').endsWith('/oauth/consent')
-  useDashboardTitle(undefined, documentLanguage && (!ready || consent))
+  useDashboardTitle(undefined, documentLanguage && !ready)
   useEffect(() => {
     let active = true
     void registerDashboardResources(instance, client.recoveryEndpoint, initialResources).then(
@@ -459,8 +458,6 @@ function LocalizedDashboard({ instance, resources, documentLanguage }: {
   }, [client, instance])
   if (error) throw error
   if (!ready) return <BootstrapState error={null} />
-  // A Remote MCP connection request opens the consent screen instead of the application shell.
-  if (consent) return <DashboardView name="OAuthConsent" />
   return <InterfaceLanguages.Provider value={visibleResources?.languages ?? { en: {} }}>
     <DashboardLanguageRegion documentLanguage={documentLanguage} />
   </InterfaceLanguages.Provider>

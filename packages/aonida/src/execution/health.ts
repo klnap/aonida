@@ -120,8 +120,8 @@ function describeFailure(error: unknown, root?: string): DiagnosticCheck {
     'The authentication base URL must be an absolute HTTP(S) origin.',
     'The authentication base URL must be an HTTP(S) origin without credentials or a path; production requires HTTPS.',
     'Production LocalStorage requires an explicitly configured durable filesystem provider.',
-    'Production authentication requires BETTER_AUTH_SECRET (at least 32 random characters).',
-    'BETTER_AUTH_SECRET must contain at least 32 characters.',
+    'Production authentication requires AONIDA_AUTH_SECRET (at least 32 random characters).',
+    'AONIDA_AUTH_SECRET must contain at least 32 characters.',
   ].find(message => message === detail) : undefined
   const configurationMessages = [
     'Unknown declaration property.',
