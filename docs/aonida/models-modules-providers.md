@@ -258,6 +258,23 @@ Authentication is the native `auth` module. Configure [browser sessions and acce
 
 The scoped `notifications` service owns persistent in-app notifications. Configured email delivery uses a durable job per recipient and rechecks preferences and visibility before sending. Direct `app.email.send(...)` waits for provider acceptance. A missing adapter uses a development sink.
 
+### Application email branding
+
+Set `providers.email.branding` alongside `adapter` and `from` to share a visual identity across account messages and notifications. Use a readable sender name even when an email client blocks the logo.
+
+```ts
+const branding = {
+  name: 'Northwind',
+  logoUrl: 'https://assets.example.org/northwind.png',
+  theme: {
+    accentColor: '#1946ad',
+    button: { backgroundColor: '#1946ad', foregroundColor: '#ffffff', borderRadius: 6 },
+  },
+}
+```
+
+Use six-digit hex colors with sufficient contrast and an HTTPS image URL without credentials, query or fragment. The application validates and snapshots these settings. Templates own action destinations, labels, code validity and security guidance. Keep codes as strings to preserve leading zeroes.
+
 ### Email transport outcomes
 
 Configure `providers.email` with a server-side adapter and a sender. The same rendered message works with SMTP, Resend and custom adapters.
@@ -344,6 +361,14 @@ import { media as mediaField } from 'aonida/fields'
 const cover = mediaField()
 const uploadCover = (file: File) => media.upload({ file, model: 'asset' })
 ```
+
+### Private delivery and revocation
+
+Use the authenticated file route for immediate revocation. Each GET or HEAD checks the current actor and the selected original or rendition before revealing length or reading bytes. Revocation affects the next request. Responses use `private, no-store`, support a single byte range, and omit validators. Conditional headers are ignored and never grant access. Cancelling a download releases the storage stream.
+
+Server code may call `app.media.signRead({ model, id, renditionId, ttlSeconds: 30 }, options)` with the viewer's authorization context when a short revocation delay is acceptable. Omit `renditionId` for the original. The provider must guarantee private storage, immutable representation keys and HTTPS read-only grants. A capability flag alone cannot issue a grant. A missing or unready representation or unsupported provider returns `null`. Keep the requested representation when falling back to authorized streaming.
+
+Treat the returned URL as a bearer credential. Never log or cache it. After a role change, a previously issued link can remain usable until the returned `expiresAt` (Unix milliseconds), at most 300 seconds from issuance. The application rechecks access for every new grant. Provider implementations must enforce the exact requested key and expiry.
 
 ## Raw storage
 

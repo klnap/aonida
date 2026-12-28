@@ -48,6 +48,17 @@ test('recipient-local messages use parent and per-key English fallback in both p
   expect((await render('en', { ...data, customer: 'ě'.repeat(1000) })).html).toContain('ě'.repeat(1000))
 })
 
+test('notification rendering applies app branding while preserving the trusted action URL', async () => {
+  const branded = await renderNotificationEmail(name, template, {
+    locale: 'en', data, resource: null,
+    branding: { name: 'Łąka Studio', theme: { accentColor: '#143d59', button: { backgroundColor: '#143d59' } } },
+  })
+  expect(branded.html).toContain('Łąka Studio')
+  expect(branded.html).toContain(data.url.replaceAll('&', '&amp;'))
+  expect(branded.text).toContain('Łąka Studio')
+  expect(branded.text).toContain(data.url)
+})
+
 function delivery(email, send, variables = data) {
   const registry = new NotificationRegistry([{ name, owner: 'orders', channels: ['email'], category: 'orders',
     messageKey: 'orders.shipped', validate: () => true, email }])

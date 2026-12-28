@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { expect, test } from 'vite-plus/test'
-import { createOrm, databaseOf } from '../src/database/postgres/orm/index.js'
-import { migrate } from '../src/database/postgres/index.js'
-import { nativeBaseline } from '../src/database/postgres/native-owners.js'
-import { postgresNotificationDeliveries } from '../../modules/notifications/postgres/deliveries.js'
-import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
+import { createOrm, databaseOf } from '../../packages/aonida/src/database/postgres/orm/index.js'
+import { migrate } from '../../packages/aonida/src/database/postgres/index.js'
+import { nativeBaseline } from '../../packages/aonida/src/database/postgres/native-owners.js'
+import { postgresNotificationDeliveries } from '../../packages/modules/notifications/postgres/deliveries.js'
+import { migrationFolder, withDatabase } from '../../tooling/testing/postgres/support.js'
 
 const deliveryId = (value: string) => createHash('sha256').update(value).digest('hex')
 

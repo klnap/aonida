@@ -19,7 +19,7 @@ export { isRoleQueryablePath, projectRoleDocument, secretFieldPermissions } from
 import { parseMediaFilterExpression } from '@aonida/modules/browser'
 import { collectionFilterWhere, filterExpressionLimit, filterGroups, parseFilterExpression, statusFilterWhere } from 'aonida/contracts/dashboard'
 import type { FilterExpression } from 'aonida/contracts/dashboard'
-import { parseByteRange } from './media-range.js'
+import { protectedMedia } from './protected-media.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { inspectHealthPage, healthCategory } from 'aonida/internal'
@@ -1792,14 +1792,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (download !== null && download !== '1' && download !== '0') throw new OperationError('QUERY_VALIDATION_ERROR', 'download must be 1 or 0.')
       const identity = { model: context.req.param('model'), id: context.req.param('id') }
       const renditionId = query.get('rendition') ?? undefined
-      const metadata = await runtime.media.stat({ ...identity, ...(renditionId ? { renditionId } : {}), context: dashboardContext })
-      if (!metadata) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The asset or its file is unavailable.')
-      const range = parseByteRange(context.req.header('range'), metadata.size)
-      if (range === false) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${metadata.size}`, 'accept-ranges': 'bytes' } })
-      if (context.req.method === 'HEAD') return new Response(null, { status: range ? 206 : 200, headers: mediaHeaders(metadata, range, download === '1') })
-      const file = await runtime.media.get({ ...identity, ...(renditionId ? { renditionId } : {}), ...(range ? { start: range.start, end: range.end } : {}), context: dashboardContext })
-      if (!file) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The asset file is unavailable.')
-      return new Response(file.body, { status: range ? 206 : 200, headers: mediaHeaders(file, range, download === '1') })
+      if (renditionId === '') throw new OperationError('QUERY_VALIDATION_ERROR', 'A rendition ID is required.')
+      return await protectedMedia(context.req.raw, runtime.media, {
+        ...identity, ...(renditionId ? { renditionId } : {}), context: dashboardContext,
+      }, download === '1') ?? errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The asset or its file is unavailable.')
     } catch (error) { return handleError(context, error) }
   })
 
@@ -3337,6 +3333,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
 
   app.get('/api/admin/models/:model/assets/:id/metadata', async context => {
+    context.header('Cache-Control', 'private, no-store')
     try {
       const metadata = await runtime.media.stat({ model: context.req.param('model'), id: context.req.param('id'), context: dashboardContext })
       return metadata ? context.json(dashboardMediaMetadata(metadata)) : errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset does not exist or its file is unavailable.')
@@ -3344,6 +3341,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
 
   app.get('/api/admin/models/:model/assets/:id/thumbnail', async context => {
+    context.header('Cache-Control', 'private, no-store')
     try {
       const model = requireModel(models, context.req.param('model'))
       if (!model.upload) return errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset does not exist.')
@@ -3375,20 +3373,15 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
 
   app.on(['GET', 'HEAD'], '/api/admin/models/:model/assets/:id', async context => {
+    context.header('Cache-Control', 'private, no-store')
     try {
       const model = requireModel(models, context.req.param('model'))
       const id = context.req.param('id')
       const renditionId = context.req.query('rendition')
-      const metadata = await runtime.media.stat({ model: model.id, id, ...(renditionId ? { renditionId } : {}), context: dashboardContext })
-      if (!metadata) return errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset does not exist or its file is unavailable.')
-      const range = parseByteRange(context.req.header('range'), metadata.size)
-      if (range === false) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${metadata.size}`, 'accept-ranges': 'bytes' } })
-      if (context.req.method === 'HEAD') {
-        return new Response(null, { status: range ? 206 : 200, headers: mediaHeaders(metadata, range, context.req.query('download') === '1') })
-      }
-      const file = await runtime.media.get({ model: model.id, id, ...(renditionId ? { renditionId } : {}), ...(range ? { start: range.start, end: range.end } : {}), context: dashboardContext })
-      if (!file) return errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset file is unavailable.')
-      return new Response(file.body, { status: range ? 206 : 200, headers: mediaHeaders(file, range, context.req.query('download') === '1') })
+      if (renditionId === '') throw new OperationError('QUERY_VALIDATION_ERROR', 'A rendition ID is required.')
+      return await protectedMedia(context.req.raw, runtime.media, {
+        model: model.id, id, ...(renditionId ? { renditionId } : {}), context: dashboardContext,
+      }, context.req.query('download') === '1') ?? errorResponse(context, 404, 'ASSET_NOT_FOUND', 'The asset or its file is unavailable.')
     } catch (error) { return handleError(context, error) }
   })
 
@@ -4923,19 +4916,6 @@ function operationErrorBody(error: OperationError, database = false) {
 function errorResponse(context: { json: (body: unknown, status?: number) => Response }, status: number, code: string, message: string,
   details?: { readonly params?: import('aonida/internal').OperationParameters; readonly presentation?: import('aonida/internal').OperationMessage; readonly errorReason?: import('aonida/internal').OperationErrorReason }): Response {
   return context.json({ error: { code, message, ...details } }, status)
-}
-
-function mediaHeaders(file: { contentType: string; size: number; filename: string; width?: number; height?: number }, range?: { start: number; end: number }, download = false): Headers {
-  const inline = (file.contentType.startsWith('image/') && Boolean(file.width && file.height)) ||
-    file.contentType.startsWith('video/') || file.contentType.startsWith('audio/')
-  return new Headers({
-    'content-type': file.contentType,
-    'content-length': String(range ? range.end - range.start + 1 : file.size),
-    'accept-ranges': 'bytes',
-    'content-disposition': `${inline && !download ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
-    'x-content-type-options': 'nosniff',
-    ...(range ? { 'content-range': `bytes ${range.start}-${range.end}/${file.size}` } : {}),
-  })
 }
 
 async function readBlobWithinLimit(stream: ReadableStream<Uint8Array>, limit: number): Promise<Blob> {
