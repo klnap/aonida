@@ -1,5 +1,7 @@
 import { expect, test } from 'vite-plus/test'
 import sharp from 'sharp'
+import { resolveMediaCrop } from 'aonida/media'
+import { createSanityPublicMediaUrl } from 'aonida/storage/sanity'
 import { createServerMediaProcessor } from 'aonida/media/server-processing'
 
 const processor = () =>
@@ -93,7 +95,15 @@ test('orientation precedes framing and the sRGB output preserves the marked edge
   const bytes = await sharp(pixels, { raw: { width: 80, height: 40, channels: 3 } })
     .withMetadata({ orientation: 6 }).jpeg({ quality: 100, chromaSubsampling: '4:4:4' }).toBuffer()
   const source = new Blob([bytes], { type: 'image/jpeg' })
-  const output = await processor().process(source, { ...png, crop: { x: 0, y: 0, width: 1, height: .5 } })
+  const preview = createSanityPublicMediaUrl({ projectId: 'demo', dataset: 'public', storageId: 'images' })
+  const asset = { storage: 'images', objectKey: 'image-grid-40x80-jpg' }
+  const framing = { aspectRatio: 1, focalPoint: { x: 0.5, y: 0.1 } }
+  const resource = { model: 'media.image', id: 'grid' }
+  const rectangle = (usage) => new URL(preview(resource, asset, usage)).searchParams.get('rect')
+  expect(rectangle(framing)).toBe('0,0,40,40')
+  expect(rectangle({ aspectRatio: 2, focalPoint: { x: 0.5, y: 1 } })).toBe('0,60,40,20')
+  expect(rectangle(undefined)).toBeNull()
+  const output = await processor().process(source, { ...png, crop: resolveMediaCrop(40, 80, framing) })
   const result = sharp(await output.arrayBuffer())
   const metadata = await result.metadata()
   expect(metadata).toMatchObject({ width: 40, height: 40, space: 'srgb' })
