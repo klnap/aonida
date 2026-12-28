@@ -59,3 +59,13 @@ The Management API resolves effective model locales inside the same document rea
 The application host binds Content’s projection and enqueue functions once per installation. Execution passes the active database transaction into both calls. The host resolves effective locales from that same transaction only when a public localized snapshot is needed. A missing locale registry still rejects publication. An outbox insert failure rolls back the content write.
 
 This removes the runtime import of `snapshotPublicContent` and `enqueuePublicChanges` from `execution/model-operations.ts` to `content/public/outbox.ts`, and the import of `effectiveModelLocales` from the latter to `localization/localization.ts`. Both owners were already available at the application composition root.
+
+### Automatic redirects on publication
+
+Execution passes the model ID, before and after documents, locale and active transaction to the publication service. The host binds the installed Redirects configuration once per app. Redirects owns scope lookup, prefix selection, transition calculation and the batch write. A missing scope still aborts publication across all locales and scopes, including outbox writes. Models without path configuration require no redirect store.
+
+This retires the runtime dependency from `execution/model-operations.ts` to `redirects/redirects.ts` for `modelPathEntries`, `configuredRedirectTransition` and `persistAutomaticRedirectBatch`. The composition root uses its existing Redirects dependency. The PostgreSQL publication test covers rollback and preservation of the prior public snapshot.
+
+### Transactional hook jobs
+
+The application host binds the installed modules’ job definitions to the current transaction’s enqueue store for both before and after hooks. The hook receives no job API when the store is absent. Worker-only registrations remain outside this binding. This retires the runtime import of `createJobTransactionAPI` from `execution/model-operations.ts` to `jobs/jobs-runtime.ts`. The document hook rollback test checks that rejecting deletion rolls back both jobs and that a successful retry executes each job once.
