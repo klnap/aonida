@@ -52,6 +52,7 @@ export default defineConfig({
         cache: false,
       },
       'build:storage-local': build('packages/providers/storage/local', ['build:aonida-contracts']),
+      'build:storage-s3': build('packages/providers/storage/s3', ['build:aonida-contracts']),
       'build:storage-sanity': build('packages/providers/storage/sanity', [
         'build:aonida-contracts',
       ]),
@@ -70,6 +71,7 @@ export default defineConfig({
         'build:translation-deepl',
         'build:storage-local',
         'build:storage-sanity',
+        'build:storage-s3',
       ]),
       'build:bullmq': {
         cwd: 'packages/providers/jobs/bullmq',
