@@ -399,7 +399,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const runOwned = <T>(owner: string, work: () => T, signal?: AbortSignal) =>
     getApp ? withinApp(getApp(), work, moduleLifecycle.view(owner), signal && (() => !signal.aborted)) : work()
   const contentOptions = { ...config.contentAPI, pagination: paginationLimits(config.pagination) }
-  const content = createContentAPI(schema, database?.content, contentOptions, richText.definitions, database?.localization, database?.redirects, redirectsEnabled, cache)
+  const content = createContentAPI(schema, database?.content, contentOptions, richText.definitions, database?.localization, database?.redirects, redirectsEnabled, cache, telemetry ? logger : undefined)
   const redirects = database ? createRedirectAPI(database, redirectsEnabled, redirectsModule?.redirects, contentOptions) : undefined
 
   const fieldRuntime: AppServices['fieldRuntime'] = () => {

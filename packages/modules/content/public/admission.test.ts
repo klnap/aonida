@@ -2,7 +2,7 @@ import { expect, test, vi } from 'vite-plus/test'
 import { createContentAPI } from './index.js'
 import { ContentError, CONTENT_QUERY_LIMITS } from './types.js'
 
-function fixture(pause?: () => Promise<void>) {
+function fixture(pause?: () => Promise<void>, trace?: import('aonida/logging').Logger) {
   const deadlines: number[] = []
   let resume!: () => void
   const held = new Promise<void>(resolve => { resume = resolve })
@@ -14,7 +14,7 @@ function fixture(pause?: () => Promise<void>) {
       await (pause ? pause() : held)
       throw new ContentError(503, 'INTERNAL_ERROR', 'Fixture offline')
     },
-  }, undefined, [])
+  }, undefined, [], undefined, undefined, false, undefined, trace)
   const request = (signal?: AbortSignal) => api.query({ model: 'products', operation: 'count' }, signal ? { signal } : {})
     .catch((error: ContentError) => error.code)
   return { deadlines, resume, request }
@@ -40,7 +40,11 @@ test('one wave waits behind eight active reads and reuses slots even on database
 test('queued cancellation and overload expiry free capacity without starting database work', async () => {
   vi.useFakeTimers()
   try {
-    const { deadlines, resume, request } = fixture()
+    const admissions: unknown[] = []
+    const { deadlines, resume, request } = fixture(undefined, entry => {
+      if (entry.event === 'admission') admissions.push(entry.outcome)
+      throw Error('unavailable sink')
+    })
     const active = Array.from({ length: 8 }, () => request())
     const controller = new AbortController()
     const cancelled = request(controller.signal)
@@ -58,6 +62,7 @@ test('queued cancellation and overload expiry free capacity without starting dat
     await Promise.all(active)
     expect(await next).toBe('INTERNAL_ERROR')
     expect(deadlines).toHaveLength(9)
+    expect(admissions).toEqual([...Array(8).fill('immediate'), 'cancelled', ...Array(8).fill('overloaded'), 'queued'])
   } finally { vi.useRealTimers() }
 })
 

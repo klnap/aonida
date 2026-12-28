@@ -71,9 +71,13 @@ test('two instances distinguish draft, published and related state without deliv
     let calls = 0
     const provider = memoryCache()
     const trace: import('../src/logging.js').LogEntry[] = []
+    const lifecycle: typeof trace = []
     const reader = await createAppServices({ models, database: postgres({ url, onQuery: () => { calls++ } }),
       providers: { cache: provider },
-      telemetry(entry) { if (entry.component === 'content-cache') trace.push(entry) },
+      telemetry(entry) {
+        if (entry.component === 'content-cache') trace.push(entry)
+        if (entry.component === 'content') lifecycle.push(entry)
+      },
     })
     const writer = await createAppServices({ models, database: postgres({ url }) })
     try {
@@ -86,7 +90,7 @@ test('two instances distinguish draft, published and related state without deliv
       expect(await read()).toMatchObject({ results: [] })
       await provisionCache(url, schema)
       await writer.api.publish({ ...target, expectedVersion: 1 })
-      trace.length = 0
+      trace.length = lifecycle.length = 0
       const initial = await read()
       expect(initial).toEqual(await writer.content.query(request))
       expect(initial).toMatchObject({ results: [{ title: 'Release', author: { name: 'Ana' } }] })
@@ -94,7 +98,16 @@ test('two instances distinguish draft, published and related state without deliv
       expect(await read()).toEqual(initial)
       expect(calls).toBe(1)
       await vi.waitFor(() => expect(trace.at(-1)?.outcome).toBe('hit'))
+      await vi.waitFor(() => expect(lifecycle.filter(entry => entry.event === 'released')).toHaveLength(2))
+      expect(lifecycle.map(entry => entry.event)).toEqual([
+        'admission', 'transaction.enter', 'transaction.setup', 'locale', 'driver.dispatch', 'transaction', 'released',
+        'admission', 'released',
+      ])
+      expect(lifecycle.find(entry => entry.event === 'driver.dispatch')?.count).toBeGreaterThan(3)
+      expect(lifecycle.find(entry => entry.event === 'transaction')?.outcome).toBe('committed')
       const reads = new Set(trace.map(entry => entry.requestId))
+      expect(new Set(lifecycle.map(entry => entry.requestId))).toEqual(reads)
+      expect(lifecycle[0]?.remainingMs).toBeGreaterThan(0)
       expect([...reads].map(id => trace.filter(entry => entry.requestId === id).map(entry => entry.event))).toEqual([
         ['version', 'lookup', 'origin', 'revalidate', 'fill'], ['version', 'lookup'],
       ])

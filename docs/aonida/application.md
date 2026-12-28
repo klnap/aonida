@@ -262,6 +262,8 @@ For asynchronous export, set `telemetry(entry, signal)` on the app configuration
 
 With telemetry enabled, group `content-cache` events by their cache read `requestId`. Each phase reports its own elapsed milliseconds. A warm read checks the version and reports a lookup hit. A miss can also report origin loading, revalidation and a fill. A follower waits for a shared result. A bypass reads the origin directly. These events omit keys, queries and response data.
 
+Match the same read ID on `content` events. Admission reports queue time and the remaining budget in milliseconds. Transaction entry includes pool wait and transaction startup. Driver dispatch sums statement round trips, including network and driver work. Database-only execution time is unavailable. The transaction event includes commit or failure handling. The release event marks return of the Content admission slot. HTTP cancellation may precede that release.
+
 For a direct job enqueue, match the scoped `correlationId` on the `jobs` event `enqueued` to its `executionId`. Find `attempt.finished` events with that execution ID and compare `attempt`, `outcome`, `retryClass` and `durationMs`. An enqueue can return an existing execution when its idempotency key matches.
 
 When a provider explicitly reports a timeout, a handler can throw a `JobError` with code `PROVIDER_TIMEOUT`. Use `DATABASE_TIMEOUT` for a database deadline. The runner reports its own deadline as `JOB_TIMEOUT`. Other custom codes collapse to `JOB_FAILED` in telemetry. Set `retryable` only when repeating the effect is safe.
