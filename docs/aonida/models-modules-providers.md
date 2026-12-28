@@ -342,6 +342,26 @@ Existing media and renditions retain their stored provider IDs and object keys. 
 
 Register an upload model, for example `Model({ name: 'asset', upload: true, localization: 'none', schema: { title: text({ required: false }) } })`. Declare `cover: media()` or `images: media({ many: true })`. With multiple upload models specify `to: 'asset'`. The single value is a managed usage and the ordered form uses rows with an `asset` usage. Inside an authorized execution use `await media.upload({ file })`. At the request boundary supply the authenticated Actor as the second argument `{ actor }`. Pass `model` when the destination is ambiguous. Use the same Actor options for reads and deletes. Role-authorized list calls must specify the upload models in `models`. The Local API reserves reconciliation, direct transfer lifecycle and server-side rendition processing for authenticated Super Admins. These native maintenance operations do not carry a record-scoped context.
 
+### Resumable multipart uploads
+
+The built-in direct upload path remains the default. Configure a compatible adapter and the `s3-multipart-v1` protocol to enable resumable transfers. The S3 adapter keeps its upload ID and confirmed part evidence on the server. Editors can retry a missing part after reconnecting, and finalization verifies the complete object before publishing one asset. Incomplete bytes remain inaccessible through Media reads. Cancelling a transfer aborts only its provider upload. A failed abort remains recorded and a repeated cancellation retries cleanup. Expired transfer grants are rejected.
+
+Use Cases include resuming a large video after a laptop reconnects, retrying only missing archive parts after a network interruption, and cancelling a draft upload before its asset is visible.
+
+```ts
+import { Config, s3Storage } from 'aonida'
+
+const config = Config({
+  models: [asset],
+  providers: {
+    storage: { media: s3Storage({ bucket: 'cms-media', region: 'us-east-1', accessKeyId, secretAccessKey }) },
+    upload: { id: 'media-multipart', storage: 'media', protocol: 's3-multipart-v1' },
+  },
+})
+```
+
+The Dashboard creates and resumes transfers through the authenticated Admin API. Keep provider credentials and upload IDs server-side. The transfer ticket is bound to the authenticated actor, model, selected destination, declared size and expiry. Multipart completion evidence identifies provider parts and does not stand in for a whole-file digest. For S3 deployments, configure a bucket lifecycle rule to abort abandoned multipart uploads as a backstop for clients that never reconnect or cancel.
+
 ### Restrict upload destinations
 
 Use separate upload collections when fields need different storage policies. For example, point `cover: media({ to: 'photo' })` at a collection with `upload: { destinations: ['images'], mimeTypes: ['image/*'] }`. Point `attachment: media({ to: 'document' })` at a collection with `upload: { destinations: ['documents'], mimeTypes: ['application/pdf'] }`. Grant upload access separately for each collection. Private collections only offer named providers that declare `publiclyReadable: false`. Reserve the `private` provider for transfer artifacts.

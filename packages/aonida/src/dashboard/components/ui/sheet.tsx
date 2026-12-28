@@ -8,6 +8,7 @@ import { cn } from "tailwind-variants/merge"
 
 import { Dialog, DialogOverlay } from "./dialog.js"
 import { icons } from '../icons.js'
+import { useDashboardPortalContainer } from '../../layouts/branding.js'
 
 function Sheet({ ...props }: SheetPrimitive.Root.Props) {
   return <Dialog data-slot="sheet" {...props} />
@@ -22,7 +23,8 @@ function SheetClose({ ...props }: SheetPrimitive.Close.Props) {
 }
 
 function SheetPortal({ ...props }: SheetPrimitive.Portal.Props) {
-  return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />
+  const container = useDashboardPortalContainer()
+  return <SheetPrimitive.Portal data-slot="sheet-portal" container={container ?? undefined} {...props} />
 }
 
 function SheetContent({

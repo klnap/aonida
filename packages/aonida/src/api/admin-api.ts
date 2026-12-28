@@ -295,7 +295,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
       const fetchSite = context.req.header('sec-fetch-site')
       if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') return errorResponse(context, 403, 'ORIGIN_REJECTED', 'Cross-origin mutation requests are not accepted.')
-      const uploadRequest = context.req.method === 'POST' && (path === '/api/admin/account/avatar' || /\/models\/[^/]+\/assets$/.test(path) || /\/management\/v1\/media\/[^/]+\/upload$/.test(path) || /\/management\/v1\/media\/[^/]+\/[^/]+\/renditions$/.test(path) || /\/management\/v1\/models\/[^/]+\/content-transfer\/(inspect|validate|import|import-job)$/.test(path))
+      const uploadRequest = context.req.method === 'PUT' && /\/media\/upload-intents\/[^/]+\/[^/]+\/parts\/\d+$/.test(path) || context.req.method === 'POST' && (path === '/api/admin/account/avatar' || /\/models\/[^/]+\/assets$/.test(path) || /\/management\/v1\/media\/[^/]+\/upload$/.test(path) || /\/management\/v1\/media\/[^/]+\/[^/]+\/renditions$/.test(path) || /\/management\/v1\/models\/[^/]+\/content-transfer\/(inspect|validate|import|import-job)$/.test(path))
       const contentType = context.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
       if (!uploadRequest && contentType !== 'application/json') return errorResponse(context, 415, 'JSON_REQUIRED', 'Mutation requests must use application/json.')
       const contentLengthHeader = context.req.header('content-length')
@@ -3144,12 +3144,41 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
 
+  app.post('/api/admin/media/upload-intents/:model/:id/resume', async context => {
+    try {
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['ticket'])
+      const actor = currentActor()
+      if (!actor) throw new OperationError('INVALID_OPERATION', 'An authenticated actor is required.')
+      const result = await runtime.media.resumeUploadTransfer({ model: context.req.param('model'), id: context.req.param('id'), ticket: requiredString(body.ticket, 'ticket'), subject: actor.id, origin: context.req.header('origin') ?? '' })
+      context.header('Cache-Control', 'private, no-store')
+      return context.json(result)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.put('/api/admin/media/upload-intents/:model/:id/parts/:partNumber', async context => {
+    try {
+      const ticket = context.req.header('authorization')?.replace(/^Bearer\s+/i, '')
+      const actor = currentActor()
+      const size = Number(context.req.header('content-length'))
+      const partNumber = Number(context.req.param('partNumber'))
+      if (!actor || !ticket || ticket.length > 256 || !context.req.raw.body || !Number.isSafeInteger(size) || size < 1 || !Number.isSafeInteger(partNumber))
+        throw new OperationError('INVALID_OPERATION', 'The multipart request is invalid.', { errorReason: 'mediaUploadCompletionInvalid' })
+      const result = await runtime.media.uploadTransferPart({ model: context.req.param('model'), id: context.req.param('id'), ticket,
+        subject: actor.id, origin: context.req.header('origin') ?? '', partNumber, size, body: context.req.raw.body })
+      context.header('Cache-Control', 'no-store')
+      return context.json(result)
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.post('/api/admin/media/upload-intents/:model/:id/cancel', async context => {
     try {
       const body = await readObjectBody(context.req.raw)
       assertKeys(body, ['ticket'])
       const ticket = requiredString(body.ticket, 'ticket')
-      const cancelled = await runtime.media.cancelUploadTransfer({ model: context.req.param('model'), id: context.req.param('id'), ticket })
+      const actor = currentActor()
+      if (!actor) throw new OperationError('INVALID_OPERATION', 'An authenticated actor is required.')
+      const cancelled = await runtime.media.cancelUploadTransfer({ model: context.req.param('model'), id: context.req.param('id'), ticket, subject: actor.id, origin: context.req.header('origin') ?? '' })
       context.header('Cache-Control', 'private, no-store')
       return context.json({ ok: true, cancelled })
     } catch (error) { return handleError(context, error) }
@@ -3170,11 +3199,11 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const body = await readObjectBody(context.req.raw)
       assertKeys(body, ['ticket', 'receipt'])
       const ticket = requiredString(body.ticket, 'ticket')
-      const receipt = requiredString(body.receipt, 'receipt')
+      const receipt = body.receipt === undefined ? undefined : requiredString(body.receipt, 'receipt')
       const modelId = context.req.param('model'), id = context.req.param('id')
       const actor = currentActor()
       if (!actor) throw new OperationError('INVALID_OPERATION', 'An authenticated actor is required.')
-      await runtime.media.completeUploadTransfer({ model: modelId, id, ticket, receipt, subject: actor.id })
+      await runtime.media.completeUploadTransfer({ model: modelId, id, ticket, ...(receipt === undefined ? {} : { receipt }), subject: actor.id, origin: context.req.header('origin') ?? '' })
       const model = models.get(modelId)
       if (!model) return errorResponse(context, 404, 'MODEL_NOT_FOUND', 'Upload collection does not exist.')
       context.header('Cache-Control', 'no-store')

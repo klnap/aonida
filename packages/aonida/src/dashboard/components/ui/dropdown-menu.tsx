@@ -6,8 +6,12 @@ import { icons } from '../icons.js'
 import { cn } from "tailwind-variants/merge";
 import { menuItemLayout, menuItemVariants } from "./menu-item-styles.js";
 import { SelectionDot } from "./selection-dot.js";
+import { useDashboardPortalContainer } from '../../layouts/branding.js'
 
-const DropdownMenuPortal = Menu.Portal;
+function DropdownMenuPortal(props: React.ComponentProps<typeof Menu.Portal>) {
+  const container = useDashboardPortalContainer()
+  return <Menu.Portal container={container ?? undefined} {...props} />
+}
 const DropdownMenuRadioGroup = Menu.RadioGroup;
 
 function DropdownMenuRoot({
@@ -90,7 +94,7 @@ function DropdownMenuContent({
   );
 
   return (
-    <Menu.Portal>
+    <DropdownMenuPortal>
       <Menu.Positioner
         className={positionerClassName}
         align={align}
@@ -110,7 +114,7 @@ function DropdownMenuContent({
           {children}
         </Menu.Popup>
       </Menu.Positioner>
-    </Menu.Portal>
+    </DropdownMenuPortal>
   );
 }
 

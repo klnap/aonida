@@ -1,7 +1,8 @@
 import type { DatabasePredicate, DocumentReference } from '../content/persistence.js'
-import type { MediaCatalogPage, MediaCatalogQuery, MediaFileDetails, MediaUsagePage } from './catalog.js'
+import type { MediaCatalogPage, MediaCatalogQuery, MediaUsagePage } from './catalog.js'
 import type { NormalizedPagination } from 'aonida/models/pagination'
 import type { MediaRecipe } from './recipe.js'
+import type { StoredMediaFileDetails } from './metadata.js'
 
 export interface MediaObjectRecord extends DocumentReference {
   /** Opaque identifier owned by the selected storage provider; never derived from the asset ID. */
@@ -9,7 +10,7 @@ export interface MediaObjectRecord extends DocumentReference {
   readonly storage: string
   readonly state: 'staged' | 'ready' | 'pending'
   readonly kind?: 'image' | 'video' | 'audio' | 'file'
-  readonly file?: MediaFileDetails | null
+  readonly file?: StoredMediaFileDetails | null
   readonly uploadIntent?: MediaUploadIntentRecord | null
   readonly createdAt: string
 }
@@ -22,13 +23,21 @@ export interface MediaUploadIntentRecord {
   readonly expiresAt: string
   readonly transport: string
   readonly protocol: string
-  readonly status: 'pending' | 'claimed' | 'cancelled' | 'completed' | 'expired'
+  readonly status: 'pending' | 'claimed' | 'finalizing' | 'cancelled' | 'completed' | 'expired'
   readonly subject?: string
+  readonly origin?: string
   readonly nonce?: string
   readonly claimEndpoint?: string
   readonly receiptHash?: string
+  readonly finalizingAt?: string
   /** Provider identity persisted only after application verification, for idempotent finalization recovery. */
   readonly providerObjectKey?: string
+  readonly multipart?: {
+    readonly uploadId: string
+    readonly partSize: number
+    readonly confirmedParts?: readonly { readonly partNumber: number; readonly size: number; readonly etag: string }[]
+    readonly cleanupStatus?: 'pending' | 'failed'
+  }
 }
 
 export interface MediaRenditionRecord extends DocumentReference {
@@ -38,7 +47,7 @@ export interface MediaRenditionRecord extends DocumentReference {
   readonly state: 'staged' | 'ready' | 'pending'
   readonly recipe: MediaRecipe
   readonly kind: 'image' | 'video' | 'audio'
-  readonly file?: MediaFileDetails | null
+  readonly file?: StoredMediaFileDetails | null
   readonly createdAt: string
 }
 

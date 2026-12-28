@@ -86,8 +86,23 @@ describe('application schema configuration validation', () => {
     const archive = { ...storage(), id: 'archive' }
     const upload = { id: 'fixture', endpoint: 'https://upload.example.test', storage: 'archive', protocol: 'fixture-v1', secret: crypto.randomUUID() }
     expect(() => compileAppSchema({ models: [], providers: { storage: { media: direct, archive }, upload } }))
-      .toThrow('provider-supported upload protocol')
+      .toThrow('AppConfig.providers.upload')
     expect(() => compileAppSchema({ models: [], providers: { storage: { media: direct, archive }, upload: { ...upload, storage: 'media-direct' } } })).not.toThrow()
+  })
+
+  test('accepts provider managed multipart only when the selected adapter supports its protocol', () => {
+    const protocol = 's3-multipart-v1'
+    const multipart = { create: async () => 'id', uploadPart: async () => ({ partNumber: 1, size: 1, etag: 'etag' }),
+      listParts: async () => [], complete: async () => {}, abort: async () => {} }
+    const advertised = { ...storage(), id: 'media-multipart', capabilities: { ...storage().capabilities,
+      directUpload: true, directUploadProtocols: [protocol] } }
+    const direct = { ...advertised, multipart }
+    const upload = { id: 'fixture-multipart', storage: direct.id, protocol }
+    expect(() => compileAppSchema({ models: [], providers: { storage: { media: direct }, upload } })).not.toThrow()
+    expect(() => compileAppSchema({ models: [], providers: { storage: { media: advertised }, upload } }))
+      .toThrow('AppConfig.providers.upload')
+    expect(() => compileAppSchema({ models: [], providers: { storage: { media: direct }, upload: { ...upload, endpoint: 'https://upload.example.test' } } }))
+      .toThrow('AppConfig.providers.upload')
   })
 })
 

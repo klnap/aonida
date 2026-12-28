@@ -178,8 +178,8 @@ test('App document calls share a verified session and roll back with their opera
       await expect(tags.assigned(scope)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.search({ query: 'Blue' })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       expect((await host.app.api.search({ query: 'example.pdf' }, options)).results).toMatchObject([{ model: 'asset', data: { id: uploaded.document.id } }])
-      expect((await host.app.api.find({ pagination: { total: true }, model, search: 'blue', tags: { ids: [tag.id] } }, options)).pagination.total.items).toBe(1)
-      expect((await host.app.api.find({ pagination: { total: true }, model, tags: { ids: [tag.id] } }, options)).pagination.total.items).toBe(1)
+      expect((await host.app.api.find({ pagination: { total: true }, model, search: 'blue', tags: { ids: [tag.id] } }, options)).pagination).toMatchObject({ total: { items: 1 } })
+      expect((await host.app.api.find({ pagination: { total: true }, model, tags: { ids: [tag.id] } }, options)).pagination).toMatchObject({ total: { items: 1 } })
       expect((await host.app.api.find({ pagination: { total: true }, model, where: {}, sort: [], select: { title: true } }, options)).results).toEqual([data])
       await expect(host.app.api.find({ pagination: { total: true }, model, select: { missing: true } }, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       expect(created.id).toMatch(/^product_variant_/)
@@ -190,7 +190,7 @@ test('App document calls share a verified session and roll back with their opera
         async run({ app }) {
           const nested = await app.api.create({ model, data })
           await app.events.emit(updated, { id: nested.id })
-          expect((await app.api.find({ pagination: { total: true }, model })).pagination.total.items).toBe(2)
+          expect((await app.api.find({ pagination: { total: true }, model })).pagination).toMatchObject({ total: { items: 2 } })
           detachedWrite = release.promise.then(() => api.create({ model, data }, options))
           throw new Error('rollback probe')
         },
@@ -239,7 +239,7 @@ test('App document calls share a verified session and roll back with their opera
         notice: { pagination: false },
       } }, options)
       expect(grouped.results.productVariant).toEqual([data])
-      expect(grouped.pagination.productVariant.total.items).toBe(1)
+      expect(grouped.pagination.productVariant).toMatchObject({ total: { items: 1 } })
       expect(grouped.pagination.notice).toBe(false)
       expect(grouped.results.notice).toEqual([])
       const [owner] = await host.services.accessManagement.lookupActiveUsers({ query: credentials.email, limit: 1 })

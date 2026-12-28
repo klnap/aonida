@@ -303,6 +303,8 @@ export class DashboardClient {
     throw new DashboardAuthRequiredError(result.authentication, result.projectInitialized, result.setupAvailable)
   }
 
+  get uploadTransportConfigured(): boolean { return this.#uploadTransportConfigured }
+
   /** Authentication lives beside the admin API: /api/auth. Cookies are same-origin and HttpOnly; no token is stored by the browser app. */
   async #auth<T>(path: string, method: 'GET' | 'POST', body?: unknown, code?: string): Promise<T> {
     let response: Response
@@ -943,7 +945,13 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents`, 'POST', input, documentFor(undefined, input.locale))
   }
 
-  async uploadAsset(model: string, file: File, kind?: MediaKind, kinds?: readonly MediaKind[], options: { destination?: string; signal?: AbortSignal; onProgress?: (loaded: number, total: number) => void; onTransfer?: (transfer: UploadTransfer) => void; transfer?: UploadTransfer } = {}): Promise<DashboardDocumentResult> {
+  async uploadAsset(model: string, file: File, kind?: MediaKind, kinds?: readonly MediaKind[], options: { destination?: string; signal?: AbortSignal; onProgress?: (loaded: number, total: number) => void; onTransfer?: (transfer: UploadTransfer) => void; transfer?: UploadTransfer; sourceFingerprint?: string } = {}): Promise<DashboardDocumentResult> {
+    if (options.transfer && (!isUploadTransfer(options.transfer) || options.transfer.model !== model ||
+      options.transfer.filename !== file.name || options.transfer.size !== file.size ||
+      options.transfer.contentType !== (file.type || 'application/octet-stream') ||
+      options.transfer.sourceFingerprint !== undefined && options.transfer.sourceFingerprint !== options.sourceFingerprint)) {
+      throw new DashboardRequestError(400, 'UPLOAD_SOURCE_CHANGED', 'The selected file does not match the saved upload transfer.')
+    }
     const params = new URLSearchParams({ filename: file.name })
     if (options.destination !== undefined) params.set('destination', options.destination)
     if (kind) params.set('kind', kind)
@@ -964,6 +972,10 @@ export class DashboardClient {
   }
 
   #sendUpload(url: string, file: File, signal?: AbortSignal, onProgress?: (loaded: number, total: number) => void, transfer?: UploadTransfer): Promise<DashboardDocumentResult> {
+    if (transfer?.multipart) return this.#sendMultipartUpload(transfer, file, signal, onProgress).catch(error => {
+      if (signal?.aborted) return this.#abortUpload(transfer)
+      throw error
+    })
     if (typeof XMLHttpRequest === 'undefined') return this.#sendUploadWithFetch(url, file, signal, onProgress, transfer)
     return new Promise((resolve, reject) => {
       const request = new XMLHttpRequest()
@@ -1017,6 +1029,35 @@ export class DashboardClient {
     })
   }
 
+  async #sendMultipartUpload(transfer: UploadTransfer, file: File, signal?: AbortSignal, onProgress?: (loaded: number, total: number) => void): Promise<DashboardDocumentResult> {
+    const resumePath = '/media/upload-intents/' + encodeURIComponent(transfer.model) + '/' + encodeURIComponent(transfer.id) + '/resume'
+    const plan = await this.#request(resumePath, signal, isMultipartResume, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: transfer.ticket }),
+    })
+    if (plan.finalizing) return this.#finalizeUpload(transfer, '')
+    for (const partNumber of plan.completedParts) {
+      if (!Number.isSafeInteger(partNumber) || partNumber < 1 || partNumber > plan.partCount) throw new DashboardRequestError(0, 'INVALID_RESPONSE', 'Multipart upload returned invalid provider state.')
+    }
+    const completed = new Set(plan.completedParts)
+    for (let partNumber = 1; partNumber <= plan.partCount; partNumber++) {
+      if (completed.has(partNumber)) continue
+      if (signal?.aborted) throw new DOMException('The upload was cancelled.', 'AbortError')
+      const start = (partNumber - 1) * plan.partSize
+      const end = Math.min(file.size, start + plan.partSize)
+      const response = await this.fetcher(this.#baseUrl + resumePath.slice(0, -'/resume'.length) + '/parts/' + partNumber, {
+        method: 'PUT', credentials: 'same-origin', headers: {
+          accept: 'application/json', authorization: 'Bearer ' + transfer.ticket, 'content-type': 'application/octet-stream',
+        }, body: file.slice(start, end), ...(signal ? { signal } : {}),
+      })
+      const body: unknown = await response.json().catch(() => undefined)
+      if (!response.ok || !isRecord(body) || body.partNumber !== partNumber || body.size !== end - start)
+        throw new DashboardRequestError(response.status, 'MULTIPART_PART_FAILED', 'The upload part could not be confirmed.')
+      onProgress?.(end, file.size)
+    }
+    if (file.size !== transfer.size) throw new DashboardRequestError(400, 'UPLOAD_SIZE_CHANGED', 'The selected file size does not match the saved upload.')
+    return this.#finalizeUpload(transfer, '')
+  }
+
   async #sendUploadWithFetch(url: string, file: File, signal?: AbortSignal, onProgress?: (loaded: number, total: number) => void, transfer?: UploadTransfer): Promise<DashboardDocumentResult> {
     let response: Response
     try {
@@ -1068,7 +1109,7 @@ export class DashboardClient {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         return await this.#request(`/media/upload-intents/${encodeURIComponent(transfer.model)}/${encodeURIComponent(transfer.id)}/finalize`, undefined, isDocumentResult,
-          { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: transfer.ticket, receipt }) })
+          { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(transfer.multipart ? { ticket: transfer.ticket } : { ticket: transfer.ticket, receipt }) })
       } catch (error) {
         lastError = error
         if (error instanceof DashboardRequestError && error.status > 0 && error.status < 500) throw error
@@ -1705,11 +1746,25 @@ function isBootstrap(value: unknown): value is DashboardBootstrap {
 
 function isUploadTransfer(value: unknown): value is UploadTransfer {
   if (!isRecord(value) || !isString(value.model) || !isDocumentId(value.id) || !isString(value.ticket) || value.ticket.length > 8192 ||
-    !isString(value.filename) || !isString(value.contentType) || !isNumber(value.size) || !isString(value.expiresAt) || !Number.isFinite(Date.parse(value.expiresAt)) || !isString(value.endpoint) || value.protocolVersion !== 1) return false
+    !isString(value.filename) || !isString(value.contentType) || !isNumber(value.size) || !isString(value.expiresAt) || !Number.isFinite(Date.parse(value.expiresAt)) || !isString(value.endpoint) || (value.protocolVersion !== 1 && value.protocolVersion !== 2) ||
+    value.sourceFingerprint !== undefined && (!isString(value.sourceFingerprint) || value.sourceFingerprint.length > 512)) return false
   try {
     const url = new URL(value.endpoint)
-    return (url.protocol === 'https:' || url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)) && !url.username && !url.password && !url.search && !url.hash
+    const validUrl = (url.protocol === 'https:' || url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)) && !url.username && !url.password && !url.search && !url.hash
+    const multipart = value.multipart
+    return validUrl && (value.protocolVersion === 1 ? multipart === undefined : isRecord(multipart) &&
+      typeof multipart.partSize === 'number' && Number.isSafeInteger(multipart.partSize) && multipart.partSize >= 5 * 1024 * 1024 &&
+      typeof multipart.partCount === 'number' && Number.isSafeInteger(multipart.partCount) && multipart.partCount >= 1 && multipart.partCount <= 10_000)
   } catch { return false }
+}
+
+function isMultipartResume(value: unknown): value is { partSize: number; partCount: number; completedParts: readonly number[]; finalizing?: true } {
+  if (!isRecord(value) || typeof value.partSize !== 'number' || typeof value.partCount !== 'number' ||
+    value.finalizing !== undefined && value.finalizing !== true) return false
+  const { partSize, partCount, completedParts } = value
+  return Number.isSafeInteger(partSize) && partSize >= 5 * 1024 * 1024 &&
+    Number.isSafeInteger(partCount) && partCount >= 1 && partCount <= 10_000 &&
+    Array.isArray(completedParts) && completedParts.every(part => Number.isSafeInteger(part) && part >= 1 && part <= partCount)
 }
 
 function isUploadReceipt(value: unknown): value is { receipt: string } {

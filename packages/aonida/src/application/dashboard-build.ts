@@ -3,13 +3,15 @@ import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, createServer } from 'vite'
-import type { InlineConfig, PluginOption } from 'vite'
+import type { InlineConfig, Plugin, PluginOption } from 'vite'
 import { dashboardRedirect, developmentRoute } from './dashboard-redirect.js'
 import { createDashboardOverlay } from './vite-overlay.js'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import type { AppConfig } from './config.js'
 import { forbiddenDashboardImport, type FeatureDiscovery } from './feature-discovery.js'
+import { resolveDashboardI18n } from '../models/i18n.js'
+import { catalogDiagnostic, mergeDashboardDefaults, writeTranslationCatalogs } from './translation-catalogs.js'
 
 function developmentOverlay(): PluginOption {
   return [
@@ -34,6 +36,28 @@ function developmentOverlay(): PluginOption {
       },
     },
   ]
+}
+
+export function dashboardTranslationHmr(project: AppConfig, root: string, features?: FeatureDiscovery): Plugin {
+  return {
+    name: 'aonida:dashboard-translation-hmr',
+    configureServer(server) {
+      server.watcher.add(features?.resolved.filter(entry => entry.channel === 'dashboard').map(entry => entry.file) ?? [])
+    },
+    async handleHotUpdate({ file, server }) {
+      if (!features?.resolved.some(entry => entry.channel === 'dashboard' && resolve(entry.file) === resolve(file))) return
+      try {
+        const defaults = await writeTranslationCatalogs(root, features)
+        const modules = project.modules?.map(module => defaults[module.name]
+          ? { ...module, dashboardTranslations: mergeDashboardDefaults(defaults[module.name]!, module.dashboardTranslations) }
+          : module) ?? []
+        server.ws.send({ type: 'custom', event: 'aonida:dashboard-translations', data: resolveDashboardI18n(project.dashboard?.i18n, modules) })
+        return []
+      } catch (error) {
+        throw new Error(catalogDiagnostic(error) ?? 'Dashboard translations could not be updated.')
+      }
+    },
+  }
 }
 
 const sensitiveFiles = /(?:^|\/)(?:\.env(?:\.[^/]+)?|[^/]+\.(?:key|pem|pfx|p12))$|\/(?:\.aonida|\.tbd)\/build(?:-[^/]+)?\//
@@ -123,7 +147,7 @@ async function dashboardConfig(project: AppConfig, root: string, sourceDirectory
   await mkdir(host, { recursive: true })
   await Promise.all([
     writeFile(resolve(host, iconName), iconContent),
-    writeFile(resolve(host, 'index.html'), html.replace('__AONIDA_FAVICON__', `./${iconName}`)),
+    writeFile(resolve(host, 'index.html'), html.replace('__AONIDA_FAVICON__', `./${iconName}`).replace('__AONIDA_API_PATH__', () => JSON.stringify(project.api?.path ?? '/api').replaceAll('<', '\\u003c'))),
     writeFile(resolve(host, 'main.js'), `import { diagnosticsDashboardPage, mountDashboard } from 'aonida/dashboard'
 import ${JSON.stringify(css)}
 ${featureImports}
@@ -209,7 +233,7 @@ export async function developDashboard(project: AppConfig, root: string, port: n
   const http = createHttpServer()
   const server = await createServer({
     ...config,
-    plugins: [...(Array.isArray(config.plugins) ? config.plugins : [config.plugins]), developmentOverlay()],
+    plugins: [...(Array.isArray(config.plugins) ? config.plugins : [config.plugins]), developmentOverlay(), dashboardTranslationHmr(project, root, features)],
     mode: 'development',
     server: {
       middlewareMode: { server: http },

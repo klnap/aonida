@@ -63,7 +63,7 @@ function delivery(email, send, variables = data) {
   const registry = new NotificationRegistry([{ name, owner: 'orders', channels: ['email'], category: 'orders',
     messageKey: 'orders.shipped', validate: () => true, email }])
   const job = createNotificationEmailJob(registry, async () => ({ emailEnabled: true, email: 'recipient@example.test', locale: 'pl-PL' }))
-  return job.run({ input: { recipientId: 'private-recipient', type: name, data: variables, resource: null }, app: { email: { send } } })
+  return job.run({ input: { owner: 'orders', recipientId: 'private-recipient', type: name, data: variables, resource: null }, app: { email: { send } } })
 }
 
 test('invalid headers, variables and destinations never reach the provider', async () => {

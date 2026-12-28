@@ -5,14 +5,16 @@
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu"
 import { cn } from "tailwind-variants/merge"
 import { menuItemLayout, menuItemVariants } from "./menu-item-styles.js"
+import { useDashboardPortalContainer } from '../../layouts/branding.js'
 
 function ContextMenu({ ...props }: ContextMenuPrimitive.Root.Props) {
   return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
 }
 
 function ContextMenuPortal({ ...props }: ContextMenuPrimitive.Portal.Props) {
+  const container = useDashboardPortalContainer()
   return (
-    <ContextMenuPrimitive.Portal data-slot="context-menu-portal" {...props} />
+    <ContextMenuPrimitive.Portal data-slot="context-menu-portal" container={container ?? undefined} {...props} />
   )
 }
 

@@ -368,6 +368,31 @@ Include the message key in the module's Dashboard translations. Keep payloads sm
 
 The framework registers its built-in notices through the same module contract under `inboxNotifications`. Choose a distinct module name. Duplicate notification types fail validation before storage opens.
 
+### Replace one notification presentation
+
+Export the original notification alongside its module. An application can install a presentation module that imports that contract from the package.
+
+```ts
+import { Module } from 'aonida'
+import { NotificationOverride } from 'aonida/notifications'
+import { shipment } from '@fixture/loans'
+
+export const brand = Module({
+  name: 'brand',
+  notificationOverrides: [NotificationOverride(shipment, {
+    owner: 'inventory', channel: 'email', locale: 'pl',
+    email: {
+      owner: 'module:brand',
+      present: ({ data }) => ({
+        subject: 'Wysłano ' + data.number, preview: 'Wysłano', body: 'Przesyłka jest w drodze.',
+      }),
+    },
+  })],
+})
+```
+
+Registration requires the same validator and a matching owner, type and email channel. The registry resolves a canonical locale, then its language, a general override and finally the package default. Equal scopes conflict. Removing a presentation restores the package default. Inbox copy, recipients, consent and retries remain under the original definition. Queued work records its owner and fails closed if a namesake replaces that owner.
+
 ## Register an advisory content rule
 
 ### Use Cases

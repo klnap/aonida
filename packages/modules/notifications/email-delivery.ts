@@ -11,6 +11,7 @@ import { NotificationRegistry } from './registry.js'
 
 const jobName = 'notifications.email.deliver'
 const jobInput = z.object({
+  owner: z.string().min(1).optional(),
   recipientId: z.string().min(1).max(128),
   type: z.string().min(1).max(120),
   data: z.record(z.string(), z.unknown()),
@@ -28,8 +29,10 @@ export function createNotificationEmailJob(registry: NotificationRegistry,
     timeoutMs: 60_000,
     async run({ input, app, ctx }) {
       if (!app) throw new JobError('The application email capability is unavailable.', { retryable: true, code: 'EMAIL_UNAVAILABLE' })
-      const definition = registry.get(input.type)
-      if (!definition?.channels.includes('email') || !definition.email || !definition.validate(input.data)) {
+      const definition = registry.queued(input.type, input.owner)
+      if (!definition)
+        throw new JobError('The original notification owner is unavailable.', { retryable: false, code: 'NOTIFICATION_OWNER_UNAVAILABLE' })
+      if (!definition.channels.includes('email') || !definition.email || !definition.validate(input.data)) {
         throw new JobError('The notification email definition is unavailable or invalid.', { retryable: false, code: 'NOTIFICATION_EMAIL_INVALID' })
       }
       const resource = input.resource as NotificationEmailJobInput['resource']
@@ -45,7 +48,7 @@ export function createNotificationEmailJob(registry: NotificationRegistry,
       }
       let rendered
       try {
-        rendered = await renderNotificationEmail(input.type, definition.email, {
+        rendered = await renderNotificationEmail(input.type, registry.email(input.type, recipient.locale) ?? definition.email, {
           data: input.data, resource, ...(recipient.locale && { locale: recipient.locale }),
           ...(app.email.branding === undefined ? {} : { branding: app.email.branding }),
         })
@@ -100,6 +103,7 @@ export function createNotificationEmailDelivery(): NotificationEmailDelivery {
         scheduledAt: new Date().toISOString(),
         maxAttempts: 5,
         input: {
+          ...(input.owner && { owner: input.owner }),
           recipientId: input.recipientId,
           type: input.type,
           data: input.data as JsonValue,
@@ -148,9 +152,11 @@ export function channelJob(registry: NotificationRegistry, storage: Notification
     input: jobInput.extend({ channel: z.string().min(1).max(127), deliveryId: z.string().regex(/^[a-f0-9]{64}$/) }),
     maxAttempts: 5, timeoutMs: 60_000, manualRetry: false,
     async run({ input, ctx }) {
-      const definition = registry.get(input.type)
+      const definition = registry.queued(input.type, input.owner)
+      if (!definition)
+        throw new JobError('The original notification owner is unavailable.', { retryable: false, code: 'NOTIFICATION_OWNER_UNAVAILABLE' })
       const adapter = registry.channel(input.channel)
-      if (!definition || !adapter || !definition.channels.includes(adapter.id) || !definition.validate(input.data))
+      if (!adapter || !definition.channels.includes(adapter.id) || !definition.validate(input.data))
         throw new JobError('Notification channel unavailable.', { retryable: false, code: 'CHANNEL_INVALID' })
       const { recipientId, data, type, deliveryId } = input
       const resource = input.resource as NotificationEmailJobInput['resource']

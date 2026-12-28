@@ -143,7 +143,7 @@ export { diffContent } from "../../../modules/content/diff.js"
 export type { ContentChange, ContentDiff, DiffPathSegment, DiffValue } from "../../../modules/content/diff.js"
 export type { ImportExportAPI, ImportExportBackgroundAPI, ImportExportDocument, ImportExportFile, ImportItemResult, ImportOptions, ImportResult, ImportExportAuthorization, ExportInput, ImportExportFormat, ImportExportIssue, ImportExportLimits, ImportExportInspection, ImportFieldMapping, ImportMode, ImportValidationResult } from "../../../modules/content-transfer/contracts.js"
 export { RichTextFeatureRegistry } from "../../../modules/content/rich-text/features.js"
-export type { StorageAdapter, StorageCapabilities, StorageGetInput, StorageObjectBody, StorageObjectMetadata, StorageProvider, StoragePutInput } from '../providers/storage/types.js'
+export type { StorageAdapter, StorageCapabilities, StorageGetInput, StorageMultipartOperations, StorageMultipartPart, StorageObjectBody, StorageObjectMetadata, StorageProvider, StoragePutInput } from '../providers/storage/types.js'
 export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from "../../../modules/media/framing.js"
 export type { MediaCrop, MediaFocalPoint, MediaFraming } from "../../../modules/media/framing.js"
 
@@ -267,7 +267,8 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   const richText = new RichTextFeatureRegistry(orderedModules)
   const notifications = new NotificationRegistry(orderedModules.flatMap(module =>
     (module.notifications ?? []).map(definition => ({ ...definition, owner: module.name }))),
-    orderedModules.flatMap(module => (module.notificationChannels ?? []).map(channel => ({ owner: module.name, channel }))))
+    orderedModules.flatMap(module => (module.notificationChannels ?? []).map(channel => ({ owner: module.name, channel }))),
+    orderedModules.flatMap(module => (module.notificationOverrides ?? []).map(override => ({ source: module.name, override }))))
   const models = new ModelRegistry(config.models, orderedModules, fields, config)
   const permissions = new security.rbac.catalog(orderedModules, models.getAll())
   const events = new Set(orderedModules.flatMap(module => module.events ?? []))
@@ -691,6 +692,7 @@ function copyModule(module: Module): Module {
     ...(module.workflows ? { workflows: [...module.workflows] } : {}),
     ...(module.jobs ? { jobs: [...module.jobs] } : {}),
     ...(module.operations ? { operations: [...module.operations] } : {}),
+    ...(module.notificationOverrides ? { notificationOverrides: [...module.notificationOverrides] } : {}),
     ...(module.notificationChannels ? { notificationChannels: [...module.notificationChannels] } : {}),
     ...(module.notifications ? { notifications: module.notifications.map(definition => ({ ...definition, channels: [...definition.channels] })) } : {}),
     ...(module.subscriptions ? { subscriptions: [...module.subscriptions] } : {}),

@@ -1,1 +1,1 @@
-export type { StorageAdapter, StorageCapabilities, StorageGetInput, StorageInstances, StorageObjectBody, StorageObjectMetadata, StorageProvider, StoragePutInput } from './types.js'
+export type { StorageAdapter, StorageCapabilities, StorageGetInput, StorageInstances, StorageMultipartOperations, StorageMultipartPart, StorageObjectBody, StorageObjectMetadata, StorageProvider, StoragePutInput } from './types.js'

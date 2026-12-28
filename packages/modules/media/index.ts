@@ -17,3 +17,6 @@ export type { MediaRendition, MediaRenditionInput } from './rendition.js'
 
 export { mediaKinds, mediaSorts } from './catalog.js'
 export type * from './catalog.js'
+export type {
+  MediaFieldProvenance, MediaInspection, MediaInspectionResult, MediaMetadataWarning, StoredMediaFileDetails,
+} from './metadata.js'

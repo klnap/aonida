@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { localStorage } from 'aonida/storage/local'
@@ -42,6 +43,7 @@ const put = () => ({
 
 async function fixture(r2 = false) {
   const objects = new Map<string, { bytes: Buffer; headers: Record<string, string> }>()
+  const uploads = new Map<string, { path: string; parts: Map<number, { bytes: Buffer; etag: string }> }>()
   let unavailable = false
   const server = createServer(async (request, response) => {
     const url = new URL(request.url!, 'http://127.0.0.1')
@@ -51,6 +53,57 @@ async function fixture(r2 = false) {
       return
     }
     if (unavailable) { response.writeHead(503).end(); return }
+    const uploadId = url.searchParams.get('uploadId')
+    if (request.method === 'POST' && url.searchParams.has('uploads')) {
+      const id = crypto.randomUUID()
+      uploads.set(id, { path, parts: new Map() })
+      response.writeHead(200, { 'content-type': 'application/xml' }).end(`<InitiateMultipartUploadResult><Bucket>fixture-assets</Bucket><Key>${path.slice('/fixture-assets/'.length)}</Key><UploadId>${id}</UploadId></InitiateMultipartUploadResult>`)
+      return
+    }
+    if (uploadId && request.method === 'PUT') {
+      const upload = uploads.get(uploadId)
+      const partNumber = Number(url.searchParams.get('partNumber'))
+      if (!upload || upload.path !== path || !Number.isSafeInteger(partNumber) || partNumber < 1) { response.writeHead(404).end(); return }
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(chunk as Buffer)
+      const bytes = Buffer.concat(chunks)
+      const etag = '"' + createHash('md5').update(bytes).digest('hex') + '"'
+      upload.parts.set(partNumber, { bytes, etag })
+      response.writeHead(200, { etag }).end()
+      return
+    }
+    if (uploadId && request.method === 'GET') {
+      const upload = uploads.get(uploadId)
+      if (!upload || upload.path !== path) { response.writeHead(404).end(); return }
+      response.writeHead(200, { 'content-type': 'application/xml' }).end(`<ListPartsResult><Bucket>fixture-assets</Bucket><Key>${path.slice('/fixture-assets/'.length)}</Key><UploadId>${uploadId}</UploadId><IsTruncated>false</IsTruncated>${[...upload.parts].sort(([a], [b]) => a - b).map(([number, part]) => `<Part><PartNumber>${number}</PartNumber><ETag>${part.etag}</ETag><Size>${part.bytes.length}</Size><LastModified>2026-01-02T03:04:05.000Z</LastModified></Part>`).join('')}</ListPartsResult>`)
+      return
+    }
+    if (uploadId && request.method === 'POST') {
+      const upload = uploads.get(uploadId)
+      if (!upload || upload.path !== path) { response.writeHead(404).end(); return }
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(chunk as Buffer)
+      const xml = Buffer.concat(chunks).toString().replaceAll('&quot;', '"')
+      const parts = [...upload.parts].sort(([a], [b]) => a - b)
+      if (!parts.length || parts.some(([number, part]) =>
+        !xml.includes(`<PartNumber>${number}</PartNumber>`) || !xml.includes(`<ETag>${part.etag}</ETag>`))) {
+        response.writeHead(400).end()
+        return
+      }
+      const bytes = Buffer.concat(parts.map(([, part]) => part.bytes))
+      objects.set(path, { bytes, headers: { 'content-type': 'application/octet-stream' } })
+      uploads.delete(uploadId)
+      const etag = '"' + createHash('md5').update(bytes).digest('hex') + '-' + parts.length + '"'
+      response.writeHead(200, { 'content-type': 'application/xml' }).end(`<CompleteMultipartUploadResult><Location>http://127.0.0.1${path}</Location><Bucket>fixture-assets</Bucket><Key>${path.slice('/fixture-assets/'.length)}</Key><ETag>${etag}</ETag></CompleteMultipartUploadResult>`)
+      return
+    }
+    if (uploadId && request.method === 'DELETE') {
+      const upload = uploads.get(uploadId)
+      if (!upload || upload.path !== path) { response.writeHead(404).end(); return }
+      uploads.delete(uploadId)
+      response.writeHead(204).end()
+      return
+    }
     if (request.method === 'PUT') {
       const chunks: Buffer[] = []
       try { for await (const chunk of request) chunks.push(chunk as Buffer) }
@@ -94,7 +147,7 @@ async function fixture(r2 = false) {
     ? { ...options, endpoint: 'https://' + r2Host, region: 'auto', compatibility: 'r2' }
     : { ...options, endpoint })
   return {
-    storage, endpoint, objects, disconnect: () => { unavailable = true },
+    storage, endpoint, objects, uploads, disconnect: () => { unavailable = true },
     close: async () => {
       await storage.close?.()
       if (r2) r2Port = undefined
@@ -107,6 +160,28 @@ async function fixture(r2 = false) {
 
 storageContract('S3-compatible loopback', fixture, { deletion: 'owned' })
 storageContract('simulated R2', () => fixture(true), { deletion: 'owned' })
+
+test('S3 multipart uses signed loopback requests for resume, completion and abort', async () => {
+  const { storage, objects, uploads, close } = await fixture()
+  const multipart = storage.multipart!
+  const objectKey = crypto.randomUUID()
+  const bytes = Buffer.from([0, 1, 2, 255, 4, 5])
+  try {
+    const uploadId = await multipart.create({ key: objectKey, filename: 'binary.bin', contentType: 'application/octet-stream' })
+    expect(uploads.has(uploadId)).toBe(true)
+    const part = await multipart.uploadPart({ key: objectKey, uploadId, partNumber: 1, size: bytes.length,
+      body: new Blob([bytes]).stream() })
+    expect(part).toMatchObject({ partNumber: 1, size: bytes.length })
+    expect(await multipart.listParts({ key: objectKey, uploadId })).toEqual([part])
+    await multipart.complete({ key: objectKey, uploadId, parts: [part] })
+    expect(uploads.has(uploadId)).toBe(false)
+    expect(objects.get('/fixture-assets/first/managed/' + objectKey)?.bytes).toEqual(bytes)
+    const abortedKey = crypto.randomUUID()
+    const abortedId = await multipart.create({ key: abortedKey, filename: 'binary.bin', contentType: 'application/octet-stream' })
+    await multipart.abort({ key: abortedKey, uploadId: abortedId })
+    expect(uploads.has(abortedId)).toBe(false)
+  } finally { await close() }
+})
 
 test('isolates managed, raw and other application keys and distinguishes unavailable storage', async () => {
   const { storage, endpoint, objects, disconnect, close } = await fixture()

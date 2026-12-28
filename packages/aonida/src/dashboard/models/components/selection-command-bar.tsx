@@ -9,6 +9,7 @@ import type { UseHotkeyDefinition } from '@tanstack/react-hotkeys'
 import type { CommandBarShortcut, DashboardActionIcon } from '../../extensions/dashboard-actions.js'
 import { Separator } from '../../components/ui/separator.js'
 import { Shortcut } from '../../components/shortcut.js'
+import { useDashboardPortalContainer } from '../../layouts/branding.js'
 
 export interface SelectionCommand {
   readonly label: string
@@ -53,6 +54,7 @@ export function SelectionCommandBar({ open, selectedLabel, commands }: {
   })
 
   useHotkeys(bindings, { enabled: open, ignoreInputs: true, preventDefault: false, stopPropagation: false })
+  const portalContainer = useDashboardPortalContainer()
 
   if (!open || typeof document === 'undefined') return null
   return createPortal(<div role="group" data-slot="command-bar"
@@ -66,7 +68,7 @@ export function SelectionCommandBar({ open, selectedLabel, commands }: {
       <span>{command.label}</span>
       {command.shortcut && <Shortcut commandBarShortcut={command.shortcut} className="flex shrink-0 items-center gap-1 **:data-[slot=kbd]:bg-ui-contrast-bg-subtle **:data-[slot=kbd]:text-ui-contrast-fg-secondary" />}
     </Button>)}
-  </div>, document.body)
+  </div>, portalContainer ?? document.body)
 }
 
 export function TableSelectionCommandBar({ instance, selectedLabel }: {

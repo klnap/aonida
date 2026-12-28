@@ -1,3 +1,6 @@
+import { installedFacades } from './installed-facades.mjs'
+import { installedProjection } from './installed-projection.mjs'
+import { installedExports } from './installed-exports.mjs'
 import { packLoans } from './packed-loans.mjs'
 // Disposable read-only registry. Only the candidate archives are served locally.
 // Ordinary third-party dependency metadata comes from the public npm registry.
@@ -162,6 +165,9 @@ try {
     await run(manager, args, options)
     assert.deepEqual(requests, new Set(packages.keys()))
     if (manager === 'bun') await packLoans(options)
+    if (manager === 'bun') await installedExports(options)
+    if (manager === 'bun') await installedProjection(cwd)
+    if (manager === 'bun') await installedFacades(cwd)
     // The native runtime must stay free of provider packages in nested and isolated layouts.
     const tree = await readdir(join(cwd, 'node_modules'), { recursive: true })
     assert.deepEqual(tree.filter(path => /(?:^|[\\/])(?:better-auth|@better-auth[\\/][^\\/]+)[\\/]package\.json$/.test(path)), [])
