@@ -74,7 +74,8 @@ export function MediaWorkspace(props: Props) {
     const kind = major === 'image' || major === 'video' || major === 'audio' ? major : 'file'
     return allowedKinds.includes(kind)
   })))
-  const canUpload = bootstrap.mutationsAllowed === true && uploadModels.length > 0
+  const canUpload = bootstrap.mutationsAllowed === true && uploadModels.some(model =>
+    (!collection || model.id === collection) && model.upload?.destinations?.length !== 0)
   const canDeleteAny = bootstrap.mutationsAllowed === true && models.some(model => dashboardActions(model).delete)
   const [uploadOpen, setUploadOpen] = useState(Boolean(props.droppedFiles?.length))
   const [nestedModal, setNestedModal] = useState(false)
@@ -309,7 +310,7 @@ export function MediaWorkspace(props: Props) {
         <IconButton type="button" size="small" variant={table ? 'default' : 'ghost'} aria-label={t('media.listView')} aria-pressed={table} onClick={() => update('view', 'list')}><Icon icon={icons.control.listView} /></IconButton>
       </div>
       <MediaUploadAction client={client} models={uploadModels} enabled={canUpload}
-        collection={uploadModels.some(model => model.id === collection) ? collection : undefined}
+        collection={collection}
         kinds={allowedKinds} droppedFiles={props.droppedFiles} onOpenChange={setUploadOpen}
         onAssetUploaded={props.onAssetUploaded} onBusyChange={props.onUploadBusy} />
     </>} />

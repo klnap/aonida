@@ -1,3 +1,5 @@
+import { resolveUploadTarget } from './upload-target.js'
+import { UploadDestination } from './upload-destination.js'
 import { Icon, Button, Input, Select, Heading, Text, FocusModal } from 'aonida/ui'
 import { icons } from 'aonida/dashboard/components/icons.js'
 import { formatDuration, formatFileSize } from 'aonida/dashboard/components/dashboard-format.js'
@@ -23,7 +25,7 @@ import { MediaPlayer } from '@aonida/modules/media/ui'
 import { extractMediaFrame } from '@aonida/modules/browser'
 import { DashboardMessageError, isDashboardMessage, message, messageText } from 'aonida/dashboard/i18n/errors.js'
 import type { StandaloneMessageKey } from 'aonida/dashboard/i18n/errors.js'
-import { DashboardRequestError } from 'aonida/contracts/dashboard'
+import { dashboardActions, DashboardRequestError } from 'aonida/contracts/dashboard'
 
 const ratios = [{ key: 'original', value: 0 }, { key: 'free', value: -1 }, { label: '1:1', value: 1 }, { label: '4:3', value: 4 / 3 }, { label: '3:2', value: 3 / 2 }, { label: '16:9', value: 16 / 9 }, { label: '9:16', value: 9 / 16 }] as const
 type Mode = 'preview' | 'crop' | 'focal'
@@ -84,11 +86,13 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
   const isAudio = metadata.kind === 'audio'
   const kindLabel = t(`media.kindNames.${metadata.kind === 'image' ? 'image' : metadata.kind === 'video' ? 'video' : metadata.kind === 'audio' ? 'audio' : 'file'}`)
   const posterCollections = useBootstrap()
-  const imageCollections = posterCollections.data?.models.filter(candidate => (initialUsage || candidate.id === target) &&
+  const imageCollections = posterCollections.data?.models.filter(candidate => posterCollections.data?.mutationsAllowed === true &&
+    dashboardActions(candidate).create && (initialUsage || candidate.id === target) &&
     candidate.upload?.mimeTypes.some(mime => mime === '*/*' || mime.startsWith('image/'))) ?? []
   const [uploadModel, setUploadModel] = useState('')
-  const destinations = imageCollections.length
-  const destination = destinations === 1 ? imageCollections[0]?.id : uploadModel
+  const [storageChoice, setStorageChoice] = useState('')
+  const upload = resolveUploadTarget(imageCollections, uploadModel, storageChoice)
+  const destination = upload.enabled ? upload.model?.id : undefined
   const mediaURL = client.assetDeliveryURL(model.id, document.id)
 
   useEffect(() => {
@@ -162,7 +166,8 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
     if (trackOperation) setOperation('poster-upload')
     setError(undefined)
     try {
-      const result = await client.uploadAsset(destination, file, 'image')
+      const result = await client.uploadAsset(destination, file, 'image', undefined,
+        upload.destination ? { destination: upload.destination } : {})
       if (!result.document) { setError(message('media.errors.posterUploadMissing')); return }
       void queryClient.invalidateQueries({ queryKey: mediaQueryKey })
       void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', destination] })
@@ -429,13 +434,14 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
             <h3>{t('media.poster')}</h3>
             {poster ? <AssetUsagePreview usage={{ model: posterModel, assetId: poster, framing: posterFrame }} client={client} /> : <p>{t('media.noPoster')}</p>}
             <input ref={fileRef} hidden type="file" accept="image/*" onChange={event => void uploadPoster(event.currentTarget.files?.[0])} />
-            {destinations > 1 && <div className="grid gap-1.5">
+            {imageCollections.length > 1 && <div className="grid gap-1.5">
               <Text size="small" className="text-ui-fg-subtle">{t('media.posterDestination')}</Text>
-              <Select value={uploadModel} onValueChange={setUploadModel} size="small" disabled={busy}>
+              <Select value={uploadModel} onValueChange={value => { setStorageChoice(''); setUploadModel(value) }} size="small" disabled={busy}>
                 <Select.Trigger aria-label={t('media.posterDestination')}><Select.Value placeholder={t('media.chooseCollection')} /></Select.Trigger>
                 <Select.Content>{imageCollections.map(collection => <Select.Item key={collection.id} value={collection.id}>{collection.label}</Select.Item>)}</Select.Content>
               </Select>
             </div>}
+            <UploadDestination target={upload} busy={busy} onChange={setStorageChoice} />
             <div className="flex flex-wrap gap-1">
               <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => setPickingPoster(true)}><Icon icon={icons.navigation.media} />{t('media.chooseImage')}</Button>
               <Button type="button" variant="secondary" size="sm" loading={operation === 'poster-upload'} disabled={busy || !destination} onClick={() => fileRef.current?.click()}>{poster ? <Icon icon={icons.action.replace} /> : <Icon icon={icons.action.upload} />}{poster ? t('media.uploadReplacement') : t('media.uploadPoster')}</Button>
