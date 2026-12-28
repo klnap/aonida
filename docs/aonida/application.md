@@ -264,6 +264,8 @@ With telemetry enabled, group `content-cache` events by their cache read `reques
 
 For a direct job enqueue, match the scoped `correlationId` on the `jobs` event `enqueued` to its `executionId`. Find `attempt.finished` events with that execution ID and compare `attempt`, `outcome`, `retryClass` and `durationMs`. An enqueue can return an existing execution when its idempotency key matches.
 
+When a provider explicitly reports a timeout, a handler can throw a `JobError` with code `PROVIDER_TIMEOUT`. Use `DATABASE_TIMEOUT` for a database deadline. The runner reports its own deadline as `JOB_TIMEOUT`. Other custom codes collapse to `JOB_FAILED` in telemetry. Set `retryable` only when repeating the effect is safe.
+
 Document hooks emit `enqueued` only after the surrounding transaction commits. A rollback or reuse of an existing idempotency key produces no new hook admission event.
 
 In-process delivery awaits each handler and rejects emission inside a transaction. For deferred delivery, configure `delivery.outbox`, declare a durable event, and register a stable handler ID in a module shared by the App and worker.

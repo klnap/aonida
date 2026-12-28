@@ -143,16 +143,18 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     const claimed = await databaseJobs.claim({ owner, limit, leaseMs, activeNames: activeJobNames })
     const executionPromises = claimed.map(async record => {
       const started = performance.now()
-      const finish = <T extends 'completed' | 'failed' | 'leaseLost'>(outcome: T, retry = false): T => {
+      const finish = <T extends 'completed' | 'failed' | 'leaseLost'>(outcome: T, retry = false, code?: string): T => {
         logger({ level: outcome === 'completed' ? 'info' : 'warn', component: 'jobs', event: 'attempt.finished',
           executionId: record.id, attempt: record.attempts, outcome, durationMs: performance.now() - started,
-          retryClass: retry ? 'scheduled' : 'none' })
+          retryClass: retry ? 'scheduled' : 'none',
+          // Handler codes are arbitrary strings. Only publish known failure classes.
+          ...(code && { code: ['PROVIDER_TIMEOUT', 'DATABASE_TIMEOUT', 'JOB_TIMEOUT', 'SHUTDOWN', 'CANCELLED', 'DEFINITION_MISSING'].includes(code) ? code : 'JOB_FAILED' }) })
         return outcome
       }
       const definition = registry.get(record.name)
       if (!definition) {
         if (!await databaseJobs.fail({ id: record.id, owner, code: 'DEFINITION_MISSING', message: `Registered handler "${record.name}" is not available in this runtime.` })) return finish('leaseLost')
-        return finish('failed')
+        return finish('failed', false, 'DEFINITION_MISSING')
       }
       const controller = new AbortController()
       const abort = () => controller.abort(signal.reason)
@@ -243,11 +245,11 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
             ((signal.aborted && error === signal.reason) || (options?.signal?.aborted && error === options.signal.reason))) {
           const retryAt = record.attemptsInBudget < record.maxAttempts && record.attempts < 100 ? new Date(Date.now() + 1000).toISOString() : undefined
           if (!await databaseJobs.fail({ id: record.id, owner, code: 'SHUTDOWN', message: 'Execution stopped during runner shutdown.', ...(retryAt ? { retryAt } : partial) })) return finish('leaseLost')
-          return finish('failed', !!retryAt)
+          return finish('failed', !!retryAt, 'SHUTDOWN')
         }
         if (controller.signal.aborted && String(controller.signal.reason).includes('cancellation was requested')) {
           if (!await databaseJobs.fail({ id: record.id, owner, code: 'CANCELLED', message: 'Job cancelled cooperatively.', ...partial })) return finish('leaseLost')
-          return finish('failed')
+          return finish('failed', false, 'CANCELLED')
         }
         // Handler authors opt in only after considering idempotency and external side effects.
         const retryable = error instanceof JobError && error.options.retryable === true
@@ -256,7 +258,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
         const code = reported && /^[a-zA-Z][\w.-]{0,79}$/.test(reported) ? reported : 'JOB_FAILED'
         if (!await databaseJobs.fail({ id: record.id, owner, code, message, ...(retryAt ? { retryAt } : partial) })) return finish('leaseLost')
         if (!retryAt) await notifyTerminal(record, 'failed')
-        return finish('failed', !!retryAt)
+        return finish('failed', !!retryAt, code)
       } finally {
         if (timeout) clearTimeout(timeout)
         clearInterval(heartbeat)

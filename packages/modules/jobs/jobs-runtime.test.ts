@@ -110,13 +110,17 @@ test('short jobs persist one completion update without disabling progress thrott
   } finally { vi.useRealTimers() }
 })
 
-test('job admission and attempts share the accepted execution ID without recording private input', async () => {
+test.each([
+  ['PROVIDER_TIMEOUT', 'PROVIDER_TIMEOUT'],
+  ['DATABASE_TIMEOUT', 'DATABASE_TIMEOUT'],
+  ['PRIVATE_TOKEN_MARKER', 'JOB_FAILED'],
+])('job admission and attempts expose only a bounded failure class for %s', async (code, expected) => {
   const events: Parameters<Logger>[0][] = []
   const id = crypto.randomUUID()
   let attempts = 0
   const job = Job<unknown>({ name: 'test.retry', input: z.string(),
     async run() {
-      if (attempts === 1) throw new JobError('private-marker', { retryable: true })
+      if (attempts === 1) throw new JobError('private-marker', { code, retryable: true, cause: Error('private-marker') })
       return null
     } })
   const database = { jobs: {
@@ -132,8 +136,8 @@ test('job admission and attempts share the accepted execution ID without recordi
   expect(await jobs.processBatch()).toMatchObject({ completed: 1 })
   expect(events).toMatchObject([
     { event: 'enqueued', executionId: id },
-    { event: 'attempt.finished', executionId: id, attempt: 1, outcome: 'failed', retryClass: 'scheduled' },
+    { event: 'attempt.finished', executionId: id, attempt: 1, outcome: 'failed', retryClass: 'scheduled', code: expected },
     { event: 'attempt.finished', executionId: id, attempt: 2, outcome: 'completed', retryClass: 'none' },
   ])
-  expect(JSON.stringify(events)).not.toContain('private-marker')
+  expect(JSON.stringify(events)).not.toMatch(/private-marker|PRIVATE_TOKEN_MARKER/)
 })
