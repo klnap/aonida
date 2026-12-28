@@ -44,7 +44,7 @@ test('document, nested operation, outbox and checkpoint share cancellation and c
       return step.run('hold',reserve,input,{ compensate: undo,prepare: row => row })
     } })
   const feature = { name: 'reserve',models: [model],operations: [reserve,insert,undo,edit],events: [created],workflows: [flow],
-    subscriptions: [(app: import('../src/index.js').App) => app.events.on(created,async () => {},{ id: 'reserve.record' })] }
+    subscriptions: [(app: Pick<import('../src/index.js').App,'events'>) => app.events.on(created,async () => {},{ id: 'reserve.record' })] }
   await fixture(feature,async ({ app,actor,sql,host,reopen }) => {
     const rows = () => app.api.find({ pagination: { total: true }, model: 'reservation' },{ actor })
     const events = () => sql`SELECT id FROM public.content_outbox_event`
@@ -55,7 +55,7 @@ test('document, nested operation, outbox and checkpoint share cancellation and c
     const worker = app.processJobs({ limit: 1 })
     try {
       await started.ready
-      expect((await rows()).pagination.total.items).toBe(0)
+      expect(await rows()).toMatchObject({ pagination: { total: { items: 0 } } })
       expect(await app.workflows.cancel(cancelled,{ actor })).toMatchObject({ status: 'cancelled' })
     } finally { release.open(); await worker }
     for (const id of [invalid,cancelled]) {
@@ -65,7 +65,7 @@ test('document, nested operation, outbox and checkpoint share cancellation and c
       expect(row.body.commands[0]).not.toHaveProperty('result')
     }
     expect(await events()).toHaveLength(0)
-    expect((await rows()).pagination.total.items).toBe(0)
+    expect(await rows()).toMatchObject({ pagination: { total: { items: 0 } } })
     const ids = await Promise.all(Array.from({ length: 5 },() =>
       app.workflows.start(flow,'commit',{ actor,idempotencyKey: 'order-1' })))
     expect(new Set(ids).size).toBe(1)
@@ -197,6 +197,53 @@ test('a stale worker cannot overwrite completion after a peer reclaims its expir
   })
 },30000)
 
+test('a provider acceptance survives lease loss without repeating the effect', async () => {
+  const started = barrier(), release = barrier()
+  const keys: string[] = []
+  let accept!: (key: string) => Promise<boolean>
+  const send = Step({ name: 'supplier.accept',mode: 'idempotent',input: z.string(),output: z.string(),
+    async run({ key }) {
+      keys.push(key)
+      if (await accept(key)) {
+        if (keys.length === 3) return 'resent'
+        if (keys.length > 1) throw Error('A retry created a second provider intent')
+        started.open()
+        await release.ready
+        return 'stale'
+      }
+      return 'verified'
+    } })
+  const flow = Workflow({ name: 'supplier.recover',version: 1,input: z.string(),access,
+    async run({ step,input }) { return step.run('send',send,input) } })
+  await fixture({ name: 'supplier',workflows: [flow] },async ({ app,actor,sql }) => {
+    await sql`CREATE TABLE accepted_effect (intent text PRIMARY KEY)`
+    accept = async key => (await sql`INSERT INTO accepted_effect VALUES (${key}) ON CONFLICT DO NOTHING RETURNING intent`).length === 1
+    const id = await app.workflows.start(flow,'work',{ actor })
+    const stale = app.processJobs({ limit: 1,leaseMs: 300_000 })
+    try {
+      await Promise.race([started.ready, stale.then(() => { throw Error('Provider was not reached') })])
+      expect(await sql`UPDATE public.cms_job_execution SET lease_until=now()-interval '1 second'
+        WHERE status='running' RETURNING id`).toHaveLength(1)
+      await processReady(app)
+      expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'succeeded',output: 'verified' })
+    } finally { release.open(); await stale }
+    await expect(app.workflows.retry(id,{ actor })).rejects.toThrow()
+    await processReady(app)
+    expect(keys).toEqual([keys[0],keys[0]])
+    expect(await sql`SELECT intent FROM accepted_effect`).toEqual([{ intent: keys[0] }])
+    expect((await persisted(sql,id)).body.attempts).toHaveLength(2)
+    expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'succeeded',output: 'verified' })
+    const resend = await app.workflows.start(flow,'work',{ actor,idempotencyKey: 'resend-1' })
+    expect(resend).not.toBe(id)
+    expect(await app.workflows.start(flow,'work',{ actor,idempotencyKey: 'resend-1' })).toBe(resend)
+    await processReady(app)
+    expect(await app.workflows.get(resend,{ actor })).toMatchObject({ status: 'succeeded',output: 'resent' })
+    expect(keys).toHaveLength(3)
+    expect(keys[2]).not.toBe(keys[0])
+    expect(await sql`SELECT intent FROM accepted_effect`).toHaveLength(2)
+  })
+},30000)
+
 test('bounded competing workers preserve terminal runs and recover missing delivery without replacing the grant',async () => {
   const action = Operation.mutation({ name: 'batch.item',workflow: 'transactional',access,input: z.number(),
     run({ input }) { return input } })
@@ -231,8 +278,9 @@ test('bounded competing workers preserve terminal runs and recover missing deliv
 
 test('revision mismatch blocks partial replay until the matching worker returns',async () => {
   const calls: string[] = []
-  const action = Operation.mutation({ name: 'revision.item',workflow: 'transactional',access,input: z.string(),revision: 'first',
+  const revisionAction = (revision: string) => Operation.mutation({ name: 'revision.item',workflow: 'transactional',access,input: z.string(),revision,
     run({ input }) { calls.push(input); return input } })
+  const action = revisionAction('first')
   const flow = Workflow({ name: 'revision.flow',version: 1,revision: 'original',input: z.string(),access,
     async run({ step,input }) {
       await step.run('start',action,input)
@@ -254,7 +302,7 @@ test('revision mismatch blocks partial replay until the matching worker returns'
     })
     await expect(changed.app.workflows.retry(id,changed)).rejects.toThrow()
     expect(calls).toEqual(['first'])
-    const revised = await reopen({ ...feature,operations: [Operation.mutation({ ...action,revision: 'other' })] })
+    const revised = await reopen({ ...feature,operations: [revisionAction('other')] })
     await expect(revised.app.workflows.retry(id,revised)).rejects.toThrow()
     const other = await reopen({ ...feature,workflows: [Workflow({ ...flow,revision: 'changed' })] })
     await expect(other.app.workflows.retry(id,other)).rejects.toThrow()
