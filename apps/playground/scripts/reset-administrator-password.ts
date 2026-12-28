@@ -3,7 +3,7 @@ import { createAuthentication } from '@aonida/modules/auth'
 import { playgroundDatabaseUrl } from '../local-postgres.js'
 
 // Trusted-operator recovery for a lost Super Admin password when no recovery email is configured.
-// Authority is shell access to this server, its DATABASE_URL and BETTER_AUTH_SECRET. It uses Aonida's password
+// Authority is shell access to this server, its DATABASE_URL and AONIDA_AUTH_SECRET. It uses Aonida's password
 // hashing and revokes every session of the user. Usage: printf '%s' "$NEW_PASSWORD" | bun run auth:reset-password you@example.com
 const email = process.argv[2]
 if (!email) throw new Error('Pass the account email as the only argument and the new password on stdin.')
@@ -12,7 +12,7 @@ const password = (await new Response(Bun.stdin.stream()).text()).replace(/\r?\n$
 const databaseUrl = playgroundDatabaseUrl()
 const port = Number(process.env.PORT ?? process.env.DASHBOARD_PORT ?? 4178)
 const authentication = createAuthentication({
-  databaseUrl, baseURL: process.env.AUTH_BASE_URL ?? `http://127.0.0.1:${port}`, trustedOrigins: [process.env.AUTH_BASE_URL ?? `http://127.0.0.1:${port}`], secret: process.env.BETTER_AUTH_SECRET,
+  databaseUrl, baseURL: process.env.AUTH_BASE_URL ?? `http://127.0.0.1:${port}`, trustedOrigins: [process.env.AUTH_BASE_URL ?? `http://127.0.0.1:${port}`], secret: process.env.AONIDA_AUTH_SECRET,
   production: process.env.NODE_ENV === 'production', logger: jsonLogger(),
 })
 try {

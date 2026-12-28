@@ -1,3 +1,4 @@
+import { authenticationSecret } from './auth-secret.js'
 import { applicationPool } from '../database/postgres/owned-pool.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { bounded } from '../execution/health.js'
@@ -72,7 +73,7 @@ export async function createAppResources(
       trustedOrigins: config.authentication?.trustedOrigins ?? [origin.origin],
       availablePermissions: services.permissions.all().map(permission => permission.id),
       resolveUserAccess: userId => services.accessManagement.resolveUser(userId),
-      secret: config.authentication?.secret ?? process.env.BETTER_AUTH_SECRET,
+      secret: authenticationSecret(config.authentication?.secret, production),
       production,
       logger,
       email: security.auth.email(services.email, config.authentication?.email),

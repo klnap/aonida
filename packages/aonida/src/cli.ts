@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { authenticationSecret } from './application/auth-secret.js'
 import { workerBatch } from './application/worker-batch.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { suggestion } from './declaration-checks.js'
@@ -204,7 +205,7 @@ async function run(): Promise<number> {
   phase = 'startup'
 
   if (command === 'auth:reset-password') {
-    if (!argument || process.stdin.isTTY || !(config.authentication?.secret ?? process.env.BETTER_AUTH_SECRET)) {
+    if (!argument || process.stdin.isTTY || !authenticationSecret(config.authentication?.secret, false)) {
       throw commandFailure('Operator recovery requires an account email, the configured server secret and password input on stdin.')
     }
     const chunks: Buffer[] = []

@@ -266,11 +266,11 @@ export function createAuthentication(options: AuthenticationOptions, application
   if (options.production && (base.protocol !== 'https:' || !options.trustedOrigins.length)) throw new Error('Production authentication requires an https base URL and explicit trusted origins.')
   let secret = options.secret
   if (!secret) {
-    if (options.production) throw new OperationError('INVALID_CONFIG', 'Production authentication requires BETTER_AUTH_SECRET (at least 32 random characters).')
+    if (options.production) throw new OperationError('INVALID_CONFIG', 'Production authentication requires AONIDA_AUTH_SECRET (at least 32 random characters).')
     // Development only: sessions end when the process restarts.
     secret = randomBytes(32).toString('base64url')
-    options.logger({ level: 'warn', component: 'authentication', event: 'ephemeral-secret', message: 'BETTER_AUTH_SECRET is not set; using a development-only secret. Sessions end on restart.' })
-  } else if (secret.length < 32) throw new OperationError('INVALID_CONFIG', 'BETTER_AUTH_SECRET must contain at least 32 characters.')
+    options.logger({ level: 'warn', component: 'authentication', event: 'ephemeral-secret', message: 'AONIDA_AUTH_SECRET is not set; using a development-only secret. Sessions end on restart.' })
+  } else if (secret.length < 32) throw new OperationError('INVALID_CONFIG', 'AONIDA_AUTH_SECRET must contain at least 32 characters.')
 
   const requireEmailCode = options.requireEmailCode === true
   const authorizeRecovery = options.authorizePasswordRecovery

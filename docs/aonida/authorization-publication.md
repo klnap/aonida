@@ -277,7 +277,7 @@ Other open clients see changes on refetch, without push or polling.
 
 ## Runtime dependencies and diagnostics
 
-A standard installation uses PostgreSQL, the existing application pool, Node-compatible crypto and the platform build of `@node-rs/argon2`. No OAuth packages, shared cache or background service are needed for login, recovery, password screening, API keys or local MCP. Keep the existing `BETTER_AUTH_SECRET` environment variable or set `authentication.secret`. The historical variable name remains supported to preserve the same secret across replicas.
+A standard installation uses PostgreSQL, the existing application pool, Node-compatible crypto and the platform build of `@node-rs/argon2`. No OAuth packages, shared cache or background service are needed for login, recovery, password screening, API keys or local MCP. Keep the existing `AONIDA_AUTH_SECRET` environment variable or set `authentication.secret`. The historical variable name remains supported to preserve the same secret across replicas.
 
 For development Remote MCP only, install the optional peers before configuring `remoteMcp` in the App.
 

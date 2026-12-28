@@ -10,7 +10,7 @@ cd my-project
 cp .env.example .env
 ```
 
-Set `DATABASE_URL`, `BETTER_AUTH_SECRET` and `AONIDA_SETUP_TOKEN` in the private `.env` file. Generate each secret independently with `openssl rand -hex 32`. Keep the setup token private and remove it after provisioning the initial administrator. The starter needs a PostgreSQL URL even for offline validation and builds. Those commands load the configuration without connecting to the database.
+Set `DATABASE_URL`, `AONIDA_AUTH_SECRET` and `AONIDA_SETUP_TOKEN` in the private `.env` file. Generate each secret independently with `openssl rand -hex 32`. Keep the setup token private and remove it after provisioning the initial administrator. The starter needs a PostgreSQL URL even for offline validation and builds. Those commands load the configuration without connecting to the database.
 
 Run source commands with Bun from the project root, including `bun run aonida config:validate --json`, `bun run aonida types:generate`, migration commands and `bun dev`. Keep the starter's relative `.js` specifiers for TypeScript files. Bun resolves these imports and scans the configuration graph for generated facade bindings. Direct Node execution of `app.config.ts` does not provide either facility. Avoid keeping compiled JavaScript beside matching TypeScript sources as it can shadow them. Use `bun run build` and run the compiled application as described below.
 
@@ -64,7 +64,7 @@ Start with one HTTP process and PostgreSQL. Supply independent email delivery an
 | Setting | Where it belongs |
 | --- | --- |
 | `DATABASE_URL` → `database.url` | Server only. The starter evaluates it at build and runtime. A syntactically valid placeholder can be used for an offline build if your own configuration performs no queries. Supply the actual database at migration and runtime. |
-| `BETTER_AUTH_SECRET` | High-entropy server secret shared across processes of one installation. Explicit `authentication.secret` takes precedence. Do not hard-code it in the server bundle. |
+| `AONIDA_AUTH_SECRET` | High-entropy server secret shared across processes of one installation. Explicit `authentication.secret` takes precedence. Do not hard-code it in the server bundle. |
 | `AUTH_BASE_URL` | Public HTTPS origin including any nonstandard port. No credentials, subpath, query or fragment. Explicit `authentication.baseURL` takes precedence. Trusted origins default to this origin. |
 | `NODE_ENV`, `PORT` | Set production explicitly. HTTP listens on 127.0.0.1, port 4173 by default. Give each local replica a different port. |
 | `AONIDA_SETUP_TOKEN` | Temporary bootstrap secret on the trusted setup host only. |
@@ -98,3 +98,7 @@ Terminate TLS on a trusted proxy that can reach the same loopback interface. A s
 For a container with a read-only application tree, mount writable temporary space and a separate persistent Media directory. Check ownership **after mounting**, using the same numeric user as HTTP and workers. Local Storage needs to create, sync, hard-link and remove files on the same filesystem. A healthy readiness endpoint can coexist with a read-only Media mount. Test an authorized upload and download through the proxy, then repeat the read after replacement. For a storage preparation failure, check the volume and permissions before retrying.
 
 Before opening traffic, run `bun run aonida doctor --json` from the full project. Verify [readiness and workers](application.md#operating-an-app), a fresh Dashboard sign-in, a known published query and an authorized Media read. Drain and signal the old process with SIGTERM. Give handlers time to finish and check that database sessions close. Keep the previous build and a [paired backup](migrations.md#recovering-application-data-and-media).
+
+## Upgrading the session secret setting
+
+Before switching binaries, copy the **same value** from `BETTER_AUTH_SECRET` to `AONIDA_AUTH_SECRET` on every host and worker. Keep the prior environment available for rollback. An explicit `authentication.secret` takes precedence. Do not rotate the key during this upgrade. With the same policy and origin, check a pre-upgrade session, a fresh sign-in and logout. If you roll back, restore the previous binary with its original setting. Never print the secret or session cookies.

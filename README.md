@@ -24,7 +24,7 @@ cd my-project
 cp .env.example .env
 ```
 
-Set `DATABASE_URL` to a PostgreSQL database URL. Generate independent secrets with `openssl rand -hex 32` and set `BETTER_AUTH_SECRET` and `AONIDA_SETUP_TOKEN` in `.env`. The setup token grants one-time administrator provisioning authority. Keep the environment file private.
+Set `DATABASE_URL` to a PostgreSQL database URL. Generate independent secrets with `openssl rand -hex 32` and set `AONIDA_AUTH_SECRET` and `AONIDA_SETUP_TOKEN` in `.env`. The setup token grants one-time administrator provisioning authority. Keep the environment file private.
 
 ```sh
 bun run aonida config:validate
@@ -190,7 +190,7 @@ Human browser sessions require fresh sign-in after 60 minutes without server-acc
 
 Set `NODE_ENV=production` on all production processes including maintenance commands. Run `bun run aonida config:validate --json` with that environment before cutover. Verify delivery, independent mailbox protection, trusted ingress, enrollment and recovery proofing. Stop old writers and revoke old sessions and grants before admitting users. Configuration validation cannot verify those operational controls.
 
-Set `BETTER_AUTH_SECRET` and `AUTH_BASE_URL` to the production secret and public HTTPS origin. Configure the reverse proxy to terminate TLS and preserve the original `Host` header. The listener defaults to port 4173 and accepts `PORT`. A trusted proxy IP header, if configured, must be set by your reverse proxy after stripping incoming values. Check `/health/ready` and shut down with SIGINT or SIGTERM. In development, Vite reloads browser changes and Bun reloads changed server configuration and model modules. Restart `bun dev` after changing environment variables.
+Set `AONIDA_AUTH_SECRET` and `AUTH_BASE_URL` to the production secret and public HTTPS origin. Configure the reverse proxy to terminate TLS and preserve the original `Host` header. The listener defaults to port 4173 and accepts `PORT`. A trusted proxy IP header, if configured, must be set by your reverse proxy after stripping incoming values. Check `/health/ready` and shut down with SIGINT or SIGTERM. In development, Vite reloads browser changes and Bun reloads changed server configuration and model modules. Restart `bun dev` after changing environment variables.
 
 To deliver cache invalidations, configure the source, stable target names, and signed webhook dispatcher in `delivery.outbox`. The HTTP app can run queued deliveries as a lifecycle-owned task. PostgreSQL owns claims and retries. The `bun run aonida outbox:process` command remains available for a standalone batch.
 
