@@ -474,13 +474,19 @@ test('failed or cancelled server processing preserves the original and creates n
     const storage = fakeStorage().adapter
     let cancelWrite = false
     let cancelledKey = ''
+    let replaceDuringWrite = false
+    let staleKey = ''
     let calls = 0
     const host = await createAppHost({
       models, database: { url, migrations: playgroundMigrations },
       providers: { storage: { default: { ...storage, async put(input) {
         const result = await storage.put(input)
+        if (replaceDuringWrite) staleKey = result.key
         if (cancelWrite) { cancelledKey = result.key; late.abort() }
         return result
+      }, async stat(key) {
+        const metadata = await storage.stat(key)
+        return metadata && staleKey && key !== staleKey ? { ...metadata, createdAt: '2020-01-01T00:00:00Z' } : metadata
       } } } },
       media: { serverProcessor: {
         async process(source, _recipe, control) {
@@ -517,6 +523,13 @@ test('failed or cancelled server processing preserves the original and creates n
       expect(cancelledKey).not.toBe('')
       expect(await storage.stat(cancelledKey)).toBeNull()
       expect(await sql`SELECT state FROM public.media_renditions`).toEqual([])
+      // This processor echoes the original pixel instead of honoring the requested resize.
+      for (const resize of [{ width: 2 }, { height: 2 }]) {
+        await expect(host.app.media.createServerRendition({ ...asset,
+          recipe: { ...input.recipe, resize: { ...resize, fit: 'contain' } } }, options))
+          .rejects.toMatchObject({ code: 'INVALID_OPERATION', errorReason: 'mediaFormatInvalid' })
+      }
+      expect(await sql`SELECT state FROM public.media_renditions`).toEqual([])
       const render = () => host.app.media.createServerRendition(input, options)
       const [first, second] = await Promise.all([render(), render()])
       expect(first.renditionId).toBe(second.renditionId)
@@ -527,8 +540,15 @@ test('failed or cancelled server processing preserves the original and creates n
       expect(same.renditionId).toBe(first.renditionId)
       expect(calls).toBe(completed)
       expect(await host.app.media.renditions(asset, options)).toHaveLength(1)
-      const different = await host.app.media.createServerRendition({ ...asset,
-        recipe: { ...input.recipe, rotation: 1 } }, options)
+      const rotated = { ...asset, recipe: { ...input.recipe, rotation: 1 } } as const
+      replaceDuringWrite = true
+      await expect(host.app.media.createServerRendition(rotated, options)).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      expect(staleKey).not.toBe('')
+      expect(await storage.stat(staleKey)).toBeNull()
+      expect(await host.app.media.renditions(asset, options)).toEqual([first])
+      replaceDuringWrite = false
+      staleKey = ''
+      const different = await host.app.media.createServerRendition(rotated, options)
       expect(different.renditionId).not.toBe(first.renditionId)
       expect(await sql`SELECT state FROM public.media_renditions ORDER BY rendition_id`).toEqual([{ state: 'ready' }, { state: 'ready' }])
     } finally { await host.close() }
