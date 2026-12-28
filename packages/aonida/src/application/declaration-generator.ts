@@ -167,18 +167,22 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
     if (!declaration) throw new Error('Missing model declaration.')
     return declaration
   }
-  const originalImport = `import ${model} from './models/${move}.js'`
   let change: ReturnType<typeof registration>
   try {
     const collision = await registeredName(root, source, key, name)
     if (collision) return { ...plan, status: 'conflict' }
-    if (collision === false && (!move || source.split('\n').includes(originalImport))) {
+    const original = move && literalConfig(source)?.tree.body.find(node =>
+      node.type === 'ImportDeclaration' && node.source.value === `./models/${move}.js` &&
+      node.specifiers.length === 1 && node.specifiers[0]?.type === 'ImportDefaultSpecifier' &&
+      node.specifiers[0].local.name === model)
+    if (collision === false && (!move || original)) {
       change = registration(source, key, symbol, model)
-      if (change && move && model) {
-        const withoutImport = change.source.replace(originalImport + '\n', '')
-        if (!new RegExp(`\\b${model}\\b`).test(withoutImport)) {
-          const start = source.indexOf(originalImport + '\n')
-          change.edits.push({ start, end: start + originalImport.length + 1, text: '' })
+      if (change && original && model && change.edits.every(edit => edit.start >= original.end)) {
+        const { start, end } = original
+        const after = source.slice(end).match(/^\r?\n/)?.[0] ?? ''
+        const withoutImport = change.source.slice(0, start) + change.source.slice(end + after.length)
+        if (!/\/\*|\/\//.test(source.slice(start, end)) && !new RegExp(`\\b${model}\\b`).test(withoutImport)) {
+          change.edits.push({ start, end: end + after.length, text: '' })
           change.source = withoutImport
         }
       }
