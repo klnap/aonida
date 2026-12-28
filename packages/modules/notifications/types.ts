@@ -1,4 +1,4 @@
-export type NotificationChannel = 'inApp' | 'email'
+export type NotificationChannel = 'inApp' | 'email' | import('./channel-types.js').ExtensionChannel
 
 /** A stable resource identity. Presentation and authorization are resolved when the inbox is read. */
 export interface NotificationResource {
@@ -32,6 +32,7 @@ export interface NotificationEmailTemplate<T = Readonly<Record<string, unknown>>
 }
 
 export interface NotificationEmailJobInput {
+  readonly owner?: string
   readonly recipientId: string
   readonly type: string
   readonly data: Readonly<Record<string, unknown>>
@@ -121,6 +122,7 @@ export interface NotificationQuery {
 
 /** Recipient-scoped persistence. Implementations must include recipient identity in every read and mutation predicate. */
 export interface NotificationStorage {
+  readonly deliveries?: import('./channel-types.js').DeliveryStore
   create(input: StoredNotificationInput): Promise<'created' | 'duplicate' | 'ineligible'>
   list(input: NotificationQuery): Promise<NotificationPage>
   linkedResources(input: {

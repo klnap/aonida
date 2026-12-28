@@ -1,0 +1,50 @@
+import { Module, Operation } from 'aonida'
+import { createTestApp, createTestDatabase, fakeEmail } from 'aonida/testing'
+import { z } from 'zod'
+
+declare function verify<T>(value: T): void
+declare const request: Request
+declare const adminUrl: string
+
+const operation = Operation.mutation({
+  name: 'testing.record',
+  workflow: 'transactional',
+  idempotent: true,
+  access: { permission: 'documents:read' },
+  input: z.object({ value: z.string() }),
+  output: z.object({ value: z.string(), actor: z.string() }),
+  authorizeReplay: ({ actor, result }) => actor.id === result.actor,
+  run: ({ input, ctx }) => ({ value: input.value, actor: ctx.actor.id }),
+})
+const owner = Module({
+  name: 'testing',
+  modules: { optional: ['calendar'] },
+  operations: [operation],
+})
+
+const fake = fakeEmail()
+fake.failNext(new Error('controlled fixture failure'))
+const call = fake.calls.all[0]
+if (call) {
+  verify<number>(call.recipients)
+  verify<boolean>(call.hasText)
+  // @ts-expect-error call records do not expose message content
+  verify(call.text)
+}
+
+const migrations = './migrations'
+const database = await createTestDatabase({ adminUrl, migrations })
+try {
+  const app = await createTestApp({ models: [], modules: [owner], database: { url: database.url, migrations } })
+  try {
+    const result = await app.as(request, operation, { value: 'sample' }, { idempotencyKey: 'fixture-record-1' })
+    verify<string>(result.actor)
+    // @ts-expect-error execution results remain inferred
+    verify<number>(result.value)
+    // @ts-expect-error operation input stays schema-inferred
+    await app.as(request, operation, { value: 1 })
+  } finally { await app.cleanup() }
+} finally { await database.dispose() }
+
+// @ts-expect-error PostgreSQL setup requires an explicit migration directory
+await createTestDatabase({ adminUrl })

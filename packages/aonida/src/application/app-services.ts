@@ -65,8 +65,9 @@ import { checkKeys, unknownDeclaration } from '../declaration-checks.js'
 import { createJobsAPI, createJobTransactionAPI } from "../../../modules/jobs/jobs-runtime.js"
 import { createRedirectAPI, persistPublicationRedirects, validateRedirectConfiguration } from "../../../modules/redirects/redirects.js"
 import type { RedirectAPI } from "../../../modules/redirects/redirects.js"
+import type { NotificationResource as DeliveryResource } from '../../../modules/notifications/types.js'
 import { NotificationRegistry, createNotificationAPI } from "../../../modules/notifications/registry.js"
-import { canDeliverCommentEmail, createNotificationEmailDelivery, createNotificationEmailJob } from "../../../modules/notifications/email-delivery.js"
+import { canDeliverCommentEmail, channelJob, createNotificationEmailDelivery, createNotificationEmailJob } from "../../../modules/notifications/email-delivery.js"
 import type { NotificationAPI } from "../../../modules/notifications/registry.js"
 import { nativeModules } from './native-modules.js'
 import { referenceIndexFingerprint } from '../../../modules/content/integrity.js'
@@ -265,7 +266,9 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   for (const module of orderedModules) for (const block of module.blocks ?? []) blocks.register(block, module.name, fields)
   const richText = new RichTextFeatureRegistry(orderedModules)
   const notifications = new NotificationRegistry(orderedModules.flatMap(module =>
-    (module.notifications ?? []).map(definition => ({ ...definition, owner: module.name }))))
+    (module.notifications ?? []).map(definition => ({ ...definition, owner: module.name }))),
+    orderedModules.flatMap(module => (module.notificationChannels ?? []).map(channel => ({ owner: module.name, channel }))),
+    orderedModules.flatMap(module => (module.notificationOverrides ?? []).map(override => ({ source: module.name, override }))))
   const models = new ModelRegistry(config.models, orderedModules, fields, config)
   const permissions = new security.rbac.catalog(orderedModules, models.getAll())
   const events = new Set(orderedModules.flatMap(module => module.events ?? []))
@@ -484,40 +487,46 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const accessManagement = security.rbac.open(database, permissions, { logger, userFields, fieldTypes: fields, richText })
   const notificationEmailDelivery = email.deliveryAvailable && database?.jobs && database.documents.notifications
     ? createNotificationEmailDelivery() : undefined
-  const notificationEmailJob = notificationEmailDelivery && database?.documents.notifications
-    ? createNotificationEmailJob(notifications, async (userId, category, resource) => {
-      let profile
-      try { profile = await accessManagement.getOwnProfile(userId) }
-      catch (error) {
-        if (error instanceof OperationError && error.code === 'OPERATION_NOT_FOUND') return null
-        throw error
-      }
-      if (!profile) return null
-      if (resource) {
-        const { kind, id, stage } = resource
-        const model = schema.models.find(item => item.id === resource.model)
-        // Other resource kinds need their own visibility check before rendering.
-        if ((kind !== 'document' && kind !== 'document.comment') || !model || !isDocumentId(id) || (stage !== 'draft' && stage !== 'published') ||
-            (stage === 'published' && !model.publishing)) return null
-        const context = await accessManagement.operationContext(userId, crypto.randomUUID())
-        if (!context.authorization) return null
-        const actor = { type: 'user' as const, id: 'user:' + userId, name: profile.name, email: profile.email, ...context.authorization }
-        if (!canReadEditorialDocument(actor, model, stage)) return null
-        if (kind === 'document.comment' && !await canDeliverCommentEmail(database.documents.comments, actor, model, resource)) return null
-        const state = await project.get()
-        const locale = model.localization === 'none' ? undefined : resource.locale ?? state.defaultLocale
-        if (model.localization === 'none' ? resource.locale !== undefined : !locale || !effectiveModelLocales(model, state).includes(locale)) return null
-        const visible = await api.find({ model: model.id, stage, context, ...(locale && { locale }),
-          where: { id: { eq: id } }, pagination: { limit: 1 } })
-        if (!visible.results.some(record => record.id === id)) return null
-      }
-      const preferences = await database.documents.notifications!.preferences(userId)
-      return {
-        email: profile.email,
-        ...(typeof profile.profile.locale === 'string' && { locale: profile.profile.locale }),
-        emailEnabled: preferences.some(preference => preference.category === category && preference.channel === 'email' && preference.enabled),
-      }
-    }) : undefined
+  const notificationStore = database?.documents.notifications
+  const resolveRecipient = async (userId: string, category: string, resource: DeliveryResource | null) => {
+    if (!database || !notificationStore) return null
+    let profile
+    try { profile = await accessManagement.getOwnProfile(userId) }
+    catch (error) {
+      if (error instanceof OperationError && error.code === 'OPERATION_NOT_FOUND') return null
+      throw error
+    }
+    if (!profile) return null
+    if (resource) {
+      const { kind, id, stage } = resource
+      const model = schema.models.find(item => item.id === resource.model)
+      // Other resource kinds need their own visibility check before rendering.
+      if ((kind !== 'document' && kind !== 'document.comment') || !model || !isDocumentId(id) || (stage !== 'draft' && stage !== 'published') ||
+          (stage === 'published' && !model.publishing)) return null
+      const context = await accessManagement.operationContext(userId, crypto.randomUUID())
+      if (!context.authorization) return null
+      const actor = { type: 'user' as const, id: 'user:' + userId, name: profile.name, email: profile.email, ...context.authorization }
+      if (!canReadEditorialDocument(actor, model, stage)) return null
+      if (kind === 'document.comment' && !await canDeliverCommentEmail(database.documents.comments, actor, model, resource)) return null
+      const state = await project.get()
+      const locale = model.localization === 'none' ? undefined : resource.locale ?? state.defaultLocale
+      if (model.localization === 'none' ? resource.locale !== undefined : !locale || !effectiveModelLocales(model, state).includes(locale)) return null
+      const visible = await api.find({ model: model.id, stage, context, ...(locale && { locale }),
+        where: { id: { eq: id } }, pagination: { limit: 1 } })
+      if (!visible.results.some(record => record.id === id)) return null
+    }
+    const preferences = await notificationStore.preferences(userId)
+    return {
+      email: profile.email,
+      ...(typeof profile.profile.locale === 'string' && { locale: profile.profile.locale }),
+      emailEnabled: preferences.some(preference => preference.category === category && preference.channel === 'email' && preference.enabled),
+    }
+  }
+  const notificationEmailJob = notificationEmailDelivery ? createNotificationEmailJob(notifications, resolveRecipient, notificationStore?.deliveries) : undefined
+  if (notifications.hasExtensions && (!notificationStore?.deliveries || !database?.jobs))
+    throw new OperationError('INVALID_CONFIG', 'Notification channel extensions require durable notification and job storage.')
+  const extensionJob = notifications.hasExtensions && notificationStore?.deliveries
+    ? channelJob(notifications, notificationStore, notificationStore.deliveries, resolveRecipient) : undefined
   const notificationAPI = createNotificationAPI(notifications, database?.documents.notifications,
     database ? callback => database.transaction(callback) : undefined, notificationEmailDelivery)
   // These factories contribute handlers to Jobs. Resolve Jobs only when a handler runs.
@@ -555,7 +564,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     getApp: () => { if (!getApp) throw new OperationError('INVALID_CONFIG', 'Workflow needs an application host.'); return getApp() },
   },logger)
   if (database) await workflowRuntime.checkActivation()
-  const reservedJobs = [...workflowRuntime.jobs,publicationScheduling.job, contentReleases.job, ...(notificationEmailJob ? [notificationEmailJob] : [])]
+  const reservedJobs = [...workflowRuntime.jobs,publicationScheduling.job, contentReleases.job, ...(notificationEmailJob ? [notificationEmailJob] : []), ...(extensionJob ? [extensionJob] : [])]
   const importExportJobs = importExportBackground?.jobs ?? []
   for (const reserved of [...reservedJobs, ...importExportJobs]) if (registeredJobs.some(job => job.name === reserved.name)) throw new OperationError('INVALID_CONFIG', `Job name "${reserved.name}" is reserved by a native feature.`)
   const buildJobs = () => createJobsAPI([...registeredJobs, ...importExportJobs, ...reservedJobs] as import("../../../modules/jobs/jobs.js").JobDefinition[], database, lifecycle.signal, logger, async (record, actor, run) => {
@@ -683,6 +692,8 @@ function copyModule(module: Module): Module {
     ...(module.workflows ? { workflows: [...module.workflows] } : {}),
     ...(module.jobs ? { jobs: [...module.jobs] } : {}),
     ...(module.operations ? { operations: [...module.operations] } : {}),
+    ...(module.notificationOverrides ? { notificationOverrides: [...module.notificationOverrides] } : {}),
+    ...(module.notificationChannels ? { notificationChannels: [...module.notificationChannels] } : {}),
     ...(module.notifications ? { notifications: module.notifications.map(definition => ({ ...definition, channels: [...definition.channels] })) } : {}),
     ...(module.subscriptions ? { subscriptions: [...module.subscriptions] } : {}),
     ...(module.events ? { events: [...module.events] } : {}),

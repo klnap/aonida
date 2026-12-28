@@ -16,6 +16,21 @@ describe('isolated testing fakes', () => {
     expect(notify.calls.all).toHaveLength(1)
   })
 
+  test('email calls are sanitized and the next delivery failure is deterministic', async () => {
+    const email = fakeEmail()
+    const failure = new Error('injected provider failure')
+    email.failNext(failure)
+    const message = {
+      from: 'sender@example.test', to: ['reader@example.test', 'owner@example.test'],
+      subject: 'private subject', text: 'private message',
+    }
+    await expect(email.adapter.send(message)).rejects.toBe(failure)
+    expect(email.calls.all).toEqual([{ method: 'send', recipients: 2, hasHtml: false, hasText: true }])
+    expect(JSON.stringify(email.calls.all)).not.toContain('private')
+    await expect(email.adapter.send(message)).resolves.toBe(email.accepted)
+    expect(email.calls.all).toHaveLength(2)
+  })
+
   test('fake queue captures dispatch without executing handlers', async () => {
     const queue = fakeQueue()
     let ran = false

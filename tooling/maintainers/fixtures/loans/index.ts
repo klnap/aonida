@@ -1,8 +1,21 @@
 import { Module, Model, Operation, OperationError, api, auth, modules, type ModulePeers, type ModuleResolver } from 'aonida'
+import { Notification } from 'aonida/notifications'
 import { text } from 'aonida/fields'
 import { z } from 'zod'
 
+export const shipment = Notification({
+  name: 'inventory.shipped', category: 'inventory', channels: ['inApp', 'email'],
+  messageKey: 'modules.inventory.shipped',
+  validate: (input): input is { number: string } =>
+    typeof input === 'object' && input !== null && 'number' in input && typeof input.number === 'string',
+  email: {
+    owner: 'module:inventory',
+    present: ({ data }) => ({ subject: 'Shipped ' + data.number, preview: 'Shipped', body: 'Dispatched' }),
+  },
+})
+
 export const inventory = Module({
+  notifications: [shipment],
   name: 'inventory',
   models: [Model({
     name: 'reservation', localization: 'none',

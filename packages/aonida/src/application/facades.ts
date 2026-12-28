@@ -72,8 +72,10 @@ export const media: Runtime['media'] = methods(() => resolveApp('media').media, 
   upload: true,
   list: true,
   listVisual: true,
+  signRead: true,
   get: true,
   stat: true,
+  inspect: true,
   usage: true,
   renditions: true,
   createRendition: true,
@@ -168,9 +170,9 @@ export const notifications: App['notifications'] = Object.freeze({
   get categories() {
     return resolveApp('notifications').notifications.categories
   },
-  ...methods<Pick<App['notifications'], 'send' | 'prune'>>(
+  ...methods<Pick<App['notifications'], 'send' | 'prune' | 'delivery' | 'confirm'>>(
     () => resolveApp('notifications').notifications,
-    { send: true, prune: true },
+    { send: true, prune: true, delivery: true, confirm: true },
   ),
 })
 

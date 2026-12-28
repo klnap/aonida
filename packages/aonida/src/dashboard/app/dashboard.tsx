@@ -52,9 +52,11 @@ import { PendingPage } from '../layouts/navigation-progress.js'
 import { InterfaceLanguages, ShellControlsContext } from '../layouts/shell-controls.js'
 import type { ThemePreference } from '../layouts/shell-controls.js'
 import { ShellHost, Sidebar as PublicSidebar, Topbar } from '../layouts/shell.js'
-import { DashboardBrandingProvider, useDashboardBranding } from '../layouts/branding.js'
+import { DashboardBrandingProvider, useDashboardBranding, useDashboardTheme } from '../layouts/branding.js'
 import type { DashboardBranding } from '../layouts/branding.js'
 import { parseFilterExpression, supportsTrash } from 'aonida/contracts/dashboard'
+
+declare const __AONIDA_API_PATH__: string
 
 const unavailableBootstrap: DashboardBootstrap = {
   project: { initialized: false, locales: [], modelLocaleSelections: [] },
@@ -296,7 +298,8 @@ export function DashboardApp({ apiBaseUrl, richTextFeatures = [], richTextFeatur
   }, [queryClient])
   const [instance] = useState(createDashboardI18n)
   const configuration = useMemo(() => ({ home, navigation, pages, shell }), [home, navigation, pages, shell])
-  return <DashboardBrandingProvider branding={branding}><I18nextProvider i18n={instance}>
+  const defaultThemeScope = typeof location === 'undefined' ? '/api' : new URL(apiBaseUrl ?? (typeof __AONIDA_API_PATH__ === 'string' ? __AONIDA_API_PATH__ : '/api'), location.origin).href
+  return <DashboardBrandingProvider branding={branding} storageKey={branding?.theme?.storageKey ?? defaultThemeScope} migrateLegacyTheme={!branding?.theme?.storageKey}><I18nextProvider i18n={instance}>
     <MetadataProvider enabled={documentLanguage} metadata={metadata}>
     <DashboardErrorBoundary>
       <QueryClientProvider key={JSON.stringify([apiBaseUrl, generation])} client={queryClient}>
@@ -583,16 +586,7 @@ function RootRoute(): UI {
     }
   }, [playgroundScope])
   useEffect(() => () => sessionHolder.current?.dispose(), [])
-  const [theme, setTheme] = useState(readTheme)
-  useEffect(() => {
-    const root = document.documentElement
-    const media = window.matchMedia('(prefers-color-scheme: dark)')
-    const apply = (): void => { root.classList.toggle('dark', theme === 'dark' || theme === 'system' && media.matches); root.dataset.mode = theme }
-    apply()
-    media.addEventListener('change', apply)
-    try { localStorage.setItem('tbd-studio-theme', theme) } catch { /* The in-memory theme still applies. */ }
-    return () => media.removeEventListener('change', apply)
-  }, [theme])
+  const { mode: theme, setMode: setTheme } = useDashboardTheme()
   const currentMatch = useRouterState<DashboardRouterInstance, DashboardRouterInstance['state']['matches'][number] | undefined>({
     router, select: state => state.matches.at(-1),
   })
@@ -1341,6 +1335,5 @@ function getLocaleScope(bootstrap: DashboardBootstrap | undefined, route: Dashbo
   return { model, ...(documentId ? { documentId } : {}), singleton, ...resolveLocaleScope(bootstrap, model, locale), stage }
 }
 
-function readTheme(): ThemePreference { try { const value = localStorage.getItem('tbd-studio-theme'); return value === 'light' || value === 'dark' ? value : 'system' } catch { return 'system' } }
 function positive(value: unknown): number | undefined { const parsed = Number(value); return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined }
 function isStringRecord(value: unknown): value is Readonly<Record<string, string>> { return isRecord(value) && Object.values(value).every(item => typeof item === 'string') }

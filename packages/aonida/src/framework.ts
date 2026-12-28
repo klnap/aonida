@@ -58,7 +58,7 @@ export { normalizeRedirectSourcePath, normalizeRelativeRedirectPath, redirectReq
 export type { RedirectAPI, RedirectResolveResult, RedirectScopeAPI } from "../../modules/redirects/redirects.js"
 export type { RedirectPathOptions, RedirectModelPathOptions, RedirectsConfiguration } from "../../modules/redirects/redirects.js"
 export { Notification } from "../../modules/notifications/index.js"
-export type { NotificationAPI } from "../../modules/notifications/index.js"
+export type { NotificationAPI, ChannelDefinition as NotificationChannelDefinition, DeliveryAttempt as NotificationDeliveryAttempt, DeliveryIdentity as NotificationDeliveryIdentity, DeliveryStatus as NotificationDeliveryStatus } from "../../modules/notifications/index.js"
 export type { NotificationChannel, NotificationDefinition, NotificationPage, NotificationPreference, NotificationQuery, NotificationRecord, NotificationResource, NotificationSendInput, NotificationTypeInfo } from "../../modules/notifications/index.js"
 export type { HierarchyDatabaseOperations, HierarchyMode, HierarchyNode, HierarchyPlacement, HierarchySnapshot } from './database/types.js'
 export type { OrderingContext, OrderingDatabaseOperations, OrderingIdentity, OrderingItem, OrderingSnapshot, OrderingSource, OrderingSourcesSnapshot } from './database/types.js'

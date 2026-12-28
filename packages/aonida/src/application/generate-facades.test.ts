@@ -2,6 +2,8 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
+import { Operation } from './instance.js'
+import { z } from 'zod'
 import { Module } from '../models/module-definition.js'
 import { generateFacades, linkFacades, serverBindings } from './generate-facades.js'
 
@@ -61,16 +63,18 @@ test('temporary links restore earlier bindings on failed or diagnostic loads', a
     expect(await readFile(file, 'utf8')).toContain('inventory')
     await restore?.()
     expect(await readFile(file, 'utf8')).toBe(baseline)
+    const release = await linkFacades(root, ['inventory'])
+    await writeFile(file, 'concurrent local edit')
+    await release?.()
+    expect(await readFile(file, 'utf8')).toBe('concurrent local edit')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
 })
 
 test('Dashboard bindings expose only active Management methods and preserve wire types', async () => {
-  const { Operation } = await import('./instance.js')
-  const { z } = await import('zod')
   const schema = {
-    access: { permission: 'human' }, management: true,
+    access: { permission: 'human' as const }, management: true as const,
     input: z.strictObject({ quantity: z.string().transform(Number) }),
     output: z.object({ units: z.number() }),
     run: () => { throw Error('private-implementation') },
@@ -106,4 +110,39 @@ test('types only identical active named exports directly without changing runtim
   expect(serverBindings([inventory], { get inventory() { throw new Error('getter') } })).toEqual(original)
   const disabled = define({ enabled: false })
   expect(serverBindings([disabled], { inventory: disabled }).names).toEqual([])
+})
+
+test('a late unmanaged target leaves the entire previous generation and bootstrap intact', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'aonida-coherence-'))
+  try {
+    await generateFacades(root, [])
+    const path = (file: string) => join(root, '.aonida', file)
+    const snapshot = () => Promise.all(['facades.js', 'dashboard-facades.js', 'dashboard-facades.d.ts', 'facades.d.ts']
+      .map(file => readFile(path(file), 'utf8')))
+    await writeFile(path('facades.d.ts'), 'owned by the application')
+    const before = await snapshot()
+    const restore = await linkFacades(root, ['inventory'])
+    const inventory = Module({ name: 'inventory', api: { available: () => true } })()
+    try {
+      await expect(generateFacades(root, [inventory])).rejects.toThrow(/unmanaged/)
+    } finally { await restore?.() }
+    expect(await snapshot()).toEqual(before)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('declaration-only changes invalidate consumers without rewriting server JavaScript', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'aonida-invalidate-'))
+  try {
+    const registry = [Module({ name: 'inventory', api: { available: () => true } })()]
+    await generateFacades(root, registry)
+    const file = join(root, '.aonida', 'facades.js')
+    const before = await stat(file)
+    const dashboard = join(root, '.aonida', 'dashboard-facades.d.ts')
+    const expected = await readFile(dashboard, 'utf8')
+    await writeFile(dashboard, expected + '// obsolete declaration\n')
+    expect(await generateFacades(root, registry)).toBe(true)
+    expect(await readFile(dashboard, 'utf8')).toBe(expected)
+    expect((await stat(file)).ino).toBe(before.ino)
+    expect(await generateFacades(root, registry)).toBe(false)
+  } finally { await rm(root, { recursive: true, force: true }) }
 })

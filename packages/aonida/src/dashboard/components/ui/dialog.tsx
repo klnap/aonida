@@ -12,6 +12,7 @@ import { Kbd } from "./kbd.js"
 import { ScrollArea } from "./scroll-area.js"
 import { icons } from '../icons.js'
 import { useTranslation } from "react-i18next"
+import { useDashboardPortalContainer } from '../../layouts/branding.js'
 
 const ModalDialogContext = React.createContext(true)
 
@@ -26,7 +27,8 @@ function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
 }
 
 function DialogPortal({ ...props }: DialogPrimitive.Portal.Props) {
-  return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />
+  const container = useDashboardPortalContainer()
+  return <DialogPrimitive.Portal data-slot="dialog-portal" container={container ?? undefined} {...props} />
 }
 
 function DialogClose({ ...props }: DialogPrimitive.Close.Props) {

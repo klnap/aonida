@@ -748,7 +748,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       return result.status === 'forbidden' && !request.headers.has('x-api-key') ? authentication.roleActor(request) : result
     }), status: () => track(() => authentication.status()) }),
     notifications: Object.freeze({
-      ...notifications, send: tracked(notifications.send), prune: tracked(notifications.prune),
+      ...notifications, delivery: tracked(notifications.delivery), confirm: tracked(notifications.confirm), send: tracked(notifications.send), prune: tracked(notifications.prune),
     }),
     email: Object.freeze({ ...services.email, send: tracked(services.email.send) }),
     media: Object.freeze<Media>({
@@ -767,8 +767,10 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         return mediaCall(options, 'listMedia', models ?? [], context => services.media.list({ ...query, context }))
       },
       listVisual: (input, options) => mediaCall(options, 'listMedia', [input.model], context => services.media.listVisual({ ...input, context })),
+      signRead: (input, options) => mediaCall(options, 'downloadMediaFile', [input.model], context => services.media.signRead({ ...input, context })),
       get: (input, options) => mediaCall(options, 'downloadMediaFile', [input.model], context => services.media.get({ ...input, context })),
       stat: (input, options) => mediaCall(options, 'getMediaMetadata', [input.model], context => services.media.stat({ ...input, context })),
+      inspect: (input, options) => mediaCall(options, 'getMediaMetadata', [input.model], context => services.media.inspect({ ...input, context })),
       usage: (input, options) => mediaCall(options, 'getMediaUsage', [input.model], context => services.media.usage({ ...input, context })),
       renditions: (input, options) => mediaCall(options, 'listMediaRenditions', [input.model], context => services.media.renditions({ ...input, context })),
       createRendition: (input, options) => mediaCall(options, 'createMediaRendition', [input.model], context => services.media.createRendition({ ...input, context })),

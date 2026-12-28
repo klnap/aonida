@@ -258,6 +258,23 @@ Authentication is the native `auth` module. Configure [browser sessions and acce
 
 The scoped `notifications` service owns persistent in-app notifications. Configured email delivery uses a durable job per recipient and rechecks preferences and visibility before sending. Direct `app.email.send(...)` waits for provider acceptance. A missing adapter uses a development sink.
 
+### Application email branding
+
+Set `providers.email.branding` alongside `adapter` and `from` to share a visual identity across account messages and notifications. Use a readable sender name even when an email client blocks the logo.
+
+```ts
+const branding = {
+  name: 'Northwind',
+  logoUrl: 'https://assets.example.org/northwind.png',
+  theme: {
+    accentColor: '#1946ad',
+    button: { backgroundColor: '#1946ad', foregroundColor: '#ffffff', borderRadius: 6 },
+  },
+}
+```
+
+Use six-digit hex colors with sufficient contrast and an HTTPS image URL without credentials, query or fragment. The application validates and snapshots these settings. Templates own action destinations, labels, code validity and security guidance. Keep codes as strings to preserve leading zeroes.
+
 ### Email transport outcomes
 
 Configure `providers.email` with a server-side adapter and a sender. The same rendered message works with SMTP, Resend and custom adapters.
@@ -279,6 +296,16 @@ const email = {
 | Console | Skipped | No external send. Cannot enable account recovery. |
 
 Acceptance is a provider submission, not a delivery receipt. The notification worker sends to one destination per job and keeps the delivery key stable for bounded automatic retries. Never retry a whole partially accepted message. A terminal rejection needs correction. For an unknown outcome, reconcile with the original provider before any further submission. Provider deduplication windows are finite. A delivery key alone cannot make a late retry safe.
+
+### Opt-in notification channels
+
+Register a server adapter in a module's `notificationChannels` and include its ID in the notification definition's `channels`. Use `sms` or an owner-scoped ID such as `orders:chat`. Composition rejects duplicate IDs, foreign prefixes and missing adapters. The Dashboard exposes the available channels for each category. Extension delivery requires an explicit enabled preference, durable jobs and delivery storage.
+
+Resolve the current verified destination in `resolve(recipientId)`. Return `null` when unavailable. Implement `validate(destination)` for the transport. SMS also requires an international number with a leading plus sign. The worker rechecks consent before calling `send`. Keep destinations and provider credentials out of notification data. Honor the supplied abort signal.
+
+Return `accepted` for submission, `retryable` only for a proven pre-submission failure, `terminal` for permanent rejection and `unknown` for an ambiguous response. Throws and interrupted attempts remain uncertain. The worker records an attempt before external I/O. Inbox acknowledgement, email and each extension have independent outcomes.
+
+After authenticating a provider receipt, pass the original `{ deliveryId, channel, attemptId }` from the send callback to the server's `notifications.confirm`. Inspect `notifications.delivery({ deliveryId, channel })` for the current attempt, count and state. A stale receipt cannot confirm another attempt. Skipping an opted-out recipient adds no attempt.
 
 ### Localized notification email
 
@@ -354,6 +381,14 @@ import { media as mediaField } from 'aonida/fields'
 const cover = mediaField()
 const uploadCover = (file: File) => media.upload({ file, model: 'asset' })
 ```
+
+### Private delivery and revocation
+
+Use the authenticated file route for immediate revocation. Each GET or HEAD checks the current actor and the selected original or rendition before revealing length or reading bytes. Revocation affects the next request. Responses use `private, no-store`, support a single byte range, and omit validators. Conditional headers are ignored and never grant access. Cancelling a download releases the storage stream.
+
+Server code may call `app.media.signRead({ model, id, renditionId, ttlSeconds: 30 }, options)` with the viewer's authorization context when a short revocation delay is acceptable. Omit `renditionId` for the original. The provider must guarantee private storage, immutable representation keys and HTTPS read-only grants. A capability flag alone cannot issue a grant. A missing or unready representation or unsupported provider returns `null`. Keep the requested representation when falling back to authorized streaming.
+
+Treat the returned URL as a bearer credential. Never log or cache it. After a role change, a previously issued link can remain usable until the returned `expiresAt` (Unix milliseconds), at most 300 seconds from issuance. The application rechecks access for every new grant. Provider implementations must enforce the exact requested key and expiry.
 
 ## Raw storage
 

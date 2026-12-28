@@ -1,3 +1,4 @@
+import { isNotificationTransport } from '@aonida/modules/browser'
 declare const __AONIDA_API_PATH__: string
 import type { FilterExpression } from 'aonida/contracts/dashboard'
 import type { TranslationSuggestion } from '@aonida/modules/browser'
@@ -1955,11 +1956,11 @@ function isNotificationPage(value: unknown): value is NotificationPage {
     (value.nextCursor === null || isString(value.nextCursor)) && isNumber(value.unreadCount)
 }
 function isNotificationPreference(value: unknown): value is NotificationPreference {
-  return isRecord(value) && isString(value.category) && (value.channel === 'inApp' || value.channel === 'email') && typeof value.enabled === 'boolean'
+  return isRecord(value) && isString(value.category) && isNotificationTransport(value.channel) && typeof value.enabled === 'boolean'
 }
 function isNotificationTypeInfo(value: unknown): value is NotificationTypeInfo {
   return isRecord(value) && isString(value.name) && isString(value.category) && Array.isArray(value.channels) &&
-    value.channels.length > 0 && value.channels.every(channel => channel === 'inApp' || channel === 'email') &&
+    value.channels.length > 0 && value.channels.every(isNotificationTransport) &&
     typeof value.optional === 'boolean' && isString(value.messageKey)
 }
 
