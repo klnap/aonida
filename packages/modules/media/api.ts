@@ -51,6 +51,7 @@ export interface MediaReconcileReport {
 }
 
 export interface MediaAPI {
+  replace(input: MediaIdentity & { readonly expectedSourceVersion: string; readonly file: File; readonly context?: OperationContext }): Promise<{ readonly file: MediaMetadata; readonly sourceVersion: string }>
   list(input?: import('./catalog.js').MediaCatalogQuery): Promise<import('./catalog.js').MediaCatalogPage>
   usage(input: import('./catalog.js').MediaIdentity & { readonly page?: number; readonly limit?: number; readonly context?: import('../content/types.js').OperationContext }): Promise<import('./catalog.js').MediaUsagePage>
   deleteMany(input: readonly import('./catalog.js').MediaIdentity[], context?: import('../content/types.js').OperationContext): Promise<readonly import('./catalog.js').MediaDeleteResult[]>
@@ -72,7 +73,7 @@ export interface MediaAPI {
   upload(input: MediaUploadInput): Promise<{ readonly document: import('../content/types.js').LocalDocument; readonly file: MediaMetadata }>
   /** Server-only grant. Use get instead when the next request must honor revocation. */
   signRead(input: import('./catalog.js').MediaIdentity & { readonly renditionId?: string; readonly ttlSeconds: number; readonly context?: OperationContext }): Promise<{ readonly url: string; readonly expiresAt: number } | null>
-  get(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly start?: number; readonly end?: number; readonly context?: import('../content/types.js').OperationContext }): Promise<Omit<import('aonida/storage').StorageObjectBody, 'key'> | null>
+  get(input: { readonly model: string; readonly id: string; readonly sourceVersion?: string; readonly renditionId?: string; readonly start?: number; readonly end?: number; readonly context?: import('../content/types.js').OperationContext }): Promise<Omit<import('aonida/storage').StorageObjectBody, 'key'> | null>
   stat(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly context?: import('../content/types.js').OperationContext }): Promise<MediaMetadata | null>
   inspect(input: { readonly model: string; readonly id: string; readonly context?: import('../content/types.js').OperationContext }): Promise<import('./metadata.js').MediaInspection | null>
 }
@@ -179,7 +180,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
         }
       }
     }
-    try { await adapter.delete(object.objectKey) }
+    try { if (!await media.sharedKey(object, 'object')) await adapter.delete(object.objectKey) }
     catch {
       if (object.uploadIntent?.multipart) await media.updateUploadIntent({ model, id, intent: { ...object.uploadIntent,
         multipart: { ...object.uploadIntent.multipart, cleanupStatus: 'failed' } } })
@@ -191,10 +192,17 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const renditionAdapter = storageFor(rendition.storage)
       if (!renditionAdapter) return 'cleanup-failed' as const
       try {
-        if (await renditionAdapter.stat(rendition.objectKey)) await renditionAdapter.delete(rendition.objectKey)
+        if (!await media.sharedKey(rendition, rendition) && await renditionAdapter.stat(rendition.objectKey)) await renditionAdapter.delete(rendition.objectKey)
         await media.removeRendition({ model, id, renditionId: rendition.renditionId })
       } catch { return 'cleanup-failed' as const }
     }
+    for (const prior of await media.retainedSources({ model, id })) {
+      const owner = storageFor(prior.storage)
+      if (!owner) return 'cleanup-failed' as const
+      try { if (!await media.sharedKey({ model, id, ...prior }, 'history')) await owner.delete(prior.objectKey) }
+      catch { return 'cleanup-failed' as const }
+    }
+    await media.removeSources({ model, id })
     await media.removeObject({ model, id })
     return 'cleaned' as const
   })
@@ -588,7 +596,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     await transaction(async (_tx, db) => {
       const journal = dbMedia(db)
       const locked = await journal.lockObject({ model: model.id, id: input.id })
-      if (!locked || locked.state !== 'ready' || locked.storage !== object.storage) throw new OperationError('CONCURRENCY_CONFLICT', 'The original asset changed during rendition creation.')
+      if (!locked || locked.state !== 'ready' || locked.storage !== object.storage || locked.objectKey !== object.objectKey) throw new OperationError('CONCURRENCY_CONFLICT', 'The original asset changed during rendition creation.')
       await journal.putRendition(staged)
     })
     let storedKey: string | undefined
@@ -597,7 +605,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const journal = dbMedia(db)
       const original = await journal.lockObject({ model: model.id, id: input.id })
       const current = await journal.lockRendition({ model: model.id, id: input.id, renditionId })
-      if (!original || original.state !== 'ready' || !current || current.state !== 'staged' || original.storage !== staged.storage) {
+      if (!original || original.state !== 'ready' || !current || current.state !== 'staged' || original.storage !== staged.storage || original.objectKey !== object.objectKey) {
         throw new OperationError('CONCURRENCY_CONFLICT', 'The asset or rendition reservation changed during processing.')
       }
       if (source) {
@@ -667,16 +675,97 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
         if (current?.state !== 'staged' || current.storage !== staged.storage || current.objectKey !== staged.objectKey) return
         const key = storedKey ?? staged.objectKey
         // A provider can return an existing content-addressed key instead of our random key.
-        const ownsKey = (entry: { storage: string; objectKey: string }) =>
-          entry.storage === staged.storage && entry.objectKey === key
-        const shared = key !== staged.objectKey && ((await journal.listObjects()).some(ownsKey) ||
-          (await journal.listAllRenditions()).some(ownsKey))
+        const shared = await journal.sharedKey({ ...current, objectKey: key }, current)
         if (!shared && await storage.stat(key)) await storage.delete(key)
         await journal.removeRendition({ model: model.id, id: input.id, renditionId })
       }).catch(() => undefined) // Keep unresolved reservations for reconciliation.
       if (cancelled) source?.signal?.throwIfAborted()
       throw error
     })
+  }
+
+  async function writeUpload(input: MediaUploadInput, replacement?: { id: string; version: string; adapter: StorageAdapter }) {
+    const { model, adapter: fallback } = modelFor(input.model)
+    const adapter = replacement?.adapter ?? uploadAdapter(model, fallback, input.destination)
+    if (!replacement) requireLifecycleAction(model, 'create')
+    const filename = sanitizeFilename(input.filename)
+    const declared = input.contentType?.split(';', 1)[0]?.trim().toLowerCase()
+    if (model.upload!.destinations && declared && declared !== 'application/octet-stream' && !isMimeAllowed(model.upload!.mimeTypes, declared)) {
+      throw new OperationError('INVALID_OPERATION', 'The declared file type is not allowed.', { errorReason: 'mediaTypeNotAllowed', params: { mime: declared } })
+    }
+    const { stream, sample } = await prefix(input.body, 256 * 1024)
+    const id = createDocumentId(model.idPrefix)
+    activeUploads.add(id)
+    try {
+      const detected = sniff(sample)
+      if (!sample.byteLength) throw new OperationError('INVALID_OPERATION', 'The uploaded file is empty.', { errorReason: 'emptyUpload' })
+      if (!detected) throw new OperationError('INVALID_OPERATION', 'The uploaded file format is not supported or its signature is invalid.', { errorReason: 'mediaFormatInvalid' })
+      if (['text/html', 'image/svg+xml', 'application/xhtml+xml'].includes(detected.mime)) throw new OperationError('INVALID_OPERATION', 'Active HTML and SVG uploads are not allowed.', { errorReason: 'mediaActiveContentBlocked' })
+      const kind = mimeKind(detected.mime)
+      if ((input.kind && kind !== input.kind) || (input.kinds && !input.kinds.includes(kind))) {
+        throw new OperationError('INVALID_OPERATION', 'This media type is not accepted by the picker.', { errorReason: 'mediaTypeUnsupported' })
+      }
+      if (!isMimeAllowed(model.upload!.mimeTypes, detected.mime)) throw new OperationError('INVALID_OPERATION', `File type "${detected.mime}" is not allowed for model "${model.id}".`, { errorReason: 'mediaTypeNotAllowed', params: { mime: detected.mime } })
+      const data: Record<string, import("../../aonida/src/models/types.js").JsonValue> = { ...input.data }
+      const filenameField = model.fields.find(field => field.name === 'name' && field.dataType === 'string') ?? model.fields.find(field => field.dataType === 'string')
+      if (filenameField && !Object.hasOwn(data, filenameField.name)) data[filenameField.name] = filename
+      const imageDimensions = dimensions(sample, detected.mime)
+      if (detected.mime.startsWith('image/') && imageDimensions.width !== undefined && imageDimensions.height !== undefined && (imageDimensions.width < 1 || imageDimensions.height < 1)) throw new OperationError('INVALID_OPERATION', 'Image dimensions are invalid.', { errorReason: 'mediaImageDimensionsInvalid' })
+      if (imageDimensions.width && imageDimensions.height && (imageDimensions.width > 100_000 || imageDimensions.height > 100_000 || imageDimensions.width * imageDimensions.height > 200_000_000)) throw new OperationError('INVALID_OPERATION', 'Image dimensions exceed the supported preview limits.', { errorReason: 'mediaPreviewDimensionsExceeded' })
+      const reference = { model: model.id, id }
+      const reservation: MediaObjectRecord = { ...reference, objectKey: randomUUID(), state: 'staged', storage: adapter.id, createdAt: new Date().toISOString() }
+      await transaction(async (_tx, db) => dbMedia(db).putObject(reservation))
+      const stage = async (journal: ReturnType<typeof dbMedia>) => {
+        const reserved = await journal.lockObject(reference)
+        if (reserved?.state !== 'staged') throw new OperationError('UPLOAD_FAILED', 'The upload reservation is unavailable.', { errorReason: 'mediaUploadReservationUnavailable' })
+        const metadata = await adapter.put({ key: reservation.objectKey, body: stream, contentType: detected.mime, filename, maxBytes: model.upload!.maxSizeBytes, ...imageDimensions })
+        if (replacement && metadata.key !== reservation.objectKey) await journal.bindStagedSource(reservation, metadata.key)
+        return metadata
+      }
+      // Persist provider-assigned keys before validating and switching the active pointer.
+      const staged = replacement ? await transaction((_tx, db) => stage(dbMedia(db))) : undefined
+      return await transaction(async (tx, db) => {
+        const journal = dbMedia(db)
+        if (staged) {
+          const locked = await journal.lockObject(reference)
+          if (locked?.state !== 'staged' || locked.objectKey !== staged.key)
+            throw new OperationError('CONCURRENCY_CONFLICT', 'The replacement reservation changed.')
+        }
+        const metadata = staged ?? await stage(journal)
+        const extraction = await inspectStoredMedia(adapter, metadata, detected.mime)
+        const currentSource = await adapter.stat(metadata.key)
+        const currentExtraction = sameMediaSource(metadata, currentSource) ? extraction : staleMediaInspection(extraction.inspection)
+        const storedDetails = withInspection({ ...fileDetails(metadata), ...currentExtraction.details }, currentExtraction.inspection)
+        const file = { ...enrich(metadata), ...(publicMediaFile(storedDetails) ?? {}) }
+        const sourceVersion = mediaSourceVersion(metadata)
+        if (replacement) {
+          if (!sameMediaSource(metadata, currentSource) || sourceVersion === replacement.version ||
+              extraction.inspection.warnings.some(warning => warning.code === 'source-changed' || warning.code === 'malformed'))
+            throw new OperationError('CONCURRENCY_CONFLICT', 'Replacement storage did not provide a distinct stable source.')
+          const target = { model: model.id, id: replacement.id }
+          const original = await journal.lockObject(target)
+          const prior = original && original.storage === adapter.id ? await adapter.stat(original.objectKey) : null
+          if (!original || original.state !== 'ready' || original.kind !== kind || !prior ||
+              mediaSourceVersion(prior) !== replacement.version || original.objectKey === metadata.key)
+            throw new OperationError('CONCURRENCY_CONFLICT', 'The asset changed during replacement.')
+          await tx.assertRecordAccess({ ...target, operation: 'update', ...(input.context ? { context: input.context } : {}) })
+          const document = await tx.findById({ ...target, ...(input.context ? { context: input.context } : {}) })
+          if (!document) throw new OperationError('OPERATION_NOT_FOUND', 'The asset is unavailable.')
+          await journal.archiveSource({ ...target, version: replacement.version, storage: original.storage, objectKey: original.objectKey })
+          await journal.putObject({ ...reservation, ...target, objectKey: metadata.key, kind, state: 'ready', file: storedDetails, uploadIntent: null })
+          await journal.removeObject(reference)
+          if (publiclyDelivered(model, target.id)) await enqueuePublicMediaChange(db, model.id, target.id, 'updated')
+          return { document, file, sourceVersion }
+        }
+        await journal.putObject({ ...reservation, objectKey: metadata.key, kind: file.kind, state: 'ready', file: storedDetails })
+        const document = await tx.create({ ...reference, data, context: { ...input.context, action: 'media.upload' } })
+        if (!model.contentPublic && publiclyDelivered(model, id)) await enqueuePublicMediaChange(db, model.id, id, 'created')
+        return { document, file, sourceVersion }
+      })
+    } finally {
+      activeUploads.delete(id)
+      await stream.cancel().catch(() => undefined)
+    }
   }
 
   const media: MediaAPI = {
@@ -960,7 +1049,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
               try { return await adapter.stat(current.objectKey) ? 'ready' as const : 'missing' as const }
               catch { return 'storage-unavailable' as const }
             }
-            if (await adapter.stat(current.objectKey)) await adapter.delete(current.objectKey)
+            if (!await media.sharedKey(current, current) && await adapter.stat(current.objectKey)) await adapter.delete(current.objectKey)
             await media.removeRendition({ model: entry.model, id: entry.id, renditionId: entry.renditionId })
             return 'cleaned' as const
           })
@@ -974,6 +1063,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const renditionObjects = await database?.documents.media?.listAllRenditions() ?? []
       const reported = new Set([
         ...[...known.values(), ...current].map(object => `${object.storage}/${object.objectKey}`),
+        ...(await queryMedia().retainedSources()).map(object => `${object.storage}/${object.objectKey}`),
         ...renditionObjects.map(object => `${object.storage}/${object.objectKey}`),
       ])
       for (const adapter of storageAdapters) {
@@ -988,56 +1078,30 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       }
       return { indexed, cleaned, issues }
     },
-    async upload(input: MediaUploadInput) {
-      const { model, adapter: fallback } = modelFor(input.model)
-      const adapter = uploadAdapter(model, fallback, input.destination)
-      requireLifecycleAction(model, 'create')
-      const filename = sanitizeFilename(input.filename)
-      const declared = input.contentType?.split(';', 1)[0]?.trim().toLowerCase()
-      if (model.upload!.destinations && declared && declared !== 'application/octet-stream' && !isMimeAllowed(model.upload!.mimeTypes, declared)) {
-        throw new OperationError('INVALID_OPERATION', 'The declared file type is not allowed.', { errorReason: 'mediaTypeNotAllowed', params: { mime: declared } })
-      }
-      const { stream, sample } = await prefix(input.body, 256 * 1024)
-      const id = createDocumentId(model.idPrefix)
-      activeUploads.add(id)
-      try {
-        const detected = sniff(sample)
-        if (!sample.byteLength) throw new OperationError('INVALID_OPERATION', 'The uploaded file is empty.', { errorReason: 'emptyUpload' })
-        if (!detected) throw new OperationError('INVALID_OPERATION', 'The uploaded file format is not supported or its signature is invalid.', { errorReason: 'mediaFormatInvalid' })
-        if (['text/html', 'image/svg+xml', 'application/xhtml+xml'].includes(detected.mime)) throw new OperationError('INVALID_OPERATION', 'Active HTML and SVG uploads are not allowed.', { errorReason: 'mediaActiveContentBlocked' })
-        const kind = mimeKind(detected.mime)
-        if ((input.kind && kind !== input.kind) || (input.kinds && !input.kinds.includes(kind))) {
-          throw new OperationError('INVALID_OPERATION', 'This media type is not accepted by the picker.', { errorReason: 'mediaTypeUnsupported' })
-        }
-        if (!isMimeAllowed(model.upload!.mimeTypes, detected.mime)) throw new OperationError('INVALID_OPERATION', `File type "${detected.mime}" is not allowed for model "${model.id}".`, { errorReason: 'mediaTypeNotAllowed', params: { mime: detected.mime } })
-        const data: Record<string, import("../../aonida/src/models/types.js").JsonValue> = { ...input.data }
-        const filenameField = model.fields.find(field => field.name === 'name' && field.dataType === 'string') ?? model.fields.find(field => field.dataType === 'string')
-        if (filenameField && !Object.hasOwn(data, filenameField.name)) data[filenameField.name] = filename
-        const imageDimensions = dimensions(sample, detected.mime)
-        if (detected.mime.startsWith('image/') && imageDimensions.width !== undefined && imageDimensions.height !== undefined && (imageDimensions.width < 1 || imageDimensions.height < 1)) throw new OperationError('INVALID_OPERATION', 'Image dimensions are invalid.', { errorReason: 'mediaImageDimensionsInvalid' })
-        if (imageDimensions.width && imageDimensions.height && (imageDimensions.width > 100_000 || imageDimensions.height > 100_000 || imageDimensions.width * imageDimensions.height > 200_000_000)) throw new OperationError('INVALID_OPERATION', 'Image dimensions exceed the supported preview limits.', { errorReason: 'mediaPreviewDimensionsExceeded' })
-        const reference = { model: model.id, id }
-        const reservation: MediaObjectRecord = { ...reference, objectKey: randomUUID(), state: 'staged', storage: adapter.id, createdAt: new Date().toISOString() }
-        await transaction(async (_tx, db) => dbMedia(db).putObject(reservation))
-        return await transaction(async (tx, db) => {
-          const journal = dbMedia(db)
-          const reserved = await journal.lockObject(reference)
-          if (reserved?.state !== 'staged') throw new OperationError('UPLOAD_FAILED', 'The upload reservation is unavailable.', { errorReason: 'mediaUploadReservationUnavailable' })
-          const metadata = await adapter.put({ key: reservation.objectKey, body: stream, contentType: detected.mime, filename, maxBytes: model.upload!.maxSizeBytes, ...imageDimensions })
-          const extraction = await inspectStoredMedia(adapter, metadata, detected.mime)
-          const currentSource = await adapter.stat(metadata.key)
-          const currentExtraction = sameMediaSource(metadata, currentSource) ? extraction : staleMediaInspection(extraction.inspection)
-          const storedDetails = withInspection({ ...fileDetails(metadata), ...currentExtraction.details }, currentExtraction.inspection)
-          const file = { ...enrich(metadata), ...(publicMediaFile(storedDetails) ?? {}) }
-          await journal.putObject({ ...reservation, objectKey: metadata.key, kind: file.kind, state: 'ready', file: storedDetails })
-          const document = await tx.create({ ...reference, data, context: { ...input.context, action: 'media.upload' } })
-          if (!model.contentPublic && publiclyDelivered(model, id)) await enqueuePublicMediaChange(db, model.id, id, 'created')
-          return { document, file }
-        })
-      } finally {
-        activeUploads.delete(id)
-        await stream.cancel().catch(() => undefined)
-      }
+    async upload(input) {
+      const { document, file } = await writeUpload(input)
+      return { document, file }
+    },
+    async replace(input) {
+      checkIdentity(input)
+      const { model } = modelFor(input.model)
+      requireLifecycleAction(model, 'update')
+      const target = { model: model.id, id: input.id, ...(input.context ? { context: input.context } : {}) }
+      await api.assertRecordAccess({ ...target, operation: 'update' })
+      const current = await queryMedia().findObject(target)
+      if (!current || current.state !== 'ready' || !current.kind || !await assertDocument(model.id, input.id, input.context))
+        throw new OperationError('OPERATION_NOT_FOUND', 'A ready asset is required for replacement.')
+      const adapter = storageFor(current.storage)
+      if (!adapter || !/^[a-f0-9]{64}$/.test(input.expectedSourceVersion))
+        throw new OperationError('INVALID_OPERATION', 'A known storage provider and source version are required.')
+      const prior = await adapter.stat(current.objectKey)
+      if (!prior || mediaSourceVersion(prior) !== input.expectedSourceVersion)
+        throw new OperationError('CONCURRENCY_CONFLICT', 'The asset changed before replacement.')
+      const { file, sourceVersion } = await writeUpload({
+        model: model.id, ...(input.context ? { context: input.context } : {}), filename: input.file.name, contentType: input.file.type,
+        body: input.file.stream(), kind: current.kind, data: {},
+      }, { id: input.id, version: input.expectedSourceVersion, adapter })
+      return { file, sourceVersion }
     },
     async signRead(input) {
       const { model } = modelFor(input.model)
@@ -1066,6 +1130,27 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     async get(input) {
       const { model, adapter: fallback } = modelFor(input.model)
       if (!await assertDocument(model.id, input.id, input.context)) return null
+      if (input.sourceVersion !== undefined) {
+        if (input.renditionId !== undefined || !/^[a-f0-9]{64}$/.test(input.sourceVersion)) return null
+        await api.assertRecordAccess({ model: model.id, id: input.id, operation: 'update', ...(input.context ? { context: input.context } : {}) })
+        const journal = queryMedia()
+        const current = await journal.findObject(input)
+        if (current?.state !== 'ready') return null
+        const retained = (await journal.retainedSources(input)).find(source => source.version === input.sourceVersion)
+        const source = retained ?? current
+        const adapter = storageFor(source.storage)
+        if (!adapter) return null
+        if ((input.start !== undefined || input.end !== undefined) && !adapter.capabilities.rangeReads)
+          throw new OperationError('INVALID_OPERATION', 'Storage does not support byte-range reads.')
+        const result = await adapter.get({ key: source.objectKey, ...(input.start !== undefined && { start: input.start }), ...(input.end !== undefined && { end: input.end }) })
+        if (!result) return null
+        if (mediaSourceVersion(result) !== input.sourceVersion) {
+          await result.body.cancel()
+          return null
+        }
+        const { key: _key, ...safe } = result
+        return safe
+      }
       if (input.renditionId !== undefined) {
         const rendition = await queryMedia().findRendition({ model: model.id, id: input.id, renditionId: input.renditionId })
         if (!rendition || rendition.state !== 'ready') return null

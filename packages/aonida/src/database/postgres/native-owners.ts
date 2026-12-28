@@ -237,7 +237,21 @@ nativeMigrations.push({
   },
 })
 
+const sourceMigration = 'Native0002_media'
+const sourceTable = (schema: 'aonida_media' | 'public') => `CREATE TABLE ${schema}.media_source_versions (
+  model text NOT NULL, asset_id text NOT NULL, source_version text NOT NULL,
+  storage text NOT NULL, object_key text NOT NULL, retired_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (model, asset_id, source_version)
+)`
+nativeMigrations.push({
+  name: sourceMigration,
+  class: class extends Migration {
+    override up() { this.addSql(sourceTable('aonida_media')) }
+  },
+})
+
 function historyFor(id: string) {
+  if (id === 'media') return ['Native0001_media', sourceMigration]
   if (id === 'notifications') return ['Native0001_notifications', notificationDeliveryMigration]
   if (id === 'jobs') return ['Native0001_jobs', jobsMigration]
   if (id === 'localization') return ['Native0001_localization', routingMigration]
@@ -248,7 +262,7 @@ function historyFor(id: string) {
 const extras = ['edit_evidence', 'field_leases', 'tags', 'tag_assignments']
 const sharedName = (name: string) => ['tags', 'tag_assignments'].includes(name) ? 'aonida_' + name : name
 function inventory(owner: NativeOwner) {
-  return [...Object.keys(owner.tables), ...(owner.id === 'content' ? extras : owner.id === 'auth' ? authTables : [])]
+  return [...Object.keys(owner.tables), ...(owner.id === 'media' ? ['media_source_versions'] : owner.id === 'content' ? extras : owner.id === 'auth' ? authTables : [])]
 }
 
 export async function sharedStorage(db: Database) {
@@ -338,7 +352,9 @@ export async function nativeStatuses(db: Database, hierarchy: boolean, upgrading
       ? deliveryRows.length !== 1 || deliveryRows.some(r => r.nspname !== (shared ? 'public' : schema) || r.relkind !== 'r' || r.foreign_edge ||
         ['delivery_id', 'channel', 'attempt_id', 'state', 'attempts', 'updated_at'].some(column => !r.columns.includes(column)))
       : deliveryRows.length !== 0)
-    const conflict = invalidJobs || invalidRouting || invalidNotificationDeliveries || (shared && !status.applied && !canCreate) || invalidAvatar || invalidEvidence || (id === 'workflows' || id === 'operations') && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
+    const invalidSources = id === 'media' && invalidTable('media_source_versions', 2,
+      ['model', 'asset_id', 'source_version', 'storage', 'object_key', 'retired_at'])
+    const conflict = invalidSources || invalidJobs || invalidRouting || invalidNotificationDeliveries || (shared && !status.applied && !canCreate) || invalidAvatar || invalidEvidence || (id === 'workflows' || id === 'operations') && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
       tables[r.relname]!.split(' ').some(column => !r.columns.includes(column)) || status.applied && r.foreign_edge)
       || id === 'auth' && authTables.some(name => !rows.some(r => r.nspname === 'auth' && r.relname === name &&
         r.relkind === 'r' && (!status.applied || !r.foreign_edge)))
@@ -361,6 +377,12 @@ export async function migrateNative(em: EntityManager, migrator: Migrator, hiera
     const migrations = historyFor(owner.slice('native:'.length)).slice(count)
     // After consolidation the original namespace no longer exists. Apply this exact
     // successor and append its receipt to the relocated owner ledger in the same transaction.
+    if (shared && owner === 'native:media' && count === 1 && migrations.length === 1 && migrations[0] === sourceMigration) {
+      await db.execute(sql.raw(sourceTable('public')))
+      await db.execute(sql`INSERT INTO public.${sql.identifier(nativeHistory('media'))} (name) VALUES (${sourceMigration})`)
+      owners.push({ owner, schema, applied: [sourceMigration] })
+      continue
+    }
     if (shared && owner === 'native:jobs' && count === 1 && migrations.length === 1 && migrations[0] === jobsMigration) {
       await db.execute(sql.raw('ALTER TABLE public.cms_job_execution ' + jobColumns))
       await db.execute(sql`INSERT INTO public.${sql.identifier(nativeHistory('jobs'))} (name) VALUES (${jobsMigration})`)
