@@ -23,7 +23,9 @@ export async function writeTranslationCatalogs(root: string, discovery: FeatureD
     groups.set(key, group)
   }
   // Validate both channels before replacing either generated entry.
-  for (const { owner, channel, entries } of groups.values()) {
+  const englishTypes = new Map<CatalogGroup, string>()
+  for (const group of groups.values()) {
+    const { owner, channel, entries } = group
     const resources = new Map<string, string>()
     for (const { locale, file } of entries) {
       const tag = Intl.getCanonicalLocales(locale)[0]!
@@ -40,6 +42,8 @@ export async function writeTranslationCatalogs(root: string, discovery: FeatureD
       return parseMessages((await import(/* @vite-ignore */ url.href)).default, relative(root, file))
     }
     const english = await load(source)
+    // Plain default exports widen messages to string. Preserve placeholders in the generated type only.
+    englishTypes.set(group, JSON.stringify(english))
     for (const [locale, file] of resources) {
       if (locale === 'en') continue
       const messages = await load(file)
@@ -70,7 +74,7 @@ export async function writeTranslationCatalogs(root: string, discovery: FeatureD
         lines.push(`import ${name} from ${quote(path)}`)
         return `${quote(Intl.getCanonicalLocales(item.locale)[0]!)}: ${name}`
       })
-      exports.push(`${quote(`${group.owner}:${group.channel}`)}: defineCatalog({ owner: ${quote(group.owner)}, channel: ${quote(group.channel)}, english: ${base}En, translations: { ${localeImports.join(', ')} } })`)
+      exports.push(`${quote(`${group.owner}:${group.channel}`)}: defineCatalog({ owner: ${quote(group.owner)}, channel: ${quote(group.channel)}, english: ${base}En as ${englishTypes.get(group)}, translations: { ${localeImports.join(', ')} } })`)
     })
     lines.push(`export const catalogs = { ${exports.join(', ')} } as const`, '')
     const path = resolve(target, `i18n-${channel}.ts`)
