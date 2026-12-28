@@ -124,7 +124,20 @@ test('development recovery distinguishes a resolved restart from stale or untrus
     try {
       const { developmentStatus, recordDevelopment } = await import('./development-status.js')
       const path = join(root, '.aonida', 'development.json')
+      const otherRoot = join(root, 'other-app')
       expect((await developmentStatus()).status).toBe('unavailable')
+      expect((await developmentStatus(otherRoot)).status).toBe('unavailable')
+      await recordDevelopment({ phase: 'configuration', code: 'MISSING_DEPENDENCY', diagnostic: {
+        code: 'MISSING_DEPENDENCY', severity: 'error', capability: 'application', status: 'misconfigured',
+        phase: 'configuration', owner: 'orders', declarationPath: 'modules.required',
+        dependencyChain: ['orders', 'inventory'], message: 'secret-sentinel',
+        remediation: 'secret-sentinel',
+      } })
+      expect(await readFile(path, 'utf8')).not.toContain('secret-sentinel')
+      expect(await developmentStatus()).toMatchObject({
+        status: 'failed', diagnostic: { owner: 'orders', dependencyChain: ['orders', 'inventory'] },
+      })
+      expect((await developmentStatus(otherRoot)).status).toBe('unavailable')
       for (const [phase, code, status] of [
         ['configuration', 'INVALID_CONFIG', 'failed'],
         ['startup', undefined, 'starting'],

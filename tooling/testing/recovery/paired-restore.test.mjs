@@ -340,6 +340,7 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
     const userId = authenticated.actor.id.replace(/^user:/, '')
     const uploaded = await sourceHost.app.media.upload({ file: new File([original], 'recovery.png', { type: 'image/png' }) }, access)
     const asset = { model: 'asset', id: uploaded.document.id }
+    const expectedSourceVersion = (await sourceHost.app.media.inspect(asset, access)).sourceVersion
     const uploadedPixel = await sourceHost.app.media.upload({ file: new File([pixel], 'recovery-pixel.png', { type: 'image/png' }) }, access)
     const pixelAsset = { model: 'asset', id: uploadedPixel.document.id }
     const rendition = await sourceHost.app.media.createServerRendition({ ...pixelAsset,
@@ -389,9 +390,14 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
             const changedTitle = await sourceHost.services.api.update({ model: 'story', id: story.id, locale: 'pl',
               expectedVersion: draftPl.version, data: { title: 'Changed after recovery point' } })
             expect(changedTitle.title).toBe('Changed after recovery point')
+            const newer = await sourceHost.app.media.replace({
+              ...asset, expectedSourceVersion, file: new File([changed], 'changed.png', { type: 'image/png' }),
+            }, access)
+            expect(newer.sourceVersion).not.toBe(expectedSourceVersion)
+            const newerFile = await sourceHost.app.media.get(asset, access)
+            expect(Buffer.from(await new Response(newerFile.body).arrayBuffer())).toEqual(changed)
             await sourceHost.authentication.revokeUserSessions(userId)
             await writeFile(revocations, JSON.stringify([userId]), { flag: 'wx', mode: 0o600 })
-            await writeFile(join(sourceStorage, 'after-snapshot.bin'), changed)
             dispatchPhase = 'source'
             const delivered = await sourceHost.app.processOutbox({ limit: 10 })
             expect(delivered).toMatchObject({ accepted: 1, retrying: 1 })
@@ -510,6 +516,7 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
             await expect(restoredHost.app.media.get(pixelAsset)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
             const mediaFile = await restoredHost.app.media.get(asset, freshAccess)
             expect(Buffer.from(await new Response(mediaFile.body).arrayBuffer())).toEqual(original)
+            expect((await restoredHost.app.media.inspect(asset, freshAccess)).sourceVersion).toBe(expectedSourceVersion)
             const pixelFile = await restoredHost.app.media.get(pixelAsset, freshAccess)
             expect(Buffer.from(await new Response(pixelFile.body).arrayBuffer())).toEqual(pixel)
             expect(await renditionVersion(targetPool)).toBe(versionKey)

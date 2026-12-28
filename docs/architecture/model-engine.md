@@ -58,7 +58,7 @@ The Playground, starter, examples and consumer fixtures use keyed declarations a
 
 Strict consumers cover nested writes, required keys, conditional services, independent extensions, typed reads and enabled lifecycle actions. A single inferred export containing 1,000 nested model declarations exceeded TypeScript's declaration serialization limit. Export models separately, keep the inferred configuration local and annotate the runtime default export with `AppConfig` if necessary. Only callers using the local configuration retain all literal types.
 
-The [scale probe](../../tooling/maintainers/model-scale.mjs) measures configuration construction and a synthetic TypeScript Language Service project. It checks all model name completions, a field completion, diagnostics and declaration emission. It opens no database. Local observations on TypeScript 5.9.3 with a typed runtime default export follow.
+The [scale probe](../../tooling/maintainers/model-scale.mjs) measures configuration construction and a synthetic TypeScript Language Service project. It checks all model name completions, a field completion, diagnostics and declaration emission. Compiler samples open no database. Local observations on TypeScript 5.9.3 with a typed runtime default export follow.
 
 | Models | Config | Diagnostics | Field completion | Model completion | Type instantiations | Declaration bytes | Process RSS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -70,6 +70,12 @@ Reproduce either case with `node tooling/maintainers/model-scale.mjs 1000 minima
 Run `node tooling/maintainers/model-scale.mjs --sizes 10,100 --kinds minimal,nested --runs 2` for a smaller paired matrix. The default sizes are 10, 100, 300, 500 and 1,000 models. Each JSON line records a fresh process sample. Compare bounded and inferred exports only when the input hash, toolchain and fixture match. Keep failed samples in the report. An expected TS7056 result still records a failed inferred declaration. A bounded failure or unexpected compiler error makes the matrix exit unsuccessfully after collecting the remaining cases.
 
 Declaration bytes and their gzip sizes cover emitted types only. Peak RSS covers the sample process including TypeScript. These measurements do not establish host readiness, application memory at idle, browser transfer size or a performance trend.
+
+### API host samples
+
+After building the packages, set `AONIDA_TEST_POSTGRES_ADMIN_URL` to an isolated loopback PostgreSQL cluster that allows disposable databases. Add `--runtime-sizes 10,100,300,500,1000 --runtime-kinds minimal,nested --runtime-runs 2` to the matrix command. Run one host sample with `node tooling/maintainers/model-scale.mjs --runtime 100 nested 1`. Each process provisions fresh tables before creating the host. Compare setup separately from imports, model construction, config resolution, readiness and the first locale response. The idle sample follows that response by 250 ms. This probe does not exercise authorized model reads or Dashboard navigation.
+
+At revision `c9a03ab0` on a shared host, two samples per shape reached readiness at 10, 100, 300 and 500 models. Both initial 1,000-model attempts failed during schema provisioning with PostgreSQL 18 error `53200` and a lock-table capacity hint. A separate disposable cluster with `max_locks_per_transaction=1024` allowed two successful samples of each 1,000-model shape. Preserve the failed rows and record cluster settings alongside comparisons. These runs establish fixture behavior only.
 
 ### Installed contracts
 

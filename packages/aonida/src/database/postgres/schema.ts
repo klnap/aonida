@@ -66,7 +66,7 @@ export function compilePostgresSchema(schema: CompiledSchema, options: { readonl
     : schema.models
   const tableNames = new Set<string>(['editorial_comment_threads', 'editorial_comments', 'cms_editor_presence', 'content_trash', 'tbd_search', 'cms_hierarchy_settings', 'cms_hierarchy_nodes', 'cms_ordering_rankings', 'cms_ordering_positions', 'cms_ordering_scope_versions', 'cms_ordering_sources', 'cms_notifications', 'cms_notification_preferences'])
   if (schema.redirects) { tableNames.add('cms_redirect_scope'); tableNames.add('cms_redirect_rule') }
-  for (const table of ['media', 'media_reference', 'media_references', 'media_objects', 'media_renditions', 'media_index_state',
+  for (const table of ['media', 'media_reference', 'media_references', 'media_objects', 'media_renditions', 'media_source_versions', 'media_index_state',
     'operation_receipts', 'operation_logs', 'query_playground_installation', 'query_playground_library', 'edit_evidence', 'field_leases',
     'workflow_run', 'workflow_signal', 'content_reference_index', 'content_reference_index_state',
     'content_outbox_event', 'content_outbox_delivery', 'account', 'apikey', 'jwks', 'layout_preference', 'mcp_grant',

@@ -29,5 +29,5 @@ export function createAppServicesFromConfig(config: AppConfig, options: { readon
       ...(config.database.maxConnections !== undefined && { maxConnections: config.database.maxConnections }),
       ...(outbox ? { outbox: { ...outbox, logger: operationalLogger(native.logger) } } : {}),
     }),
-  }, options.getApp)
+  }, options.getApp, options.root)
 }

@@ -15,7 +15,7 @@ export type { EmailAdapter, EmailAdapterResult, EmailAddress, EmailAttachment, E
 export { managementOperations, matchManagementOperation } from "./contracts/management/management-operations.js"
 export type { ManagementOperation } from "./contracts/management/management-operations.js"
 export { createHealthHandler } from './execution/health.js'
-export type { DiagnosticCheck, DiagnosticStatus, Readiness, AppDiagnostics } from './execution/health.js'
+export type { DiagnosticCheck, DiagnosticStatus, DevelopmentDiagnosticStatus, Readiness, AppDiagnostics } from './execution/health.js'
 export { jsonLogger } from './logging.js'
 export type { LogEntry, Logger } from './logging.js'
 export type { TelemetrySink } from './telemetry.js'

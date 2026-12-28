@@ -7,7 +7,7 @@ import type { ManagementApplicationListResponse, ManagementCredential, Managemen
 import type { DashboardJobExecution as JobExecution, DashboardJobSchedule as JobSchedule, DashboardJobScheduleInput as JobScheduleInput, DashboardJobStatus as JobStatus, AuthenticationState } from 'aonida/contracts/dashboard'
 import type { DashboardPublicationSchedule, DashboardPublicationScheduleInput } from 'aonida/contracts/dashboard'
 import type { DashboardCalendarEvent, DashboardContentRelease, DashboardContentReleaseEntry } from 'aonida/contracts/dashboard'
-import type { DiagnosticCheck } from 'aonida/contracts/dashboard'
+import type { DiagnosticCheck, DevelopmentDiagnosticStatus } from 'aonida/contracts/dashboard'
 import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from 'aonida/contracts/dashboard'
 import type { TablePerspectives } from 'aonida/contracts/dashboard'
 import type { StoredTablePerspectives } from 'aonida/contracts/dashboard'
@@ -122,10 +122,11 @@ export class DashboardClient {
     return this.#request('/management/v1/scheduling-settings', signal,
       (value): value is { defaultTimeZone: string | null } => isRecord(value) && (value.defaultTimeZone === null || isString(value.defaultTimeZone)))
   }
-  getDiagnostics(signal?: AbortSignal): Promise<{ checks: readonly DiagnosticCheck[] }> {
-    return this.#request('/management/v1/diagnostics', signal, (value): value is { contractVersion: 1; components: { checks: DiagnosticCheck[] } } =>
-      isRecord(value) && value.contractVersion === 1 && isRecord(value.components) && Array.isArray(value.components.checks) && value.components.checks.every(isDiagnosticCheck))
-      .then(value => ({ checks: value.components.checks }))
+  getDiagnostics(signal?: AbortSignal): Promise<{ checks: readonly DiagnosticCheck[]; development?: DevelopmentDiagnosticStatus }> {
+    return this.#request('/management/v1/diagnostics', signal, (value): value is { contractVersion: 1; components: { checks: DiagnosticCheck[]; development?: DevelopmentDiagnosticStatus } } =>
+      isRecord(value) && value.contractVersion === 1 && isRecord(value.components) && Array.isArray(value.components.checks) && value.components.checks.every(isDiagnosticCheck) &&
+      (value.components.development === undefined || isDevelopmentDiagnosticStatus(value.components.development)))
+      .then(value => ({ checks: value.components.checks, ...(value.components.development ? { development: value.components.development } : {}) }))
   }
   listEditorialCalendar(input: { mine?: boolean; tags?: import('aonida/contracts/dashboard').TagFilter; from: string; to: string; model?: string; locale?: string; type?: DashboardCalendarEvent['type']; status?: DashboardCalendarEvent['status'] }, signal?: AbortSignal): Promise<{ events: readonly DashboardCalendarEvent[] }> {
     const query = new URLSearchParams({ from: input.from, to: input.to })
@@ -1524,7 +1525,17 @@ function isDiagnosticCheck(value: unknown): value is DiagnosticCheck {
     (value.status === 'healthy' || value.status === 'disabled' || value.status === 'misconfigured' || value.status === 'unavailable' || value.status === 'degraded' || value.status === 'unknown') &&
     (value.remediation === undefined || isString(value.remediation)) &&
     (value.correlationId === undefined || isString(value.correlationId)) &&
-    (value.location === undefined || isRecord(value.location) && isString(value.location.file) && isNumber(value.location.line) && isNumber(value.location.column))
+    (value.location === undefined || isRecord(value.location) && isString(value.location.file) && isNumber(value.location.line) && isNumber(value.location.column)) &&
+    (value.evidence === undefined || value.evidence === 'declared' || value.evidence === 'probed' || value.evidence === 'not-probed') &&
+    (value.phase === undefined || typeof value.phase === 'string' && ['configuration', 'startup', 'dashboard', 'ready'].includes(value.phase)) &&
+    (value.owner === undefined || typeof value.owner === 'string' && /^(?:content-transfer|[a-z][A-Za-z0-9]{0,63})$/.test(value.owner)) &&
+    (value.declarationPath === undefined || typeof value.declarationPath === 'string' && /^modules\.(required|optional)$/.test(value.declarationPath)) &&
+    (value.dependencyChain === undefined || Array.isArray(value.dependencyChain) && value.dependencyChain.length <= 16 && value.dependencyChain.every(item => typeof item === 'string' && /^(?:content-transfer|[a-z][A-Za-z0-9]{0,63})$/.test(item)))
+}
+function isDevelopmentDiagnosticStatus(value: unknown): value is DevelopmentDiagnosticStatus {
+  return isRecord(value) && typeof value.status === 'string' && ['failed', 'starting', 'resolved', 'current', 'stale', 'unavailable'].includes(value.status) &&
+    (value.phase === undefined || typeof value.phase === 'string' && ['configuration', 'startup', 'dashboard', 'ready'].includes(value.phase)) &&
+    (value.diagnostic === undefined || isDiagnosticCheck(value.diagnostic))
 }
 function optionalNumber(value: Record<string, unknown>, keys: readonly string[]): boolean { return keys.every(key => value[key] === undefined || isNumber(value[key])) }
 function optionalString(value: Record<string, unknown>, keys: readonly string[]): boolean { return keys.every(key => value[key] === undefined || isString(value[key])) }

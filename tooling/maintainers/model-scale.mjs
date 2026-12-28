@@ -20,7 +20,7 @@ if (legacySize) {
   if (child.stdout) process.stdout.write(child.stdout)
   process.exitCode = child.status ?? 1
   if (!child.stdout) process.exitCode = 1
-} else if (process.argv[2] !== '--sample') {
+} else if (process.argv[2] !== '--sample' && process.argv[2] !== '--runtime') {
   const args = process.argv.slice(2)
   const value = (name, fallback) => {
     const index = args.indexOf(name)
@@ -29,9 +29,15 @@ if (legacySize) {
   const sizes = (value('--sizes', defaultSizes.join(',')) ?? '').split(',').map(Number)
   const runs = Number(value('--runs', '2'))
   const kinds = (value('--kinds', 'minimal,nested') ?? '').split(',')
+  const runtimeSizes = (value('--runtime-sizes', '') ?? '').split(',').filter(Boolean).map(Number)
+  const runtimeRuns = Number(value('--runtime-runs', '1'))
+  const runtimeKinds = (value('--runtime-kinds', 'minimal,nested') ?? '').split(',')
   assert.ok(sizes.length && sizes.every(size => Number.isSafeInteger(size) && size > 0), 'sizes must be positive integers')
   assert.ok(Number.isSafeInteger(runs) && runs >= 1, 'runs must be a positive integer')
   assert.ok(kinds.length && kinds.every(kind => ['minimal', 'nested'].includes(kind)), 'kinds must be minimal and/or nested')
+  assert.ok(runtimeSizes.every(size => Number.isSafeInteger(size) && size > 0), 'runtime-sizes must be positive integers')
+  assert.ok(Number.isSafeInteger(runtimeRuns) && runtimeRuns >= 1, 'runtime-runs must be a positive integer')
+  assert.ok(runtimeKinds.length && runtimeKinds.every(kind => ['minimal', 'nested'].includes(kind)), 'runtime-kinds must be minimal and/or nested')
 
   let matrixFailed = false
   for (const kind of kinds) {
@@ -80,7 +86,157 @@ if (legacySize) {
       }
     }
   }
+  for (const kind of runtimeKinds) {
+    for (const size of runtimeSizes) {
+      for (let run = 1; run <= runtimeRuns; run++) {
+        const child = spawnSync(process.execPath, [process.argv[1], '--runtime', String(size), kind, String(run)], {
+          encoding: 'utf8',
+          maxBuffer: 8 << 20,
+        })
+        const row = child.stdout?.trim().split('\n').map(line => {
+          try { return JSON.parse(line) } catch { return undefined }
+        }).findLast(value => value && value.status)
+        const result = row ?? {
+          revision, profile: 'api-host', kind, size, run, status: 'failed', failedPhase: 'child-process',
+          error: child.error ? `spawn-error-${child.error.code ?? 'unknown'}` : `exit-${child.status ?? child.signal ?? 'unknown'}`,
+        }
+        result.profile = 'api-host'
+        process.stdout.write(JSON.stringify(result) + '\n')
+        if (child.error || child.status !== 0 || result.status !== 'ready') matrixFailed = true
+      }
+    }
+  }
   process.exitCode = matrixFailed ? 1 : 0
+} else if (process.argv[2] === '--runtime') {
+  const [, , , rawSize, kind, rawRun] = process.argv
+  const size = Number(rawSize)
+  const run = Number(rawRun)
+  const started = performance.now()
+  let app
+  let fixture
+  let phase = 'database-configuration'
+  const phasesMs = {}
+  let fixtureSetupMs = null
+  let fixtureSchemaSetupMs = null
+  let fixtureSchemaFailure
+  let preInitMemory
+  let postReadyReadIdleMemory
+  let fixtureHash = null
+  const idleSettleMs = 250
+  try {
+    assert.ok(Number.isSafeInteger(size) && size > 0)
+    assert.ok(['minimal', 'nested'].includes(kind))
+    const nested = kind === 'nested'
+    const modelNames = Array.from({ length: size }, (_, i) =>
+      'record' + String.fromCharCode(97 + Math.floor(i / 676), 97 + (Math.floor(i / 26) % 26), 97 + (i % 26)))
+    fixtureHash = createHash('sha256').update(JSON.stringify({
+      profile: 'api-host', kind, size,
+      models: modelNames.map(name => ({ name, fields: nested ? ['title', 'details.code', 'tier'] : ['title'] })),
+      migrations: 'apps/playground/migrations',
+      request: 'locale.get',
+    })).digest('hex')
+    const adminUrl = process.env.AONIDA_TEST_POSTGRES_ADMIN_URL
+    if (!adminUrl) throw Object.assign(new Error('Set AONIDA_TEST_POSTGRES_ADMIN_URL to a disposable loopback PostgreSQL cluster.'), { code: 'RUNTIME_DATABASE_UNAVAILABLE' })
+    phase = 'module-import'
+    const importStarted = performance.now()
+    const { Model, Config, createApp } = await import('aonida')
+    const { text, group, select } = await import('aonida/fields')
+    const { createTestDatabase } = await import('aonida/testing')
+    phasesMs.moduleImport = performance.now() - importStarted
+    const fixtureStarted = performance.now()
+    fixture = await createTestDatabase({ adminUrl, migrations: resolve('apps/playground/migrations') })
+    fixtureSetupMs = performance.now() - fixtureStarted
+    preInitMemory = process.memoryUsage()
+    phase = 'model-schema-provision'
+    const schemaStarted = performance.now()
+    const schemaProcess = spawnSync('bun', [resolve('tooling/maintainers/model-scale-schema.mjs'), String(size), kind], {
+      encoding: 'utf8',
+      maxBuffer: 8 << 20,
+      env: { ...process.env, AONIDA_SCALE_DATABASE_URL: fixture.url },
+    })
+    fixtureSchemaSetupMs = performance.now() - schemaStarted
+    const schemaRow = schemaProcess.stdout?.trim().split('\n').map(line => {
+      try { return JSON.parse(line) } catch { return undefined }
+    }).findLast(value => value && value.status)
+    if (schemaProcess.error || schemaProcess.status !== 0 || schemaRow?.status !== 'applied') {
+      fixtureSchemaFailure = schemaProcess.stderr?.trim().split('\n').map(line => {
+        try { return JSON.parse(line) } catch { return undefined }
+      }).findLast(value => value && value.status === 'failed')
+      throw Object.assign(new Error('Could not provision the generated models in the disposable database.'), {
+        code: 'MODEL_SCHEMA_PROVISION_FAILED',
+      })
+    }
+    phase = 'model-construction'
+    const constructionStarted = performance.now()
+    const models = modelNames.map(name => Model({
+      name,
+      schema: {
+        title: text(),
+        ...(nested && {
+          details: group({ fields: { code: text().optional() } }),
+          tier: select({ options: ['low', 'high'] }),
+        }),
+      },
+    }))
+    phasesMs.modelConstruction = performance.now() - constructionStarted
+    phase = 'config-resolution'
+    const configStarted = performance.now()
+    const config = Config({ models })
+    phasesMs.configResolution = performance.now() - configStarted
+    phase = 'app-readiness'
+    const appStarted = performance.now()
+    app = await createApp({ ...config, database: { url: fixture.url, migrations: resolve('apps/playground/migrations') }, logger: () => {} }, { production: false })
+    const ready = await app.ready()
+    phasesMs.appReadiness = performance.now() - appStarted
+    let response = null
+    if (ready) {
+      phase = 'first-useful-response'
+      const requestStarted = performance.now()
+      response = await app.run(({ locale }) => locale.get())
+      phasesMs.firstUsefulResponse = performance.now() - requestStarted
+      assert.equal(typeof response?.initialized, 'boolean', 'locale response omitted project initialization state')
+      response = { initialized: response.initialized, localeCount: response.locales.length }
+      await new Promise(resolve => setTimeout(resolve, idleSettleMs))
+      postReadyReadIdleMemory = process.memoryUsage()
+    }
+    process.stdout.write(JSON.stringify({
+      revision, profile: 'api-host', kind, size, run, sample: run, sampleCount: 1,
+      fixtureHash, inputHash: fixtureHash, pid: process.pid, processIdentity: { pid: process.pid, state: 'cold' }, processState: 'cold',
+      status: ready ? 'ready' : 'not-ready', fixtureSetupMs, fixtureSchemaSetupMs, phasesMs,
+      elapsedMs: performance.now() - started,
+      memory: {
+        preInitRssBytes: preInitMemory?.rss ?? null, preInitHeapUsedBytes: preInitMemory?.heapUsed ?? null,
+        postReadyReadIdleRssBytes: postReadyReadIdleMemory?.rss ?? null,
+        postReadyReadIdleHeapUsedBytes: postReadyReadIdleMemory?.heapUsed ?? null,
+        idleSettleMs: postReadyReadIdleMemory ? idleSettleMs : null,
+        rssBytes: process.memoryUsage().rss, heapUsedBytes: process.memoryUsage().heapUsed,
+        peakRssBytes: process.resourceUsage().maxRSS * 1024,
+      },
+      response,
+    }) + '\n')
+  } catch (error) {
+    process.exitCode = error?.code === 'RUNTIME_DATABASE_UNAVAILABLE' ? 0 : 1
+    process.stdout.write(JSON.stringify({
+      revision, profile: 'api-host', kind, size, run, sample: run, sampleCount: 1,
+      fixtureHash, inputHash: fixtureHash, pid: process.pid, processIdentity: { pid: process.pid, state: 'cold' }, processState: 'cold',
+      status: error?.code === 'RUNTIME_DATABASE_UNAVAILABLE' ? 'unavailable' : 'failed', failedPhase: phase,
+      fixtureSetupMs, fixtureSchemaSetupMs, fixtureSchemaFailure,
+      code: error?.code ?? null,
+      phasesMs, elapsedMs: performance.now() - started,
+      memory: {
+        preInitRssBytes: preInitMemory?.rss ?? null, preInitHeapUsedBytes: preInitMemory?.heapUsed ?? null,
+        postReadyReadIdleRssBytes: postReadyReadIdleMemory?.rss ?? null,
+        postReadyReadIdleHeapUsedBytes: postReadyReadIdleMemory?.heapUsed ?? null,
+        idleSettleMs: postReadyReadIdleMemory ? idleSettleMs : null,
+        rssBytes: process.memoryUsage().rss, heapUsedBytes: process.memoryUsage().heapUsed,
+        peakRssBytes: process.resourceUsage().maxRSS * 1024,
+      },
+      errorName: error instanceof Error ? error.name : 'unknown',
+    }) + '\n')
+  } finally {
+    try { await app?.close() }
+    finally { await fixture?.dispose() }
+  }
 } else {
   const [, , , rawSize, kind, exportMode, rawRun] = process.argv
   const size = Number(rawSize)
@@ -239,6 +395,7 @@ row.notADeclaredField
       artifactBytes,
       compressedArtifactBytes,
       compilerStatus: failedSamples.length ? 'failed' : 'passed',
+      runtime: { status: 'not-requested' },
       diagnostics: publicDiagnostics,
       instantiations,
       failedSamples,
@@ -271,6 +428,7 @@ row.notADeclaredField
       artifactBytes: null,
       compressedArtifactBytes: null,
       compilerStatus: 'failed',
+      runtime: { status: 'not-requested' },
       diagnostics: publicDiagnostics,
       failedSamples,
     }) + '\n')
