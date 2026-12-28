@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Dashboard, DetailView, Form, ListView, Page, Slot, useDetailView, useListView } from 'aonida/dashboard'
-import { Button } from 'aonida/ui'
+import { Button, Dialog, Select, Tabs } from 'aonida/ui'
 
 // The consuming application owns its generated package imports.
 interface Facades {
@@ -71,4 +71,27 @@ export function loansDashboard({ auth, loans }: Facades) {
     },
     homeWidgets: [{ id: 'count', label: 'modules.loans.count', component: Summary }],
   })
+}
+
+// Compile compound controls exclusively through the installed public entry point.
+
+export function LoanStatus({ value, update }: { value: string; update(value: string): void }) {
+  return <Dialog>
+    <Dialog.Trigger render={<Button />}>Edit status</Dialog.Trigger>
+    <Dialog.Content>
+      <Dialog.Title>Loan</Dialog.Title>
+      <Tabs default="status">
+        <Tabs.Tab name="status" label="Status">
+          <Select value={value} onValueChange={update}>
+            <Select.Trigger aria-label="Status"><Select.Value /></Select.Trigger>
+            <Select.Content>
+              <Select.Item value="draft">Draft</Select.Item>
+              <Select.Item value="approved">Approved</Select.Item>
+            </Select.Content>
+          </Select>
+        </Tabs.Tab>
+      </Tabs>
+      <Dialog.Close>Done</Dialog.Close>
+    </Dialog.Content>
+  </Dialog>
 }
