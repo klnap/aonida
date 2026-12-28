@@ -194,12 +194,13 @@ describe('persistent notifications', () => {
         await runtime.notifications.send({ ...event, type: 'orders.returned', idempotencyKey: 'legacy' })
         expect(await totals()).toMatchObject([{ inbox: 8, jobs: 6 }])
         expect(deliveries).toEqual([])
-        expect(await runtime.jobs.processBatch({ limit: 10 })).toMatchObject({ completed: 6 })
-        expect(deliveries).toEqual(Array(6).fill('buyer@example.test'))
+        // The pre-owner external job remains deduplicated but has no proof of its original package.
+        expect(await runtime.jobs.processBatch({ limit: 10 })).toMatchObject({ claimed: 6, completed: 5, failed: 1 })
+        expect(deliveries).toEqual(Array(5).fill('buyer@example.test'))
         await runtime.notifications.send({ ...event, idempotencyKey: 'legacy' })
         await runtime.notifications.send(email)
         expect((await runtime.jobs.processBatch()).claimed).toBe(0)
-        expect(deliveries).toHaveLength(6)
+        expect(deliveries).toHaveLength(5)
       } finally { await runtime.close() }
     })
   }, 30000)
