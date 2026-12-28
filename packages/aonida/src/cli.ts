@@ -45,7 +45,8 @@ const commands = [
   'models:inspect <model> [--field path|--storage|--indexes|--relationships|--encryption|--database]  Inspect compiled storage.',
   'models:audit        Check all configured models against PostgreSQL.',
   'migration:adopt <module> [--dry-run|--baseline]  Transfer reviewed application storage.',
-  'migration:create [name] [--module id]  Generate a migration against the configured database.',
+  'migration:review [baseline.json] [--database]  Compare schema impact without applying migrations.',
+  'migration:create [name] [--module id | --baseline report.json]  Generate a migration against the configured database.',
   'migrate             Apply pending migrations.',
   'migration:status [--module id]  Report migration history and pending changes.',
   'migration:rollback <owner> <name>  Reverse the latest reviewed owner migration.',
@@ -76,7 +77,7 @@ const watchWorker = argv[0] === '__dev-worker'
 const reloadFacades = 76
 const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
-const jsonCommands = new Set(['model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
+const jsonCommands = new Set(['model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
 const jsonOutput = !watchWorker && argv[0] !== 'management' && (suggestedCommand || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
 const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
@@ -135,7 +136,8 @@ async function run(): Promise<number> {
   if (!commands.some(line => line.startsWith(`${command} `))) return (await import('@aonida/cli')).runManagementCLI(argv)
 
   const localPreview = command === 'dev' && argument === '--built'
-  if ((command === 'migration:create' || command === 'types:generate') && argument?.startsWith('-')) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
+  const unnamedReview = command === 'migration:create' && argument === '--baseline' && extra.length === 1 && !!extra[0]
+  if (!unnamedReview && (command === 'migration:create' || command === 'types:generate') && argument?.startsWith('-')) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
   const acceptsArgument = command === 'auth:reset-password' || command === 'references:reindex' || command === 'migration:create' || command === 'migration:recover' || command === 'types:generate' || command === 'jobs:process' || localPreview
   const searchModel = command === 'search:reindex' && extra.length === 1 && argument === '--model' ? extra[0] : undefined
   if ((command === 'search:status' && (argument || extra.length)) || (command === 'search:reindex' && ((argument !== undefined || extra.length) && !searchModel))) {
@@ -143,14 +145,16 @@ async function run(): Promise<number> {
   }
   const moduleName = command === 'migration:status' && argument === '--module' && extra.length === 1 ? extra[0]
     : command === 'migration:create' && extra.length === 2 && extra[0] === '--module' ? extra[1] : undefined
+  const impactFile = unnamedReview ? extra[0] : command === 'migration:create' && argument && extra.length === 2 && extra[0] === '--baseline' ? extra[1] : undefined
   const fieldPath = command === 'models:inspect' && extra.length === 2 && extra[0] === '--field' && !extra[1]?.startsWith('-') ? extra[1] : undefined
   const maintenance = command === 'encryption:rotate' || command === 'encryption:convert' || command === 'encryption:verify'
   if (maintenance ? !argument || (command === 'encryption:convert' ?
       !extra[0] || !['protect','disclose'].includes(extra[1] ?? '') || extra.length > 3 || extra.length === 3 && extra[2] !== '--apply' :
       extra.length > 0 && (command !== 'encryption:rotate' || extra.length !== 1 || extra[0] !== '--apply')) :
       command === 'models:inspect' ? !argument || !fieldPath && (extra.length > 1 || extra.length === 1 && !['--storage','--encryption','--indexes','--relationships','--database'].includes(extra[0]!)) :
+      command === 'migration:review' ? argument?.startsWith('-') || extra.length > 1 || extra.length === 1 && extra[0] !== '--database' :
       command === 'migration:adopt' ? !argument || extra.length > 1 || extra.length === 1 && !['--dry-run','--baseline'].includes(extra[0]!) :
-      moduleName ? false :
+      moduleName || impactFile ? false :
       command === 'migration:rollback' ? (!argument || extra.length !== 1) :
       command === 'search:reindex' ? false :
         (extra.length || argument && !acceptsArgument)) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
@@ -266,6 +270,24 @@ async function run(): Promise<number> {
     present(report, 'Models')
     return report.database && (report.database.migrations !== 'up-to-date' ||
       report.database.checks.some(item => item.storage !== 'compatible')) ? 1 : 0
+  }
+  if (command === 'migration:review') {
+    const { migrationBaseline, migrationChanges, impactReport } = await import('./database/postgres/impact-plan.js')
+    const schema = compileAppSchema(config)
+    const baseline = migrationBaseline(schema)
+    const previous = argument ? await priorSchema(argument) : undefined
+    if (!previous) {
+      present({ status: 'unresolved', reason: 'Supply a trusted prior migration:review JSON report to compare changes.', baseline }, 'Migration impact')
+      return 2
+    }
+    const plan = migrationChanges(previous, baseline)
+    const required = plan.changes.filter(change => change.risk === 'required')
+    const counts = extra[0] === '--database' && required.length
+      ? await (await import('./database/postgres/impact-counts.js')).measureRequiredFields(migrationOptions(config, root).url, schema, required)
+      : undefined
+    const report = impactReport(plan, counts)
+    present(jsonOutput ? { ...report, baseline } : report, 'Migration impact')
+    return report.status === 'blocked' ? 1 : report.status === 'unresolved' ? 2 : 0
   }
   if (command === 'migration:adopt') {
     const schema = compileAppSchema(config)
@@ -423,6 +445,9 @@ async function run(): Promise<number> {
   if (command === 'migration:status' || command === 'migration:create') {
     const migration = migrationOptions(config, root)
     const schema = compileAppSchema(config)
+    const previous = impactFile ? await priorSchema(impactFile) : undefined
+    if (impactFile && !previous) throw commandFailure('Supply a trusted prior migration:review JSON report.')
+    const impactGuards = previous ? (await import('./database/postgres/impact-guards.js')).requiredFieldGuards(schema, previous) : undefined
     const database = await postgres({ url: migration.url, maintenance: true, migrations: { folder: migration.folder } }).initialize(command === 'migration:create' ? { ...schema, owners: [], retainedOwners: [...(schema.owners ?? []), ...(schema.retainedOwners ?? [])] } : schema, config.encryption && protection(config.encryption))
     let status
     try { status = await database.operations!.migrationStatus() }
@@ -440,7 +465,7 @@ async function run(): Promise<number> {
     if (status.state === 'incompatible' || status.state === 'unavailable' || status.state === 'pending' && (status.applied !== 0 || status.pending !== 1)) {
       throw commandFailure('Apply or resolve existing migrations before generating a new one. Run aonida migration:status.')
     }
-    const files = await createRegisteredMigrations(schema, { ...migration, ...(moduleName && { module: moduleName }), ...(argument ? { name: argument } : {}) })
+    const files = await createRegisteredMigrations(schema, { ...migration, ...(impactGuards && { impactGuards }), ...(moduleName && { module: moduleName }), ...(argument && !unnamedReview ? { name: argument } : {}) })
     for (const file of files) p.log.success(`Created ${file}. Review it before running aonida migrate.`)
     if (!files.length) p.log.info('The compiled schema matches the database. Nothing to generate.')
     return 0
@@ -605,6 +630,17 @@ async function run(): Promise<number> {
     })
   } finally { await Promise.all([dashboard?.close(), application.close()]) }
   return 0
+}
+
+async function priorSchema(argument: string) {
+  const { readBaseline } = await import('./database/postgres/impact-plan.js')
+  try {
+    const file = resolve(root, argument)
+    const info = await stat(file)
+    if (info.isFile() && info.size <= 16 * 1024 * 1024)
+      return readBaseline(JSON.parse(await readFile(file, 'utf8'))?.baseline)
+  } catch { /* Missing or malformed evidence cannot establish safety. */ }
+  return undefined
 }
 
 function present(value: unknown, title: string): void {

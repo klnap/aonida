@@ -13,6 +13,24 @@ bun run aonida migrate
 
 Application migration files live in `migrations/orm/`. Startup never applies migrations. Keep applied migration identities and SQL stable; add forward migrations for schema changes. Use a disposable PostgreSQL database for local verification, not the normal application database.
 
+## Review migration impact
+
+Capture a baseline on the trusted prior revision with `bun run aonida migration:review --json > prior.json`. Without a prior report the command emits the current baseline and exits 2 because it cannot compare changes. Retain the report with the release. Its digest detects accidental changes. Verify its provenance separately.
+
+On the proposed revision run the following commands in order.
+
+```sh
+bun run aonida migration:review prior.json
+bun run aonida migration:review prior.json --database --json
+bun run aonida migration:create require_headline --baseline prior.json
+```
+
+The first review compares compiled field declarations, storage tables and migration owners offline. Only `--database` runs read-only aggregate probes. Neither review executes migration files. Exit 0 means no blockers were identified for the measured changes. Exit 1 indicates a blocker or command error. Exit 2 indicates unresolved evidence. Check each change before proceeding.
+
+For supported scalar fields becoming required, review counts missing published values by logical record and locale variant. Current draft gaps are reported separately and historical revisions are excluded. Timeouts and unsupported storage leave counts unknown. Backfill missing live values and repeat the review. Type changes, removals, uniqueness changes and localization changes require separate analysis. Preserve competing translations until an explicit migration resolves them.
+
+Pass the same trusted baseline to generation. The generated owner migration locks each affected table and checks live gaps again inside the apply transaction. A new gap aborts that migration and its history entry. A clean preview cannot authorize a later write. Generation without a baseline cannot infer earlier application-level required flags. Keep writers stopped through migration and application cutover.
+
 ## Native installations and upgrades
 
 Provision PostgreSQL with `pg_trgm` and `unaccent` in `public` or permit the migration role to install them. Hierarchy also uses `ltree`. The migration role must be able to create and change the managed schemas and objects.
