@@ -256,7 +256,7 @@ export const auditModule = Module({
 })
 ```
 
-Use stable labels for `component` and `event`. The app filters operational entries before they reach a custom logger or JSON output. Free text, payloads, actor IDs and arbitrary extra fields are omitted. A logger failure cannot replace the operation result.
+Operational logging is silent by default. Configure `logger: jsonLogger()` from `aonida` for JSON lines on standard error or supply your own logger. Use stable labels for `component` and `event`. The app filters operational entries before they reach a custom logger or JSON output. Free text, payloads, actor IDs and arbitrary extra fields are omitted. A logger failure cannot replace the operation result.
 
 For asynchronous export, set `telemetry(entry, signal)` on the app configuration. Each app queues up to 128 events including the active export. A full queue drops the newest event. Shutdown allows 250 ms to drain and then aborts the signal. Pass it to outbound I/O. Failed exports are counted and never retried. The service diagnostics expose delivery counts, job outcomes and cumulative attempt durations at 10, 100 and 1,000 ms without per-user labels.
 
