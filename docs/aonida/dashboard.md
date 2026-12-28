@@ -180,7 +180,16 @@ Use `routes` to add pages, `actions` to add commands and `widgets` to render com
 
 Use `modelViews.orderActivity.CollectionRoute` to replace the collection view for just that model. Use `views.CollectionRoute` for a default replacement across models. Register only one replacement per view and scope. Keep permissions and access rules on the server even when a command has an availability condition.
 
-For a route with label `modules.catalog.guide`, declare `dashboardTranslations: { en: { guide: 'Venue guide' } }` on the server module named `catalog`. The module namespace is added automatically. Register the route on the matching browser extension. Without the translation, the navigation label can fall back to “This action is unavailable.” even when the route is accessible.
+For new module messages, keep the English catalog in `dashboard/i18n/en.ts` and locale overlays beside it. CLI discovery generates `.aonida/i18n-dashboard.ts` with typed descriptors. Import the relevant descriptor and `useTranslation` from `aonida/i18n`:
+
+```tsx
+import { catalogs } from '../.aonida/i18n-dashboard.js'
+import { useTranslation } from 'aonida/i18n'
+
+const { t } = useTranslation(catalogs['module:orders:dashboard'])
+```
+
+Keys and interpolation arguments are inferred from English; missing locale entries fall back to English. A shared component can instead use `TranslationProvider` and call `useTranslation()` inside it. Register the route on the matching browser extension. The older `dashboardTranslations` module property remains supported for existing applications.
 
 ## Module record routes
 
