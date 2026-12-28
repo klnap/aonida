@@ -36,7 +36,7 @@ function literalCatalog(node: ts.Expression): unknown {
   return Object.fromEntries(entries)
 }
 
-const modules: { id: string; dashboardTranslations: Readonly<Record<string, TranslationMessages>> }[] = []
+const modules: { name: string; dashboardTranslations: Readonly<Record<string, TranslationMessages>> }[] = []
 for (const pattern of ['{modules,apps}/**/*.{ts,tsx}', 'packages/modules/**/*.{ts,tsx}', 'packages/aonida/src/**/*.{ts,tsx}']) {
 for await (const file of new Bun.Glob(pattern).scan()) {
   const contents = await readFile(file, 'utf8')
