@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
@@ -81,3 +81,49 @@ test('read-only JSON inspections withhold import output and exceptions even for 
     expect(readdirSync(cwd)).toEqual(['app.config.ts'])
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 30000)
+
+test('dev supervision recovers from an invalid edit and advances the serving attempt', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-dev-recovery-'))
+  const config = join(cwd, 'app.config.ts')
+  const status = join(cwd, '.aonida', 'development.json')
+  const waitForStatus = async (matches: (value: Record<string, unknown>) => boolean) => {
+    const deadline = Date.now() + 15000
+    while (Date.now() < deadline) {
+      try {
+        const value = JSON.parse(readFileSync(status, 'utf8')) as Record<string, unknown>
+        if (matches(value)) return value
+      } catch {}
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    throw new Error('Development status did not reach the expected revision.')
+  }
+  let child: ReturnType<typeof spawn> | undefined
+  let exited: Promise<unknown> | undefined
+  try {
+    writeFileSync(config, 'export default {\n')
+    child = spawn('bun', [join(import.meta.dirname, 'cli.ts'), 'dev'], {
+      cwd,
+      env: { ...process.env, DATABASE_URL: 'postgres://127.0.0.1:1/aonida_test' },
+      stdio: 'ignore',
+    })
+    exited = new Promise((resolve) => child!.once('exit', resolve))
+    const failed = await waitForStatus((value) => value.revision === 1 && value.code === 'SOURCE_SYNTAX_ERROR')
+    expect(failed).toMatchObject({
+      phase: 'configuration', revision: 1, code: 'SOURCE_SYNTAX_ERROR',
+    })
+    expect(failed).not.toHaveProperty('activeRevision')
+
+    const replacement = join(cwd, 'app.config.ts.next')
+    writeFileSync(replacement, 'export default {}\n')
+    renameSync(replacement, config)
+    const recovered = await waitForStatus((value) => value.revision === 2 && value.phase !== 'configuration')
+    expect(recovered).toMatchObject({ revision: 2 })
+    expect(recovered.phase).toMatch(/startup|dashboard|ready/)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(JSON.parse(readFileSync(status, 'utf8'))).toMatchObject({ revision: 2 })
+  } finally {
+    if (child && child.exitCode === null) child.kill('SIGTERM')
+    await exited
+    rmSync(cwd, { force: true, recursive: true })
+  }
+}, 35000)

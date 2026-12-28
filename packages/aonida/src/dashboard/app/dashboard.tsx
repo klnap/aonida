@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { MetadataProvider, modelViewTitle, useDashboardTitle } from '../layouts/metadata.js'
 import type { DashboardMetadata } from '../layouts/metadata.js'
 import { visibleExtensions } from '../extensions/slots.js'
@@ -23,6 +24,12 @@ import { I18nextProvider, useTranslation } from 'react-i18next'
 import { createDashboardI18n, registerDashboardResources } from '../i18n/runtime.js'
 import type { i18n } from 'i18next'
 import type { DashboardI18nResources } from '../i18n/types.js'
+
+declare module 'vite/types/customEvent.d.ts' {
+  interface CustomEventMap {
+    'aonida:dashboard-translations': DashboardI18nResources
+  }
+}
 import { allLocaleOption, isContentLocale, readLocaleSearch, resolveLocaleScope, saveLocalePreference } from '../workspace/locale-scope.js'
 import { creationTitle, isRecord } from '../components/dashboard-format.js'
 import { ErrorPanel, NotFound } from '../components/dashboard-states.js'
@@ -420,6 +427,7 @@ function LocalizedDashboard({ instance, resources, documentLanguage }: {
 }) {
   const client = useDashboardClient()
   const [initialResources] = useState(resources)
+  const [visibleResources, setVisibleResources] = useState(initialResources)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<Error>()
   const consent = ready && window.location.pathname.replace(/\/+$/, '').endsWith('/oauth/consent')
@@ -432,11 +440,22 @@ function LocalizedDashboard({ instance, resources, documentLanguage }: {
     )
     return () => { active = false }
   }, [client, instance, initialResources, registerDashboardResources])
+  useEffect(() => {
+    if (!import.meta.hot) return
+    const update = (next: DashboardI18nResources) => {
+      void registerDashboardResources(instance, client.recoveryEndpoint, next).then(
+        () => setVisibleResources(next),
+        cause => setError(cause instanceof Error ? cause : new Error(String(cause))),
+      )
+    }
+    import.meta.hot.on('aonida:dashboard-translations', update)
+    return () => import.meta.hot?.off('aonida:dashboard-translations', update)
+  }, [client, instance])
   if (error) throw error
   if (!ready) return <BootstrapState error={null} />
   // A Remote MCP connection request opens the consent screen instead of the application shell.
   if (consent) return <DashboardView name="OAuthConsent" />
-  return <InterfaceLanguages.Provider value={initialResources?.languages ?? { en: {} }}>
+  return <InterfaceLanguages.Provider value={visibleResources?.languages ?? { en: {} }}>
     <DashboardLanguageRegion documentLanguage={documentLanguage} />
   </InterfaceLanguages.Provider>
 }

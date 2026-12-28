@@ -47,6 +47,18 @@ test('invalid resource updates preserve the active language and module feedback'
   }
 })
 
+test('live catalog updates replace translated copy without changing the current language', async () => {
+  const instance = createDashboardI18n()
+  await registerDashboardResources(instance, 'first', resources)
+  expect(operationMessageText(instance.t.bind(instance), presentation, 'fallback')).toBe('Check order 17')
+  await registerDashboardResources(instance, 'first', {
+    ...resources,
+    moduleTranslations: { en: { modules: { orders: { conflict: 'Review order {{id}}' } } } },
+  })
+  expect(instance.language).toBe('pl')
+  expect(operationMessageText(instance.t.bind(instance), presentation, 'fallback')).toBe('Review order 17')
+})
+
 test('a confirmed or uncertain write takes priority over suggestions to retry', async () => {
   const instance = createDashboardI18n()
   const t = instance.t.bind(instance)
