@@ -1,3 +1,4 @@
+import { packLoans } from './packed-loans.mjs'
 // Disposable read-only registry. Only the candidate archives are served locally.
 // Ordinary third-party dependency metadata comes from the public npm registry.
 import { pathToFileURL } from 'node:url'
@@ -138,6 +139,7 @@ try {
         private: true,
         type: 'module',
         dependencies: {
+          ...(manager === 'bun' && { react: '19', '@types/react': '19' }),
           '@types/node': JSON.parse(await readFile('node_modules/@types/node/package.json', 'utf8'))
             .version,
           zod: JSON.parse(await readFile('packages/aonida/node_modules/zod/package.json', 'utf8'))
@@ -157,6 +159,7 @@ try {
     if (manager === 'pnpm') args.push('--store-dir', join(home, 'store'))
     await run(manager, args, options)
     assert.deepEqual(requests, new Set(packages.keys()))
+    if (manager === 'bun') await packLoans(options)
     // Check nested and isolated layouts too. Optional OAuth must require an explicit install.
     const tree = await readdir(join(cwd, 'node_modules'), { recursive: true })
     assert.deepEqual(tree.filter(path => /(?:^|[\\/])(?:better-auth|@better-auth[\\/][^\\/]+)[\\/]package\.json$/.test(path)), [])

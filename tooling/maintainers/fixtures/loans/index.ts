@@ -1,4 +1,4 @@
-import { Module, Model, Operation, OperationError, api } from 'aonida'
+import { Module, Model, Operation, OperationError, api, type ModulePeers } from 'aonida'
 import { text } from 'aonida/fields'
 import { z } from 'zod'
 
@@ -36,12 +36,19 @@ function decision(rollback: boolean) {
   })
 }
 
-export const loans = Module({
+export const calendar = Module({
+  name: 'calendar',
+  api: { label: () => 'Loan calendar' },
+})
+
+export const loans = Module<ModulePeers<typeof inventory | typeof calendar>>()({
   name: 'loans', models: [loan],
-  modules: { required: ['inventory'] },
+  modules: { required: ['inventory'], optional: ['calendar'] },
   permissions: { statistics: 'Read loan statistics', approve: 'Approve loans' },
   dashboardTranslations: { en: { count: 'Loan count' } },
-  api: {
+  api: ({ modules }) => ({
+    available: () => modules.get('inventory').available(),
+    calendarLabel: () => modules.optional('calendar')?.label(),
     statistics: Operation.query({
       management: true, input: z.strictObject({}), output: z.number(),
       access: { permission: 'loans:statistics' },
@@ -50,5 +57,7 @@ export const loans = Module({
     approve: decision(false),
     rollback: decision(true),
     privateMarker: () => 'AONIDA_LOANS_SERVER_ONLY_68J',
-  },
+  }),
 })
+
+export default loans
