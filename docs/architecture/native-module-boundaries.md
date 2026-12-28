@@ -31,6 +31,8 @@ The last column reports outgoing production runtime imports across native folder
 
 The [runtime import inventory](../../tooling/maintainers/native-imports.json) pins exact exceptional source and target pairs. Each native source owner above retires its private peer imports during its 16.9 migration. For shared files the target owner retires its edges with the corresponding migration, including model compiler helpers and the Dashboard Auth and Media facade bindings. Keep only reviewed composition and public contracts after migration. The Dashboard owner removes the fixed list and its temporary regression assertion when the last built-in entry migrates. Existing browser-only helpers may move to the public browser entry. Do not extend the inventory to silence new violations.
 
+RBAC resolves the active user and current grants through `operationContext`. Publication schedules, releases, user jobs and linked notification emails rebuild that context at execution or delivery time. Content transfers use the same authorization snapshot for permission, record and field checks within each operation.
+
 ## Example Usage
 
 A lending application can keep its article model at the root and register lending beside it. During extraction, move the unchanged article declaration once, preserve its storage identity and review the migration plan before applying anything.
@@ -59,3 +61,13 @@ The Management API resolves effective model locales inside the same document rea
 The application host binds Content’s projection and enqueue functions once per installation. Execution passes the active database transaction into both calls. The host resolves effective locales from that same transaction only when a public localized snapshot is needed. A missing locale registry still rejects publication. An outbox insert failure rolls back the content write.
 
 This removes the runtime import of `snapshotPublicContent` and `enqueuePublicChanges` from `execution/model-operations.ts` to `content/public/outbox.ts`, and the import of `effectiveModelLocales` from the latter to `localization/localization.ts`. Both owners were already available at the application composition root.
+
+### Automatic redirects on publication
+
+Execution passes the model ID, before and after documents, locale and active transaction to the publication service. The host binds the installed Redirects configuration once per app. Redirects owns scope lookup, prefix selection, transition calculation and the batch write. A missing scope still aborts publication across all locales and scopes, including outbox writes. Models without path configuration require no redirect store.
+
+This retires the runtime dependency from `execution/model-operations.ts` to `redirects/redirects.ts` for `modelPathEntries`, `configuredRedirectTransition` and `persistAutomaticRedirectBatch`. The composition root uses its existing Redirects dependency. The PostgreSQL publication test covers rollback and preservation of the prior public snapshot.
+
+### Transactional hook jobs
+
+The application host binds the installed modules’ job definitions to the current transaction’s enqueue store for both before and after hooks. The hook receives no job API when the store is absent. Worker-only registrations remain outside this binding. This retires the runtime import of `createJobTransactionAPI` from `execution/model-operations.ts` to `jobs/jobs-runtime.ts`. The document hook rollback test checks that rejecting deletion rolls back both jobs and that a successful retry executes each job once.

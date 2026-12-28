@@ -276,6 +276,8 @@ Use separate upload collections when fields need different storage policies. For
 
 With multiple destinations, pass a permitted name in `media.upload({ model: 'photo', file, destination: 'images' })`. An omitted choice uses the compatible default or the sole eligible destination. An empty list disables new uploads. Existing objects retain their provider ID and object key. Keep provider IDs stable and restore a missing provider under the original ID to regain access.
 
+The Dashboard applies the same choice to dropped files, video poster uploads and captured frames. When several destinations are available without a default, choose one before uploading. A restricted collection cannot redirect uploads to a different writable collection.
+
 ### Example Usage — upload an editorial attachment
 
 An authenticated editor can attach a file to the configured upload collection. Keep the field declaration distinct from the server upload.
@@ -897,6 +899,8 @@ bun run aonida model:create article --apply <revision>
 bun run aonida module:create editorial --move article --json
 bun run aonida module:create editorial --move article --apply <revision>
 ```
+
+The `files` list reports the declaration and configuration separately. For example, a `resume` preview shows the declaration as `unchanged` and the configuration as `update`. A `manual` or `conflict` plan writes neither file.
 
 The move reuses the generated model file and replaces its root registration with a module that inherits model defaults. A computed configuration or unfamiliar import requires manual registration. Review the suggested import and array change before editing. A conflict leaves the existing file intact. The preview lists exact edits to `app.config.ts` in application order, with zero-based UTF-16 offsets and exclusive ends. After an interrupted write, preview again. A `resume` plan registers an identical declaration without rewriting it. Review and apply the new revision.
 

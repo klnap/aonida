@@ -8,7 +8,6 @@ import { z } from 'zod'
 import { Job, JobError } from '../../jobs/jobs.js'
 import type { JobDefinition, JobExecution, JobsAPI } from '../../jobs/jobs.js'
 import type { AccessManagementAPI } from "../../auth/access-management.js"
-import { activeUserOperationContext } from "../../auth/access-management.js"
 import type { ContentReleaseDatabaseOperations, ContentReleaseExecutionRecord, StoredContentRelease, StoredContentReleaseEntry } from './persistence.js'
 import type { CompiledModel } from "aonida/models/schema"
 import type { LocalAPI } from '../types.js'
@@ -43,7 +42,7 @@ export function createContentReleases(options: {
   readonly contentOptions?: { readonly pagination?: PaginationConfig; readonly cursorSecret?: string }
   readonly api: LocalAPI
   readonly database: ContentReleaseDatabaseOperations | undefined
-  readonly accessManagement: AccessManagementAPI
+  readonly accessManagement: Pick<AccessManagementAPI, 'resolveUser' | 'canUser' | 'operationContext'>
   readonly models: readonly CompiledModel[]
   readonly getJobs: () => JobsAPI
 }): { readonly api: ContentReleaseAPI; readonly job: JobDefinition<JobInput, JsonValue> } {
@@ -110,7 +109,7 @@ export function createContentReleases(options: {
   }
   const review = async (record: StoredContentRelease, actor: string) => {
     validateEntries(record.entries)
-    const context = await activeUserOperationContext(options.accessManagement, actor, `content-release:${record.id}`)
+    const context = await options.accessManagement.operationContext(actor, `content-release:${record.id}`)
     const issues: string[] = []
     for (const entry of record.entries) {
       await authorize(actor, entry)
@@ -189,7 +188,7 @@ export function createContentReleases(options: {
     const claimed = executionId ? await store().claim({ id, expectedVersion: claimVersion, executionId }) : await store().update({ id, expectedVersion, status: 'executing', executionId: activeExecutionId, history })
     if (!claimed) throw new JobError('Release changed before execution could claim it.', { code: 'RELEASE_CONFLICT', retryable: false })
     try {
-      const context = await activeUserOperationContext(options.accessManagement, actorId, `content-release:${id}`)
+      const context = await options.accessManagement.operationContext(actorId, `content-release:${id}`)
       const completed = await options.api.transaction(async (tx, database) => {
         const versions = new Map<string, number>()
         // Each lifecycle operation uses the authoritative publisher inside this one transaction.

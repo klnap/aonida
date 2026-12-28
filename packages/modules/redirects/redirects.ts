@@ -365,6 +365,31 @@ export function configuredRedirectTransition(options: RedirectPathOptions, befor
 /** Automatic ownership semantics from payload-redirect: manual rules are immutable to the publisher. */
 export interface AutomaticRedirectTransition { readonly scopeId: string; readonly sourcePath: string; readonly destinationPath: string }
 
+/** Resolve every configured scope before writing the publication batch in the caller's transaction. */
+export async function persistPublicationRedirects(
+  configuration: RedirectsConfiguration | undefined,
+  db: Pick<import('aonida/database').DatabaseTransaction, 'redirects' | 'outbox'>,
+  model: string,
+  transitions: readonly { readonly locale?: string; readonly before?: Record<string, unknown>; readonly after?: Record<string, unknown> }[],
+): Promise<void> {
+  const automaticPaths = configuration?.paths?.[model]
+  if (!automaticPaths) return
+  const store = db.redirects
+  if (!store) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'The configured database adapter does not provide Redirects storage.')
+  if (!await store.isReadCommitted()) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Automatic redirects require PostgreSQL READ COMMITTED transactions.')
+  const changes: AutomaticRedirectTransition[] = []
+  for (const [scopeKey, pathOptions] of [...modelPathEntries(automaticPaths)].sort(([left], [right]) => left.localeCompare(right))) {
+    const scope = await store.findScopeByKey(scopeKey)
+    if (!scope) throw new OperationError('INVALID_CONFIG', `Automatic redirects for "${model}" reference unknown redirect scope "${scopeKey}". Create the scope in Dashboard before publishing this content.`)
+    const prefixes = pathOptions.localePrefixes ?? (scopeKey === 'default' ? configuration?.localePrefixes : undefined)
+    for (const transition of transitions) {
+      const change = configuredRedirectTransition(pathOptions, transition.before, transition.after, transition.locale, prefixes)
+      if (change) changes.push({ scopeId: scope.id, ...change })
+    }
+  }
+  await persistAutomaticRedirectBatch(store, changes, db.outbox)
+}
+
 export async function persistAutomaticRedirectBatch(store: RedirectDatabaseOperations, transitions: readonly AutomaticRedirectTransition[], outbox?: import('../content/public/outbox.js').TransactionalOutbox): Promise<readonly ('created' | 'skipped' | 'updated')[]> {
   if (!transitions.length) return []
   await store.lockGraph()

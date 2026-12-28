@@ -26,6 +26,10 @@ export function createAppServicesFromConfig(config: AppConfig, options: { readon
     providers: { ...providers, storage, ...(providers?.cache && options.root ? { cache: atCacheRoot(providers.cache, options.root) } : {}) },
     ...(dashboard?.i18n ? { dashboard: { i18n: dashboard.i18n } } : {}),
     logger,
-    database: postgres({ url, deliverEvent: options.deliverEvent, migrations: { folder }, ...(outbox ? { outbox: { ...outbox, logger } } : {}) }),
+    database: postgres({
+      url, deliverEvent: options.deliverEvent, migrations: { folder },
+      ...(config.database.maxConnections !== undefined && { maxConnections: config.database.maxConnections }),
+      ...(outbox ? { outbox: { ...outbox, logger } } : {}),
+    }),
   }, options.getApp)
 }
