@@ -260,6 +260,8 @@ Use stable labels for `component` and `event`. The app filters operational entri
 
 For asynchronous export, set `telemetry(entry, signal)` on the app configuration. Each app queues up to 128 events including the active export. A full queue drops the newest event. Shutdown allows 250 ms to drain and then aborts the signal. Pass it to outbound I/O. Failed exports are counted and never retried. The service diagnostics expose delivery counts, job outcomes and cumulative attempt durations at 10, 100 and 1,000 ms without per-user labels.
 
+With telemetry enabled, group `content-cache` events by their cache read `requestId`. Each phase reports its own elapsed milliseconds. A warm read checks the version and reports a lookup hit. A miss can also report origin loading, revalidation and a fill. A follower waits for a shared result. A bypass reads the origin directly. These events omit keys, queries and response data.
+
 For a direct job enqueue, match the scoped `correlationId` on the `jobs` event `enqueued` to its `executionId`. Find `attempt.finished` events with that execution ID and compare `attempt`, `outcome`, `retryClass` and `durationMs`. An enqueue can return an existing execution when its idempotency key matches.
 
 Document hooks emit `enqueued` only after the surrounding transaction commits. A rollback or reuse of an existing idempotency key produces no new hook admission event.

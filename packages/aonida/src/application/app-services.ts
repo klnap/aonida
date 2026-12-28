@@ -382,11 +382,12 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const project = await initializeProject(database, schema, config)
   const redirectsModule = orderedModules.find(module => module.name === 'redirects')
   const redirectsEnabled = redirectsModule?.redirects !== undefined
+  const logger = operationalLogger(log, () => execution.current()?.context.correlationId)
   const provider = config.providers?.cache && await withCachePool(config.providers.cache, poolBinding(database))
   const services = root.register({
     database: asValue(database),
     schema: asValue(schema),
-    cache: asFunction(() => provider && createContentCache(provider, schema, compiled.encryption))
+    cache: asFunction(() => provider && createContentCache(provider, schema, compiled.encryption, telemetry ? logger : undefined))
       .singleton().disposer(cache => cache?.close()),
     ordering: asFunction(({ database, schema }) => createOrderingAPI(database, schema)).singleton(),
   })
@@ -491,7 +492,6 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   }
   const storage = normalized.providers?.storage ?? {}
   const artifactStorage = storage.private
-  const logger = operationalLogger(log, () => execution.current()?.context.correlationId)
   const lifecycle = new AbortController()
   const accessManagement = security.rbac.open(database, permissions, { logger, userFields, fieldTypes: fields, richText })
   const notificationEmailDelivery = email.deliveryAvailable && database?.jobs && database.documents.notifications
