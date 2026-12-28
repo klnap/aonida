@@ -64,7 +64,7 @@ import type { ConfigurationAPI } from "../../../modules/localization/configurati
 import { Job } from '../../../modules/jobs/jobs.js'
 import { checkKeys, unknownDeclaration } from '../declaration-checks.js'
 import { createJobsAPI } from "../../../modules/jobs/jobs-runtime.js"
-import { createRedirectAPI, validateRedirectConfiguration } from "../../../modules/redirects/redirects.js"
+import { createRedirectAPI, persistPublicationRedirects, validateRedirectConfiguration } from "../../../modules/redirects/redirects.js"
 import type { RedirectAPI } from "../../../modules/redirects/redirects.js"
 import { NotificationRegistry, createNotificationAPI } from "../../../modules/notifications/registry.js"
 import { canDeliverCommentEmail, createNotificationEmailDelivery, createNotificationEmailJob } from "../../../modules/notifications/email-delivery.js"
@@ -429,6 +429,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       return effectiveModelLocales(model, registry)
     }),
     enqueue: enqueuePublicChanges,
+    persistRedirects: (db, model, transitions) => persistPublicationRedirects(redirectsModule?.redirects, db, model, transitions),
   }, email, getApp ? moduleLifecycle.view : undefined, fieldRuntime, runOwned)
   const search = createContentSearch(schema, database?.search, database?.localization, contentOptions)
   const authorizedSearch: AppServices['authorizedSearch'] = async (input, options) => {
