@@ -1,4 +1,6 @@
 import { IconButton, Icon, Button, ToggleGroup, ToggleGroupItem, Separator, Kbd, KbdGroup, DropdownMenu, Popover, Select, Tooltip, Heading, Text, FocusModal, Input } from 'aonida/ui'
+import { dashboardActions } from 'aonida/contracts/dashboard'
+import { clipboardDestinations } from './clipboard-targets.js'
 import { useBootstrap } from 'aonida/dashboard/api/dashboard-queries.js'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -308,7 +310,9 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
     else dashboardToast.info(message('editor.richText.noMediaCollection'))
   }
   const imageTargets = clipboardImage && mediaModels.data?.mutationsAllowed === true
-    ? uploads.filter(model => model.upload?.mimeTypes.includes(clipboardImage.type) && clipboardImage.size <= model.upload.maxSizeBytes) : []
+    ? uploads.flatMap(model => dashboardActions(model).create
+      ? clipboardDestinations(model.upload, clipboardImage).map(destination => ({ model, destination }))
+      : []) : []
 
   const focusEditor = () => {
     if (editor && !editor.isDestroyed && editor.isInitialized) editor.commands.focus()
@@ -351,8 +355,9 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
       dashboardToast.error(error instanceof DashboardRequestError || isDashboardMessage(error) ? error : message('editor.richText.errors.clipboardRead'))
     }
   }
-  const insertClipboardImage = async (model: string) => {
-    if (!clipboardImage || imageUploadInFlight.current || !editor.isEditable || !imageTargets.some(target => target.id === model)) return
+  const insertClipboardImage = async (target: typeof imageTargets[number]) => {
+    if (!clipboardImage || imageUploadInFlight.current || !editor.isEditable || !imageTargets.includes(target)) return
+    const { model: { id: model }, destination } = target
     const snapshot = editor.state.doc
     const end = editor.state.selection.$to
     const position = end.depth > 0 ? end.after(1) : end.pos
@@ -360,7 +365,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
     setUploadingImage(true)
     setClipboardImage(undefined)
     try {
-      const result = await client.uploadAsset(model, clipboardImage, 'image')
+      const result = await client.uploadAsset(model, clipboardImage, 'image', undefined, destination ? { destination } : {})
       void queryClient.invalidateQueries({ queryKey: mediaQueryKey })
       void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model] })
       if (!result.document) throw message('editor.richText.errors.imageNotLoaded')
@@ -525,7 +530,10 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
     }} />}
     {!disabled && (clipboardImage || uploadingImage) && <div className="flex flex-wrap items-center gap-2 border-b border-ui-border-base p-3">
       <Text size="small" className="me-auto">{uploadingImage ? t('editor.richText.uploadImage') : t('editor.richText.clipboardImage')}</Text>
-      {imageTargets.map(model => <Button key={model.id} type="button" size="sm" variant="secondary" onClick={() => void insertClipboardImage(model.id)}><Icon icon={icons.action.upload} />{t('editor.richText.uploadTo', { collection: model.label })}</Button>)}
+      {imageTargets.map(target => <Button key={JSON.stringify([target.model.id, target.destination])} type="button" size="sm" variant="secondary" onClick={() => void insertClipboardImage(target)}>
+        <Icon icon={icons.action.upload} />{t('editor.richText.uploadTo', { collection: target.model.label })}
+        {target.destination && <span> · {target.destination}</span>}
+      </Button>)}
       {!uploadingImage && <><Button type="button" size="sm" variant="ghost" onClick={() => setClipboardImage(undefined)}><Icon icon={icons.action.discard} />{t('editor.richText.discard')}</Button>
         {!imageTargets.length && <Text size="small" className="text-ui-fg-subtle">{t('editor.richText.noWritableImageCollection')}</Text>}</>}
     </div>}
