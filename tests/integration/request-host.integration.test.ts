@@ -18,7 +18,7 @@ test('one host shares startup, retries a failed boot and drains admitted request
     }
     const drained = () => expect.poll(sessions).toEqual({ total: 0, unfinished: 0 })
     await migrate({ url, folder: playgroundMigrations })
-    const database = { url, migrations: playgroundMigrations }
+    const database = { url, migrations: playgroundMigrations, maxConnections: 3 }
     const authentication = { baseURL: 'http://127.0.0.1:4178', secret: randomUUID() }
     const seed = await createAppHost({ database, authentication, models: [] }, { production: false })
     const owner = 'owner@example.test'
@@ -80,7 +80,12 @@ test('one host shares startup, retries a failed boot and drains admitted request
       ])
       expect(await identify(readerCookie, 'pl')).toEqual({ email: reader, locale: 'pl' })
       expect(await identify(cookie)).toEqual({ email: owner, locale: null })
+      const burst = await Promise.all(Array.from({ length: 10 }, (_, index) =>
+        index % 2 ? identify(readerCookie, 'en') : identify(cookie, 'pl')))
+      expect(burst).toEqual(Array.from({ length: 10 }, (_, index) =>
+        index % 2 ? { email: reader, locale: 'en' } : { email: owner, locale: 'pl' }))
       const warm = await sessions()
+      expect(warm.total).toBeLessThanOrEqual(database.maxConnections)
       expect(warm.total).toBeGreaterThan(0)
       for (let index = 0; index < 3; index++) {
         expect(await host.withRequest(request(), app => app.services)).toBe(a)

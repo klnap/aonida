@@ -41,6 +41,13 @@ describe('application schema configuration validation', () => {
     ]) expect(() => Config({ database, ...options } as never)).toThrow(/INVALID_CONFIG/)
   })
 
+  test('validates the application pool limit before connecting', () => {
+    const url = 'postgres://cms@127.0.0.1/cms'
+    expect(Config({ database: { url, maxConnections: 3 } }).database.maxConnections).toBe(3)
+    for (const maxConnections of [0, -1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1])
+      expect(() => Config({ database: { url, maxConnections } })).toThrow('database.maxConnections')
+  })
+
   test('validates the database URL and complete model schema while loading the application config', () => {
     expect(() => Config({ database: { url: 'postgres://cms@127.0.0.1/cms' }, models: [] })).not.toThrow()
     expect(() => Config({ database: { url: 'mysql://127.0.0.1/cms' }, models: [] }))
