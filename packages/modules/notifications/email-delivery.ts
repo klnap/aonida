@@ -23,7 +23,7 @@ export function createNotificationEmailJob(registry: NotificationRegistry,
     input: jobInput,
     maxAttempts: 5,
     timeoutMs: 60_000,
-    async run({ input, app }) {
+    async run({ input, app, ctx }) {
       if (!app) throw new JobError('The application email capability is unavailable.', { retryable: true, code: 'EMAIL_UNAVAILABLE' })
       const definition = registry.get(input.type)
       if (!definition?.channels.includes('email') || !definition.email || !definition.validate(input.data)) {
@@ -35,13 +35,34 @@ export function createNotificationEmailJob(registry: NotificationRegistry,
       if (!/^[^\s@<>\r\n]+@[^\s@<>\r\n]+\.[^\s@<>\r\n]+$/.test(recipient.email) || recipient.email.length > 320) {
         throw new JobError('The active notification recipient has an invalid email address.', { retryable: false, code: 'NOTIFICATION_RECIPIENT_INVALID' })
       }
-      const { subject, html, text } = await renderNotificationEmail(input.type, definition.email, {
-        data: input.data, resource, ...(recipient.locale && { locale: recipient.locale }),
-        ...(app.email.branding === undefined ? {} : { branding: app.email.branding }),
-      })
-      const result = await app.email.send({ to: recipient.email, subject, html, text })
-      if (!result.accepted || result.rejectedRecipients?.some(address => address.toLowerCase() === recipient.email.toLowerCase())) {
-        throw new JobError('The email provider did not accept the notification message.', { retryable: true, code: 'EMAIL_DELIVERY_FAILED' })
+      let rendered
+      try {
+        rendered = await renderNotificationEmail(input.type, definition.email, {
+          data: input.data, resource, ...(recipient.locale && { locale: recipient.locale }),
+          ...(app.email.branding === undefined ? {} : { branding: app.email.branding }),
+        })
+      } catch (error) {
+        const message = error instanceof TypeError && error.message.startsWith(input.type + ': ')
+          ? error.message : 'The notification email could not be rendered.'
+        throw new JobError(message, { retryable: false, code: 'EMAIL_RENDER_FAILED' })
+      }
+      const { subject, html, text } = rendered
+      let result
+      try {
+        result = await app.email.send({ to: recipient.email, subject, html, text,
+          ...(ctx?.idempotencyKey && { deliveryKey: await idempotencyIdentity(input.recipientId, ctx.idempotencyKey) }) })
+      } catch {
+        throw new JobError('Email submission requires reconciliation.', { retryable: false, code: 'EMAIL_OUTCOME_UNKNOWN' })
+      }
+      const address = recipient.email.toLowerCase()
+      const outcome = result.outcomes?.find(item => item.address.toLowerCase() === address)?.disposition ??
+        (result.rejectedRecipients?.some(item => item.toLowerCase() === address) ? 'terminal' :
+          result.disposition ?? (result.accepted ? 'accepted' : 'unknown'))
+      if (outcome === 'skipped') return { accepted: true, skipped: true }
+      if (outcome !== 'accepted') {
+        throw new JobError('The email provider did not confirm acceptance.', {
+          retryable: outcome === 'retryable', code: outcome === 'unknown' ? 'EMAIL_OUTCOME_UNKNOWN' : 'EMAIL_DELIVERY_FAILED',
+        })
       }
       return { accepted: true }
     },

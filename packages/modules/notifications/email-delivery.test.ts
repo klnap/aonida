@@ -114,11 +114,34 @@ describe('notification email delivery', () => {
     const failing = createNotificationEmailJob(registry, async userId => ({ email: `${userId}@example.test`, emailEnabled: true }))
     await expect(failing.run({
       input: { recipientId: 'alice', type: 'comment.mentioned', data: {}, resource: null },
-      app: { email: { async send() { return { accepted: false } } } },
+      app: { email: { async send() { return { accepted: false, disposition: 'retryable' } } } },
       ctx: {
         executionId: 'job-2', attempt: 1, signal: new AbortController().signal,
         idempotencyKey: 'id-2', actor: { type: 'system' }, async reportProgress() {},
       },
     } as never)).rejects.toMatchObject({ options: { code: 'EMAIL_DELIVERY_FAILED', retryable: true } })
   })
+})
+
+test('retries only proven temporary rejection with a stable key and redacts uncertain failures', async () => {
+  const registry = new NotificationRegistry(nativeNotificationTypes)
+  const job = createNotificationEmailJob(registry, async () => ({ email: 'recipient@example.test', emailEnabled: true }))
+  const keys: string[] = []
+  const run = (status: string, attempt = 1) => job.run({
+    input: { recipientId: 'user-id', type: 'comment.mentioned', data: {}, resource: null },
+    ctx: { idempotencyKey: 'occurrence-1', attempt },
+    app: { email: { async send(message: { deliveryKey: string }) {
+      keys.push(message.deliveryKey)
+      if (status === 'disconnect') throw new Error('PRIVATE_BODY')
+      return { accepted: status === 'accepted', disposition: status }
+    } } },
+  } as never)
+  await expect(run('retryable')).rejects.toMatchObject({ options: { retryable: true } })
+  await expect(run('accepted', 2)).resolves.toEqual({ accepted: true })
+  expect(keys[0]).toMatch(/^notification-email:[a-f0-9]{64}$/)
+  expect(keys[0]).toBe(keys[1])
+  for (const status of ['terminal', 'unknown', 'disconnect']) {
+    await expect(run(status)).rejects.toMatchObject({ options: { retryable: false,
+      code: status === 'terminal' ? 'EMAIL_DELIVERY_FAILED' : 'EMAIL_OUTCOME_UNKNOWN' } })
+  }
 })
