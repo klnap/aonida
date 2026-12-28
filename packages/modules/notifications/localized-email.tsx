@@ -1,4 +1,5 @@
-import { Link, Preview, Section, Text } from 'react-email'
+import { EmailAction, EmailLayout } from 'aonida/email'
+import { Text } from 'react-email'
 import { createTranslator, type CatalogDescriptor, type Translator } from 'aonida/i18n'
 import { renderReactEmail } from 'aonida/email'
 import type { NotificationEmailTemplate, NotificationResource } from './types.js'
@@ -55,14 +56,15 @@ function field(name: string, value: string, header = false) {
 
 /** Server-only preview and delivery share the same validated message and single HTML render. */
 export async function renderNotificationEmail<T>(name: string, template: NotificationEmailTemplate<T> | LocalizedEmail<T>,
-  input: { readonly data: T; readonly resource: NotificationResource | null; readonly locale?: string }) {
+  input: { readonly data: T; readonly resource: NotificationResource | null; readonly locale?: string; readonly branding?: import('aonida/email').EmailBranding }) {
   let locale = 'en'
   try { locale = Intl.getCanonicalLocales(input.locale ?? 'en')[0] ?? 'en' } catch { /* Invalid profile language uses English. */ }
   const message = Object.freeze({ data: input.data, resource: input.resource, locale })
   try {
     if (!('present' in template)) {
       const subject = field('subject', template.subject(message), true)
-      return { subject, ...await renderReactEmail(template.render(message)) }
+      const react = <EmailLayout brand={input.branding} locale={locale} preview={subject} title={subject}>{template.render(message)}</EmailLayout>
+      return { subject, ...await renderReactEmail(react) }
     }
     const { subject, preview, body, action, expiry } = template.present(message)
     field('subject', subject, true)
@@ -77,12 +79,10 @@ export async function renderNotificationEmail<T>(name: string, template: Notific
       const url = new URL(action.url)
       if (url.username || url.password) throw new PresentationError('Invalid action URL')
     }
-    const react = <Section lang={locale}>
-      <Preview>{preview}</Preview>
-      <Text>{body}</Text>
-      {action && <Link href={action.url}>{action.label}</Link>}
-      {expiry && <Text>{expiry}</Text>}
-    </Section>
+    const react = <EmailLayout brand={input.branding} locale={locale} preview={preview} title={subject} body={body}>
+      {action && <EmailAction label={action.label} url={action.url} brand={input.branding} />}
+      {expiry && <Text style={{ color: '#555b62', fontSize: '14px', lineHeight: '1.5', overflowWrap: 'anywhere' }}>{expiry}</Text>}
+    </EmailLayout>
     return { subject, preview, ...await renderReactEmail(react) }
   } catch (error) {
     const detail = error instanceof PresentationError ? error.message : 'Invalid presentation'

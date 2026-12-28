@@ -47,6 +47,7 @@ export function createNotificationEmailJob(registry: NotificationRegistry,
       try {
         rendered = await renderNotificationEmail(input.type, definition.email, {
           data: input.data, resource, ...(recipient.locale && { locale: recipient.locale }),
+          ...(app.email.branding === undefined ? {} : { branding: app.email.branding }),
         })
       } catch (error) {
         const message = error instanceof TypeError && error.message.startsWith(input.type + ': ')

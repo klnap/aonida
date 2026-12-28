@@ -767,6 +767,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         return mediaCall(options, 'listMedia', models ?? [], context => services.media.list({ ...query, context }))
       },
       listVisual: (input, options) => mediaCall(options, 'listMedia', [input.model], context => services.media.listVisual({ ...input, context })),
+      signRead: (input, options) => mediaCall(options, 'downloadMediaFile', [input.model], context => services.media.signRead({ ...input, context })),
       get: (input, options) => mediaCall(options, 'downloadMediaFile', [input.model], context => services.media.get({ ...input, context })),
       stat: (input, options) => mediaCall(options, 'getMediaMetadata', [input.model], context => services.media.stat({ ...input, context })),
       usage: (input, options) => mediaCall(options, 'getMediaUsage', [input.model], context => services.media.usage({ ...input, context })),

@@ -1,10 +1,10 @@
 import { expect, test } from 'vite-plus/test'
 import { createAppServices, type App } from 'aonida/internal'
 import { migrate, postgres } from 'aonida/database/postgres'
-import { nativeNotificationTypes } from '../../modules/notifications/builtins.js'
-import { NotificationRegistry } from '../../modules/notifications/registry.js'
-import type { DeliveryAttempt } from '../../modules/notifications/channel-types.js'
-import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
+import { nativeNotificationTypes } from '../../packages/modules/notifications/builtins.js'
+import { NotificationRegistry } from '../../packages/modules/notifications/registry.js'
+import type { DeliveryAttempt } from '../../packages/modules/notifications/channel-types.js'
+import { playgroundMigrations, withDatabase } from '../../tooling/testing/postgres/support.js'
 
 const notice = { ...nativeNotificationTypes[0]!, name: 'orders.sent', category: 'orders', channels: ['inApp', 'email', 'sms', 'orders:chat'] as const }
 

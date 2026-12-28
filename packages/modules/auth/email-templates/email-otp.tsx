@@ -1,13 +1,11 @@
-import { Section, Text } from 'react-email'
+import { Text } from 'react-email'
+import { EmailCode, EmailLayout } from 'aonida/email'
 import type { AuthenticationEmailTemplateInput } from '../email.js'
-import { EmailLayout } from './_layout.js'
 
-export function EmailOtpEmail({ data, copy, appName, locale, logoUrl }: AuthenticationEmailTemplateInput<'email-otp'>) {
+export function EmailOtpEmail({ data, copy, appName, locale, logoUrl, branding }: AuthenticationEmailTemplateInput<'email-otp'>) {
   return (
-    <EmailLayout appName={appName} locale={locale} logoUrl={logoUrl} preview={copy.preview} title={copy.title} body={copy.body} footer={copy.footer}>
-      <Section aria-label={copy.action} style={{ margin: '24px 0', padding: '16px', borderRadius: '8px', backgroundColor: '#f7f7f8', textAlign: 'center' }}>
-        <Text style={{ margin: 0, color: '#1f2937', fontSize: '28px', letterSpacing: '0.25em', fontWeight: 700 }}>{data.otp}</Text>
-      </Section>
+    <EmailLayout brand={branding} appName={appName} locale={locale} logoUrl={logoUrl} preview={copy.preview} title={copy.title} body={copy.body} footer={copy.footer}>
+      <EmailCode label={copy.action} code={data.otp} />
       <Text style={{ margin: 0, color: '#666666', fontSize: '14px' }}>{copy.expires}</Text>
     </EmailLayout>
   )
