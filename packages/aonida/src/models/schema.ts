@@ -347,6 +347,9 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     const publicDelivery = config.contentAPI?.publicMediaCollections?.includes(model.id) ?? model.contentPublic
     const eligible = destinations?.filter(name => publicDelivery || stores[name]?.capabilities.publiclyReadable === false)
     const storage = mediaStorage?.id ?? 'local'
+    if (destinations === undefined && stores.private?.id === storage) {
+      fail('INVALID_CONFIG', 'Implicit media uploads cannot use private transfer storage.')
+    }
     const maxSizeBytes = options.maxSizeBytes ?? 100 * 1024 * 1024
     if (!Number.isSafeInteger(maxSizeBytes) || maxSizeBytes < 1) fail('INVALID_CONFIG', `Upload model "${model.id}" maxSizeBytes must be a positive safe integer.`)
     const mimeTypes = options.mimeTypes ?? ['image/*', 'video/*', 'audio/*', 'application/pdf', 'application/octet-stream']
