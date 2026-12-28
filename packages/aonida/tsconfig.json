@@ -13,6 +13,7 @@
       "aonida/dashboard/*": [
         "./src/dashboard/*"
       ],
+      "aonida/media": ["../modules/media/index.ts"],
       "aonida/internal": [
         "./src/execution/internal.ts"
       ],

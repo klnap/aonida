@@ -45,15 +45,21 @@ export function acceptSavepoint(parent: AfterCommit[], child: AfterCommit[]) {
 export async function runTransaction<T>(
   adapter: Pick<DatabaseAdapter, 'transaction'>,
   work: (transaction: DatabaseTransaction, afterCommit: AfterCommit[]) => Promise<T>,
+  trace?: import('../logging.js').Logger,
 ): Promise<T> {
   const afterCommit: AfterCommit[] = []
   const result = await adapter.transaction(transaction => inDatabaseTransaction(() => work(transaction, afterCommit)))
   const target = capture.getStore()
   const committed = pendingChanges.get(afterCommit)
   if (target && committed) mergeChanges(target, committed)
+  const started = trace && afterCommit.length ? performance.now() : 0
   try {
     for (const effect of afterCommit) await effect()
   } catch (cause) {
+    try {
+      trace?.({ level: 'error', component: 'transaction', event: 'afterCommit', outcome: 'committed',
+        code: 'AFTER_COMMIT_FAILED', durationMs: performance.now() - started })
+    } catch { /* Preserve the original committed outcome. */ }
     throw new OperationError('AFTER_COMMIT_FAILED', 'The transaction committed but a follow-up action failed.', { cause, outcome: 'committed' })
   }
   return result

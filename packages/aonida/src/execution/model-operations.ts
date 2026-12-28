@@ -79,6 +79,7 @@ type RunLocalTransaction = LocalAPI['transaction']
 
 type PublicSnapshot = ReadonlyMap<string | null, JsonValue>
 interface ModelOperationServices {
+  readonly trace?: import('../logging.js').Logger
   hookJobs(store: DatabaseTransaction['jobs'], after: AfterCommit[]): OperationHookContext['jobs']
   persistRedirects(db: DatabaseTransaction, model: string, transitions: readonly RedirectPathTransition[]): Promise<void>
   readonly options: import("../../../modules/content/public/types.js").ContentAPIOptions
@@ -521,7 +522,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       acceptSavepoint(queue!, localAfter)
       return result
     }
-    return runTransaction(requireDatabase(), work)
+    return runTransaction(requireDatabase(), work, services?.trace)
   }
 
   const runTrackedMutation = async <T, I extends { readonly model: string; readonly id?: string; readonly locale?: string; readonly context?: import('../../../modules/content/types.js').OperationContext }>(action: string, input: I, work: (connection: DatabaseTransaction, after: AfterCommit[], trackedInput: I) => Promise<T>, connection?: DatabaseTransaction, queue?: AfterCommit[], emitOutbox = true): Promise<T> => runMutation(async (db, after) => {
@@ -1400,7 +1401,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
   })
 
   const withTransaction: RunLocalTransaction = callback => runTransaction(requireDatabase(), (connection, after) =>
-    settleTransactionWork(makeAPI(connection, after), transaction => callback(transaction, connection)))
+    settleTransactionWork(makeAPI(connection, after), transaction => callback(transaction, connection)), services?.trace)
   const publicAPI: LocalAPI = Object.assign(makeAPI(), {
     transaction<T>(callback: (transaction: LocalTransactionAPI, database: DatabaseTransaction) => Promise<T>): Promise<T> {
       return withTransaction((transaction, database) => callback(transaction, database))
