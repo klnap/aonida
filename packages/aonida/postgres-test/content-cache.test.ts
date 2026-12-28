@@ -91,7 +91,8 @@ test('two instances distinguish draft, published and related state without deliv
       await provisionCache(url, schema)
       await writer.api.publish({ ...target, expectedVersion: 1 })
       trace.length = lifecycle.length = 0
-      const initial = await read()
+      const correlationId = crypto.randomUUID()
+      const initial = await reader.execution.run({ context: { source: 'local-api', correlationId } }, read)
       expect(initial).toEqual(await writer.content.query(request))
       expect(initial).toMatchObject({ results: [{ title: 'Release', author: { name: 'Ana' } }] })
       calls = 0
@@ -100,13 +101,15 @@ test('two instances distinguish draft, published and related state without deliv
       await vi.waitFor(() => expect(trace.at(-1)?.outcome).toBe('hit'))
       await vi.waitFor(() => expect(lifecycle.filter(entry => entry.event === 'released')).toHaveLength(2))
       expect(lifecycle.map(entry => entry.event)).toEqual([
-        'admission', 'transaction.enter', 'transaction.setup', 'locale', 'driver.dispatch', 'transaction', 'released',
+        'admission', 'transaction.enter', 'transaction.setup', 'locale', 'projection', 'driver.dispatch', 'transaction', 'released',
         'admission', 'released',
       ])
       expect(lifecycle.find(entry => entry.event === 'driver.dispatch')?.count).toBeGreaterThan(3)
       expect(lifecycle.find(entry => entry.event === 'transaction')?.outcome).toBe('committed')
       const reads = new Set(trace.map(entry => entry.requestId))
       expect(new Set(lifecycle.map(entry => entry.requestId))).toEqual(reads)
+      const firstRead = [...lifecycle, ...trace].filter(entry => entry.requestId === lifecycle[0]?.requestId)
+      expect(new Set(firstRead.map(entry => entry.correlationId))).toEqual(new Set([correlationId]))
       expect(lifecycle[0]?.remainingMs).toBeGreaterThan(0)
       expect([...reads].map(id => trace.filter(entry => entry.requestId === id).map(entry => entry.event))).toEqual([
         ['version', 'lookup', 'origin', 'revalidate', 'fill'], ['version', 'lookup'],

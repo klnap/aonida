@@ -255,6 +255,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
                 }
               }
             }
+            const projectionStart = observe ? performance.now() : 0
             await projection.load(check)
             const results = await Promise.all(window.results.map(async ({ model, id }) => {
               const query = plan.queries.find(item => item.model.id === model)!
@@ -262,6 +263,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               if (value === undefined) throw new Error('Missing ranked document in snapshot.')
               return hit(query, await projection.render(query, value))
             }))
+            observe?.('projection', 'success', performance.now() - projectionStart)
             const response = { results, pagination: window.pagination } as JsonValue
             if (Buffer.byteLength(JSON.stringify(response)) > CONTENT_QUERY_LIMITS.responseBytes) throw responseLimit()
             check()
@@ -313,6 +315,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               acquired.push({ query, result, ...(boundary ? { anchor: boundary.keys } : {}), ...(binding ? { binding } : {}) })
             } catch (error) { throw errorAt(query, error) }
           }
+          const projectionStart = observe ? performance.now() : 0
           await projection.load(check)
           const payload = await Promise.all(acquired.map(async ({ query, result, binding, anchor }) => {
             try {
@@ -347,6 +350,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               return { results, pagination }
             } catch (error) { throw errorAt(query, error) }
           }))
+          observe?.('projection', 'success', performance.now() - projectionStart)
           const listings = payload as { results: JsonValue[]; pagination: JsonValue }[]
           const response = (plan.search ? plan.search.groupByModel ? {
             results: Object.fromEntries(acquired.map(({ query }, index) => [query.model.id, listings[index]!.results])),
