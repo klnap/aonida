@@ -70,6 +70,29 @@ describe('Dashboard reference resolution contract', () => {
   })
 })
 
+describe('Dashboard notification transport contracts', () => {
+  it('accepts registered SMS and owner-scoped transport IDs in preferences and type metadata', async () => {
+    const channelList = ['inApp', 'email', 'sms', 'orders:receipt']
+    const client = new DashboardClient('/studio/api/admin', async url => url.endsWith('/notifications/types')
+      ? Response.json({ types: [{ name: 'orders.placed', category: 'commerce', channels: channelList, optional: false, messageKey: 'orders.placed' }], categories: ['commerce'] })
+      : Response.json({ preferences: channelList.map(channel => ({ category: 'commerce', channel, enabled: true })) }))
+    const types = await client.notificationTypes()
+    const preferences = await client.notificationPreferences()
+    expect(types.types[0]?.channels).toEqual(channelList)
+    expect(preferences.preferences.map(item => item.channel)).toEqual(channelList)
+  })
+
+  it.each(['Orders:receipt', 'orders:', ':receipt', 'orders:receipt:extra', 'orders:' + 'a'.repeat(64)])(
+    'rejects malformed custom transport ID %s from the API',
+    async channel => {
+      const client = new DashboardClient('/api/admin', async () => Response.json({
+        preferences: [{ category: 'commerce', channel, enabled: true }],
+      }))
+      await expect(client.notificationPreferences()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    },
+  )
+})
+
 it('rejects invalid Job history and treats mismatched mutation receipts as uncertain', async () => {
   const job = { id: 'other', name: 'catalog.sync', status: 'queued', attempts: 0, scheduledAt: new Date().toISOString() }
   const client = new DashboardClient('/api/admin', async () => Response.json({ jobs: [{ ...job, status: 'done' }], job, changed: true }))

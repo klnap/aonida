@@ -297,6 +297,16 @@ const email = {
 
 Acceptance is a provider submission, not a delivery receipt. The notification worker sends to one destination per job and keeps the delivery key stable for bounded automatic retries. Never retry a whole partially accepted message. A terminal rejection needs correction. For an unknown outcome, reconcile with the original provider before any further submission. Provider deduplication windows are finite. A delivery key alone cannot make a late retry safe.
 
+### Opt-in notification channels
+
+Register a server adapter in a module's `notificationChannels` and include its ID in the notification definition's `channels`. Use `sms` or an owner-scoped ID such as `orders:chat`. Composition rejects duplicate IDs, foreign prefixes and missing adapters. The Dashboard exposes the available channels for each category. Extension delivery requires an explicit enabled preference, durable jobs and delivery storage.
+
+Resolve the current verified destination in `resolve(recipientId)`. Return `null` when unavailable. Implement `validate(destination)` for the transport. SMS also requires an international number with a leading plus sign. The worker rechecks consent before calling `send`. Keep destinations and provider credentials out of notification data. Honor the supplied abort signal.
+
+Return `accepted` for submission, `retryable` only for a proven pre-submission failure, `terminal` for permanent rejection and `unknown` for an ambiguous response. Throws and interrupted attempts remain uncertain. The worker records an attempt before external I/O. Inbox acknowledgement, email and each extension have independent outcomes.
+
+After authenticating a provider receipt, pass the original `{ deliveryId, channel, attemptId }` from the send callback to the server's `notifications.confirm`. Inspect `notifications.delivery({ deliveryId, channel })` for the current attempt, count and state. A stale receipt cannot confirm another attempt. Skipping an opted-out recipient adds no attempt.
+
 ### Localized notification email
 
 Place English and optional translated dictionaries under the module's `notifications/emails/i18n/` directory. Bind the module's email catalog from the generated server map. Use the same template for preview and the notification definition's `email` property.

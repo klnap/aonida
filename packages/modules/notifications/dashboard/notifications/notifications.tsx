@@ -204,13 +204,22 @@ export function NotificationPreferences() {
     <Section.Body className="grid gap-6">
       {query.isPending ? <Skeleton className="h-24 w-full" /> : query.isError ? <div role="alert" className="grid gap-2"><Text className="text-ui-fg-error">{t('notifications.preferencesFailed')}</Text><Button type="button" variant="secondary" size="sm" onClick={() => void query.refetch()}>{t('common.actions.retry')}</Button></div>
         : groups.map(([category, items]) => <section key={category} className="grid gap-2"><Heading level="h3">{categoryLabel(category, t)}</Heading>
-          {items.map(item => <label key={item.channel} className="flex items-center justify-between gap-4 rounded-md border px-3 py-2.5 text-sm">
-            <span>{t(`notifications.channels.${item.channel}`)}</span><Switch checked={item.enabled} disabled={saving !== undefined} onCheckedChange={enabled => void update(item, enabled)} aria-label={`${categoryLabel(category, t)}: ${t(`notifications.channels.${item.channel}`)}`} />
-          </label>)}
+          {items.map(item => {
+            const label = notificationChannelLabel(item.channel, t)
+            return <label key={item.channel} className="flex items-center justify-between gap-4 rounded-md border px-3 py-2.5 text-sm">
+              <span>{label}</span><Switch checked={item.enabled} disabled={saving !== undefined} onCheckedChange={enabled => void update(item, enabled)} aria-label={`${categoryLabel(category, t)}: ${label}`} />
+            </label>
+          })}
         </section>)}
       {error && <Text role="alert" className="text-ui-fg-error">{t('notifications.preferencesSaveFailed')}</Text>}
     </Section.Body>
   </Section>
+}
+
+function notificationChannelLabel(channel: string, t: ReturnType<typeof useTranslation>['t']) {
+  return channel === 'inApp' || channel === 'email' || channel === 'sms'
+    ? t(`notifications.channels.${channel}`)
+    : channel
 }
 
 function categoryLabel(category: string, t: ReturnType<typeof useTranslation>['t']) {

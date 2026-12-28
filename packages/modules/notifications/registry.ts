@@ -1,3 +1,6 @@
+import { isNotificationTransport } from './channel-types.js'
+import type { ChannelDefinition, DeliveryIdentity, DeliveryAttempt, DeliveryStatus, ExtensionChannel } from './channel-types.js'
+import { enqueueChannel } from './channel-delivery.js'
 import { OperationError } from "aonida/errors"
 import type { DatabaseTransaction } from "aonida/database"
 import type { NotificationStorage } from './types.js'
@@ -45,26 +48,44 @@ type RegisteredNotification = NotificationDefinition & { readonly owner?: string
 export class NotificationRegistry {
   readonly #definitions = new Map<string, RegisteredNotification>()
 
-  constructor(definitions: readonly RegisteredNotification[] = []) {
+  readonly #channels = new Map<string, ChannelDefinition>()
+
+  constructor(definitions: readonly RegisteredNotification[] = [],
+    extensions: readonly { readonly owner: string; readonly channel: ChannelDefinition }[] = []) {
+    const owners = new Map<string, string>()
+    for (const { owner, channel } of extensions) {
+      const id = channel?.id
+      if (typeof id !== 'string' || (id !== 'sms' && (!isNotificationTransport(id) || !id.startsWith(owner + ':'))) ||
+          typeof channel.resolve !== 'function' || typeof channel.validate !== 'function' || typeof channel.send !== 'function')
+        throw new OperationError('INVALID_CONFIG', `Invalid notification channel "${id}" from "${owner}".`)
+      if (owners.has(id)) throw new OperationError('INVALID_CONFIG', `Duplicate notification channel "${id}" from "${owners.get(id)}" and "${owner}".`)
+      owners.set(id, owner)
+      this.#channels.set(id, Object.freeze({ id, resolve: channel.resolve.bind(channel), validate: channel.validate.bind(channel), send: channel.send.bind(channel) }))
+    }
     for (const definition of definitions) {
       if (definition.name.length > 120 || !namePattern.test(definition.name) || !categoryPattern.test(definition.category) || this.#definitions.has(definition.name) ||
           !definition.channels.length || new Set(definition.channels).size !== definition.channels.length ||
-          definition.channels.some(channel => channel !== 'inApp' && channel !== 'email') ||
           !/^([a-z][a-z0-9_-]*\.)+[a-z][a-zA-Z0-9_-]*$/.test(definition.messageKey) || typeof definition.validate !== 'function' ||
           definition.channels.includes('email') && (!definition.email || ('present' in definition.email
             ? typeof definition.email.present !== 'function' || definition.email.owner !== (definition.owner ? 'module:' + definition.owner : 'application')
             : typeof definition.email.subject !== 'function' || typeof definition.email.render !== 'function'))) {
         throw new OperationError('INVALID_CONFIG', `Invalid or duplicate notification definition "${definition.name}".`)
       }
+      for (const id of definition.channels) {
+        if (id !== 'inApp' && id !== 'email' && !this.#channels.has(id))
+          throw new OperationError('INVALID_CONFIG', `Notification "${definition.name}" from "${definition.owner ?? 'application'}" requires unregistered channel "${id}".`)
+      }
       this.#definitions.set(definition.name, Object.freeze({ ...definition, channels: [...definition.channels] }))
     }
   }
 
+  channel(id: string) { return this.#channels.get(id) }
+  get hasExtensions() { return this.#channels.size > 0 }
   get(name: string): NotificationDefinition | undefined { return this.#definitions.get(name) }
   all(): readonly NotificationDefinition[] { return [...this.#definitions.values()] }
   categories(emailDeliveryConfigured = false): readonly string[] { return [...new Set(this.describe(emailDeliveryConfigured).map(item => item.category))].sort() }
   describe(emailDeliveryConfigured = false): readonly NotificationTypeInfo[] { return this.all().flatMap(({ name, category, channels, optional, messageKey, email }) => {
-    const available = channels.filter(channel => channel === 'inApp' || channel === 'email' && emailDeliveryConfigured && email !== undefined)
+    const available = channels.filter(channel => this.#channels.has(channel) || channel === 'inApp' || channel === 'email' && emailDeliveryConfigured && email !== undefined)
     return available.length ? [{ name, category, channels: available, optional: optional !== false, messageKey }] : []
   }) }
 
@@ -91,6 +112,8 @@ export class NotificationRegistry {
 }
 
 export interface NotificationAPI {
+  delivery(input: DeliveryIdentity): Promise<DeliveryStatus | null>
+  confirm(input: DeliveryAttempt): Promise<boolean>
   readonly types: readonly NotificationTypeInfo[]
   readonly categories: readonly string[]
   send(input: NotificationSendInput, options?: { readonly transaction?: DatabaseTransaction }): Promise<{ readonly created: number; readonly duplicates: number; readonly skipped: number }>
@@ -101,6 +124,8 @@ export function createNotificationAPI(registry: NotificationRegistry, storage: N
   transaction?: <T>(callback: (transaction: DatabaseTransaction) => Promise<T>) => Promise<T>,
   emailDelivery?: NotificationEmailDelivery): NotificationAPI {
   return {
+    async delivery(input) { return storage?.deliveries?.status(input) ?? null },
+    async confirm(input) { return storage?.deliveries?.confirm(input) ?? false },
     types: registry.describe(emailDelivery !== undefined),
     categories: registry.categories(emailDelivery !== undefined),
     async send(input, options) {
@@ -117,7 +142,9 @@ export function createNotificationAPI(registry: NotificationRegistry, storage: N
           const recipientPreferences = new Map((await target.preferences(userId)).map(item => [`${item.category}:${item.channel}`, item.enabled]))
           const inApp = definition.channels.includes('inApp') && recipientPreferences.get(`${definition.category}:inApp`) !== false
           const email = Boolean(emailDelivery && definition.email && definition.channels.includes('email') && recipientPreferences.get(`${definition.category}:email`) === true)
-          if (!inApp && !email) { skipped++; continue }
+          const extensions = definition.channels.filter((channel): channel is ExtensionChannel =>
+            registry.channel(channel) !== undefined && recipientPreferences.get(`${definition.category}:${channel}`) === true)
+          if (!inApp && !email && !extensions.length) { skipped++; continue }
           let outcome: 'created' | 'duplicate' | 'ineligible' | undefined
           if (inApp) {
             const record: StoredNotificationInput = {
@@ -130,6 +157,10 @@ export function createNotificationAPI(registry: NotificationRegistry, storage: N
           if (outcome === 'ineligible') { skipped++; continue }
           if (outcome === 'duplicate') { duplicates++; continue }
           if (outcome === 'created') created++
+          for (const channel of extensions) {
+            if (!tx?.jobs || !target.deliveries) throw new OperationError('QUEUE_NOT_CONFIGURED', 'Channel delivery requires durable notification and job storage.')
+            await enqueueChannel(tx.jobs, { recipientId: userId, type: input.type, data: input.data, resource }, occurrence, channel)
+          }
           if (email) {
             if (!tx?.jobs) throw new OperationError('QUEUE_NOT_CONFIGURED', 'Notification email requires configured durable job storage.')
             await emailDelivery!.enqueue(tx, {

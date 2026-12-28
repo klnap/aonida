@@ -175,6 +175,8 @@ export function fakeNotifications(): FakeNotifications {
       captured.capture(input)
       return { created: new Set(input.recipients).size, duplicates: 0, skipped: 0 }
     },
+    async delivery() { return null },
+    async confirm() { return false },
     async prune() { return 0 },
   })
   return Object.freeze({ calls: captured.view(), api, setTypes: (nextTypes: NotificationAPI['types'], nextCategories: NotificationAPI['categories']) => { types = nextTypes; categories = nextCategories } })
