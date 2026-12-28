@@ -7,11 +7,10 @@ import type { LocalAPI, OperationContext } from '../content/types.js'
 import type { PermissionRegistry } from '../auth/permissions.js'
 import type { ImportExportAuthorization } from './contracts.js'
 import type { TrustedActor } from 'aonida/contracts/actor'
-import { activeUserOperationContext } from '../auth/access-management.js'
 import { allSecretFieldPermissions, containsReadableRelationship, permissionSegment, actorFieldPermissions, roleCanReadRelationshipTargets, roleReadPermission } from '../auth/field-access.js'
 
 export async function currentImportExportAuthorization(
-  access: Pick<AccessManagementAPI, 'resolveUser'>,
+  access: Pick<AccessManagementAPI, 'operationContext'>,
   api: LocalAPI,
   schema: CompiledSchema,
   userId: string,
@@ -21,11 +20,14 @@ export async function currentImportExportAuthorization(
   operation: 'import' | 'export',
   queryFields: readonly string[] = [],
 ): Promise<ImportExportAuthorization> {
-  const user = await access.resolveUser(userId)
-  if (!user || user.status !== 'active') throw new OperationError('TRANSFER_ACCESS_DENIED', 'The initiating user is no longer active.')
+  const context = await access.operationContext(userId, 'content-transfer:' + operation).catch(error => {
+    if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED')
+      throw new OperationError('TRANSFER_ACCESS_DENIED', 'The initiating user is no longer active.')
+    throw error
+  })
+  const user = context.authorization
   const model = schema.models.find(candidate => candidate.id === modelId)
   if (!model) throw new OperationError('TRANSFER_ACCESS_DENIED', 'The transfer model is no longer available.')
-  const context = await activeUserOperationContext(access, userId, 'content-transfer:' + operation)
   function deny(): never { throw new OperationError('TRANSFER_ACCESS_DENIED', 'Current permissions do not allow this content transfer.') }
   const has = (permission: string) => user.superAdmin || user.permissions.includes(permission)
   const modelSegment = (id: string) => {
