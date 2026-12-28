@@ -65,3 +65,7 @@ This removes the runtime import of `snapshotPublicContent` and `enqueuePublicCha
 Execution passes the model ID, before and after documents, locale and active transaction to the publication service. The host binds the installed Redirects configuration once per app. Redirects owns scope lookup, prefix selection, transition calculation and the batch write. A missing scope still aborts publication across all locales and scopes, including outbox writes. Models without path configuration require no redirect store.
 
 This retires the runtime dependency from `execution/model-operations.ts` to `redirects/redirects.ts` for `modelPathEntries`, `configuredRedirectTransition` and `persistAutomaticRedirectBatch`. The composition root uses its existing Redirects dependency. The PostgreSQL publication test covers rollback and preservation of the prior public snapshot.
+
+### Transactional hook jobs
+
+The application host binds the installed modules’ job definitions to the current transaction’s enqueue store for both before and after hooks. The hook receives no job API when the store is absent. Worker-only registrations remain outside this binding. This retires the runtime import of `createJobTransactionAPI` from `execution/model-operations.ts` to `jobs/jobs-runtime.ts`. The document hook rollback test checks that rejecting deletion rolls back both jobs and that a successful retry executes each job once.
