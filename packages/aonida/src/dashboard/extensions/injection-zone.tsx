@@ -125,10 +125,10 @@ export function ExtensionPoint<Zone extends DashboardInjectionZoneName>({
   const selected = selectDashboardPlan(compiled, name, context)
   const sources = selected.filter((entry) => entry.operation !== 'move' || entry.target === name)
   if (sources.some(entry => entry.operation === 'remove' || entry.operation === 'move')) return null
-  function contribute(entry: typeof selected[number], child?: ReactNode) {
+  function contribute(entry: typeof selected[number], child?: ReactNode, target: string = name) {
     const Component = entry.component
     const node = Component ? <Component context={context}>{child}</Component> : child
-    return <ActivePlanTargets.Provider key={entry.identity} value={new Set(active).add(name)}>
+    return <ActivePlanTargets.Provider key={entry.identity} value={new Set(active).add(name).add(target)}>
       <Suspense fallback={null}>
       {compiled.byTarget.has(entry.identity)
         ? <ExtensionPoint name={entry.identity} context={context} renderTarget={renderTarget}>{node}</ExtensionPoint>
@@ -137,10 +137,14 @@ export function ExtensionPoint<Zone extends DashboardInjectionZoneName>({
     </ActivePlanTargets.Provider>
   }
   const replacement = sources.find(entry => entry.operation === 'replace')
-  let content = replacement ? contribute(replacement) : children
-  for (const entry of [...sources].reverse()) {
-    if (entry.operation === 'configure' || entry.operation === 'wrap') content = contribute(entry, content)
+  function wrap(target: string, entries: typeof selected, child: ReactNode) {
+    for (const entry of [...entries].reverse()) {
+      if (entry.operation === 'configure' || entry.operation === 'wrap')
+        child = contribute(entry, child, target)
+    }
+    return child
   }
+  const content = wrap(name, sources, replacement ? contribute(replacement) : children)
   return (
     <>
       {import.meta.env?.DEV
@@ -154,7 +158,11 @@ export function ExtensionPoint<Zone extends DashboardInjectionZoneName>({
         if (entry.operation !== 'move' || entry.to !== name) return null
         if (!entry.component && !renderTarget)
           throw new Error(`Dashboard move ${entry.identity} requires a renderer for ${entry.target}`)
-        return contribute(entry, entry.component ? null : renderTarget?.(entry.target, context))
+        if (entry.component) return contribute(entry)
+        const action = renderTarget?.(entry.target, context)
+        if (action == null || action === false) return null
+        const plan = selectDashboardPlan(compiled, entry.target, context)
+        return contribute(entry, wrap(entry.target, plan, action), entry.target)
       })}
     </>
   )
