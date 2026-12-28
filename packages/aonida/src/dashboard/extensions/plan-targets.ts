@@ -46,7 +46,7 @@ export type DashboardPlanTarget = BuiltinTarget | (string & {})
 
 export type DashboardPlanOperation = 'zone' | 'configure' | 'wrap' | 'replace' | 'move' | 'remove'
 export type DashboardPlanTargetKind = 'element' | 'zone'
-export type DashboardPlanTargetContext = 'model' | 'documentId' | 'locale' | 'stage' | 'view' | 'field' | 'canWrite'
+export type DashboardPlanTargetContext = 'model' | 'documentId' | 'locale' | 'stage' | 'view' | 'field' | 'schemaField' | 'canWrite'
 
 export interface DashboardPlanTargetDescriptor {
   readonly id: BuiltinTarget
@@ -72,7 +72,7 @@ export function targetKind(target: string) {
 
 const shellContext = ['view'] as const satisfies readonly DashboardPlanTargetContext[]
 const pageContext = ['model', 'documentId', 'locale', 'stage', 'view', 'canWrite'] as const satisfies readonly DashboardPlanTargetContext[]
-const fieldContext = ['model', 'locale', 'view', 'field', 'canWrite'] as const satisfies readonly DashboardPlanTargetContext[]
+const fieldContext = ['model', 'locale', 'view', 'field', 'schemaField', 'canWrite'] as const satisfies readonly DashboardPlanTargetContext[]
 const editorContext = ['model', 'documentId', 'locale', 'stage', 'view', 'canWrite'] as const satisfies readonly DashboardPlanTargetContext[]
 
 /** Stable built-in target contract for extension tooling and coverage checks. */

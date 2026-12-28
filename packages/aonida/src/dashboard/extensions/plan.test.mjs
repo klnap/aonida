@@ -131,3 +131,23 @@ test('reports misspelled built-in anchors and moves without a renderer before re
     target: 'page.title', to: 'page.toolbar',
   })] }])).toThrow(/page\.title has no built-in renderer/)
 })
+
+test('a schema field filter follows the current form path across locales without matching another group', () => {
+  const plan = compileDashboardPlan([{ id: 'editorial', plan: [
+    entry('slug', 'replace', { target: 'field.control', fields: ['slug'], component }),
+  ] }])
+  for (const field of ['shared.slug', 'translations.l1.slug', 'translations.l2.slug']) {
+    expect(selectDashboardPlan(plan, 'field.control', { field, schemaField: 'slug' })).toHaveLength(1)
+  }
+  expect(selectDashboardPlan(plan, 'field.control', { field: 'shared.seo.slug', schemaField: 'seo.slug' })).toHaveLength(0)
+})
+
+test('a concrete locale replacement cannot silently shadow another owner’s schema replacement', () => {
+  const replacement = field => entry('slug', 'replace', { target: 'field.control', fields: [field], component })
+  const plan = compileDashboardPlan([
+    { id: 'editorial', plan: [replacement('slug')] },
+    { id: 'app', plan: [replacement('translations.l1.slug')] },
+  ])
+  expect(() => selectDashboardPlan(plan, 'field.control', { field: 'translations.l1.slug', schemaField: 'slug' }))
+    .toThrow(/field.control.*(editorial.slug.*app.slug|app.slug.*editorial.slug)/)
+})

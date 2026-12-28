@@ -51,12 +51,12 @@ The public `dashboardPlanTargetInventory` is the authoritative inventory exporte
 | `section.description` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
 | `section.actions` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
 | `section.content` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
-| `field.root` | element | `aonida` | configure, wrap, replace, remove, move | model, locale, view, field, canWrite |
-| `field.label` | element | `aonida` | configure, wrap, replace, remove, move | model, locale, view, field, canWrite |
-| `field.description` | element | `aonida` | configure, wrap, replace, remove, move | model, locale, view, field, canWrite |
-| `field.control` | element | `aonida` | configure, wrap, replace, remove, move | model, locale, view, field, canWrite |
-| `field.error` | element | `aonida` | configure, wrap, replace, remove, move | model, locale, view, field, canWrite |
-| `field.actions` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, locale, view, field, canWrite |
+| `field.root` | element | `aonida` | configure, wrap, replace, remove, move | model, locale, view, field, schemaField, canWrite |
+| `field.label` | element | `aonida` | configure, wrap, replace, remove, move | model, locale, view, field, schemaField, canWrite |
+| `field.description` | element | `aonida` | configure, wrap, replace, remove, move | model, locale, view, field, schemaField, canWrite |
+| `field.control` | element | `aonida` | configure, wrap, replace, remove, move | model, locale, view, field, schemaField, canWrite |
+| `field.error` | element | `aonida` | configure, wrap, replace, remove, move | model, locale, view, field, schemaField, canWrite |
+| `field.actions` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, locale, view, field, schemaField, canWrite |
 | `editor.fields` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
 | `editor.tabs` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
 | `editor.status` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
@@ -72,5 +72,7 @@ The built-in owner is `aonida`. Application declarations compile under the `app`
 `ExtensionPoint` applies replacement, configuration, wrapping, removal and movement to its standard children, then renders registered zone contributions. Pass `automatic={false}` to leave placement to explicit `<Slot name="..." />` children. A slot resolves the same compiled plan, with recursion protection. The compiled plan is indexed by target and scoped to each Dashboard instance. `dashboardPlanTargets` lists the built-in target names for tooling; custom target strings remain supported.
 
 Extensions are trusted application UI. Server authorization remains authoritative; extension visibility and context do not grant permissions.
+
+Field filters match the schema path (for example `slug`) or the current form path. Use `context.schemaField` to look up the definition and `context.field` to bind the control to its current locale or shared value. Respect `context.canWrite` and keep validation attached to that same form path.
 
 Use multi-item zones such as `page.aside` and `page.actions` for additions and move destinations. A single element such as `field.control` accepts a replacement or wrapper. A contribution can itself be targeted by its namespaced identity, for example `wrap: 'myBlog.seo'`. Application shorthand uses the owner `app`. Disjoint model, view or field scopes can supply different replacements. Empty filters, overlapping replacements, conflicting moves and cyclic targets are registration errors. Use React lazy components for expensive contributions. Each contribution has a Suspense boundary.

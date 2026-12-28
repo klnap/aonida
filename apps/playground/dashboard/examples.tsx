@@ -32,13 +32,14 @@ function SeoAside() {
 
 function SlugControl({ context }: { readonly context: DashboardInjectionContext }) {
   const editor = useEditor()
-  const definition = editor.model.fields.find(field => field.name === context.field)
+  const definition = editor.model.fields.find(field => field.name === (context.schemaField ?? context.field))
   if (!definition) return null
-  return <Field name={definition.name}>
+  const name = context.field ?? definition.name
+  return <Field name={name} disabled={context.canWrite === false}>
     <Field.Label optional={!definition.required}>{definition.label}</Field.Label>
     {definition.description ? <Field.Description>{definition.description}</Field.Description> : null}
-    <FormController name={definition.name} control={editor.form.store.control} render={({ field, fieldState }) => <>
-      <Field.Control {...field} value={field.value ?? ''} aria-invalid={fieldState.invalid} data-playground-slug-control="" />
+    <FormController name={name} control={editor.form.store.control} render={({ field, fieldState }) => <>
+      <Field.Control {...field} disabled={context.canWrite === false} value={field.value ?? ''} aria-invalid={fieldState.invalid} data-playground-slug-control="" />
       <Field.Error>{fieldState.error?.message}</Field.Error>
     </>} />
   </Field>

@@ -21,6 +21,12 @@ export interface DashboardPlanMetadata {
 const segment = /^[a-z][a-zA-Z0-9-]{0,62}$/
 const targetPattern = /^[a-z][a-zA-Z0-9-]*(?:\.[a-z][a-zA-Z0-9-]*)+$/
 
+function exclusiveGroup(operation: DashboardPlanEntry['operation']) {
+  if (operation === 'configure') return 'configure'
+  if (operation === 'replace' || operation === 'remove' || operation === 'move') return 'source'
+  return undefined
+}
+
 function scopesOverlap(a: CompiledDashboardPlanEntry, b: CompiledDashboardPlanEntry) {
   return (['models', 'views', 'fields'] as const).every((key) => {
     const left = a[key]
@@ -79,9 +85,7 @@ export function compileDashboardPlan(
           throw new Error(`Invalid Dashboard scope: ${identity}`)
       identities.add(identity)
       const entry = { ...contribution, owner: extension.id, identity }
-      const conflictGroup = contribution.operation === 'configure'
-        ? 'configure'
-        : ['replace', 'remove', 'move'].includes(contribution.operation) ? 'source' : undefined
+      const conflictGroup = exclusiveGroup(contribution.operation)
       if (conflictGroup) {
         const key = `${conflictGroup}:${contribution.target}`
         const prior = singletons.get(key) ?? []
@@ -154,11 +158,23 @@ export function selectDashboardPlan(
 ) {
   const matches = (values: readonly string[] | undefined, value: string | undefined) =>
     !values?.length || (value !== undefined && values.includes(value))
-  return (plan.byTarget.get(target) ?? []).filter(
+  const selected = (plan.byTarget.get(target) ?? []).filter(
     (entry) =>
       (entry.target === target || (entry.operation === 'move' && entry.to === target)) &&
       matches(entry.models, context.model) &&
       matches(entry.views, context.view) &&
-      matches(entry.fields, context.field),
+      (matches(entry.fields, context.field) || matches(entry.fields, context.schemaField)),
   )
+  // The concrete form path and schema path become aliases only inside a mounted field.
+  if (context.schemaField && context.schemaField !== context.field && selected.length > 1) {
+    const seen = new Map<string, string>()
+    for (const entry of selected) {
+      const group = exclusiveGroup(entry.operation)
+      if (!group || entry.target !== target) continue
+      const prior = seen.get(group)
+      if (prior) throw new Error(`Conflicting Dashboard ${entry.operation} at ${target}: ${prior}, ${entry.identity}`)
+      seen.set(group, entry.identity)
+    }
+  }
+  return selected
 }

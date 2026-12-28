@@ -94,6 +94,7 @@ export interface DashboardInjectionContext {
   readonly stage?: 'draft' | 'published' | undefined
   readonly view?: string
   readonly field?: string
+  readonly schemaField?: string | undefined
   readonly selection?: readonly string[]
   readonly query?: string
   readonly revision?: number
