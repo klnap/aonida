@@ -71,10 +71,8 @@ async function processImage(source: Blob, recipe: Extract<MediaRecipe, { kind: '
   if (!metadata.width || !metadata.height || metadata.width * metadata.height > MAX_IMAGE_PIXELS) throw new RangeError('Image dimensions exceed the safe 20 megapixel processing limit.')
   control.onProgress?.(.12)
 
-  // Separate encodes preserve the shared recipe order: orientation, rotation, crop, flips, resize, adjustments.
-  let bytes = await pipeline.rotate().toBuffer()
-  if (recipe.rotation) bytes = await sharp(bytes, options).rotate(recipe.rotation * 90).toBuffer()
   throwIfAborted(control.signal)
+  let region: { left: number; top: number; width: number; height: number } | undefined
   let width = metadata.width, height = metadata.height
   if (metadata.orientation && metadata.orientation >= 5 && metadata.orientation <= 8) [width, height] = [height, width]
   if (recipe.rotation === 1 || recipe.rotation === 3) [width, height] = [height, width]
@@ -83,9 +81,18 @@ async function processImage(source: Blob, recipe: Extract<MediaRecipe, { kind: '
     const top = Math.min(height - 1, Math.round(recipe.crop.y * height))
     const cropWidth = Math.max(1, Math.min(width - left, Math.round(recipe.crop.width * width)))
     const cropHeight = Math.max(1, Math.min(height - top, Math.round(recipe.crop.height * height)))
-    bytes = await sharp(bytes, options).extract({ left, top, width: cropWidth, height: cropHeight }).toBuffer()
+    region = { left, top, width: cropWidth, height: cropHeight }
     width = cropWidth; height = cropHeight
   }
+  const targetWidth = recipe.resize?.width ?? (recipe.resize?.height ? Math.max(1, Math.round(width * recipe.resize.height / height)) : width)
+  const targetHeight = recipe.resize?.height ?? (recipe.resize?.width ? Math.max(1, Math.round(height * recipe.resize.width / width)) : height)
+  if (targetWidth * targetHeight > MAX_IMAGE_PIXELS) throw new RangeError('Image output exceeds the safe 20 megapixel processing limit.')
+
+  // Separate encodes preserve the shared recipe order: orientation, rotation, crop, flips, resize, adjustments.
+  let bytes = await pipeline.rotate().toBuffer()
+  if (recipe.rotation) bytes = await sharp(bytes, options).rotate(recipe.rotation * 90).toBuffer()
+  throwIfAborted(control.signal)
+  if (region) bytes = await sharp(bytes, options).extract(region).toBuffer()
   if (recipe.flipHorizontal || recipe.flipVertical) {
     let flips = sharp(bytes, options)
     if (recipe.flipVertical) flips = flips.flip()
@@ -93,8 +100,6 @@ async function processImage(source: Blob, recipe: Extract<MediaRecipe, { kind: '
     bytes = await flips.toBuffer()
   }
   if (recipe.resize) {
-    const targetWidth = recipe.resize.width ?? (recipe.resize.height ? Math.round(width * recipe.resize.height / height) : undefined)
-    const targetHeight = recipe.resize.height ?? (recipe.resize.width ? Math.round(height * recipe.resize.width / width) : undefined)
     bytes = await sharp(bytes, options).resize(targetWidth, targetHeight, {
       fit: recipe.resize.fit === 'cover' ? 'cover' : 'contain',
     }).toBuffer()
