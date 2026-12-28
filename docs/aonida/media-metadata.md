@@ -26,3 +26,13 @@ Image reads are capped at 2 MiB. Audio and video inspection retains its 2 MiB pe
 ## Fixture checks
 
 The reference JPEG matches Sharp for encoded dimensions, EXIF orientation, displayed dimensions and the ICC profile digest. Python’s wave reader reports two channels at 8,000 Hz for the PCM fixture. Chromium reports 32 × 24 pixels for the AVC fixture. Both readers report one second. Compare integer dimensions, channels and profile digests exactly and allow a 5 ms duration difference.
+
+## Reconcile a Mux direct upload
+
+Import `createMuxVideoProvider` from `aonida/media/server-processing` on the server. Pass an official Mux client configured with its webhook secret and bounded request timeouts, an application ID and the Mux environment ID. Image-only applications need no Mux client.
+
+1. Reserve a unique operation ID and the current source version (64 lowercase hexadecimal characters) in durable storage. Keep the prior playable rendition while its replacement is pending.
+2. Use `provider.settings(operation)` as the direct upload's `new_asset_settings`. Preserve the returned upload ID separately from asset and playback IDs. Never log the upload URL. Disable automatic retries for creation.
+3. If the creation result is uncertain, call `provider.recover(operation)`. A unique matching upload yields its identity. A missing match, multiple matches, an incomplete scan beyond 1,000 uploads or a provider failure returns `null`. Keep the operation unresolved. Never infer that creation is safe to repeat.
+4. Pass the server-owned operation including its upload ID to `provider.reconcile(operation)` or `provider.webhook(operation, rawBody, headers)`. Bound the raw request to 1 MiB before buffering. The SDK verifies the original body. Events only trigger a fresh provider read.
+5. Promote only a `ready` result with a signed playback ID. In the promotion transaction recheck the operation, source version and current access policy. Never replace a ready result with a late failure. Authorize the viewer before issuing a playback token. The adapter does not publish assets, expose an HTTP endpoint or issue tokens.
