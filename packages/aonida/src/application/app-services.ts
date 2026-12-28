@@ -431,6 +431,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)
   }, fields, {
     options: contentOptions,
+    ...(telemetry && { trace: logger }),
     hookJobs: (store, after) => createJobTransactionAPI(hookJobs, store, executionId => {
       after.push(async () => logger({ level: 'info', component: 'jobs', event: 'enqueued', executionId }))
     }),
