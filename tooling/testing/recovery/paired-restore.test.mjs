@@ -13,6 +13,7 @@ import { createAppServices } from '../../../packages/aonida/src/application/app-
 import { postgres } from '../../../packages/aonida/src/database/postgres/index.js'
 import { provisionCache } from '../../../packages/aonida/src/database/postgres/content-cache.js'
 import { postgresCache, preparePostgresCache } from '../../../packages/aonida/src/providers/cache/postgres.js'
+import { Job } from '../../../packages/modules/jobs/jobs.js'
 import { aonidaRepositoryRoot, playgroundMigrations } from '../postgres/support.js'
 import { expect, test, vi } from 'vite-plus/test'
 import {
@@ -137,6 +138,9 @@ test.skipIf(!adminUrl)('paired restore keeps the recovery point, access revocati
         INSERT INTO recovery_fixture.jobs VALUES ('safe-pending-job','pending',0);
         INSERT INTO recovery_fixture.migration_history VALUES ('Migration20261228000000_initial');
       `)
+      // One monotonic clock records acknowledged writes independently of the dump.
+      const atPoint = performance.now()
+      let lastConfirmed
       const expectedSchema = await schemaSignature(source)
       const expectedMigrations = (await source.query('SELECT name FROM recovery_fixture.migration_history')).rows.map(row => row.name)
       const effectSink = []
@@ -155,6 +159,7 @@ test.skipIf(!adminUrl)('paired restore keeps the recovery point, access revocati
             externalAccepted.add('message-accepted-after-snapshot')
             revokedActors.add('actor-revoked-after-snapshot')
             await writeFile(join(sourceStorage, 'asset.bin'), replacement)
+            lastConfirmed = performance.now()
           }
           return runPostgresTool(executable, args, options)
         },
@@ -200,10 +205,20 @@ test.skipIf(!adminUrl)('paired restore keeps the recovery point, access revocati
                 { locale: 'pl', published_title: 'Public PL', draft_title: 'Recovered edit', version: 5 },
               ])
             expect(await storageManifest(restored.storageDirectory)).toMatchObject({ entries: [{ path: 'asset.bin', sha256: createHash('sha256').update(original).digest('hex') }] })
-            return { snapshotElapsedMs: restored.snapshotElapsedMs, restoreElapsedMs: restored.restoreElapsedMs }
+            if (lastConfirmed === undefined) throw new Error('Missing post-snapshot write acknowledgement.')
+            return {
+              snapshotId: restored.snapshotId,
+              snapshotElapsedMs: restored.snapshotElapsedMs,
+              restoreElapsedMs: restored.restoreElapsedMs,
+              observedWriteGapMs: Math.round(lastConfirmed - atPoint),
+              verifiedRecoveryMs: Math.round(performance.now() - lastConfirmed),
+            }
           } finally { await target.end() }
         },
       })
+      expect(result.snapshotId).toMatch(/^[a-f0-9]{64}$/)
+      expect(result.observedWriteGapMs).toBeGreaterThan(0)
+      expect(result.verifiedRecoveryMs).toBeGreaterThan(0)
       expect(result.snapshotElapsedMs).toBeGreaterThanOrEqual(0)
       expect(result.restoreElapsedMs).toBeGreaterThanOrEqual(0)
       console.log(JSON.stringify({ recoveryDrill: 'paired-local-postgres-and-objects', ...result }))
@@ -237,10 +252,49 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
   const baseURL = 'http://127.0.0.1:4178'
   const credentials = { email: 'recovery-owner@example.test', password: crypto.randomUUID() }
   const secret = crypto.randomUUID()
+  const deliveryLedgerPath = join(scratch, 'external-effects.json')
+  const dispatchCalls = []
+  const acceptedDeliveries = []
+  const externalEffectLedger = []
+  const jobSink = []
+  let dispatchPhase = 'source'
+  const safeJob = Job({
+    name: 'recovery.safe',
+    input: { parse(value) {
+      if (value?.marker !== 'safe-pending-job') throw new Error('Unexpected recovery job input.')
+      return { marker: value.marker }
+    } },
+    maxAttempts: 1,
+    async run({ input }) {
+      jobSink.push(input.marker)
+      return { marker: input.marker }
+    },
+  })
   const hostConfig = url => ({
     models,
+    modules: [{ name: 'recovery', jobs: [safeJob] }],
     database: { url, migrations: playgroundMigrations },
     providers: { storage: { default: localStorage({ directory: sourceStorage }) } },
+    delivery: { outbox: {
+      source: 'https://recovery.test/',
+      targets: ['accepted-target', 'uncertain-target'],
+      dispatcher: { async dispatch({ events, targets }) {
+        const results = targets.map(target => {
+          const eventId = events[0].id
+          dispatchCalls.push({ phase: dispatchPhase, eventId, target })
+          if (dispatchPhase === 'source' && target === 'uncertain-target') {
+            const result = { target, status: 'unknown', error: { code: 'DELIVERY_OUTCOME_UNKNOWN', message: 'Receipt was lost.' } }
+            externalEffectLedger.push({ eventId, target, outcome: result.status })
+            return result
+          }
+          acceptedDeliveries.push({ phase: dispatchPhase, eventId, target })
+          const result = { target, status: 'accepted' }
+          if (dispatchPhase === 'source') externalEffectLedger.push({ eventId, target, outcome: result.status })
+          return result
+        })
+        return { status: results.every(result => result.status === 'accepted') ? 'accepted' : 'partial', results }
+      } },
+    } },
     authentication: { baseURL, secret },
   })
   let sourceCreated = false
@@ -285,6 +339,13 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
     const publishedPl = await sourceHost.services.api.publish({ model: 'story', id: story.id, locale: 'pl', expectedVersion: translated.version })
     const draftPl = await sourceHost.services.api.update({ model: 'story', id: story.id, locale: 'pl',
       expectedVersion: publishedPl.version, data: { title: 'Polish draft' } })
+    const queuedSafeJob = await sourceHost.app.jobs.enqueue(safeJob.name, { marker: 'safe-pending-job' })
+    const outboxEvent = {
+      specversion: '1.0', id: randomUUID(), source: 'https://recovery.test/',
+      type: 'tbd.cms.content.changed.v1', time: new Date().toISOString(), subject: 'recovery/outbox-event',
+      data: { model: 'story', id: story.id, locale: 'en', change: 'updated', before: null, after: null },
+    }
+    await sourceHost.services.database.transaction(tx => tx.outbox.append([outboxEvent]))
     const source = new Pool({ connectionString: sourceUrl, max: 1 })
     try {
       const expectedSchema = await schemaSignature(source, 'public')
@@ -299,6 +360,22 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
             await sourceHost.authentication.revokeUserSessions(userId)
             await writeFile(revocations, JSON.stringify([userId]), { flag: 'wx', mode: 0o600 })
             await writeFile(join(sourceStorage, 'after-snapshot.bin'), changed)
+            dispatchPhase = 'source'
+            const delivered = await sourceHost.app.processOutbox({ limit: 10 })
+            expect(delivered).toMatchObject({ accepted: 1, retrying: 1 })
+            const sourceDeliveries = (await source.query(`SELECT target,status,last_outcome FROM public.content_outbox_delivery
+              WHERE event_id=$1 ORDER BY target`, [outboxEvent.id])).rows
+            expect(sourceDeliveries).toEqual([
+              { target: 'accepted-target', status: 'accepted', last_outcome: 'accepted' },
+              { target: 'uncertain-target', status: 'pending', last_outcome: 'unknown' },
+            ])
+            const ledger = externalEffectLedger.filter(entry => entry.eventId === outboxEvent.id)
+            expect(ledger).toEqual([
+              { eventId: outboxEvent.id, target: 'accepted-target', outcome: 'accepted' },
+              { eventId: outboxEvent.id, target: 'uncertain-target', outcome: 'unknown' },
+            ])
+            await writeFile(deliveryLedgerPath, JSON.stringify({ eventId: outboxEvent.id, targets: ledger }),
+              { flag: 'wx', mode: 0o600 })
           }
           return runPostgresTool(executable, args, options)
         },
@@ -324,6 +401,61 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
             const freshAuth = await restoredHost.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie: freshCookie } }))
             expect(freshAuth.status).toBe('ok')
             const freshAccess = { actor: freshAuth.actor }
+            dispatchPhase = 'restored'
+            const ledger = JSON.parse(await readFile(deliveryLedgerPath, 'utf8'))
+            expect(ledger.eventId).toBe(outboxEvent.id)
+            expect(ledger.targets).toEqual([
+              { eventId: ledger.eventId, target: 'accepted-target', outcome: 'accepted' },
+              { eventId: ledger.eventId, target: 'uncertain-target', outcome: 'unknown' },
+            ])
+            const restoredDeliveries = (await targetPool.query(`SELECT target,status,attempts FROM public.content_outbox_delivery
+              WHERE event_id=$1 ORDER BY target`, [ledger.eventId])).rows
+            expect(restoredDeliveries).toEqual([
+              { target: 'accepted-target', status: 'pending', attempts: 0 },
+              { target: 'uncertain-target', status: 'pending', attempts: 0 },
+            ])
+            // Apply the verified two-target ledger together before admitting any worker.
+            const reconciled = await targetPool.query(`UPDATE public.content_outbox_delivery
+              SET status=CASE WHEN target='accepted-target' THEN 'accepted' ELSE 'exhausted' END,
+                  last_outcome=CASE WHEN target='accepted-target' THEN 'accepted' ELSE 'unknown' END,
+                  attempts=1,finished_at=clock_timestamp(),
+                  last_error_code=CASE WHEN target='uncertain-target' THEN 'RECOVERY_QUARANTINED' END
+              WHERE event_id=$1 AND target IN ('accepted-target','uncertain-target') AND status='pending'`, [ledger.eventId])
+            expect(reconciled.rowCount).toBe(2)
+            expect(await restoredHost.app.processOutbox({ limit: 10 })).toMatchObject({ accepted: 0, retrying: 0, exhausted: 0 })
+            expect(dispatchCalls.filter(call => call.phase === 'restored')).toEqual([])
+            expect((await targetPool.query(`SELECT target,status,last_outcome FROM public.content_outbox_delivery
+              WHERE event_id=$1 ORDER BY target`, [ledger.eventId])).rows).toEqual([
+              { target: 'accepted-target', status: 'accepted', last_outcome: 'accepted' },
+              { target: 'uncertain-target', status: 'exhausted', last_outcome: 'unknown' },
+            ])
+
+            expect(await restoredHost.app.jobs.get(queuedSafeJob.id)).toMatchObject({ status: 'queued', attempts: 0 })
+            expect(await restoredHost.app.jobs.processBatch()).toMatchObject({ completed: 1 })
+            expect(await restoredHost.app.jobs.get(queuedSafeJob.id)).toMatchObject({ status: 'succeeded', attempts: 1 })
+            expect(await restoredHost.app.jobs.processBatch()).toMatchObject({ completed: 0 })
+            expect(jobSink).toEqual(['safe-pending-job'])
+
+            // Consult the fake provider's acceptance records separately from the lost response.
+            expect(acceptedDeliveries.filter(call => call.eventId === ledger.eventId)).toEqual([
+              { phase: 'source', eventId: ledger.eventId, target: 'accepted-target' },
+            ])
+            dispatchPhase = 'manual'
+            expect(await restoredHost.services.database.outbox.retry({
+              eventId: ledger.eventId, target: 'uncertain-target',
+            })).toMatchObject({ retried: true })
+            expect(await restoredHost.app.processOutbox({ limit: 10 })).toMatchObject({ accepted: 1, retrying: 0 })
+            expect(acceptedDeliveries.filter(call => call.phase === 'manual')).toEqual([
+              { phase: 'manual', eventId: ledger.eventId, target: 'uncertain-target' },
+            ])
+            expect(dispatchCalls.filter(call => call.target === 'accepted-target')).toEqual([
+              { phase: 'source', eventId: ledger.eventId, target: 'accepted-target' },
+            ])
+            expect((await targetPool.query(`SELECT target,status,last_outcome FROM public.content_outbox_delivery
+              WHERE event_id=$1 ORDER BY target`, [ledger.eventId])).rows).toEqual([
+              { target: 'accepted-target', status: 'accepted', last_outcome: 'accepted' },
+              { target: 'uncertain-target', status: 'accepted', last_outcome: 'accepted' },
+            ])
             const published = await restoredHost.app.api.findById({ model: 'story', id: story.id, locale: 'pl', stage: 'published' }, freshAccess)
             expect(published).toMatchObject({ title: 'Public Polish' })
             const draft = await restoredHost.app.api.findById({ model: 'story', id: story.id, locale: 'pl' }, freshAccess)
