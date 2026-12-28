@@ -41,6 +41,7 @@
       "aonida/logging": [
         "../aonida/src/logging.ts"
       ],
+      "aonida/i18n": ["../aonida/src/i18n/index.tsx"],
       "aonida/email": [
         "../aonida/src/providers/email/index.ts"
       ],

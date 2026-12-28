@@ -22,13 +22,13 @@ export interface NotificationDefinition<T = Readonly<Record<string, unknown>>> {
   /** Stable translation key in the registering module's dashboard catalog. */
   readonly messageKey: string
   /** Optional React Email presentation. The channel is not exposed until durable delivery is composed. */
-  readonly email?: NotificationEmailTemplate<T>
+  readonly email?: NotificationEmailTemplate<T> | import('./localized-email.js').LocalizedEmail<T>
 }
 
 /** Email content is rendered by the registered notification job and delivered through app.email. */
 export interface NotificationEmailTemplate<T = Readonly<Record<string, unknown>>> {
-  readonly subject: (input: { readonly data: T; readonly resource: NotificationResource | null }) => string
-  readonly render: (input: { readonly data: T; readonly resource: NotificationResource | null }) => import('react').ReactElement
+  readonly subject: (input: { readonly data: T; readonly resource: NotificationResource | null; readonly locale?: string }) => string
+  readonly render: (input: { readonly data: T; readonly resource: NotificationResource | null; readonly locale?: string }) => import('react').ReactElement
 }
 
 export interface NotificationEmailJobInput {
@@ -44,6 +44,7 @@ export interface NotificationEmailEnqueueInput extends NotificationEmailJobInput
 }
 
 export interface NotificationEmailRecipient {
+  readonly locale?: string
   readonly email: string
   /** Rechecked by the worker immediately before sending. */
   readonly emailEnabled: boolean
