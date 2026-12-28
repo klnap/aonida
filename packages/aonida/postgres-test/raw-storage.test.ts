@@ -35,8 +35,18 @@ test('named storage selects isolated raw objects and rejects unknown providers',
         expect(await app.storage.get(key)).toMatchObject({ size: 1 })
         await backup.delete(key)
         expect(await app.storage.exists(key)).toBe(true)
-        expect(() => app.storage.use('unknown')).toThrow('not configured')
+        expect(() => Reflect.apply(app.storage.use, app.storage, ['unknown'])).toThrow('not configured')
       } finally { await app.close() }
+      const switched = await createApp(Config({ database, providers: { storage: {
+        default: localStorage({ id: 'backups', directory: join(root, 'backups') }),
+        original: localStorage({ directory: join(root, 'primary') }),
+      } } }), { root: aonidaRepositoryRoot, production: false })
+      try {
+        expect(await switched.storage.exists('exports/report.pdf')).toBe(false)
+        const original = await switched.storage.use('original').get('exports/report.pdf')
+        expect(original).not.toBeNull()
+        expect(new Uint8Array(await new Response(original!.body).arrayBuffer())).toEqual(new Uint8Array([9]))
+      } finally { await switched.close() }
       await expect(app.storage.exists('closed')).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
     })
   } finally { await rm(root, { recursive: true, force: true }) }

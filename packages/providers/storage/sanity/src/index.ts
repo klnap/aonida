@@ -29,7 +29,7 @@ export interface SanityStorageOptions {
   readonly dataset: string
   /** Keep the credentialed Sanity client in server-only application code. */
   readonly client: SanityStorageClient
-  readonly fetch?: typeof globalThis.fetch
+  readonly fetch?: (url: string, init: RequestInit) => Promise<Response>
 }
 
 const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
