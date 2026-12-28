@@ -95,14 +95,24 @@ export function migrationChanges(previous: Baseline, current: Baseline) {
 
 type Measurement = { records: number; variants: number; drafts: number }
 
-export function impactReport(plan: ReturnType<typeof migrationChanges>, counts?: ReadonlyMap<string, Measurement>) {
+export function mergesLocales(change: Change) {
+  return change.before?.localized === true && change.after?.localized === false
+}
+
+export function impactReport(plan: ReturnType<typeof migrationChanges>, counts?: ReadonlyMap<string, Measurement>,
+  conflicts?: ReadonlyMap<string, number>) {
   const changes = plan.changes.map(change => {
     const required = change.risk === 'required'
-    const sample = required ? counts?.get(change.model + '.' + change.path) : undefined
+    const key = change.model + '.' + change.path
+    const sample = required ? counts?.get(key) : undefined
+    const merging = mergesLocales(change)
+    const conflictingRecords = merging ? conflicts?.get(key) : undefined
     const structural = change.risk === 'rewrite' || change.risk === 'loss'
-    const status = sample ? sample.records > 0 ? 'blocked' : 'safe'
+    const status = conflictingRecords ? 'blocked' : sample ? sample.records > 0 ? 'blocked' : 'safe'
       : required || structural ? 'unresolved' : 'safe'
-    const action = status === 'blocked' ? 'Backfill missing published values and review again.'
+    const action = conflictingRecords ? 'Resolve conflicting translations explicitly before merging locales.'
+      : merging && !conflicts ? 'Repeat with --database to check for conflicting published translations.'
+      : status === 'blocked' ? 'Backfill missing published values and review again.'
       : required && !counts ? 'Repeat with --database to measure published gaps.'
       : required && !sample ? 'Verify database access, storage layout and probe limits.'
       : structural ? 'Review data loss and write an explicit migration. Preserve conflicting translations.'
@@ -111,7 +121,9 @@ export function impactReport(plan: ReturnType<typeof migrationChanges>, counts?:
     return {
       ...change, status, action,
       measurement: sample ? { evidence: 'exact', missingRecords: sample.records, missingVariants: sample.variants, drafts: sample.drafts }
-        : { evidence: 'unknown', reason: !required ? 'unsupported' : !counts ? 'offline' : 'unavailable' },
+        : conflictingRecords !== undefined ? { evidence: 'exact', conflictingRecords }
+        : { evidence: 'unknown', reason: merging ? conflicts ? 'unavailable' : 'offline'
+          : !required ? 'unsupported' : !counts ? 'offline' : 'unavailable' },
     }
   })
   const status = changes.some(change => change.status === 'blocked') ? 'blocked'

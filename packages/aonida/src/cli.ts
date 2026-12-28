@@ -272,7 +272,7 @@ async function run(): Promise<number> {
       report.database.checks.some(item => item.storage !== 'compatible')) ? 1 : 0
   }
   if (command === 'migration:review') {
-    const { migrationBaseline, migrationChanges, impactReport } = await import('./database/postgres/impact-plan.js')
+    const { migrationBaseline, migrationChanges, mergesLocales, impactReport } = await import('./database/postgres/impact-plan.js')
     const schema = compileAppSchema(config)
     const baseline = migrationBaseline(schema)
     const previous = argument ? await priorSchema(argument) : undefined
@@ -282,10 +282,15 @@ async function run(): Promise<number> {
     }
     const plan = migrationChanges(previous, baseline)
     const required = plan.changes.filter(change => change.risk === 'required')
-    const counts = extra[0] === '--database' && required.length
-      ? await (await import('./database/postgres/impact-counts.js')).measureRequiredFields(migrationOptions(config, root).url, schema, required)
-      : undefined
-    const report = impactReport(plan, counts)
+    const translations = plan.changes.filter(mergesLocales)
+    let counts, conflicts
+    if (extra[0] === '--database' && (required.length || translations.length)) {
+      const probes = await import('./database/postgres/impact-counts.js')
+      const { url } = migrationOptions(config, root)
+      counts = await probes.measureRequiredFields(url, schema, required)
+      conflicts = await probes.measureTranslationConflicts(url, schema, translations)
+    }
+    const report = impactReport(plan, counts, conflicts)
     present(jsonOutput ? { ...report, baseline } : report, 'Migration impact')
     return report.status === 'blocked' ? 1 : report.status === 'unresolved' ? 2 : 0
   }

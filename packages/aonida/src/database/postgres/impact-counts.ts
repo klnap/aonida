@@ -71,6 +71,30 @@ function asCount(value: unknown): number | undefined {
   return Number.isSafeInteger(count) && count >= 0 ? count : undefined
 }
 
+async function boundedReadOnlySession(url: string, run: (client: Client) => Promise<void>): Promise<boolean> {
+  const client = new Client({ connectionString: url, connectionTimeoutMillis: connectionTimeoutMs })
+  let connected = false
+  let transaction = false
+  try {
+    await client.connect()
+    connected = true
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+    transaction = true
+    await client.query('SET LOCAL row_security = off')
+    await client.query(`SET LOCAL statement_timeout = '${statementTimeoutMs}ms'`)
+    await client.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`)
+    await run(client)
+    await client.query('COMMIT')
+    transaction = false
+    return true
+  } catch {
+    if (transaction) await client.query('ROLLBACK').catch(() => undefined)
+    return false
+  } finally {
+    if (connected) await client.end().catch(() => undefined)
+  }
+}
+
 function aggregateQuery(target: RequiredFieldTarget) {
   const table = `public.${escapeIdentifier(target.table.name)}`
   const column = requiredFieldMissingPredicate(target)
@@ -101,17 +125,7 @@ export async function measureRequiredFields(
   const targets = fields.map(field => ({ key: `${field.model}.${field.path}`, target: requiredFieldTarget(schema, field.model, field.path, physical) }))
   if (!targets.some(item => item.target)) return measured
 
-  const client = new Client({ connectionString: url, connectionTimeoutMillis: connectionTimeoutMs })
-  let connected = false
-  let transaction = false
-  try {
-    await client.connect()
-    connected = true
-    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
-    transaction = true
-    await client.query('SET LOCAL row_security = off')
-    await client.query(`SET LOCAL statement_timeout = '${statementTimeoutMs}ms'`)
-    await client.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`)
+  const completed = await boundedReadOnlySession(url, async client => {
     for (const [index, item] of targets.entries()) {
       if (!item.target) continue
       const savepoint = `impact_field_${index}`
@@ -134,14 +148,58 @@ export async function measureRequiredFields(
         } catch { break }
       }
     }
-    await client.query('COMMIT')
-    transaction = false
-  } catch {
-    // Connection, transaction, timeout, and permission failures leave affected fields absent.
-    if (transaction) await client.query('ROLLBACK').catch(() => undefined)
-    measured.clear()
-  } finally {
-    if (connected) await client.end().catch(() => undefined)
-  }
+  })
+  // Connection or session setup failures leave all affected fields absent.
+  if (!completed) measured.clear()
+  return measured
+}
+
+/** Count logical records whose published locale values conflict before a field becomes shared. */
+export async function measureTranslationConflicts(
+  url: string,
+  schema: CompiledSchema,
+  fields: readonly { readonly model: string; readonly path: string }[],
+): Promise<Map<string, number>> {
+  const measured = new Map<string, number>()
+  if (!url || fields.length === 0 || fields.length > maximumFields) return measured
+  const physical = compilePostgresSchema(schema)
+  const probes = fields.map(field => {
+    const key = `${field.model}.${field.path}`
+    const target = requiredFieldTarget(schema, field.model, field.path, physical)
+    const localized = target?.model.localized
+    if (!target || target.localized || !localized || target.column.dataType !== 'text') return { key }
+    const table = `public.${escapeIdentifier(localized.name)}`
+    const column = escapeIdentifier(target.column.name)
+    const published = target.publishedOnly ? ` AND ${escapeIdentifier('published_at')} IS NOT NULL` : ''
+    return {
+      key,
+      query: `SELECT count(*)::text AS count FROM (
+        SELECT ${escapeIdentifier('parent_id')} FROM ${table}
+        WHERE ${column} IS NOT NULL${published}
+        GROUP BY ${escapeIdentifier('parent_id')}
+        HAVING count(DISTINCT ${column}) > 1
+      ) AS conflicting_records`,
+    }
+  })
+  if (!probes.some(probe => probe.query)) return measured
+  const completed = await boundedReadOnlySession(url, async client => {
+    for (const [index, probe] of probes.entries()) {
+      if (!probe.query) continue
+      const savepoint = `impact_conflict_${index}`
+      try {
+        await client.query(`SAVEPOINT ${savepoint}`)
+        const result = await client.query(probe.query)
+        const count = asCount(result.rows[0]?.count)
+        if (count !== undefined) measured.set(probe.key, count)
+        await client.query(`RELEASE SAVEPOINT ${savepoint}`)
+      } catch {
+        try {
+          await client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`)
+          await client.query(`RELEASE SAVEPOINT ${savepoint}`)
+        } catch { break }
+      }
+    }
+  })
+  if (!completed) measured.clear()
   return measured
 }

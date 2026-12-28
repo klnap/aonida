@@ -49,3 +49,16 @@ test('nullable and default changes are structural and reports omit default value
   altered.models[0].fields[0].nullable = true
   expect(impactReport(migrationChanges(prior, altered)).status).toBe('unresolved')
 })
+
+test('merging translations cannot select a winning locale or assume zero on a failed probe', () => {
+  const prior = snapshot(false)
+  const next = snapshot(false)
+  prior.models[0].fields[0].localized = true
+  next.models[0].fields[0].localized = false
+  const plan = migrationChanges(prior, next)
+  expect(impactReport(plan, undefined, new Map()).status).toBe('unresolved')
+  expect(impactReport(plan, undefined, new Map([['story.headline', 0]])).status).toBe('unresolved')
+  expect(impactReport(plan, undefined, new Map([['story.headline', 2]]))).toMatchObject({
+    status: 'blocked', changes: [{ risk: 'loss', measurement: { evidence: 'exact', conflictingRecords: 2 } }],
+  })
+})
