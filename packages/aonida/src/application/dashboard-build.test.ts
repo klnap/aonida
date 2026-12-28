@@ -1,6 +1,9 @@
-import { expect, test } from 'vite-plus/test'
+import { expect, test, vi } from 'vite-plus/test'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { featureDiagnostic, forbiddenDashboardImport } from './feature-discovery.js'
-import { dashboardImportIsServerOnly } from './dashboard-build.js'
+import { dashboardImportIsServerOnly, dashboardTranslationHmr } from './dashboard-build.js'
 
 test('browser boundary rejects notification templates and sensitive files', () => {
   expect(dashboardImportIsServerOnly('/project/modules/editorial/notifications/emails/i18n/en.ts')).toBe(true)
@@ -20,4 +23,45 @@ test('reports the forbidden import and its source without exposing arbitrary err
   const error = forbiddenDashboardImport('@aonida/modules/notifications?token=private', 'modules/editorial/dashboard/index.tsx')
   expect(featureDiagnostic(error)).toBe('Server import @aonida/modules/notifications is unavailable in the Dashboard (imported from modules/editorial/dashboard/index.tsx).')
   expect(featureDiagnostic(new Error('private'))).toBeUndefined()
+})
+
+test('Dashboard catalog edits refresh browser resources through HMR', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'aonida-dashboard-catalog-'))
+  const file = join(root, 'modules/orders/dashboard/i18n/en.ts')
+  try {
+    await mkdir(join(root, 'modules/orders/dashboard/i18n'), { recursive: true })
+    await writeFile(file, "export default { save: 'Save', cancel: 'Cancel' }\n")
+    const features = {
+      manifest: { version: 1, entries: [] },
+      resolved: [{ owner: 'module:orders', kind: 'translation', name: 'en', environment: 'browser', source: 'modules/orders/dashboard/i18n/en.ts', file, channel: 'dashboard' }],
+    } as never
+    const plugin = dashboardTranslationHmr({ modules: [{ name: 'orders', dashboardTranslations: { en: { save: 'Custom' } } }] } as never, root, features)
+    const send = vi.fn()
+    const update = () => {
+      const hook = plugin.handleHotUpdate
+      if (!hook) throw new Error('Dashboard translation HMR hook is missing.')
+      const handler = typeof hook === 'function' ? hook : hook.handler
+      return handler.call(undefined as never, {
+        file,
+        modules: [],
+        timestamp: Date.now(),
+        read: () => readFile(file, 'utf8'),
+        server: { ws: { send } },
+      } as never)
+    }
+    await update()
+    expect(send.mock.calls[0]![0]).toMatchObject({
+      data: { moduleTranslations: { en: { modules: { orders: { save: 'Custom', cancel: 'Cancel' } } } } },
+    })
+    send.mockClear()
+    await writeFile(file, "export default { save: 'Store', cancel: 'Close' }\n")
+    const result = await update()
+    expect(result).toEqual([])
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'custom', event: 'aonida:dashboard-translations',
+      data: expect.objectContaining({
+        moduleTranslations: { en: { modules: { orders: { save: 'Custom', cancel: 'Close' } } } },
+      }),
+    }))
+  } finally { await rm(root, { force: true, recursive: true }) }
 })

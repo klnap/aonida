@@ -7,6 +7,8 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { watch, writeFileSync, readFileSync } from 'node:fs'
 import { developmentStatus, recordDevelopment } from './application/development-status.js'
+import { DevelopmentHost } from './application/development-host.js'
+import { developmentChangeRequiresWorkerRestart, invalidateDevelopmentHostAfterFacadeReload } from './application/development-watch.js'
 import { describeParser, fieldCatalog, installedVersion } from './application/cli-discovery.js'
 import { discoverFeatures, featureDiagnostic, registeredModuleRoots, writeFeatureManifest, writeFeatureManifestTo } from './application/feature-discovery.js'
 import { catalogDiagnostic, mergeDashboardDefaults, writeTranslationCatalogs, type DashboardDefaults } from './application/translation-catalogs.js'
@@ -153,7 +155,10 @@ async function run(): Promise<number> {
   const sourceRuntime = 'Run bun run aonida <command> from the project root for app.config.ts and its source imports. Use node node_modules/.bin/aonida start after bun run build.'
   if (typeof Bun === 'undefined' && (command === 'build' || (command === 'dev' && !localPreview))) throw commandFailure(sourceRuntime)
   if (command === 'dev' && !localPreview && !watchWorker) return watchDevelopment()
-  if (watchWorker) await recordDevelopment({ phase })
+  if (watchWorker) {
+    const revision = Number(process.env.AONIDA_DEV_REVISION)
+    await recordDevelopment({ phase, ...(Number.isSafeInteger(revision) && revision > 0 ? { revision } : {}) })
+  }
   const { Config, migrationOptions, requireProductionLogin } = await import('./application/config.js')
   const [{ compileAppSchema }, { generateContentTypes }, { migrate, postgres }] = await Promise.all([
     import('aonida/internal'),
@@ -579,7 +584,11 @@ async function run(): Promise<number> {
       const { developDashboard } = await import('./application/dashboard-build.js')
       dashboard = await developDashboard(config, root, port, application.url, features)
     }
-    if (watchWorker) await recordDevelopment({ phase: 'ready' })
+    if (watchWorker) {
+      const revision = Number(process.env.AONIDA_DEV_REVISION)
+      await recordDevelopment({ phase: 'ready', ...(Number.isSafeInteger(revision) && revision > 0
+        ? { revision, activeRevision: revision, workerPid: process.pid } : {}) })
+    }
     p.log.info(`aonida. listening on http://127.0.0.1:${port}${config.dashboard.path}`)
     await new Promise<void>(done => {
       process.once('SIGINT', done)
@@ -624,12 +633,34 @@ function diagnostic(error: unknown): ReturnType<typeof diagnosticFromError> {
 }
 
 async function watchDevelopment(): Promise<number> {
-  let worker: { kill(signal: 'SIGTERM'): void; exited: Promise<number> } | undefined
+  type Worker = { exited: Promise<number>; close(): Promise<void> }
+  let worker: Worker | undefined
+  let revision = 0
+  const host = new DevelopmentHost<Worker>(async () => {
+    if (!revision) revision = 1
+    const process = Bun.spawn([globalThis.process.execPath, '--watch', import.meta.path, '__dev-worker'], {
+      cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit',
+      env: { ...globalThis.process.env, AONIDA_DEV_SUPERVISOR: String(globalThis.process.pid), AONIDA_DEV_REVISION: String(revision) },
+    })
+    let running = true
+    const exited = process.exited.finally(() => { running = false })
+    let closing: Promise<void> | undefined
+    return {
+      exited,
+      close() {
+        if (!closing) {
+          if (running) process.kill('SIGTERM')
+          closing = exited.then(() => undefined)
+        }
+        return closing
+      },
+    }
+  })
   let changed = false
   let resumeChange: (() => void) | undefined
   let watchers: ReturnType<typeof watch>[] = []
   const stop = new AbortController()
-  const shutdown = () => { stop.abort(); resumeChange?.(); worker?.kill('SIGTERM') }
+  const shutdown = () => { stop.abort(); resumeChange?.(); void host.active?.resource.close() }
   const refreshWatchers = async () => {
     for (const watcher of watchers) watcher.close()
     const moduleRoots = await registeredModuleRoots(source)
@@ -640,10 +671,14 @@ async function watchDevelopment(): Promise<number> {
       if (changedPath && !(/\.([cm]?[jt]sx?|json)$|(?:^|\/)\.env(?:\.|$)/.test(changedPath))) return
       // Bun watches server imports and Vite handles browser HMR. Restart only for
       // discovery inputs, or for any repair while a failed worker is waiting.
-      if (worker && changedPath && !/(?:^|\/)(?:app\.config\.ts|dashboard\.tsx|dashboard\/index\.tsx|(?:dashboard|notifications\/(?:emails|sms))\/i18n\/[^/]+\.ts|\.env(?:\..*)?)$/.test(changedPath)) return
+      if (worker && changedPath && !developmentChangeRequiresWorkerRestart(changedPath)) return
+      if (changed) return
       changed = true
+      revision++
+      void recordDevelopment({ phase: 'configuration', revision })
+      host.invalidate()
       resumeChange?.()
-      worker?.kill('SIGTERM')
+      void host.active?.resource.close()
     }))
   }
   process.once('SIGINT', shutdown)
@@ -653,15 +688,23 @@ async function watchDevelopment(): Promise<number> {
       changed = false
       await refreshWatchers()
       if (stop.signal.aborted) return 0
-      worker = Bun.spawn([process.execPath, '--watch', import.meta.path, '__dev-worker'], {
-        cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit',
-        env: { ...process.env, AONIDA_DEV_SUPERVISOR: String(process.pid) },
-      })
+      let generation: Awaited<ReturnType<typeof host.acquire>>
+      try { generation = await host.acquire(stop.signal) }
+      catch (error) {
+        if (stop.signal.aborted) return 0
+        throw error
+      }
+      if (!generation) continue
+      worker = generation.resource
       const exit = await worker.exited
       worker = undefined
       if (stop.signal.aborted) return 0
       if (changed) continue
-      if (exit === reloadFacades) continue
+      if (invalidateDevelopmentHostAfterFacadeReload(exit, reloadFacades, () => host.invalidate())) {
+        revision++
+        void recordDevelopment({ phase: 'configuration', revision })
+        continue
+      }
       if (exit !== 75) return exit
       // An unsuccessful import may never enter Bun's module graph. Wait for a project edit
       // before relaunching, rather than continuously retrying invalid code or startup.
@@ -670,6 +713,7 @@ async function watchDevelopment(): Promise<number> {
     }
     return 0
   } finally {
+    await host.close()
     for (const watcher of watchers) watcher.close()
     process.off('SIGINT', shutdown)
     process.off('SIGTERM', shutdown)
@@ -717,7 +761,11 @@ try {
   process.exitCode = exitCode
 } catch (error) {
   const result = diagnostic(error)
-  if (watchWorker) await recordDevelopment({ phase, code: result.code })
+  if (watchWorker) {
+    const revision = Number(process.env.AONIDA_DEV_REVISION)
+    await recordDevelopment({ phase, code: result.code,
+      ...(Number.isSafeInteger(revision) && revision > 0 ? { revision } : {}) })
+  }
   if (jsonOutput) present({ diagnostic: result, phase, development: await developmentStatus() }, 'Diagnostics')
   else {
     p.log.error(`${result.code}: ${result.message}`)
