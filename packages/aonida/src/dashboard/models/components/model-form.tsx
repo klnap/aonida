@@ -1,10 +1,11 @@
+import { EditorTitle } from './editor-title.js'
 import { ViewRegion } from '../view-regions.js'
 import { Composer, FieldContent } from "../composer.js"
 import { EditorState as FormScope, FieldState } from "../view-state.js"
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { GlossaryHints } from './glossary-hints.js'
 import { FieldEditing, patchPaths } from './field-editing.js'
-import { autosaveInterval as intervalFor, scheduleAutosave } from './autosave.js'
+import { autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
 import { useModelContributions } from '../../extensions/model-contributions.js'
 import { ExtensionPoint, InjectionZone, Slot } from '../../extensions/injection-zone.js'
@@ -79,7 +80,7 @@ import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { EditorialClipboardError, copyEditorialValue, duplicateDocumentValues, duplicateEditorialItems, pasteEditorialValue, prepareEditorialValue } from './editorial-clipboard.js'
 import { useRichTextFeatureLoader, useRichTextFeatures } from '../../extensions/dashboard-views.js'
 import { FieldError, FieldOptionalText } from '../../components/ui/field.js'
-import { DocumentToolbar, DocumentStatus, PublicationAction, FieldActions, FieldLayout, editorialMenuDensity, getDocumentTitle, RequiredFieldText } from './editorial-components.js'
+import { DocumentToolbar, DocumentStatus, PublicationAction, FieldActions, FieldLayout, editorialMenuDensity, RequiredFieldText } from './editorial-components.js'
 import { visibleLanguages, useTranslationGridPreference, useWorkspacePreferences, workspacePreferenceScope } from '../../workspace/workspace-preferences.js'
 import { useDashboardLayout } from '../../layouts/use-dashboard-layout.js'
 import type { JsonEditorSession } from '../fields/json-field-editor.js'
@@ -843,16 +844,14 @@ export function DocumentEditor(props: {
           ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
         })
         if (edit) editing.current.get(saveShared ? '' : currentProps.locale ?? '')?.committed()
-        // Shared responses omit translations. Keep the active locale in the document cache.
-        const document = saveShared && currentProps.locale && response.document
-          ? (await currentProps.client.getDocument(currentProps.model.id, currentProps.document.id, currentProps.locale)).document
-          : response.document
-        if (!document?.version || document.version !== response.document?.version) throw new DashboardMessageError('editor.document.reloadAfterSaveFailed')
+        const committed = response.document
+        if (!committed?.version || committed.id !== currentProps.document.id)
+          throw new DashboardMessageError('editor.document.reloadAfterSaveFailed')
         const assigned = new Map<string, string>()
         visitStructureRows(currentProps.model.fields, snapshot, (item, path) => {
           if (!isTemporaryRowId(item.id)) return
           const serverRow = path.split('.').reduce<unknown>((value, segment) =>
-            Array.isArray(value) ? value[Number(segment)] : isRecord(value) ? value[segment] : undefined, document)
+            Array.isArray(value) ? value[Number(segment)] : isRecord(value) ? value[segment] : undefined, committed)
           if (isRecord(serverRow) && typeof serverRow.id === 'string') assigned.set(item.id, serverRow.id)
         })
         if (assigned.size) {
@@ -872,11 +871,17 @@ export function DocumentEditor(props: {
             } finally { applyingIdentity.current = false }
           }
         }
-        latestDocument.current = document
-        version.current = document.version ?? version.current
+        version.current = committed.version
         acknowledged.current = snapshot
         saved.current = stable(snapshot)
         unconfirmed.current = false
+        // Acknowledge the submitted scope before any fallible follow-up read.
+        const locale = currentProps.locale
+        const document = saveShared && locale
+          ? await refreshCommittedLocale(committed, locale, () =>
+              currentProps.client.getDocument(currentProps.model.id, currentProps.document.id, locale))
+          : committed
+        latestDocument.current = document
         if (mounted.current) currentProps.onDocument(document)
       }
       unconfirmed.current = false
@@ -1339,7 +1344,7 @@ export function DocumentEditor(props: {
       return [{ key, label: field.dataset.editorialLabel ?? path, description }]
     })
     : []
-  const title = getDocumentTitle(props.model, props.document) ?? props.model.label
+  const title = <EditorTitle model={props.model} workspace={props.workspace} locale={props.locale} />
   const publicationStatus = props.model.publishing
     ? <ToolbarPublicationStatus status={props.coverage?.status ?? props.document.status ?? 'draft'}
         locales={props.allLocales ? props.workspace?.locales : undefined} readOnly={props.readOnly} />
@@ -1769,7 +1774,7 @@ function historyExcluded(field: DashboardField): boolean {
 }
 
 function ReviewChanges({ model, title, control, baseline, savedValues, storedValues, scopes, published, pending, error, metadata, remember, onRetry, onClose, onNavigate, onCloseAutoFocus, onRevert, canRevert, actionError, footer, renderValue }: {
-  model: DashboardModel; title: string; control: Control<FieldValues>; baseline: EditorData; savedValues: EditorData; storedValues: EditorData; scopes: readonly RevisionScope[]
+  model: DashboardModel; title: ReactNode; control: Control<FieldValues>; baseline: EditorData; savedValues: EditorData; storedValues: EditorData; scopes: readonly RevisionScope[]
   published: DashboardDocumentResult | null | undefined; pending: boolean; error: Error | null; metadata: DashboardBootstrap['localeMetadata']
   remember(values: EditorData): void; onRetry(): void; onClose(): void; onNavigate(change: RevisionChange): void; onRevert(change: RevisionChange): void
   onCloseAutoFocus(event: Event): void
