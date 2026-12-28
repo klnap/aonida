@@ -7,7 +7,7 @@ import { watch, writeFileSync, readFileSync } from 'node:fs'
 import { developmentStatus, recordDevelopment } from './application/development-status.js'
 import { describeParser, fieldCatalog, installedVersion } from './application/cli-discovery.js'
 import { discoverFeatures, featureDiagnostic, registeredModuleRoots, writeFeatureManifest, writeFeatureManifestTo } from './application/feature-discovery.js'
-import { writeTranslationCatalogs } from './application/translation-catalogs.js'
+import { mergeDashboardDefaults, writeTranslationCatalogs, type DashboardDefaults } from './application/translation-catalogs.js'
 import { ConfigurationError } from './errors.js'
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -191,8 +191,9 @@ async function run(): Promise<number> {
   const activeModules = (config.modules ?? []).filter(module => module.enabled !== false)
   const discoveryCommand = ['config:validate', 'app:info', 'types:generate', 'build'].includes(command) || watchWorker
   const features = discoveryCommand ? await discoverFeatures({ root, source, config }) : undefined
+  if (command === 'build') compileAppSchema(config)
+  const defaults: DashboardDefaults = features ? await writeTranslationCatalogs(root, features) : {}
   if (features && command !== 'build') {
-    await writeTranslationCatalogs(root, features)
     await writeFeatureManifest(root, features.manifest)
   }
   if (process.env.NODE_ENV === 'production' && (command === 'config:validate' || command === 'doctor' || command === 'auth:reset-password')) {
@@ -517,8 +518,6 @@ async function run(): Promise<number> {
     return 0
   }
   if (command === 'build') {
-    compileAppSchema(config)
-    await writeTranslationCatalogs(root, features!)
     const { buildDashboard } = await import('./application/dashboard-build.js')
     await mkdir(state, { recursive: true })
     const staging = await mkdtemp(join(state, 'build-'))
@@ -534,6 +533,7 @@ async function run(): Promise<number> {
       })
       if (!result.success) throw commandFailure('Could not compile app.config.ts and its server modules.')
       await writeFeatureManifestTo(join(staging, 'features.json'), features!.manifest)
+      if (Object.keys(defaults).length) await writeFile(join(staging, 'dashboard-translations.json'), JSON.stringify(defaults))
       await buildDashboard(config, root, join(staging, 'dashboard'), features)
       const previous = `${staging}-previous`
       const hadBuild = await rename(built, previous).then(() => true, error => {
@@ -557,7 +557,14 @@ async function run(): Promise<number> {
   const production = command === 'start'
   const assets = resolve(built, 'dashboard')
   if (useBuild && !await isFile(resolve(assets, 'index.html'))) throw commandFailure('Dashboard assets are missing. Run aonida build.')
-  const application = await startApp(config, { root, port, production, ...(useBuild ? { assets } : { developmentProxy: true }) })
+  const resourceFile = join(built, 'dashboard-translations.json')
+  const resources: DashboardDefaults = useBuild && await isFile(resourceFile)
+    ? JSON.parse(await readFile(resourceFile, 'utf8')) : defaults
+  const modules = config.modules?.map(module => {
+    if (!Object.hasOwn(resources, module.name)) return module
+    return { ...module, dashboardTranslations: mergeDashboardDefaults(resources[module.name]!, module.dashboardTranslations) }
+  })
+  const application = await startApp(modules ? { ...config, modules } : config, { root, port, production, ...(useBuild ? { assets } : { developmentProxy: true }) })
   let dashboard: { close(): Promise<void> } | undefined
   try {
     if (!useBuild) {

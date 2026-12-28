@@ -1,3 +1,5 @@
+import { I18nextProvider } from 'react-i18next'
+import { createInstance } from 'i18next'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test } from 'vite-plus/test'
@@ -77,4 +79,27 @@ test('server translators keep language and interpolation options separate', () =
   const english = createTranslator(catalog, 'en')
   expect(polish('subject', { lng: 'en' })).toBe('Zamówienie en')
   expect(english('subject', { lng: 'pl' })).toBe('Order pl')
+})
+
+test('Dashboard module overrides apply only to the matching scoped hook and installation', async () => {
+  const catalog = defineCatalog({ ...orders, owner: 'module:orders' })
+  const instance = createInstance()
+  await instance.init({
+    lng: 'pl', fallbackLng: 'en', resources: {
+      en: { dashboard: { modules: { orders: catalog.english } } },
+      pl: { dashboard: { modules: { orders: { shipped: { action: 'Otwórz' } } } } },
+    },
+  })
+  function Order() {
+    const { t } = useTranslation(catalog)
+    return <span>{t('shipped.action')} {t('shipped.subject', { number: 42 })}</span>
+  }
+  expect(renderToStaticMarkup(<I18nextProvider i18n={instance}><Order /></I18nextProvider>))
+    .toBe('<span>Otwórz Order 42 shipped</span>')
+  expect(renderToStaticMarkup(
+    <I18nextProvider i18n={instance}>
+      <TranslationProvider catalog={catalog} locale="en"><Order /></TranslationProvider>
+    </I18nextProvider>,
+  )).toBe('<span>View order Order 42 shipped</span>')
+  expect(createTranslator(catalog, 'pl')('shipped.action')).toBe('Zobacz zamówienie')
 })

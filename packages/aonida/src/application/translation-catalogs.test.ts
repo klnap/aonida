@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
-import { writeTranslationCatalogs } from './translation-catalogs.js'
+import { mergeDashboardDefaults, writeTranslationCatalogs } from './translation-catalogs.js'
 
 test('generates portable typed catalog maps with browser and server channels separated', async () => {
   const root = await mkdtemp(join(tmpdir(), 'aonida-i18n-'))
@@ -19,7 +19,8 @@ test('generates portable typed catalog maps with browser and server channels sep
       environment: index < 2 ? 'browser' as const : 'server' as const,
       channel: index < 2 ? 'dashboard' as const : 'email' as const, source: file, file: join(root, file),
     }))
-    await writeTranslationCatalogs(root, { manifest: { version: 1, entries: [] }, resolved })
+    const defaults = await writeTranslationCatalogs(root, { manifest: { version: 1, entries: [] }, resolved })
+    expect(defaults).toEqual({ orders: { en: {}, pl: {} } })
     const dashboard = await readFile(join(root, '.aonida/i18n-dashboard.ts'), 'utf8')
     const server = await readFile(join(root, '.aonida/i18n-server.ts'), 'utf8')
     expect(dashboard).toContain('dashboard/i18n/en.ts')
@@ -70,4 +71,12 @@ test('rejects invalid placeholders before replacing generated catalogs', async (
     expect(refreshed).toContain('catalog0En as {"subject":"Order {{id}}"}')
     expect(refreshed).not.toContain('{{number}}')
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('explicit module messages override conventional defaults without losing sibling keys', () => {
+  const defaults = { en: { shipped: { subject: 'Shipped', action: 'View' } } }
+  expect(mergeDashboardDefaults(defaults, { en: { shipped: { action: 'Open' } } }))
+    .toEqual({ en: { shipped: { subject: 'Shipped', action: 'Open' } } })
+  expect(defaults.en.shipped.action).toBe('View')
+  expect(() => mergeDashboardDefaults(defaults, { 'pt-BR': {}, 'pt-br': {} })).toThrow('more than once')
 })

@@ -105,8 +105,12 @@ export function createTranslator<const C extends CatalogDescriptor>(catalog: C, 
   try { language = Intl.getCanonicalLocales(locale)[0] ?? 'en' }
   catch { language = 'en' }
   // Keep the language request-local. Interpolation values must never become engine options.
+  return bindTranslator<C>(instance, language)
+}
+
+function bindTranslator<C extends CatalogDescriptor>(instance: i18n, language: string, prefix = ''): Translator<C> {
   const translate = instance.getFixedT(language)
-  return ((key: string, values: Record<string, string | number> = {}) => translate(key, {
+  return ((key: string, values: Record<string, string | number> = {}) => translate(prefix + key, {
     replace: values, ...(typeof values.count === 'number' && { count: values.count }),
   })) as Translator<C>
 }
@@ -126,11 +130,18 @@ export function useTranslation<const C extends CatalogDescriptor>(catalog?: C): 
   const scope = useContext(TranslationContext)
   const instance = useContext(I18nContext)?.i18n
   const language = () => instance?.language ?? 'en'
-  const locale = useSyncExternalStore(listener => {
+  const uiLocale = useSyncExternalStore(listener => {
     instance?.on('languageChanged', listener)
     return () => { instance?.off('languageChanged', listener) }
   }, language, language)
   const selected = catalog ?? scope?.catalog
   if (!selected) throw new Error('useTranslation needs a catalog or a TranslationProvider.')
-  return { t: createTranslator(selected as C, scope?.catalog === selected ? scope.locale : locale) }
+  const locale = scope?.catalog === selected ? scope.locale : uiLocale
+  if (instance && selected.channel === 'dashboard' && selected.owner.startsWith('module:')) {
+    const path = 'modules.' + selected.owner.slice('module:'.length)
+    if (instance.getResource('en', 'dashboard', path)) {
+      return { t: bindTranslator<C>(instance, locale, 'dashboard:' + path + '.') }
+    }
+  }
+  return { t: createTranslator(selected as C, locale) }
 }

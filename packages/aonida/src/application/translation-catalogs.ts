@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { parseMessages } from '../models/i18n.js'
+import { parseMessages, resolveDashboardI18n, type TranslationMessages } from '../models/i18n.js'
 import { defineCatalog } from '../i18n/index.js'
 import type { FeatureDiscovery, TranslationChannel } from './feature-discovery.js'
 
@@ -11,7 +11,27 @@ interface CatalogGroup { owner: string; channel: TranslationChannel; entries: { 
 function quote(value: string) { return JSON.stringify(value) }
 
 
-export async function writeTranslationCatalogs(root: string, discovery: FeatureDiscovery): Promise<void> {
+type Locales = Record<string, TranslationMessages>
+export type DashboardDefaults = Record<string, Locales>
+
+export function mergeDashboardDefaults(defaults: Locales, explicit: Locales = {}): Locales {
+  function merge(base: TranslationMessages, overlay: TranslationMessages): TranslationMessages {
+    const result = { ...base }
+    for (const [key, value] of Object.entries(overlay)) {
+      const current = base[key]
+      result[key] = typeof current === 'object' && typeof value === 'object' ? merge(current, value) : value
+    }
+    return result
+  }
+  const result = { ...defaults }
+  for (const [tag, messages] of Object.entries(resolveDashboardI18n({ translations: explicit }).translations)) {
+    result[tag] = merge(defaults[tag] ?? {}, messages)
+  }
+  return result
+}
+
+export async function writeTranslationCatalogs(root: string, discovery: FeatureDiscovery): Promise<DashboardDefaults> {
+  const defaults: DashboardDefaults = Object.create(null)
   const target = resolve(root, '.aonida')
   await mkdir(target, { recursive: true })
   const groups = new Map<string, CatalogGroup>()
@@ -44,9 +64,12 @@ export async function writeTranslationCatalogs(root: string, discovery: FeatureD
     const english = await load(source)
     // Plain default exports widen messages to string. Preserve placeholders in the generated type only.
     englishTypes.set(group, JSON.stringify(english))
+    const locales: Locales = { en: english }
+    if (channel === 'dashboard' && owner.startsWith('module:')) defaults[owner.slice('module:'.length)] = locales
     for (const [locale, file] of resources) {
       if (locale === 'en') continue
       const messages = await load(file)
+      locales[locale] = messages
       try {
         defineCatalog({ owner, channel, english, translations: { [locale]: messages } })
       } catch (error) {
@@ -85,4 +108,5 @@ export async function writeTranslationCatalogs(root: string, discovery: FeatureD
   const values = [...groups.values()]
   await write('dashboard', values.filter(group => group.channel === 'dashboard'))
   await write('server', values.filter(group => group.channel !== 'dashboard'))
+  return defaults
 }
