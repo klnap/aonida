@@ -1,3 +1,4 @@
+import { EditorTitle } from './editor-title.js'
 import { ViewRegion } from '../view-regions.js'
 import { Composer, FieldContent } from "../composer.js"
 import { EditorState as FormScope, FieldState } from "../view-state.js"
@@ -79,7 +80,7 @@ import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { EditorialClipboardError, copyEditorialValue, duplicateDocumentValues, duplicateEditorialItems, pasteEditorialValue, prepareEditorialValue } from './editorial-clipboard.js'
 import { useRichTextFeatureLoader, useRichTextFeatures } from '../../extensions/dashboard-views.js'
 import { FieldError, FieldOptionalText } from '../../components/ui/field.js'
-import { DocumentToolbar, DocumentStatus, PublicationAction, FieldActions, FieldLayout, editorialMenuDensity, getDocumentTitle, RequiredFieldText } from './editorial-components.js'
+import { DocumentToolbar, DocumentStatus, PublicationAction, FieldActions, FieldLayout, editorialMenuDensity, RequiredFieldText } from './editorial-components.js'
 import { visibleLanguages, useTranslationGridPreference, useWorkspacePreferences, workspacePreferenceScope } from '../../workspace/workspace-preferences.js'
 import { useDashboardLayout } from '../../layouts/use-dashboard-layout.js'
 import type { JsonEditorSession } from '../fields/json-field-editor.js'
@@ -1339,7 +1340,7 @@ export function DocumentEditor(props: {
       return [{ key, label: field.dataset.editorialLabel ?? path, description }]
     })
     : []
-  const title = getDocumentTitle(props.model, props.document) ?? props.model.label
+  const title = <EditorTitle model={props.model} workspace={props.workspace} locale={props.locale} />
   const publicationStatus = props.model.publishing
     ? <ToolbarPublicationStatus status={props.coverage?.status ?? props.document.status ?? 'draft'}
         locales={props.allLocales ? props.workspace?.locales : undefined} readOnly={props.readOnly} />
@@ -1769,7 +1770,7 @@ function historyExcluded(field: DashboardField): boolean {
 }
 
 function ReviewChanges({ model, title, control, baseline, savedValues, storedValues, scopes, published, pending, error, metadata, remember, onRetry, onClose, onNavigate, onCloseAutoFocus, onRevert, canRevert, actionError, footer, renderValue }: {
-  model: DashboardModel; title: string; control: Control<FieldValues>; baseline: EditorData; savedValues: EditorData; storedValues: EditorData; scopes: readonly RevisionScope[]
+  model: DashboardModel; title: ReactNode; control: Control<FieldValues>; baseline: EditorData; savedValues: EditorData; storedValues: EditorData; scopes: readonly RevisionScope[]
   published: DashboardDocumentResult | null | undefined; pending: boolean; error: Error | null; metadata: DashboardBootstrap['localeMetadata']
   remember(values: EditorData): void; onRetry(): void; onClose(): void; onNavigate(change: RevisionChange): void; onRevert(change: RevisionChange): void
   onCloseAutoFocus(event: Event): void
