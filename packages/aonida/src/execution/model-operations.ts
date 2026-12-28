@@ -41,7 +41,6 @@ import { validateTagFilter } from '../../../modules/content/tags.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { runTransaction, settleTransactionWork, recordModelChange, acceptSavepoint } from 'aonida/execution/transaction'
 import type { AfterCommit } from 'aonida/execution/transaction'
-import { enqueuePublicChanges, snapshotPublicContent } from '../../../modules/content/public/outbox.js'
 import { createHash } from 'node:crypto'
 import { inspectReferences, hasOpaqueReferences, referenceKey } from '../../../modules/content/references.js'
 import { documentTitle, indexedReferences, verifyReindexPage, inspectIncoming, integrityScanLimit, referenceIndexFingerprint, referenceIssues, referenceProjections, requireIntegrity } from '../../../modules/content/integrity.js'
@@ -81,10 +80,24 @@ type RedirectPathTransition = { readonly locale?: string; readonly before?: Reco
 
 type RunLocalTransaction = LocalAPI['transaction']
 
-export function createModelOperations(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, contentOptions?: import("../../../modules/content/public/types.js").ContentAPIOptions, email?: EmailService, getApp?: (owner: string) => import('aonida/internal').App, execution?: () => ValidationRuntime | undefined, runOwned: <T>(owner: string, work: () => T) => T = (_, work) => work()): { api: LocalAPI; withTransaction: RunLocalTransaction; readDocuments: RunLocalTransaction } {
+type PublicSnapshot = ReadonlyMap<string | null, JsonValue>
+interface PublicContent {
+  readonly options: import("../../../modules/content/public/types.js").ContentAPIOptions
+  snapshot(db: DatabaseTransaction, model: CompiledModel, id?: string): Promise<PublicSnapshot>
+  enqueue(db: DatabaseTransaction, model: string, id: string, before: PublicSnapshot, after: PublicSnapshot): Promise<void>
+}
+
+export function createModelOperations(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, content?: PublicContent, email?: EmailService, getApp?: (owner: string) => import('aonida/internal').App, execution?: () => ValidationRuntime | undefined, runOwned: <T>(owner: string, work: () => T) => T = (_, work) => work()): { api: LocalAPI; withTransaction: RunLocalTransaction; readDocuments: RunLocalTransaction } {
   if (!email) throw new OperationError('INVALID_CONFIG', 'The runtime Email Service is unavailable to module hooks.')
-  const publicSnapshot = (db: DatabaseTransaction, model: CompiledModel, id?: string) =>
-    snapshotPublicContent(db, schema, model, id, contentOptions, richText?.definitions ?? [])
+  const contentOptions = content?.options
+  function publicChanges(): PublicContent {
+    if (!content) throw new OperationError('INVALID_CONFIG', 'Public content changes require a configured projection and outbox.')
+    return content
+  }
+  async function enqueueChanges(db: DatabaseTransaction, model: CompiledModel, id: string, before: PublicSnapshot) {
+    const changes = publicChanges()
+    await changes.enqueue(db, model.id, id, before, await changes.snapshot(db, model, id))
+  }
   const uploadModels = new Set(schema.models.filter(model => model.upload).map(model => model.id))
   const hasMedia = uploadModels.size > 0
   const referenceFree = new Set(['table', 'taskList', 'media', ...(richText?.definitions.filter(feature => feature.referenceFree).map(feature => feature.name) ?? [])])
@@ -622,7 +635,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const trackPublic = emitOutbox && db.outbox && model.contentPublic && (model.publishing
       ? action === 'content.publish' || action === 'content.unpublish'
       : ['content.create', 'content.createLocale', 'content.update', 'content.delete', 'content.deleteLocale'].includes(action))
-    const publicBefore = trackPublic ? await publicSnapshot(db, model, identity) : undefined
+    const publicBefore = trackPublic ? await publicChanges().snapshot(db, model, identity) : undefined
     const result = await work(db, after, trackedInput)
     if (result === false) return result
     const resultDocument = isLocalDocument(result) ? result : null
@@ -650,7 +663,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
         references: snapshot ? indexedReferences(model, snapshot, analyze).records : [] })
     }
     await db.media?.syncDocument({ model: model.id, id: resourceId })
-    if (publicBefore) await enqueuePublicChanges(db, model.id, resourceId, publicBefore, await publicSnapshot(db, model, resourceId))
+    if (publicBefore) await enqueueChanges(db, model, resourceId, publicBefore)
     const comparePublished = action === 'content.publish' || action === 'content.unpublish'
     const leftDocument = comparePublished ? beforePublished : before
     const rightDocument = comparePublished ? afterPublished : afterDocument
@@ -1125,7 +1138,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     }
     if (connection.integrity) await connection.integrity.lock({ model: model.id, id: input.id }, true)
     let version = await lockVersion(connection, model.id, input.id, input.expectedVersion)
-    const publicBefore = await publicSnapshot(connection, model, input.id)
+    const publicBefore = connection.outbox && model.contentPublic ? await publicChanges().snapshot(connection, model, input.id) : undefined
     const snapshot = (await connection.getLifecycleSnapshots({ model: model.id, ids: [input.id] }))[0]
     if (!snapshot?.working) throw new OperationError('OPERATION_NOT_FOUND', `Working document "${input.id}" does not exist.`)
     const localeCodes = await modelLocales(model, connection)
@@ -1182,7 +1195,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       }
       await persistRedirectTransitions(connection, model, transitions)
     }
-    if (publicBefore.size) await enqueuePublicChanges(connection, model.id, input.id, publicBefore, await publicSnapshot(connection, model, input.id))
+    if (publicBefore?.size) await enqueueChanges(connection, model, input.id, publicBefore)
     if (publishedLocales.length) queuePublicChange(after, { model: model.id, id: input.id, operation: 'publish',
       locales: publishedLocales, sharedChanged: wroteShared, occurredAt: batch.publishedAt })
     return { version, publishedLocales, sharedChanged: wroteShared }
@@ -1368,7 +1381,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       await requireIntegrity(db).replaceReferences({ model: model.id, id: input.id,
         references: snapshot ? indexedReferences(model, snapshot, analyze).records : [] })
       if (restored && !model.publishing && db.outbox && model.contentPublic) {
-        await enqueuePublicChanges(db, model.id, input.id, new Map(), await publicSnapshot(db, model, input.id))
+        await enqueueChanges(db, model, input.id, new Map())
       }
       return restored
     }, connection, after),
