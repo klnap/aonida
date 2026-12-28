@@ -1,6 +1,7 @@
 import { readdir, rmdir, mkdir, readFile, rename, rm, lstat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import type { DiagnosticCheck } from '../contracts/dashboard/diagnostics.js'
 
 type Phase = 'configuration' | 'startup' | 'dashboard' | 'ready'
 export type DevelopmentAttempt = {
@@ -9,19 +10,22 @@ export type DevelopmentAttempt = {
   revision?: number
   activeRevision?: number
   workerPid?: number
+  diagnostic?: DiagnosticCheck
 }
-const directory = join(process.cwd(), '.aonida')
-const filename = join(directory, 'development.json')
-const lock = filename + '.lock'
+function developmentPaths(root = process.cwd()) {
+  const directory = join(root, '.aonida')
+  const filename = join(directory, 'development.json')
+  return { directory, filename, lock: filename + '.lock' }
+}
 
 // Publish a nonempty directory atomically. A stale observer may only remove the
 // exact marker it saw. rmdir cannot remove a replacement owner's nonempty lock.
-async function releaseWriter(marker: string) {
+async function releaseWriter(lock: string, marker: string) {
   await rm(join(lock, marker), { force: true })
   await rmdir(lock).catch(() => undefined)
 }
 
-async function acquireWriteLock() {
+async function acquireWriteLock(lock: string) {
   const marker = process.pid + '-' + randomUUID()
   const candidate = lock + '.' + marker
   await mkdir(candidate, { mode: 0o700 })
@@ -31,7 +35,7 @@ async function acquireWriteLock() {
     while (Date.now() < deadline) {
       try {
         await rename(candidate, lock)
-        return () => releaseWriter(marker)
+        return () => releaseWriter(lock, marker)
       } catch (error) {
         if (!['EEXIST', 'ENOTEMPTY', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
       }
@@ -42,7 +46,7 @@ async function acquireWriteLock() {
       if (owner && /^[1-9]\d{0,9}-[a-f0-9-]{36}$/.test(owner)) {
         try { process.kill(Number(owner.split('-')[0]), 0) }
         catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'ESRCH') await releaseWriter(owner)
+          if ((error as NodeJS.ErrnoException).code === 'ESRCH') await releaseWriter(lock, owner)
         }
       }
       await new Promise(resolve => setTimeout(resolve, 5))
@@ -56,17 +60,19 @@ async function acquireWriteLock() {
 }
 
 // One latest attempt per project. Never persist messages, environment, stack or source.
-export async function recordDevelopment(attempt: DevelopmentAttempt) {
+export async function recordDevelopment(attempt: DevelopmentAttempt, root?: string) {
+  const { directory, filename, lock } = developmentPaths(root)
   const temp = filename + '.' + randomUUID()
   let release: (() => Promise<void>) | undefined
   try {
     await mkdir(directory, { recursive: true, mode: 0o700 })
-    release = await acquireWriteLock()
-    const previous = await developmentStatus()
+    release = await acquireWriteLock(lock)
+    const previous = await developmentStatus(root)
     const previousRevision = 'revision' in previous ? previous.revision : undefined
     if (attempt.revision !== undefined && previousRevision !== undefined && attempt.revision < previousRevision) return
     const recovered = previous.status === 'failed' || previous.status === 'starting' && previous.recovering
-    await writeFile(temp, JSON.stringify({ ...attempt, pid: Number(process.env.AONIDA_DEV_SUPERVISOR ?? process.pid), time: Date.now(), recovering: recovered }),
+    const { diagnostic, ...state } = attempt
+    await writeFile(temp, JSON.stringify({ ...state, dependencyChain: dependencyPath(state.code, diagnostic?.dependencyChain), pid: Number(process.env.AONIDA_DEV_SUPERVISOR ?? process.pid), time: Date.now(), recovering: recovered }),
       { flag: 'wx', mode: 0o600 })
     await rename(temp, filename)
   } catch {
@@ -77,13 +83,14 @@ export async function recordDevelopment(attempt: DevelopmentAttempt) {
   }
 }
 
-export async function developmentStatus() {
+export async function developmentStatus(root?: string) {
+  const { filename } = developmentPaths(root)
   const unavailable = { status: 'unavailable', runtime: 'unknown' } as const
   try {
     const info = await lstat(filename)
-    if (!info.isFile() || info.size > 1024 || (info.mode & 0o077) !== 0 ||
+    if (!info.isFile() || info.size > 4096 || (info.mode & 0o077) !== 0 ||
         (process.getuid && info.uid !== process.getuid())) return unavailable
-    const { phase, code, pid, time, recovering, revision, activeRevision, workerPid } = JSON.parse(await readFile(filename, 'utf8'))
+    const { phase, code, pid, time, recovering, revision, activeRevision, workerPid, dependencyChain } = JSON.parse(await readFile(filename, 'utf8'))
     if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(time) || time > Date.now() ||
         !['configuration', 'startup', 'dashboard', 'ready'].includes(phase) ||
         code !== undefined && (typeof code !== 'string' || !/^[A-Z][A-Z0-9_]{0,79}$/.test(code))) return unavailable
@@ -99,9 +106,31 @@ export async function developmentStatus() {
       }
     }
     const status = code ? 'failed' : phase !== 'ready' ? 'starting' : recovering ? 'resolved' : 'current'
-    return { status, phase, time, recovering: recovering === true, ...(code ? { code } : {}),
+    const diagnostic = startupDiagnostic(code, phase, dependencyChain)
+    return { status, phase, time, recovering: recovering === true, ...(code ? { code } : {}), ...(diagnostic ? { diagnostic } : {}),
       ...(revision === undefined ? {} : { revision }),
       ...(activeRevision === undefined ? {} : { activeRevision, workerPid }),
       runtime: activeRevision !== undefined || status === 'current' || status === 'resolved' ? 'last_started' : 'unknown' }
   } catch { return unavailable }
+}
+
+function dependencyPath(code: string | undefined, value: unknown): string[] | undefined {
+  if (code !== 'MISSING_DEPENDENCY' && code !== 'MODULE_CYCLE') return
+  if (Array.isArray(value) && value.length >= 2 && value.length <= 16 &&
+      value.every(name => typeof name === 'string' && /^(?:content-transfer|[a-z][A-Za-z0-9]{0,63})$/.test(name))) return value
+}
+
+// Rebuild display text from bounded identifiers. Never trust persisted exception text.
+function startupDiagnostic(code: string | undefined, phase: Phase, path: unknown): DiagnosticCheck | undefined {
+  if (!code) return
+  const dependencyChain = dependencyPath(code, path)
+  const cycle = code === 'MODULE_CYCLE'
+  return {
+    code, phase, severity: 'error', capability: 'application', status: 'misconfigured',
+    message: dependencyChain ? (cycle ? 'Circular module dependency.' : 'Required module unavailable.')
+      : code === 'SOURCE_SYNTAX_ERROR' ? 'The project source could not be parsed.' : 'Development startup failed.',
+    remediation: dependencyChain ? (cycle ? 'Remove a dependency edge from the reported cycle.' : 'Register the required module or correct modules.required.')
+      : 'Inspect the failing phase and run aonida doctor --json before retrying.',
+    ...(dependencyChain && { owner: dependencyChain[0]!, declarationPath: 'modules.required', dependencyChain }),
+  }
 }

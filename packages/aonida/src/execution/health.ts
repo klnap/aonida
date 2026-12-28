@@ -1,8 +1,8 @@
 import { declarationHint } from '../declaration-checks.js'
 import { OperationError, errorCategory, isOperationError } from "../errors.js"
 import type { DatabaseAdapter, MigrationStatus, OutboxStatus } from '../database/types.js'
-import type { DiagnosticCheck, DiagnosticStatus } from '../contracts/dashboard/diagnostics.js'
-export type { DiagnosticCheck, DiagnosticStatus } from '../contracts/dashboard/diagnostics.js'
+import type { DiagnosticCheck, DiagnosticStatus, DevelopmentDiagnosticStatus } from '../contracts/dashboard/diagnostics.js'
+export type { DiagnosticCheck, DiagnosticStatus, DevelopmentDiagnosticStatus } from '../contracts/dashboard/diagnostics.js'
 import { relative } from 'node:path'
 
 /** Operational evidence, never configuration alone. `unknown` means it could not be determined, not that it is fine. */
@@ -25,17 +25,18 @@ export interface AppDiagnostics {
   readonly worker: { readonly state: 'disabled' | 'active' | 'stale' | 'none' | 'unavailable' | 'unknown'; readonly active?: number; readonly stale?: number }
   /** Webhook dispatcher availability is not probed; use the persisted delivery status. */
   readonly dispatcher: 'unknown'
+  readonly development?: DevelopmentDiagnosticStatus
   /** One normalized, bounded view used by CLI, Management API, Dashboard and MCP. */
   readonly checks: readonly DiagnosticCheck[]
 }
 
 /** Only controlled summaries cross diagnostic boundaries. Source text and exception messages are private. */
-export function diagnosticFromError(error: unknown, root?: string): DiagnosticCheck {
-  try { return describeFailure(error, root) }
+export function diagnosticFromError(error: unknown, root?: string, phase?: DiagnosticCheck['phase']): DiagnosticCheck {
+  try { return describeFailure(error, root, phase) }
   catch { return describeFailure(undefined) }
 }
 
-function describeFailure(error: unknown, root?: string): DiagnosticCheck {
+function describeFailure(error: unknown, root?: string, phase?: DiagnosticCheck['phase']): DiagnosticCheck {
   type Failure = { name?: string; code?: string; cause?: unknown; stack?: string; message?: string; position?: { file: string; line: number; column: number }; errors?: unknown[] }
   const chain: Failure[] = []
   for (let next = error; next && typeof next === 'object' && chain.length < 5 && !chain.includes(next);) {
@@ -45,6 +46,10 @@ function describeFailure(error: unknown, root?: string): DiagnosticCheck {
   }
   const known = chain.find(isOperationError)
   const hint = root && known ? declarationHint(known) : undefined
+  const moduleFailure = root && (known?.code === 'MISSING_DEPENDENCY' || known?.code === 'MODULE_CYCLE')
+    ? known.message.replace(/^\[[A-Z_]+\] /, '').match(/^(?:Missing module dependency|Disabled module dependency|Circular module dependency): ((?:content-transfer|[a-z][A-Za-z0-9]{0,63})(?: -> (?:content-transfer|[a-z][A-Za-z0-9]{0,63})){1,15})\./)?.[1]
+    : undefined
+  const dependencyChain = moduleFailure?.split(' -> ')
   const syntax = chain.find(item => item.name === 'BuildMessage' || item.name === 'SyntaxError')
   const connection = chain.find(item => ['ECONNREFUSED','ETIMEDOUT','ENOTFOUND','ECONNRESET','EAI_AGAIN','28P01'].includes(item.code ?? ''))
   const code = known?.code ?? (chain.some(item => item.code === 'ERR_MODULE_NOT_FOUND' || item.code === 'MODULE_NOT_FOUND') ? 'IMPORT_FAILED'
@@ -136,9 +141,15 @@ function describeFailure(error: unknown, root?: string): DiagnosticCheck {
     'Email adapters must provide a name, delivers flag, and send function.',
     'Invalid storage provider configuration.',
   ]
-  const declaration = detail && (configurationMessages.includes(detail) || /^(?:(?:Circular module dependency|Missing module dependency): [\w.-]+(?: -> [\w.-]+)*|Model id "[\w-]+" (?:is registered more than once|from module "[\w-]+" conflicts with an existing model)|Field "[\w.\[\]-]+" references missing model "[\w-]+"|Invalid configuration for field "[\w.\[\]-]+"|Unknown field type "[\w-]+" at [\w.\[\]-]+|Set DATABASE_URL and pass it as database.url in app.config.ts|database.url must (?:be a PostgreSQL connection URL|use postgres:\/\/ or postgresql:\/\/))\.$/.test(detail)) ? detail : undefined
-  return { code, severity: 'error', capability: 'application', status, message: startup ?? declaration ?? workflow ?? message, remediation,
+  const declaration = detail && (configurationMessages.includes(detail) ||
+    !['MISSING_DEPENDENCY', 'MODULE_CYCLE'].includes(code) && /^(?:Model id "[\w-]+" (?:is registered more than once|from module "[\w-]+" conflicts with an existing model)|Field "[\w.\[\]-]+" references missing model "[\w-]+"|Invalid configuration for field "[\w.\[\]-]+"|Unknown field type "[\w-]+" at [\w.\[\]-]+|Set DATABASE_URL and pass it as database.url in app.config.ts|database.url must (?:be a PostgreSQL connection URL|use postgres:\/\/ or postgresql:\/\/))\.$/.test(detail)) ? detail : undefined
+  const dependencyMessage = moduleFailure && known
+    ? known.message.replace(/^\[[A-Z_]+\] /, '').split('.', 1)[0] + '.'
+    : undefined
+  return { code, severity: 'error', capability: 'application', status, message: dependencyMessage ?? startup ?? declaration ?? workflow ?? message, remediation,
     ...hint,
+    ...(phase ? { phase } : {}),
+    ...(dependencyChain?.[0] ? { owner: dependencyChain[0], declarationPath: 'modules.required', dependencyChain } : {}),
     ...(storageField ? { subject: storageField } : {}),
     ...(selectField ? { subject: selectField } : {}),
     ...(location ? { location } : {}), ...(connection?.code ? { causeCode: connection.code } : {}),
@@ -157,6 +168,7 @@ export interface HealthDependencies {
   readonly mediaProcessingConfigured?: boolean
   readonly uploadTransportConfigured?: boolean
   readonly registeredModules?: number
+  readonly moduleChecks?: readonly DiagnosticCheck[]
   readonly registeredWorkflows?: number
   readonly importExportConfigured?: boolean
   readonly backgroundImportExportConfigured?: boolean
@@ -186,9 +198,10 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
   const base = { process: 'available', storage: dependencies.storageConfigured ? 'configured' : 'unconfigured', translation: dependencies.translationConfigured ? 'configured' : 'unconfigured', dispatcher: 'unknown' } as const
   if (!database) return { ...base, database: 'unconfigured', schema: 'unknown', project: 'unknown', migrations: { state: 'unavailable', detail: 'No database is configured.' }, outbox: { state: 'unconfigured' }, worker: { state: 'disabled' }, checks: [
     check('database', 'unavailable', 'Database is not configured.', 'Configure database.url.'),
+    ...(dependencies.moduleChecks ?? []),
     ...optionalProviderChecks(dependencies),
     check('storage', dependencies.storageConfigured ? 'unknown' : 'disabled', dependencies.storageConfigured
-      ? `Storage is configured for ${[...(dependencies.storagePurposes ?? [])].sort().join(', ') || 'unnamed'} purpose(s); provider reachability is not probed.`
+      ? `Storage is configured for ${[...(dependencies.storagePurposes ?? [])].sort().join(', ') || 'unnamed'} purpose(s). Configuration alone does not establish reachability.`
       : 'Storage is intentionally not configured.'), check('translation', 'disabled', 'Translation is not configured.'),
     check('email', dependencies.emailDeliveryAvailable ? 'unknown' : 'disabled', dependencies.emailDeliveryAvailable ? 'Email delivery is configured but not probed.' : 'No delivering email adapter is configured.'),
     check('import-export', dependencies.importExportConfigured ? 'unknown' : 'disabled', dependencies.importExportConfigured
@@ -203,10 +216,11 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
   try { if (reachable === true) await bounded(database.operations!.ping()) } catch { reachable = false }
   if (reachable === false) return { ...base, database: 'unavailable', schema: 'unknown', project: 'unknown', migrations: { state: 'unavailable', detail: 'The database is unavailable.' }, outbox: { state: database.outbox ? 'unavailable' : 'unconfigured' }, worker: { state: database.jobs ? 'unknown' : 'disabled' }, checks: [
     check('database', 'unavailable', 'The database is unavailable.', 'Check database connectivity and credentials.'),
+    ...(dependencies.moduleChecks ?? []),
     check('schema', 'unknown', 'Schema state could not be checked while the database was unavailable.'),
     ...optionalProviderChecks(dependencies),
     check('storage', dependencies.storageConfigured ? 'unknown' : 'disabled', dependencies.storageConfigured
-      ? `Storage is configured for ${[...(dependencies.storagePurposes ?? [])].sort().join(', ') || 'unnamed'} purpose(s); provider reachability is not probed.`
+      ? `Storage is configured for ${[...(dependencies.storagePurposes ?? [])].sort().join(', ') || 'unnamed'} purpose(s). Configuration alone does not establish reachability.`
       : 'Storage is intentionally not configured.'),
     check('translation', dependencies.translationConfigured ? 'unknown' : 'disabled', dependencies.translationConfigured
       ? 'Translation is configured; no external provider call was made.' : 'Translation is intentionally not configured.'),
@@ -272,12 +286,13 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
   }
   const checks = [
     ...workflowChecks,
+    ...(dependencies.moduleChecks ?? []),
     check('modules', 'healthy', `${dependencies.registeredModules ?? 0} application modules were registered and validated.`),
     check('database', reachable === true ? 'healthy' : 'unknown', reachable === true ? 'PostgreSQL accepted a bounded readiness query.' : 'The database adapter does not provide a bounded connectivity probe.'),
     check('schema', schema === 'available' ? 'healthy' : schema === 'incompatible' ? 'misconfigured' : schema === 'unavailable' ? 'unavailable' : 'unknown', schema === 'available' ? 'The application schema is readable.' : schema === 'incompatible' ? 'The application schema is incompatible with the installed models.' : 'Schema health could not be established.', schema === 'incompatible' ? 'Review and apply the generated forward-only migrations.' : undefined),
     check('migrations', migrations.state === 'up-to-date' ? 'healthy' : migrations.state === 'pending' || migrations.state === 'incompatible' ? 'misconfigured' : migrations.state === 'unavailable' ? 'unavailable' : 'unknown', `Migration state: ${migrations.state}.`, migrations.state === 'pending' ? 'Review pending migrations, then run aonida migrate.' : migrations.state === 'incompatible' ? 'Compare the migration journal with the applied history; restore missing history entries or resolve the schema with a reviewed forward-only migration.' : migrations.state === 'unavailable' ? 'Check the migration manifest and database connectivity.' : undefined),
     check('storage', dependencies.storageConfigured ? 'unknown' : 'disabled', dependencies.storageConfigured
-      ? `Storage is configured for ${[...(dependencies.storagePurposes ?? [])].sort().join(', ') || 'unnamed'} purpose(s); provider reachability is not probed.`
+      ? `Storage is configured for ${[...(dependencies.storagePurposes ?? [])].sort().join(', ') || 'unnamed'} purpose(s). Configuration alone does not establish reachability.`
       : 'Storage is intentionally not configured.'),
     check('translation', dependencies.translationConfigured ? 'unknown' : 'disabled', dependencies.translationConfigured ? 'Translation is configured; no external provider call was made.' : 'Translation is intentionally not configured.'),
     check('email', dependencies.emailDeliveryAvailable ? 'unknown' : 'disabled', dependencies.emailDeliveryAvailable ? 'A delivering email adapter is configured; recipient delivery is not probed.' : 'No delivering email adapter is configured.'),
@@ -317,6 +332,28 @@ function optionalProviderChecks(dependencies: HealthDependencies): DiagnosticChe
 export function diagnosticCheck(capability: string, status: DiagnosticStatus, message: string, remediation?: string, code?: string): DiagnosticCheck {
   const severity = status === 'unavailable' || status === 'misconfigured' ? 'error' : status === 'degraded' ? 'warning' : 'info'
   return { code: code ?? `${capability.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_${status.toUpperCase()}`, severity, capability, status, message, ...(remediation ? { remediation } : {}) }
+}
+
+export function moduleDependencyChecks(modules: readonly { readonly name: string; readonly modules?: { readonly required?: readonly string[]; readonly optional?: readonly string[] } }[]): DiagnosticCheck[] {
+  const registered = new Set(modules.map(module => module.name))
+  return modules.flatMap(module => [
+    ...(module.modules?.required ?? []).map(name => {
+      const available = registered.has(name)
+      return { ...check('module-dependency', available ? 'healthy' : 'misconfigured',
+        available ? `${module.name} requires registered module ${name}.` : `${module.name} requires missing module ${name}.`,
+        available ? undefined : `Register ${name} or remove it from ${module.name}'s modules.required declaration.`,
+        available ? 'MODULE_DEPENDENCY_AVAILABLE' : 'MISSING_DEPENDENCY'),
+        owner: module.name, declarationPath: 'modules.required', dependencyChain: [module.name, name], evidence: 'declared' as const }
+    }),
+    ...(module.modules?.optional ?? []).map(name => {
+      const available = registered.has(name)
+      return { ...check('module-dependency', available ? 'healthy' : 'disabled',
+        available ? `${module.name} optionally uses registered module ${name}.` : `${module.name} has an optional dependency on absent module ${name}; unrelated work remains available.`,
+        available ? undefined : `Register ${name} only if ${module.name} needs that capability.`,
+        available ? 'MODULE_OPTIONAL_AVAILABLE' : 'OPTIONAL_DEPENDENCY_ABSENT'),
+        owner: module.name, declarationPath: 'modules.optional', dependencyChain: [module.name, name], evidence: 'declared' as const }
+    }),
+  ])
 }
 
 const check = diagnosticCheck
