@@ -22,7 +22,7 @@ const run = async (args: string[], env: Record<string, string>, cwd = root) => {
   assert.equal(await child.exited, 0, args.join(' '))
 }
 await withDatabase(async (url, sql) => {
-  const env = { AONIDA_ENCRYPTION_KEY: randomBytes(32).toString('base64'), AONIDA_SETUP_TOKEN: randomBytes(32).toString('base64url'), DATABASE_URL: url, BETTER_AUTH_SECRET: secret, AUTH_BASE_URL: baseURL, PORT: String(port) }
+  const env = { AONIDA_ENCRYPTION_KEY: randomBytes(32).toString('base64'), AONIDA_SETUP_TOKEN: randomBytes(32).toString('base64url'), DATABASE_URL: url, AONIDA_AUTH_SECRET: secret, AUTH_BASE_URL: baseURL, PORT: String(port) }
   Object.assign(process.env, env)
   const { default: config } = await import(join(root, 'app.config.ts'))
   const { createApp } = await import(entry)

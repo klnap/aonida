@@ -157,10 +157,6 @@ export const managementInputSchemas = {
   }, required: ['addRoleIds', 'removeRoleIds'], additionalProperties: false },
   invitationCreate: { type: 'object', properties: { email: { type: 'string', minLength: 3, maxLength: 254 }, roleIds: { type: 'array', maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } }, teamIds: { type: 'array', maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } }, expiresInDays: { type: 'integer', minimum: 1, maximum: 30 } }, required: ['email', 'expiresInDays'], additionalProperties: false },
   invitationAccept: { type: 'object', properties: { token: { type: 'string', pattern: '^[a-f0-9]{64}$' }, firstName: { type: 'string', minLength: 1, maxLength: 120 }, lastName: { type: 'string', minLength: 1, maxLength: 120 }, password: { type: 'string', minLength: 15, maxLength: 128 } }, required: ['token', 'firstName', 'lastName', 'password'], additionalProperties: false },
-  applicationRegister: { type: 'object', properties: {
-    name: { type: 'string', minLength: 1, maxLength: 64 },
-    redirectUris: { type: 'array', minItems: 1, maxItems: 5, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 2048 } },
-  }, required: ['name', 'redirectUris'], additionalProperties: false },
   outboxRetry: { type: 'object', properties: { eventId: { type: 'string', pattern: '^[0-9a-fA-F-]{36}$' }, target: { type: 'string', pattern: '^[\\w.-]{1,80}$' } }, required: ['eventId', 'target'], additionalProperties: false },
   jobAction: { type: 'object', properties: {}, additionalProperties: false },
   schedulingSettingsUpdate: { type: 'object', properties: { defaultTimeZone: { type: 'string', minLength: 1, maxLength: 100 } }, required: ['defaultTimeZone'], additionalProperties: false },

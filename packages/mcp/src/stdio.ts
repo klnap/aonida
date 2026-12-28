@@ -7,8 +7,7 @@ import { managementCredential, request } from './management-client.js'
 /**
  * Local MCP server: a thin stdio client of the running application’s Management API.
  * It opens no database, starts no HTTP server and imports no application runtime. The target is fixed at startup.
- * stdout carries protocol messages only; everything else goes to stderr. The semantic tools are shared with the
- * authenticated Remote MCP endpoint (`aonida/mcp`); only the credential and transport differ.
+ * stdout carries protocol messages only; everything else goes to stderr. Aonida does not mount a remote endpoint.
  */
 export interface McpOptions {
   readonly target: URL

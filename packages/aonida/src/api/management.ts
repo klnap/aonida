@@ -18,7 +18,7 @@ import type { AppDiagnostics } from "aonida/internal"
 import type { OutboxFailurePage, OutboxStatus } from "aonida/database"
 import type { JobExecution, JobSchedule } from "../../../modules/jobs/jobs.js"
 import { managementInputSchemas } from "aonida/contracts/management"
-import type { ManagementApplicationRegisterInput, ManagementCredentialCreateInput, ManagementCredentialUpdateInput } from '@aonida/modules/auth'
+import type { ManagementCredentialCreateInput, ManagementCredentialUpdateInput } from '@aonida/modules/auth'
 export type { ManagementApplication, ManagementApplicationGrant, ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateInput, ManagementCredentialUpdateResponse } from '@aonida/modules/auth'
 export { managementInputSchemas }
 import type { ContentFieldAccess, ContentFilterOperator, ContentMediaField } from "aonida/internal"
@@ -524,7 +524,6 @@ type ManagementInputMap = {
   bulkUserMembershipChange: { readonly add: readonly { readonly userId: string; readonly teamId: string }[]; readonly remove: readonly { readonly userId: string; readonly teamId: string }[] }
   invitationCreate: { readonly email: string; readonly roleIds?: readonly string[]; readonly teamIds?: readonly string[]; readonly expiresInDays: number }
   invitationAccept: { readonly token: string; readonly firstName: string; readonly lastName: string; readonly password: string }
-  applicationRegister: ManagementApplicationRegisterInput
   translation: ManagementTranslationInput
   configurationApply: ManagementConfigurationApplyInput
   importContent: { readonly worksheet?: string; readonly mode: 'create' | 'update' | 'upsert'; readonly mapping?: readonly { readonly column: string; readonly field: string | null }[]; readonly idColumn?: string; readonly localeColumn?: string; readonly locale?: string; readonly matchField?: string; readonly emptyCell?: 'omit' | 'empty-string' | 'null' }

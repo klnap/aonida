@@ -218,39 +218,15 @@ test('credential rotation and revocation require separate decisions and fetch cu
   expect(client.listCredentials).toHaveBeenCalledTimes(3)
 })
 
-test('application registration trims redirect lines and refreshes access only after acknowledgement', async () => {
-  const registerApplication = vi
-    .fn()
-    .mockRejectedValueOnce(new Error('private reason'))
-    .mockResolvedValue({})
+test('connected applications shows the server-reported disabled state without registration controls', async () => {
   const listApplications = vi.fn().mockResolvedValue({
-    remote: { enabled: true },
-    applications: [{ id: 'desk', name: 'Desk', redirectUris: [], grants: [] }],
+    remote: { enabled: false, resource: null, permissions: [] },
+    applications: [],
   })
-  const removeApplication = vi.fn().mockResolvedValue(undefined)
-  await show(
-    { registerApplication, listApplications, removeApplication },
-    [],
-    [],
-    ConnectedApplications,
-  )
-  await click(named('account.apps.register'))
-  await edit('#app-name', ' Client ')
-  await edit('#app-uris', ' https://example.test/one \n\nhttps://example.test/two ')
-  await click(named('account.apps.registerAction'))
-  expect(document.body.textContent).not.toContain('private reason')
-  expect(document.querySelector('#app-name').value).toBe(' Client ')
-  await click(named('account.apps.registerAction'))
-  expect(registerApplication).toHaveBeenLastCalledWith({
-    name: 'Client',
-    redirectUris: ['https://example.test/one', 'https://example.test/two'],
-  })
-  expect(document.querySelector('#app-name')).toBeNull()
-  prompt.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-  await click(named('account.apps.remove'))
-  expect(removeApplication).not.toHaveBeenCalled()
-  await click(named('account.apps.remove'))
-  expect(removeApplication).toHaveBeenCalledWith('desk')
+  await show({ listApplications }, [], [], ConnectedApplications)
+  expect(listApplications).toHaveBeenCalled()
+  expect(document.body.textContent).toContain('account.apps.disabled')
+  expect(document.querySelector('button')).toBeNull()
 })
 
 test('deselected models do not participate in grant validation or submission', async () => {

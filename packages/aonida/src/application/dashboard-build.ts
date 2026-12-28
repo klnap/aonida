@@ -247,7 +247,6 @@ export async function developDashboard(project: AppConfig, root: string, port: n
   const proxy = { target: api.origin, changeOrigin: false }
   const dashboardPath = project.dashboard?.path ?? '/dashboard'
   const proxyPaths = [project.api?.path ?? '/api', '/health', '/.well-known']
-  if (project.remoteMcp) proxyPaths.push(new URL(project.remoteMcp.resource).pathname)
   // The CLI owns shutdown for both servers. Vite middleware mode leaves process signals with the caller.
   const http = createHttpServer()
   const server = await createServer({
