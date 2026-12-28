@@ -62,6 +62,10 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
     return count
   }
 
+  // Serialize ownership changes and last-owner deletion for provider-assigned keys.
+  const lockKey = (storage: string, key: string) =>
+    db.execute(sql`SELECT pg_advisory_xact_lock(741130, hashtext(${JSON.stringify([storage, key])}))`)
+
   const operations: DatabaseMediaOperations = {
     ...postgresMediaCatalog(db, models, fingerprint, tagPredicate),
     listCatalog: input => readWindow(tx => postgresMediaCatalog(tx, models, fingerprint, tagPredicate).listCatalog(input)),
@@ -106,7 +110,43 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
         WHERE asset_model = ${input.model} AND asset_id = ${input.id} LIMIT 1`))[0]
       if (owner) throw new OperationError('RELATIONSHIP_CONFLICT', `Asset is referenced by ${owner.owner_model}/${owner.owner_id} (${owner.scope}).`, { errorReason: 'mediaDeleteReferences' })
     },
+    async sharedKey({ model, id, storage, objectKey }, owner) {
+      await lockKey(storage, objectKey)
+      const rendition = typeof owner === 'object' ? owner.renditionId : null
+      return rows(await db.execute(sql`SELECT 1 FROM public.media
+          WHERE storage=${storage} AND COALESCE(object_key,id)=${objectKey}
+            AND NOT (${owner === 'object'} AND model=${model} AND id=${id})
+        UNION ALL SELECT 1 FROM public.media_source_versions
+          WHERE storage=${storage} AND object_key=${objectKey}
+            AND NOT (${owner === 'history'} AND model=${model} AND asset_id=${id})
+        UNION ALL SELECT 1 FROM public.media_renditions
+          WHERE storage=${storage} AND object_key=${objectKey}
+            AND NOT (model=${model} AND asset_id=${id} AND rendition_id IS NOT DISTINCT FROM ${rendition})
+        LIMIT 1`)).length > 0
+    },
+    async bindStagedSource(input, key) {
+      await lockKey(input.storage, key)
+      await db.execute(sql`UPDATE public.media SET object_key=${key}
+        WHERE model=${input.model} AND id=${input.id} AND state='staged'`)
+    },
+    async archiveSource(input) {
+      await lockKey(input.storage, input.objectKey)
+      await db.execute(sql`INSERT INTO public.media_source_versions(model, asset_id, source_version, storage, object_key)
+        VALUES (${input.model}, ${input.id}, ${input.version}, ${input.storage}, ${input.objectKey})`)
+      // Pending derivatives cannot be served. The normal cleanup pass retries provider errors.
+      await db.execute(sql`UPDATE public.media_renditions SET state='pending'
+        WHERE model=${input.model} AND asset_id=${input.id} AND state='ready'`)
+    },
+    async retainedSources(input) {
+      const where = input ? sql`WHERE model=${input.model} AND asset_id=${input.id}` : sql``
+      return rows(await db.execute(sql`SELECT source_version, storage, object_key FROM public.media_source_versions ${where}`))
+        .map(row => ({ storage: String(row.storage), objectKey: String(row.object_key), version: String(row.source_version) }))
+    },
+    async removeSources(input) {
+      await db.execute(sql`DELETE FROM public.media_source_versions WHERE model=${input.model} AND asset_id=${input.id}`)
+    },
     async putObject(input) {
+      await lockKey(input.storage, input.objectKey)
       const conflict = input.state === 'staged'
         ? sql`ON CONFLICT DO NOTHING`
         : sql`ON CONFLICT (model, id) DO UPDATE SET storage = EXCLUDED.storage, object_key = EXCLUDED.object_key,
@@ -145,6 +185,7 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       return rows(await db.execute(sql`SELECT * FROM public.media ORDER BY model, id`)).map(objectRecord)
     },
     async putRendition(input: MediaRenditionRecord) {
+      await lockKey(input.storage, input.objectKey)
       const conflict = input.state === 'staged' ? sql`ON CONFLICT DO NOTHING` : sql`
         ON CONFLICT (model, asset_id, rendition_id) DO UPDATE SET
           storage = EXCLUDED.storage, object_key = EXCLUDED.object_key,

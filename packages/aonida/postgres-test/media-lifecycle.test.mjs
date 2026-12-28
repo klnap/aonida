@@ -1562,3 +1562,105 @@ test('asset retirement waits for an incoming reference and rechecks it after com
     expect(await media.stat(asset, options)).not.toBeNull()
   }, undefined, [story])
 }, 60000)
+
+test('asset replacement retains prior bytes, hides stale renditions, and protects shared archived keys on deletion', () =>
+  library(async ({ media, options, upload, storage, listing, sql }) => {
+    const asset = await upload('original.png', 'Original')
+    const oldSourceVersion = (await media.inspect(asset, options)).sourceVersion
+    const oldRendition = await derive(media, asset, options)
+    const nextBytes = Buffer.concat([bytes, Buffer.from('replacement')])
+
+    const replaced = await media.replace({
+      ...asset,
+      file: new File([nextBytes], 'replacement.png', { type: 'image/png' }),
+      expectedSourceVersion: oldSourceVersion,
+    }, options)
+
+    expect(replaced.file.filename).toBe('replacement.png')
+    expect(replaced.sourceVersion).not.toBe(oldSourceVersion)
+    expect((await media.list({ model: 'asset' }, options)).results.map(item => item.id)).toEqual([asset.id])
+    expect(await media.renditions(asset, options)).toEqual([])
+    expect(await media.get(oldRendition, options)).toBeNull()
+    expect(Buffer.from(await new Response((await media.get(asset, options)).body).arrayBuffer())).toEqual(nextBytes)
+    expect(Buffer.from(await new Response((await media.get({ ...asset, sourceVersion: oldSourceVersion }, options)).body).arrayBuffer())).toEqual(bytes)
+
+    const archived = (await sql`SELECT storage, object_key FROM public.media_source_versions WHERE model=${asset.model} AND asset_id=${asset.id}`)[0]
+    listing.keys = storage.calls.all.filter(call => call.method === 'put').map(call => call.key)
+    const report = await media.reconcile({ dryRun: true }, options)
+    expect(report.issues.filter(issue => issue.status === 'orphan')).toEqual([])
+    await media.reconcile({}, options)
+    const other = await upload('other.png', 'Other')
+    await sql`UPDATE public.media SET storage=${archived.storage}, object_key=${archived.object_key} WHERE model=${other.model} AND id=${other.id}`
+    expect(await media.delete(asset, options)).toBe(true)
+    expect(await storage.adapter.stat(archived.object_key)).not.toBeNull()
+    expect(Buffer.from(await new Response((await media.get(other, options)).body).arrayBuffer())).toEqual(bytes)
+
+  }), 60000)
+
+test('asset replacement uses source-version compare-and-swap and rejects invalid or unauthorized writes', () =>
+  library(async ({ media, options, upload, storage }) => {
+    const asset = await upload('original.png', 'Original')
+    const expectedSourceVersion = (await media.inspect(asset, options)).sourceVersion
+    const write = suffix => media.replace({
+      ...asset,
+      file: new File([Buffer.concat([bytes, Buffer.from(suffix)])], `${suffix}.png`, { type: 'image/png' }),
+      expectedSourceVersion,
+    }, options)
+    const concurrent = await Promise.allSettled([write('first'), write('second')])
+    expect(concurrent.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+    expect(concurrent.filter(result => result.status === 'rejected')).toHaveLength(1)
+    expect(concurrent.find(result => result.status === 'rejected').reason).toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    expect(storage.calls.all.filter(call => call.method === 'put')).toHaveLength(3)
+    const winner = concurrent.find(result => result.status === 'fulfilled').value
+    expect(winner.file.filename).toMatch(/^(first|second)\.png$/)
+    expect(winner.sourceVersion).not.toBe(expectedSourceVersion)
+    const current = await media.get(asset, options)
+    const currentBytes = Buffer.from(await new Response(current.body).arrayBuffer())
+    expect(currentBytes.equals(Buffer.concat([bytes, Buffer.from('first')])) ||
+      currentBytes.equals(Buffer.concat([bytes, Buffer.from('second')]))).toBe(true)
+
+    await expect(media.replace({
+      ...asset,
+      file: new File([Buffer.from('not an image')], 'invalid.png', { type: 'image/png' }),
+      expectedSourceVersion: winner.sourceVersion,
+    }, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    await expect(media.replace({
+      ...asset,
+      file: image('unauthorized.png'),
+      expectedSourceVersion: winner.sourceVersion,
+    })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    expect((await media.inspect(asset, options)).sourceVersion).toBe(winner.sourceVersion)
+    expect(Buffer.from(await new Response((await media.get(asset, options)).body).arrayBuffer())).toEqual(currentBytes)
+  }), 60000)
+
+test('failed replacement promotion rolls back metadata and reconciliation retries staged object cleanup', () =>
+  library(async ({ media, options, upload, sql, storage, failedDeletes }) => {
+    const asset = await upload('original.png', 'Original')
+    const previous = await media.inspect(asset, options)
+    await sql.unsafe(`CREATE FUNCTION reject_source_archive() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'injected archive failure'; END $$`)
+    await sql.unsafe(`CREATE TRIGGER reject_source_archive BEFORE INSERT ON public.media_source_versions
+      FOR EACH ROW EXECUTE FUNCTION reject_source_archive()`)
+
+    await expect(media.replace({
+      ...asset,
+      file: new File([Buffer.concat([bytes, Buffer.from('uncommitted')])], 'uncommitted.png', { type: 'image/png' }),
+      expectedSourceVersion: previous.sourceVersion,
+    }, options)).rejects.toThrow()
+
+    expect((await media.inspect(asset, options)).sourceVersion).toBe(previous.sourceVersion)
+    const putCalls = storage.calls.all.filter(call => call.method === 'put')
+    expect(putCalls).toHaveLength(2)
+    const stagedKey = putCalls[1].key
+    expect(await storage.adapter.stat(stagedKey)).not.toBeNull()
+    await sql`UPDATE public.media SET created_at=now()-interval '2 hours' WHERE state='staged'`
+    failedDeletes.add(stagedKey)
+    expect((await media.reconcile({}, options)).issues).toContainEqual(
+      expect.objectContaining({ status: 'cleanup-failed', storage: 'local' }),
+    )
+    expect(await storage.adapter.stat(stagedKey)).not.toBeNull()
+    failedDeletes.clear()
+    expect(await media.reconcile({}, options)).toMatchObject({ issues: [], cleaned: expect.any(Array) })
+    expect(await storage.adapter.stat(stagedKey)).toBeNull()
+    expect((await media.inspect(asset, options)).sourceVersion).toBe(previous.sourceVersion)
+  }), 60000)
