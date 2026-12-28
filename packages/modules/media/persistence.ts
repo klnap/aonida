@@ -23,13 +23,21 @@ export interface MediaUploadIntentRecord {
   readonly expiresAt: string
   readonly transport: string
   readonly protocol: string
-  readonly status: 'pending' | 'claimed' | 'cancelled' | 'completed' | 'expired'
+  readonly status: 'pending' | 'claimed' | 'finalizing' | 'cancelled' | 'completed' | 'expired'
   readonly subject?: string
+  readonly origin?: string
   readonly nonce?: string
   readonly claimEndpoint?: string
   readonly receiptHash?: string
+  readonly finalizingAt?: string
   /** Provider identity persisted only after application verification, for idempotent finalization recovery. */
   readonly providerObjectKey?: string
+  readonly multipart?: {
+    readonly uploadId: string
+    readonly partSize: number
+    readonly confirmedParts?: readonly { readonly partNumber: number; readonly size: number; readonly etag: string }[]
+    readonly cleanupStatus?: 'pending' | 'failed'
+  }
 }
 
 export interface MediaRenditionRecord extends DocumentReference {

@@ -55,7 +55,7 @@ import { Text } from '../../components/ui/typography.js'
 import { Textarea } from '../../components/ui/textarea.js'
 import { FocusModal } from '../../components/ui/focus-modal.js'
 import type { AssetChoice } from '@aonida/modules/media/dashboard/media/media-picker.js'
-import type { AssetUsage } from '@aonida/modules/browser'
+import type { AssetUsage, UploadTransfer } from '@aonida/modules/browser'
 import { ListMoveItems, moveListItem, moveListSelection, ReferenceGalleries, useListHistory, useListSelection } from '../../components/list-item-actions.js'
 import type { ReferenceGallery } from '../../components/list-item-actions.js'
 import type { DashboardClient } from '../../api/client.js'
@@ -74,6 +74,7 @@ import type { EditorialFilter } from './editorial-navigation.js'
 import type { RevisionChange, RevisionScope } from '@aonida/modules/content/dashboard/revision-review.js'
 import { discardRecovery, listRecovery, recoveryChanges, recoveryScope, storeRecovery } from './draft-recovery.js'
 import type { DraftRecovery } from './draft-recovery.js'
+import { clearUploadTransfer, loadUploadTransfer, saveUploadTransfer, uploadRecoveryKey, uploadSourceFingerprint } from './upload-recovery.js'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { EditorialClipboardError, copyEditorialValue, duplicateDocumentValues, duplicateEditorialItems, pasteEditorialValue, prepareEditorialValue } from './editorial-clipboard.js'
 import { useRichTextFeatureLoader, useRichTextFeatures } from '../../extensions/dashboard-views.js'
@@ -2542,6 +2543,7 @@ export function CreateDocumentForm(props: {
   const [activeTab, setActiveTab] = useState(props.model.admin?.tabs?.[0]?.id ?? '__general')
   const [created, setCreated] = useState<DashboardDocument | null>()
   const [file, setFile] = useState<File | null>(null)
+  const [pendingUpload, setPendingUpload] = useState<{ key: string; transfer: UploadTransfer }>()
   const [error, setError] = useState<unknown>()
   const [fieldFailures, setFieldFailures] = useState<ReadonlyMap<string, FieldIssue | DashboardRequestError>>(() => new Map())
   const setFocus = form.setFocus
@@ -2589,8 +2591,31 @@ export function CreateDocumentForm(props: {
       const data = persistedStructureData(props.model.fields, values)
       for (const field of props.model.fields) if (field.type === 'identifier' && data[field.name] === '') delete data[field.name]
       const input = { ...(props.duplicate && { duplicate: true as const }), ...(props.locale ? { locale: props.locale } : {}), ...(props.model.hierarchy ? { parentId: props.parentId ?? null } : {}), data }
-      const result = upload && file ? await props.client.uploadAsset(props.model.id, file, undefined, undefined, destination ? { destination } : {})
-        : props.singleton ? await props.client.createSingleton(props.model.id, input) : await props.client.createDocument(props.model.id, input)
+      let result: DashboardDocumentResult
+      if (upload && file) {
+        if (!props.client.uploadTransportConfigured) {
+          result = await props.client.uploadAsset(props.model.id, file, undefined, undefined, destination ? { destination } : {})
+        } else {
+          const fingerprint = await uploadSourceFingerprint(file)
+          const key = uploadRecoveryKey(props.client.recoveryEndpoint + '/' + props.model.id, destination, fingerprint)
+          const persisted = loadUploadTransfer(key)
+          const candidate = persisted ?? (pendingUpload?.key === key ? pendingUpload.transfer : undefined)
+          const transfer = candidate?.sourceFingerprint === fingerprint ? candidate : undefined
+          result = await props.client.uploadAsset(props.model.id, file, undefined, undefined, {
+            ...(destination ? { destination } : {}), ...(transfer ? { transfer } : {}), sourceFingerprint: fingerprint,
+            onTransfer: current => {
+              if (!current.multipart) return
+              const identified = { ...current, sourceFingerprint: fingerprint }
+              setPendingUpload({ key, transfer: identified })
+              saveUploadTransfer(key, identified)
+            },
+          })
+          clearUploadTransfer(key)
+          setPendingUpload(undefined)
+        }
+      } else {
+        result = props.singleton ? await props.client.createSingleton(props.model.id, input) : await props.client.createDocument(props.model.id, input)
+      }
       document = result.document
       committed.current = true
       setCreated(document)
