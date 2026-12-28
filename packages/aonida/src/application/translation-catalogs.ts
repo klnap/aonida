@@ -2,11 +2,23 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { parseMessages, resolveDashboardI18n, type TranslationMessages } from '../models/i18n.js'
+import { messageDiagnostic, parseMessages, resolveDashboardI18n, type TranslationMessages } from '../models/i18n.js'
 import { defineCatalog } from '../i18n/index.js'
 import type { FeatureDiscovery, TranslationChannel } from './feature-discovery.js'
 
-interface CatalogGroup { owner: string; channel: TranslationChannel; entries: { locale: string; file: string }[] }
+interface CatalogGroup { owner: string; channel: TranslationChannel; entries: { locale: string; file: string; source: string }[] }
+
+// Only expose diagnostics assembled here. Imports and accessors may throw private details.
+const diagnostics = new WeakMap<Error, string>()
+export function catalogDiagnostic(error: unknown) {
+  return error instanceof Error ? diagnostics.get(error) : undefined
+}
+
+function invalidCatalog(message: string) {
+  const error = new Error(message)
+  diagnostics.set(error, message)
+  return error
+}
 
 function quote(value: string) { return JSON.stringify(value) }
 
@@ -39,42 +51,51 @@ export async function writeTranslationCatalogs(root: string, discovery: FeatureD
     const key = `${entry.owner}\0${entry.channel}`
     if (!entry.channel) throw new Error(`Missing translation channel for ${entry.source}.`)
     const group: CatalogGroup = groups.get(key) ?? { owner: entry.owner, channel: entry.channel, entries: [] }
-    group.entries.push({ locale: entry.name, file: entry.file })
+    const source = /^[\w./-]+$/.test(entry.source) && !entry.source.startsWith('/') && !entry.source.split('/').includes('..')
+      ? entry.source : '[catalog]'
+    let locale: string
+    try { locale = Intl.getCanonicalLocales(entry.name)[0]! }
+    catch { throw invalidCatalog(`${source}: invalid locale for ${entry.owner} ${entry.channel}.`) }
+    group.entries.push({ locale, file: entry.file, source })
     groups.set(key, group)
   }
   // Validate both channels before replacing either generated entry.
   const englishTypes = new Map<CatalogGroup, string>()
   for (const group of groups.values()) {
     const { owner, channel, entries } = group
-    const resources = new Map<string, string>()
-    for (const { locale, file } of entries) {
-      const tag = Intl.getCanonicalLocales(locale)[0]!
-      const previous = resources.get(tag)
-      if (previous) throw new Error(`Duplicate ${owner} ${channel} ${tag}: ${relative(root, previous)} and ${relative(root, file)}`)
-      resources.set(tag, file)
+    const resources = new Map<string, CatalogGroup['entries'][number]>()
+    for (const entry of entries) {
+      const previous = resources.get(entry.locale)
+      if (previous) throw invalidCatalog(`Duplicate ${owner} ${channel} ${entry.locale}: ${previous.source} and ${entry.source}`)
+      resources.set(entry.locale, entry)
     }
     const source = resources.get('en')
-    if (!source) throw new Error(`Missing English ${channel} catalog for ${owner}.`)
-    const load = async (file: string) => {
+    if (!source) throw invalidCatalog(`Missing English ${channel} catalog for ${owner}. Add en.ts alongside ${entries[0]!.source}.`)
+    const load = async ({ file, source, locale }: CatalogGroup['entries'][number]) => {
       // A long-lived CLI process must validate the current file after edits.
       const url = pathToFileURL(file)
       url.searchParams.set('revision', createHash('sha256').update(await readFile(file)).digest('hex'))
-      return parseMessages((await import(/* @vite-ignore */ url.href)).default, relative(root, file))
+      const dictionary = (await import(/* @vite-ignore */ url.href)).default
+      try { return parseMessages(dictionary, `${owner}.${channel}.${locale}`) }
+      catch (error) {
+        const detail = messageDiagnostic(error) ?? `invalid ${owner}.${channel}.${locale} dictionary. Use a default export with nested plain text messages.`
+        throw invalidCatalog(`${source}: ${detail}`)
+      }
     }
     const english = await load(source)
     // Plain default exports widen messages to string. Preserve placeholders in the generated type only.
     englishTypes.set(group, JSON.stringify(english))
     const locales: Locales = { en: english }
     if (channel === 'dashboard' && owner.startsWith('module:')) defaults[owner.slice('module:'.length)] = locales
-    for (const [locale, file] of resources) {
+    for (const [locale, entry] of resources) {
       if (locale === 'en') continue
-      const messages = await load(file)
+      const messages = await load(entry)
       locales[locale] = messages
       try {
         defineCatalog({ owner, channel, english, translations: { [locale]: messages } })
       } catch (error) {
         if (!(error instanceof TypeError)) throw error
-        throw new Error(`${relative(root, file)}: ${error.message}`)
+        throw invalidCatalog(`${entry.source}: ${error.message}`)
       }
     }
   }
@@ -83,7 +104,7 @@ export async function writeTranslationCatalogs(root: string, discovery: FeatureD
     const exports: string[] = []
     selected.sort((a, b) => a.owner.localeCompare(b.owner) || a.channel.localeCompare(b.channel))
     selected.forEach((group, index) => {
-      const english = group.entries.find(item => Intl.getCanonicalLocales(item.locale)[0] === 'en')
+      const english = group.entries.find(item => item.locale === 'en')
       if (!english) throw new Error(`Missing English ${group.channel} catalog for ${group.owner}.`)
       const base = `catalog${index}`
       let englishPath = relative(target, english.file).split(sep).join('/')
@@ -95,7 +116,7 @@ export async function writeTranslationCatalogs(root: string, discovery: FeatureD
         let path = relative(target, item.file).split(sep).join('/')
         if (!path.startsWith('.')) path = `./${path}`
         lines.push(`import ${name} from ${quote(path)}`)
-        return `${quote(Intl.getCanonicalLocales(item.locale)[0]!)}: ${name}`
+        return `${quote(item.locale)}: ${name}`
       })
       exports.push(`${quote(`${group.owner}:${group.channel}`)}: defineCatalog({ owner: ${quote(group.owner)}, channel: ${quote(group.channel)}, english: ${base}En as ${englishTypes.get(group)}, translations: { ${localeImports.join(', ')} } })`)
     })

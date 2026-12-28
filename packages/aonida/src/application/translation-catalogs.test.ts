@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
-import { mergeDashboardDefaults, writeTranslationCatalogs } from './translation-catalogs.js'
+import { catalogDiagnostic, mergeDashboardDefaults, writeTranslationCatalogs } from './translation-catalogs.js'
 
 test('generates portable typed catalog maps with browser and server channels separated', async () => {
   const root = await mkdtemp(join(tmpdir(), 'aonida-i18n-'))
@@ -56,8 +56,14 @@ test('rejects invalid placeholders before replacing generated catalogs', async (
     await mkdir(join(root, '.aonida'))
     const output = join(root, '.aonida/i18n-dashboard.ts')
     await writeFile(output, 'previous')
-    await expect(writeTranslationCatalogs(root, { manifest: { version: 1, entries: [] }, resolved }))
-      .rejects.toThrow(/pl\.ts.*module:orders.dashboard.pl.subject.*interpolation/)
+    const generate = () => writeTranslationCatalogs(root, { manifest: { version: 1, entries: [] }, resolved })
+    expect(await generate().catch(catalogDiagnostic)).toMatch(/pl\.ts.*module:orders.dashboard.pl.subject.*interpolation/)
+    await writeFile(join(root, 'pl.ts'), "export default { shipped: { subject: ' ' } }")
+    expect(await generate().catch(catalogDiagnostic)).toMatch(/pl\.ts.*module:orders.dashboard.pl.shipped.subject.*non-empty/)
+    await writeFile(join(root, 'pl.ts'), "export default { get subject() { throw Error('private value') } }")
+    expect(await generate().catch(catalogDiagnostic)).toBe('pl.ts: invalid module:orders.dashboard.pl dictionary. Use a default export with nested plain text messages.')
+    await writeFile(join(root, 'pl.ts'), "throw Error('private import failure')")
+    expect(await generate().catch(catalogDiagnostic)).toBeUndefined()
     expect(await readFile(output, 'utf8')).toBe('previous')
     await writeFile(join(root, 'pl.ts'), "export default { subject: 'Zamówienie {{number}}' }")
     await writeTranslationCatalogs(root, { manifest: { version: 1, entries: [] }, resolved })
