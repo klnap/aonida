@@ -521,13 +521,20 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     database ? callback => database.transaction(callback) : undefined, notificationEmailDelivery)
   // These factories contribute handlers to Jobs. Resolve Jobs only when a handler runs.
   const getJobs = () => root.resolve<AppServices['jobs']>('jobs')
+  // Transfer owners and release managers authorize their own stored execution IDs.
+  // Keep this cancellation capability private to those domain services.
+  const getDomainJobs = () => {
+    const jobs = getJobs()
+    const store = database?.jobs
+    return store ? { ...jobs, cancel: (id: string) => store.requestCancel(id) } : jobs
+  }
   const initializeImportExport = orderedModules.find(module => module.name === 'content-transfer')?.initializeImportExport
   const importExport = initializeImportExport?.({
     api, schema, accessManagement,
     options: { richText, locales: async model => effectiveModelLocales(model, await project.get()),
       validateCustomField: (field, value, path) => fields.validateValue(field.type, value, { field, path }) },
     ...(database?.importExportArtifacts && database.jobs ? { background: {
-      ...(artifactStorage ? { storage: artifactStorage } : {}), artifacts: database.importExportArtifacts, databaseJobs: database.jobs, jobs: getJobs,
+      ...(artifactStorage ? { storage: artifactStorage } : {}), artifacts: database.importExportArtifacts, databaseJobs: database.jobs, jobs: getDomainJobs,
       onCleanupError: error => logger({ level: 'warn', component: 'content-transfer', event: 'artifact.cleanup.failed',
         error: error instanceof Error ? error.name : 'unknown' }),
     } } : {}),
@@ -542,7 +549,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       input: args.input, ctx: args.ctx, get app() { return moduleLifecycle.view(module.name) },
     }), args.ctx.signal),
   })))
-  const contentReleases = createContentReleases({ contentOptions, api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs })
+  const contentReleases = createContentReleases({ contentOptions, api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: getDomainJobs })
   const workflowRuntime = createWorkflows({ runOwned, api, execution, accessManagement, permissions, modules: compiled.moduleRegistry,
     getApp: () => { if (!getApp) throw new OperationError('INVALID_CONFIG', 'Workflow needs an application host.'); return getApp() },
   },logger)
@@ -562,7 +569,14 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     const recipient = job.actorId.startsWith('user:') ? job.actorId : `user:${job.actorId}`
     await notificationAPI.send({ type: `job.${status}`, recipients: [recipient], data: {},
       idempotencyKey: `job:${job.id}:${job.attempts}:${status}` })
-  }, async () => { await workflowRuntime.maintain(); await importExportBackground?.api.cleanupExpired() }, getApp, contentOptions)
+  }, async () => { await workflowRuntime.maintain(); await importExportBackground?.api.cleanupExpired() }, getApp, contentOptions, () => {
+    const scope = execution.current()
+    if (!scope) return undefined
+    const actor = scope.actor
+    if (actor?.type !== 'user' || !actor.superAdmin || scope.isActive?.() === false)
+      throw new OperationError('RECORD_ACCESS_DENIED', 'Job administration requires an active administrator.')
+    return actor.id.replace(/^user:/, '')
+  })
   let closing: Promise<void> | undefined
   const referenceModels = schema.models.filter(source => schema.models.some(target => mayReference(source.fields, target.id)))
   const health = { database, referenceIndexes: async () => {

@@ -21,7 +21,7 @@ async function withJobs<T>(run: (jobs: ReturnType<typeof postgresJobs>, sql: Tes
     const jobs = postgresJobs(query => db.execute(query), callback => db.transaction(tx => callback(query => {
       queries++
       return tx.execute(query)
-    })), sql)
+    })))
     try { return await run(jobs, sql, () => queries) }
     finally { await orm.close() }
   })
@@ -30,6 +30,92 @@ async function withJobs<T>(run: (jobs: ReturnType<typeof postgresJobs>, sql: Tes
 const row = (jobs: ReturnType<typeof postgresJobs>, id = randomUUID()) => jobs.enqueue({ id, name: 'test.rebuild', input: { value: 1 }, scheduledAt: new Date().toISOString(), maxAttempts: 3 })
 
 describe('PostgreSQL jobs', () => {
+  test('a restarted chain retries only preview and commits one notification', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const calls: string[] = []
+      const job = Job({
+        name: 'test.pipeline', maxAttempts: 1, input: z.object({ step: z.string() }),
+        async run({ input, ctx }) {
+          calls.push(input.step)
+          if (input.step === 'preview' && ctx.attempt === 1) throw new Error('forced failure')
+          return { step: input.step, key: ctx.idempotencyKey }
+        },
+      })
+      const open = () => createAppServices({ models: [], modules: [{ name: 'pipeline', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
+      const first = await open()
+      const steps = ['metadata', 'thumbnail', 'preview', 'notify']
+      const chain = await first.jobs.chain(steps.map(step => ({ name: job.name, input: { step } })))
+      const members = () => sql`SELECT id, result, attempts FROM cms_job_execution WHERE group_id = ${chain.id} ORDER BY group_step`
+      try {
+        for (let i = 0; i < 3; i++) await first.jobs.processBatch()
+        expect(await first.jobs.getChain(chain.id)).toMatchObject({ status: 'failed', completedSteps: 2, currentStep: 2 })
+      } finally { await first.close() }
+      const before = await members()
+      const restarted = await open()
+      try {
+        const failed = String(before[2]!.id)
+        const retries = await Promise.allSettled([restarted.jobs.retry(failed), restarted.jobs.retry(failed)])
+        expect(retries.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+        for (let i = 0; i < 3; i++) await restarted.jobs.processBatch()
+        expect(await restarted.jobs.getChain(chain.id)).toMatchObject({ status: 'succeeded', completedSteps: 4, currentStep: 4 })
+        const after = await members()
+        expect(after.slice(0, 2)).toEqual(before.slice(0, 2))
+        expect(after.map(row => row.id)).toEqual(before.map(row => row.id))
+        expect(after.map(row => row.attempts)).toEqual([1, 1, 2, 1])
+        expect(after[2]!.result).toEqual({ step: 'preview', key: failed })
+        expect(calls).toEqual(['metadata', 'thumbnail', 'preview', 'preview', 'notify'])
+      } finally { await restarted.close() }
+    })
+  })
+
+  test('selects due work by bounded priority before limiting, with stable ties and ageing', async () => {
+    await withJobs(async (jobs, sql) => {
+      const [clock] = await sql.unsafe('SELECT statement_timestamp() AS now')
+      const now = new Date(String(clock!.now)).getTime()
+      const enqueue = (id: string, priority: number, offset: number) => jobs.enqueue({
+        id, priority, name: 'test.rebuild', input: {}, maxAttempts: 1, scheduledAt: new Date(now + offset).toISOString(),
+      })
+      const ids = Array.from({ length: 5 }, () => randomUUID()).sort()
+      await enqueue(ids[1]!, 1, -1000)
+      await enqueue(ids[0]!, 1, -1000)
+      await enqueue(ids[2]!, 10, 60000)
+      await enqueue(ids[3]!, 3, 0)
+      await enqueue(ids[4]!, 0, -660000)
+      for (const id of [ids[4], ids[3], ids[0], ids[1]]) {
+        const picked = await jobs.claim({ owner: 'priority', limit: 1, leaseMs: 30000 })
+        expect(picked.map(item => item.id)).toEqual([id])
+      }
+      expect(await jobs.claim({ owner: 'priority', limit: 1, leaseMs: 30000 })).toEqual([])
+      expect(await jobs.get(ids[2]!)).toMatchObject({ priority: 10, status: 'queued' })
+    })
+  })
+
+  test('retry restores only failure-blocked successors and preserves failed attempts', async () => {
+    await withJobs(async jobs => {
+      const ids = Array.from({ length: 4 }, () => randomUUID())
+      const group = randomUUID()
+      await jobs.createGroup({ id: group, kind: 'chain', jobs: ids.map(id => ({
+        id, name: 'test.rebuild', input: {}, scheduledAt: new Date().toISOString(), maxAttempts: 1,
+      })) })
+      const owner = 'chain'
+      const claim = () => jobs.claim({ owner, limit: 1, leaseMs: 30000 })
+      await claim()
+      await jobs.complete({ id: ids[0]!, owner, result: { stored: true } })
+      await claim()
+      expect(await jobs.requestCancel(ids[3]!)).toBe(true)
+      await jobs.fail({ id: ids[1]!, owner, code: 'FAILED', message: 'failed' })
+      const attempts = await jobs.attempts(ids[1]!)
+      expect(await jobs.retry(ids[1]!, 0)).toBeNull()
+      const retries = await Promise.all([jobs.retry(ids[1]!, 1), jobs.retry(ids[1]!, 1)])
+      expect(retries.filter(Boolean)).toHaveLength(1)
+      expect(await jobs.attempts(ids[1]!)).toEqual(attempts)
+      expect(await jobs.get(ids[0]!)).toMatchObject({ status: 'succeeded', result: { stored: true } })
+      expect(await jobs.get(ids[2]!)).toMatchObject({ status: 'queued' })
+      expect(await jobs.get(ids[3]!)).toMatchObject({ status: 'cancelled' })
+      expect(await claim()).toMatchObject([{ id: ids[1], attempts: 2 }])
+    })
+  })
   test('applies the app-owned forward migration on a fresh isolated database', async () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })

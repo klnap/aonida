@@ -560,15 +560,15 @@ export class DashboardClient {
   }
   getJob(id: string, signal?: AbortSignal): Promise<JobExecution> {
     return this.#request(`/management/v1/jobs/${encodeURIComponent(id)}`, signal,
-      (value): value is { job: JobExecution } => isJobResponse(value) && value.job.id === id).then(value => value.job)
+      (value): value is { job: JobExecution } => isRecord(value) && value.contractVersion === 1 && isJobResponse(value) && value.job.id === id).then(value => value.job)
   }
   cancelJob(id: string): Promise<{ changed: boolean; job: JobExecution }> {
     return this.#mutation(`/management/v1/jobs/${encodeURIComponent(id)}/cancel`, 'POST', {},
-      (value): value is { changed: boolean; job: JobExecution } => isRecord(value) && typeof value.changed === 'boolean' && isJobExecution(value.job) && value.job.id === id)
+      (value): value is { changed: boolean; job: JobExecution } => isRecord(value) && value.contractVersion === 1 && typeof value.changed === 'boolean' && isJobExecution(value.job) && value.job.id === id)
   }
   retryJob(id: string): Promise<{ changed: boolean; job: JobExecution }> {
     return this.#mutation(`/management/v1/jobs/${encodeURIComponent(id)}/retry`, 'POST', {},
-      (value): value is { changed: boolean; job: JobExecution } => isRecord(value) && typeof value.changed === 'boolean' && isJobExecution(value.job) && value.job.id === id)
+      (value): value is { changed: boolean; job: JobExecution } => isRecord(value) && value.contractVersion === 1 && typeof value.changed === 'boolean' && isJobExecution(value.job) && value.job.id === id)
   }
   listPublicationSchedules(input: { model?: string; documentId?: string; pagination?: Pagination } = {}, signal?: AbortSignal): Promise<import('@aonida/sdk/contracts').Paginated<DashboardPublicationSchedule, Pagination>> {
     const query = new URLSearchParams()
@@ -1855,6 +1855,7 @@ function isJobResponse(value: unknown): value is { readonly job: JobExecution } 
 function isJobExecution(job: unknown): job is JobExecution {
   return isRecord(job) && isString(job.id) && isString(job.name) && isString(job.scheduledAt) &&
     isNumber(job.attempts) && Number.isSafeInteger(job.attempts) && job.attempts >= 0 &&
+    (job.priority === undefined || isNumber(job.priority) && Number.isInteger(job.priority) && job.priority >= 0 && job.priority <= 10) &&
     (job.retryAvailable === undefined || typeof job.retryAvailable === 'boolean') &&
     isString(job.status) && ['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(job.status)
 }

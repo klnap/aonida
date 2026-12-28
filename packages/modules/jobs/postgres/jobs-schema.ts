@@ -17,6 +17,8 @@ export const jobsSchemaStatements = [
     input jsonb NOT NULL,
     status text NOT NULL CHECK (status IN ('queued','running','succeeded','failed','cancelled')),
     scheduled_at timestamptz NOT NULL,
+    priority smallint NOT NULL DEFAULT 0 CHECK (priority BETWEEN 0 AND 10),
+    blocked_by_failure uuid,
     started_at timestamptz,
     completed_at timestamptz,
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 100),

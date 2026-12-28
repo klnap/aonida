@@ -47,6 +47,7 @@ function exercise(name, work) {
           })
         },
         [{ name: 'reports', jobs: [report, hidden] }],
+        undefined, undefined, undefined, { apiPath: '/backoffice/api' },
       )
     },
     60000,
@@ -143,7 +144,7 @@ exercise(
     expect(runs).toEqual(['original', 'original'])
     const job = await client.getJob(id)
     expect(job).toMatchObject({ status: 'succeeded', attempts: 2, retryAvailable: false })
-    expect(job.attemptHistory.map((item) => item.status).sort()).toEqual(['retrying', 'succeeded'])
+    expect(job.attemptHistory.map((item) => item.status)).toEqual(['failed', 'succeeded'])
     expect(await client.cancelJob(id)).toMatchObject({ changed: false })
   },
 )
@@ -185,3 +186,44 @@ exercise(
     }
   },
 )
+
+test('retry and cancellation recheck a revoked grant on the native path', async () => {
+  const report = Job({
+    name: 'reports.revoked',
+    input: z.object({}),
+    maxAttempts: 1,
+    async run() { throw new Error('controlled failure') },
+  })
+  await scenario(async ({ services, sql, owner, dashboard }) => {
+    const { jobs, execution } = services
+    const failed = await jobs.enqueue(report.name, {})
+    await jobs.processBatch()
+    const queued = await jobs.enqueue(report.name, {})
+    const client = await dashboard()
+    expect(await client.getJob(failed.id)).toMatchObject({ retryAvailable: true })
+    const actor = { type: 'user', id: 'user:' + owner.id, superAdmin: true }
+    await sql`DELETE FROM cms_administrators WHERE user_id = ${owner.id}`
+    await execution.run({ actor, context: { source: 'studio' } }, async () => {
+      await expect(jobs.retry(failed.id)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(jobs.cancel(queued.id)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    })
+    await expect(client.retryJob(failed.id)).rejects.toThrow()
+    expect(await jobs.get(failed.id)).toMatchObject({ status: 'failed', attempts: 1 })
+    expect(await jobs.get(queued.id)).toMatchObject({ status: 'queued', attempts: 0 })
+  }, [{ name: 'reports', jobs: [report] }])
+}, 60000)
+
+exercise('Jobs validate identifiers, filters and actions under the configured prefix', async ({ jobs, report, client, request }) => {
+  const item = await jobs.enqueue(report.name, { label: 'confidential' }, { priority: 4 })
+  const page = await client.listJobs({ status: 'queued', pagination: { page: 1, limit: 1, total: true } })
+  expect(page).toMatchObject({ contractVersion: 1, pagination: { total: { items: 1, pages: 1 } }, results: [{ id: item.id, priority: 4 }] })
+  expect(JSON.stringify(page)).not.toContain('confidential')
+  await request('jobs?status=unknown', 'GET', undefined, 400)
+  await request('jobs?extra=value', 'GET', undefined, 400)
+  await request('jobs/invalid', 'GET', undefined, 400)
+  await request('jobs/' + crypto.randomUUID(), 'GET', undefined, 404)
+  await request('jobs/' + item.id + '/cancel', 'POST', { extra: true }, 400)
+  expect(await client.cancelJob(item.id)).toMatchObject({ changed: true, job: { id: item.id, status: 'cancelled' } })
+  expect(await client.cancelJob(item.id)).toMatchObject({ changed: false, job: { id: item.id, status: 'cancelled' } })
+  expect(await client.getJob(item.id)).toMatchObject({ attempts: 0, status: 'cancelled' })
+})

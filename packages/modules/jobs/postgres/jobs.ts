@@ -88,9 +88,9 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
     },
     async enqueue(input) {
       const rows = await execute(sql`INSERT INTO public.cms_job_execution
-        (id, job_name, input, status, scheduled_at, max_attempts, idempotency_key, actor_type, actor_id)
+        (id, job_name, input, status, scheduled_at, priority, max_attempts, idempotency_key, actor_type, actor_id)
         VALUES (${input.id}::uuid, ${input.name}, ${JSON.stringify(input.input)}::jsonb, 'queued', ${input.scheduledAt}::timestamptz,
-          ${input.maxAttempts}, ${input.idempotencyKey ?? null}, ${input.actorType ?? null}, ${input.actorId ?? null})
+          ${input.priority ?? 0}, ${input.maxAttempts}, ${input.idempotencyKey ?? null}, ${input.actorType ?? null}, ${input.actorId ?? null})
         ON CONFLICT (job_name, idempotency_key) DO UPDATE SET idempotency_key = EXCLUDED.idempotency_key
         RETURNING *, (xmax = 0) AS inserted`)
       if (!rows[0]) throw new Error('Job enqueue did not return its persisted execution.')
@@ -127,28 +127,28 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
     async requestCancel(id) {
       return transaction(async tx => {
       const rows = await tx(sql`UPDATE public.cms_job_execution SET
-        status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
+        status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END, blocked_by_failure = NULL,
         cancel_requested = CASE WHEN status = 'running' THEN true ELSE cancel_requested END,
         completed_at = CASE WHEN status = 'queued' THEN clock_timestamp() ELSE completed_at END,
         updated_at = clock_timestamp()
-        WHERE id = ${id}::uuid AND status IN ('queued','running') RETURNING id, group_id`)
+        WHERE id = ${id}::uuid AND (status IN ('queued','running') OR blocked_by_failure IS NOT NULL) AND NOT cancel_requested RETURNING id, group_id`)
       if (!rows.length) return false
-      await tx(sql`UPDATE public.cms_job_execution SET status = 'cancelled', completed_at = clock_timestamp(), updated_at = clock_timestamp()
+      await tx(sql`UPDATE public.cms_job_execution SET status = 'cancelled', blocked_by_failure = NULL, completed_at = COALESCE(completed_at, clock_timestamp()), updated_at = clock_timestamp()
         WHERE group_id = (SELECT group_id FROM public.cms_job_execution WHERE id = ${id}::uuid) AND group_kind = 'chain'
-          AND group_step > (SELECT group_step FROM public.cms_job_execution WHERE id = ${id}::uuid) AND status = 'queued'`)
+          AND group_step > (SELECT group_step FROM public.cms_job_execution WHERE id = ${id}::uuid) AND (status = 'queued' OR blocked_by_failure IS NOT NULL)`)
       await refreshGroups(tx, rows)
       return true
       })
     },
-    async retry(id) {
+    async retry(id, expectedAttempts) {
       return transaction(async tx => {
         const rows = await tx(sql`UPDATE public.cms_job_execution SET status = 'queued', attempts_in_budget = 0, scheduled_at = clock_timestamp(),
           started_at = NULL, completed_at = NULL, result = NULL, error_code = NULL, error_message = NULL, cancel_requested = false,
           lease_owner = NULL, lease_until = NULL, progress = NULL, updated_at = clock_timestamp()
-          WHERE id = ${id}::uuid AND status = 'failed' AND attempts < 100 RETURNING *`)
+          WHERE id = ${id}::uuid AND status = 'failed' AND attempts < 100
+            AND attempts = COALESCE(${expectedAttempts ?? null}::integer, attempts) RETURNING *`)
         if (!rows[0]) return null
-        await tx(sql`UPDATE public.cms_job_attempt SET status = 'retrying', finished_at = COALESCE(finished_at, clock_timestamp()) WHERE execution_id = ${id}::uuid AND status = 'failed'`)
-        await tx(sql`UPDATE public.cms_job_execution SET status = 'queued', completed_at = NULL WHERE group_id = (SELECT group_id FROM public.cms_job_execution WHERE id = ${id}::uuid)
+        await tx(sql`UPDATE public.cms_job_execution SET status = 'queued', completed_at = NULL, blocked_by_failure = NULL WHERE blocked_by_failure = ${id}::uuid AND group_id = (SELECT group_id FROM public.cms_job_execution WHERE id = ${id}::uuid)
           AND group_kind = 'chain' AND group_step > (SELECT group_step FROM public.cms_job_execution WHERE id = ${id}::uuid) AND status = 'cancelled'`)
         await refreshGroups(tx, rows)
         return mapExecution(rows[0])
@@ -171,13 +171,13 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
               error_code = CASE WHEN cancel_requested THEN 'CANCELLED' ELSE 'LEASE_EXHAUSTED' END,
               error_message = CASE WHEN cancel_requested THEN 'Job cancellation requested.' ELSE 'Worker ownership expired after the maximum attempts.' END,
               updated_at = clock_timestamp()
-            FROM expired WHERE j.id = expired.id RETURNING j.id, j.attempts, j.group_id, j.group_kind, j.group_step
+            FROM expired WHERE j.id = expired.id RETURNING j.id, j.attempts, j.group_id, j.group_kind, j.group_step, j.status
           ), lost AS (
             UPDATE public.cms_job_attempt a SET status = 'lease_lost', finished_at = clock_timestamp(),
               error_code = 'LEASE_EXPIRED', error_message = 'Worker lease expired before the attempt completed.'
             FROM finished f WHERE a.execution_id = f.id AND a.attempt = f.attempts AND a.status = 'running'
           ), cancelled AS (
-            UPDATE public.cms_job_execution j SET status = 'cancelled', completed_at = clock_timestamp(), updated_at = clock_timestamp()
+            UPDATE public.cms_job_execution j SET status = 'cancelled', blocked_by_failure = CASE WHEN f.status = 'failed' THEN f.id END, completed_at = clock_timestamp(), updated_at = clock_timestamp()
             FROM finished f WHERE f.group_kind = 'chain' AND j.group_id = f.group_id
               AND j.group_step > f.group_step AND j.status = 'queued'
           ) SELECT DISTINCT group_id FROM finished WHERE group_id IS NOT NULL`)
@@ -185,7 +185,7 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
           SELECT id FROM public.cms_job_execution WHERE NOT cancel_requested AND (${activeNames === undefined} OR job_name IN (SELECT jsonb_array_elements_text(${JSON.stringify(activeNames ?? [])}::jsonb))) AND scheduled_at <= statement_timestamp() AND attempts_in_budget < max_attempts AND attempts < 100 AND
               (COALESCE(group_kind, '') <> 'chain' OR group_step = (SELECT current_step FROM public.cms_job_group g WHERE g.id = cms_job_execution.group_id)) AND
               (status = 'queued' OR (status = 'running' AND lease_until < statement_timestamp()))
-            ORDER BY scheduled_at, id FOR UPDATE SKIP LOCKED LIMIT ${limit}
+            ORDER BY scheduled_at - priority * interval '1 minute', scheduled_at, id FOR UPDATE SKIP LOCKED LIMIT ${limit}
           ), claimed AS (
             UPDATE public.cms_job_execution j SET status = 'running', attempts = j.attempts + 1, attempts_in_budget = j.attempts_in_budget + 1,
               started_at = COALESCE(j.started_at, clock_timestamp()), lease_owner = ${owner},
@@ -199,7 +199,7 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
             INSERT INTO public.cms_job_attempt (execution_id, attempt, started_at, status)
             SELECT id, attempts, clock_timestamp(), 'running' FROM claimed
             ON CONFLICT (execution_id, attempt) DO UPDATE SET started_at = EXCLUDED.started_at, finished_at = NULL, status = 'running'
-          ) SELECT * FROM claimed`)
+          ) SELECT * FROM claimed ORDER BY scheduled_at - priority * interval '1 minute', scheduled_at, id`)
         await refreshGroups(tx, [...terminal, ...rows])
         return rows.map(row => ({ ...mapExecution(row), leaseOwner: owner }))
       })
@@ -246,7 +246,7 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
         await tx(sql`UPDATE public.cms_job_attempt SET status = ${state}, error_code = ${boundedCode(code)}, error_message = ${boundedMessage(message)}, finished_at = clock_timestamp()
           WHERE execution_id = ${id}::uuid AND attempt = ${Number(rows[0].attempts)}`)
         if (rows[0].cancel_requested) await tx(sql`UPDATE public.cms_job_execution SET status = 'cancelled', completed_at = clock_timestamp() WHERE id = ${id}::uuid`)
-        if (rows[0].status === 'failed' || rows[0].cancel_requested) await tx(sql`UPDATE public.cms_job_execution SET status = 'cancelled', completed_at = clock_timestamp()
+        if (rows[0].status === 'failed' || rows[0].cancel_requested) await tx(sql`UPDATE public.cms_job_execution SET status = 'cancelled', blocked_by_failure = ${rows[0].cancel_requested ? null : id}::uuid, completed_at = clock_timestamp()
           WHERE group_id = (SELECT group_id FROM public.cms_job_execution WHERE id = ${id}::uuid) AND group_kind = 'chain' AND group_step > (SELECT group_step FROM public.cms_job_execution WHERE id = ${id}::uuid) AND status = 'queued'`)
         await refreshGroups(tx, rows)
         return true
@@ -346,7 +346,7 @@ function mapExecution(row: Record<string, unknown>): StoredJobExecution {
   const result = row.result as JsonValue | null
   return {
     id: String(row.id), name: String(row.job_name), input: row.input as JsonValue,
-    status: row.status as StoredJobExecution['status'], scheduledAt: new Date(String(row.scheduled_at)).toISOString(),
+    status: row.status as StoredJobExecution['status'], scheduledAt: new Date(String(row.scheduled_at)).toISOString(), priority: Number(row.priority),
     ...(row.started_at ? { startedAt: new Date(String(row.started_at)).toISOString() } : {}),
     ...(row.completed_at ? { completedAt: new Date(String(row.completed_at)).toISOString() } : {}),
     attempts: Number(row.attempts), attemptsInBudget: Number(row.attempts_in_budget), maxAttempts: Number(row.max_attempts),
