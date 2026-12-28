@@ -1,9 +1,4 @@
 import { defineConfig } from 'vite-plus'
-import framework from './packages/aonida/package.json'
-
-function build(cwd: string, dependsOn: string[] = []) {
-  return { cwd, dependsOn, command: 'bun run build', cache: false as const }
-}
 
 export default defineConfig({
   fmt: { semi: false, singleQuote: true },
@@ -44,50 +39,6 @@ export default defineConfig({
   run: {
     cache: { scripts: false, tasks: true },
     tasks: {
-      'build:sdk': build('packages/sdk'),
-      'build:aonida-contracts': {
-        cwd: 'packages/aonida',
-        command: 'bun run build:contracts',
-        dependsOn: ['build:sdk'],
-        cache: false,
-      },
-      'build:storage-local': build('packages/providers/storage/local', ['build:aonida-contracts']),
-      'build:storage-s3': build('packages/providers/storage/s3', ['build:aonida-contracts']),
-      'build:storage-sanity': build('packages/providers/storage/sanity', [
-        'build:aonida-contracts',
-      ]),
-      'build:smtp': build('packages/providers/email/smtp', ['build:aonida-contracts']),
-      'build:translation-deepl': build('packages/providers/translation/deepl', [
-        'build:aonida-contracts',
-      ]),
-      'build:modules': build('packages/modules', ['build:aonida-contracts']),
-      'build:mcp': build('packages/mcp', ['build:aonida-contracts']),
-      'build:cli': build('packages/cli', ['build:mcp']),
-      'build:framework': build('packages/aonida', [
-        'build:modules',
-        'build:mcp',
-        'build:cli',
-        'build:smtp',
-        'build:translation-deepl',
-        'build:storage-local',
-        'build:storage-sanity',
-        'build:storage-s3',
-      ]),
-      'build:bullmq': {
-        cwd: 'packages/providers/jobs/bullmq',
-        command: 'bun run build && bun ../../../../scripts/stage-bullmq.ts',
-        dependsOn: ['build:framework'],
-        cache: false,
-      },
-      'build:playground': {
-        cwd: 'apps/playground',
-        // A fresh workspace install can precede creation of the compiled bin link.
-        command: `bun ../../packages/aonida/${framework.bin.aonida} build`,
-        dependsOn: ['build:framework'],
-        cache: false,
-      },
-      'build:distributions': build('packages/create-aonida', ['build:bullmq']),
-      'build:workspace': build('packages/create-aonida', ['build:playground', 'build:bullmq']),
       'check:build-tooling': {
         command:
           'vp check vite.config.ts packages/sdk/vite.config.ts scripts/stage-framework.ts scripts/stage-bullmq.ts scripts/check-package-exports.ts',

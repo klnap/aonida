@@ -64,7 +64,7 @@ jobs:
           if [[ "$scan_range" != HEAD ]]; then
             if git diff --quiet "$BASE_SHA" HEAD -- packages scripts docs/aonida docs/third-party skills/aonida apps/playground \
                 .github tooling/maintainers/{consumer.mjs,fixtures} package.json bun.lock bunfig.toml \
-                'tsconfig*.json' vite.config.ts; then
+                'tsconfig*.json' vite.config.ts nx.json; then
               consumers=false
             else
               [[ $? == 1 ]]
@@ -84,6 +84,15 @@ jobs:
       - uses: ./.github/actions/workspace
         with:
           build: 'false'
+      - name: Report affected workspace projects
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
+            bunx nx show projects --json
+          else
+            bunx nx show projects --affected --base="$BASE_SHA" --head=HEAD --json
+          fi
       - name: Build the workspace and prepare generated Playground types
         run: bun run typecheck:prepare
       - name: Preserve distribution modes and generated Playground inputs

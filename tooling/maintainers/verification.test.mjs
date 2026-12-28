@@ -8,35 +8,37 @@ const manifest = (dir) => JSON.parse(readFileSync(join(root, dir, 'package.json'
 const workspace = manifest('.').scripts
 
 function plan(script) {
-  const [runner, command, target] = workspace[script].split(' ')
-  expect([runner, command]).toEqual(['vp', 'run'])
+  const [runner, ...args] = workspace[script].split(' ')
+  expect(runner).toBe('nx')
   return JSON.parse(
-    execFileSync(join(root, 'node_modules/.bin/vp'), ['run', '--dry-run', '--json', target], {
+    execFileSync(join(root, 'node_modules/.bin/nx'), [...args, '--graph=stdout'], {
       cwd: root,
       encoding: 'utf8',
+      maxBuffer: 8 * 1024 * 1024,
     }),
-  ).plan
+  ).tasks
 }
 
+const full = plan('build')
+const dependencies = (graph, task) => graph.dependencies[task].map(({ id }) => id)
+
 test('distribution builds retain the workspace prerequisite graph without building the Playground', () => {
-  const full = plan('build')
   const packages = plan('build:packages')
-  expect(full['build:workspace'].dependsOn).toEqual(
-    expect.arrayContaining(['build:playground', 'build:bullmq']),
-  )
-  expect(full['build:playground'].dependsOn).toContain('build:framework')
-  expect(packages['build:playground']).toBeUndefined()
-  expect(packages['build:distributions'].steps).toEqual(full['build:workspace'].steps)
-  expect(packages['build:distributions'].dependsOn).toContain('build:bullmq')
-  for (const [name, task] of Object.entries(full)) {
-    if (!['build:workspace', 'build:playground'].includes(name))
-      expect(packages[name]).toEqual(task)
-    for (const step of task.steps) expect(step.cache.status).toBe('disabled')
+  expect(dependencies(full, '@aonida/playground:build')).toContain('aonida:build')
+  expect(packages.tasks['@aonida/playground:build']).toBeUndefined()
+  expect(packages.tasks['create-aonida:build']).toBeDefined()
+  expect(dependencies(packages, 'aonida:build')).toContain('@aonida/jobs-bullmq:build')
+  expect(dependencies(packages, 'aonida:build:contracts')).toContain('@aonida/sdk:build')
+  for (const [name, task] of Object.entries(full.tasks)) {
+    if (name !== '@aonida/playground:build') {
+      expect(packages.tasks[name]).toEqual(task)
+      expect(packages.dependencies[name]).toEqual(full.dependencies[name])
+    }
+    expect(task.cache).toBe(name === '@aonida/sdk:build')
   }
 })
 
 test('the full build checks both projects strictly before omitting duplicate no-emit passes', () => {
-  const graph = plan('build')
   expect(workspace.typecheck).toBe('bun run typecheck:prepare && bun run typecheck:built')
   const checks = [workspace['typecheck:prepare'], workspace['typecheck:built']].flatMap((part) =>
     part.split(' && '),
@@ -45,10 +47,9 @@ test('the full build checks both projects strictly before omitting duplicate no-
   expect(manifest('apps/playground').scripts.typecheck).toBe(
     'bun run content:typegen && tsc -p tsconfig.json --noEmit',
   )
-  expect(graph['build:bullmq'].dependsOn).toContain('build:framework')
-  for (const name of ['build:framework', 'build:bullmq']) {
-    const { cwd, args } = graph[name].steps[0]
-    expect(args).toEqual(['run', 'build'])
+  expect(dependencies(full, '@aonida/jobs-bullmq:build')).toContain('aonida:compile')
+  for (const name of ['aonida:compile', '@aonida/jobs-bullmq:build']) {
+    const cwd = full.tasks[name].projectRoot
     const { name: packageName, scripts: project } = manifest(cwd)
     expect(checks).not.toContain(`bun run --filter ${packageName} typecheck`)
     const compile = project.typecheck.replace(/ --noEmit$/, '')

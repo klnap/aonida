@@ -16,8 +16,8 @@
   "scripts": {
     "management:openapi": "bun scripts/management-openapi.ts",
     "i18n:check": "bun scripts/check-dashboard-i18n.ts",
-    "build": "vp run build:workspace",
-    "build:packages": "vp run build:distributions",
+    "build": "nx run-many -t build -p create-aonida @aonida/playground",
+    "build:packages": "nx run-many -t build -p create-aonida aonida",
     "typecheck": "bun run typecheck:prepare && bun run typecheck:built",
     "typecheck:prepare": "bun run build && bun run --filter @aonida/playground content:typegen",
     "typecheck:built": "bun run --filter @aonida/sdk typecheck && tsc -p apps/playground/tsconfig.json --noEmit && bun run --filter @aonida/modules typecheck && tsc -p packages/aonida/tsconfig.consumer.json && tsc -p packages/aonida/tsconfig.registered.json && bun run --filter @aonida/web typecheck",
@@ -58,8 +58,8 @@
     "check:tooling": "vp run check:build-tooling"
   },
   "devDependencies": {
-    "@aws-sdk/client-s3": "^3.1197.0",
     "@apidevtools/openapi-schemas": "2.1.0",
+    "@aws-sdk/client-s3": "^3.1197.0",
     "@types/node": "^26.6.11",
     "@types/pg": "8.23.1",
     "@vitest/coverage-v8": "5.1.2",
@@ -69,6 +69,7 @@
     "fast-check": "4.3.0",
     "i18next-cli": "1.97.0",
     "jsdom": "31.3.0",
+    "nx": "24.2.1",
     "pg": "8.23.1",
     "typescript": "^5.8.3",
     "vite-plus": "1.10.0"
