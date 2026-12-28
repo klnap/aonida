@@ -748,7 +748,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       return result.status === 'forbidden' && !request.headers.has('x-api-key') ? authentication.roleActor(request) : result
     }), status: () => track(() => authentication.status()) }),
     notifications: Object.freeze({
-      ...notifications, send: tracked(notifications.send), prune: tracked(notifications.prune),
+      ...notifications, delivery: tracked(notifications.delivery), confirm: tracked(notifications.confirm), send: tracked(notifications.send), prune: tracked(notifications.prune),
     }),
     email: Object.freeze({ ...services.email, send: tracked(services.email.send) }),
     media: Object.freeze<Media>({

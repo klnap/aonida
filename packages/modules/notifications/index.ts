@@ -1,5 +1,6 @@
 import type { NotificationDefinition } from './types.js'
 export { NotificationRegistry, createNotificationAPI } from './registry.js'
+export type { ChannelDefinition, DeliveryAttempt, DeliveryIdentity, DeliveryStatus, DeliveryState, ExtensionChannel, TransportChannel } from './channel-types.js'
 export type { NotificationAPI } from './registry.js'
 export { createNotificationEmailDelivery, createNotificationEmailJob } from './email-delivery.js'
 export type {
