@@ -9,8 +9,12 @@ import { Model, text } from '../../../packages/aonida/src/models/declarations.js
 import { compilePostgresSchema } from '../../../packages/aonida/src/database/postgres/schema.js'
 import { diffSchema, migrate } from '../../../packages/aonida/src/database/postgres/migrations.js'
 import { localStorage } from '../../../packages/providers/storage/local/src/index.js'
+import { createAppServices } from '../../../packages/aonida/src/application/app-services.js'
+import { postgres } from '../../../packages/aonida/src/database/postgres/index.js'
+import { provisionCache } from '../../../packages/aonida/src/database/postgres/content-cache.js'
+import { postgresCache, preparePostgresCache } from '../../../packages/aonida/src/providers/cache/postgres.js'
 import { aonidaRepositoryRoot, playgroundMigrations } from '../postgres/support.js'
-import { expect, test } from 'vite-plus/test'
+import { expect, test, vi } from 'vite-plus/test'
 import {
   assertRecoveryUrls,
   assertRecoveryPoint,
@@ -347,6 +351,145 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
     await sourceHost?.close()
     try {
       if (sourceCreated) await admin.query('DROP DATABASE "' + sourceName + '"')
+    } finally {
+      await admin.end()
+      await rm(scratch, { recursive: true, force: true })
+    }
+  }
+}, 60_000)
+
+test.skipIf(!adminUrl)('restore rotates the persisted Content cache epoch and rejects an old late fill', async () => {
+  const sourceName = `aonida_test_${randomUUID().replaceAll('-', '')}`
+  const cacheName = `aonida_test_${randomUUID().replaceAll('-', '')}`
+  const sourceUrl = new URL(sourceName, adminUrl).href
+  const cacheUrl = new URL(cacheName, adminUrl).href
+  assertRecoveryUrls(adminUrl, sourceUrl)
+  assertRecoveryUrls(adminUrl, cacheUrl)
+  const admin = new Pool({ connectionString: adminUrl, max: 1 })
+  const scratch = await mkdtemp(join(tmpdir(), 'aonida-recovery-cache-'))
+  const sourceStorage = join(scratch, 'source-objects')
+  await mkdir(sourceStorage)
+  const models = [{ id: 'stories', localization: 'none', content: { public: true }, lifecycle: { drafts: true, revisions: true },
+    fields: [{ name: 'title', type: 'text', content: { public: true } }] }]
+  const compiled = compileAppSchema({ models })
+  const physical = compilePostgresSchema(compiled)
+  const oldNamespace = 'recovery-before-' + randomUUID()
+  const newNamespace = 'recovery-after-' + randomUUID()
+  const secret = randomUUID() + randomUUID()
+  let sourceCreated = false
+  let cacheCreated = false
+  let writer
+  try {
+    await admin.query(`CREATE DATABASE "${sourceName}"`)
+    sourceCreated = true
+    await admin.query(`CREATE DATABASE "${cacheName}"`)
+    cacheCreated = true
+    await migrate({ url: sourceUrl, folder: playgroundMigrations })
+    const schemaPool = new Pool({ connectionString: sourceUrl, max: 1 })
+    const schemaClient = await schemaPool.connect()
+    try {
+      await schemaClient.query('BEGIN')
+      for (const statement of await diffSchema({ url: sourceUrl, schema: physical })) await schemaClient.query(statement)
+      await schemaClient.query('COMMIT')
+    } catch (error) {
+      await schemaClient.query('ROLLBACK')
+      throw error
+    } finally {
+      schemaClient.release()
+      await schemaPool.end()
+    }
+    await provisionCache(sourceUrl, compiled)
+    await preparePostgresCache(cacheUrl)
+    const open = (url, namespace) => createAppServices({
+      models,
+      database: postgres({ url }),
+      providers: { cache: postgresCache({ url: cacheUrl, namespace, secret, timeoutMs: 500 }) },
+    })
+    writer = await createAppServices({ models, database: postgres({ url: sourceUrl }) })
+    const created = await writer.api.create({ model: 'stories', data: { title: 'At recovery point' } })
+    await writer.api.publish({ model: 'stories', id: created.id, expectedVersion: created.version })
+    const request = { model: 'stories', select: { title: true } }
+    const source = new Pool({ connectionString: sourceUrl, max: 1 })
+    try {
+      const expectedSchema = await schemaSignature(source, 'public')
+      const expectedMigrations = (await source.query('SELECT name FROM public.mikro_orm_migrations ORDER BY id')).rows.map(row => row.name)
+      const [snapshotEpoch] = (await source.query('SELECT epoch::text FROM public.aonida_cache_history WHERE singleton')).rows.map(row => row.epoch)
+      const restore = await withPairedRestore({
+        adminUrl,
+        sourceUrl,
+        storageDirectory: sourceStorage,
+        temporaryDirectory: scratch,
+        run: async restored => {
+          const targetPool = new Pool({ connectionString: restored.databaseUrl, max: 1 })
+          const releaseValidation = Promise.withResolvers()
+          let reader
+          let recovered
+          try {
+            const actualMigrations = (await targetPool.query('SELECT name FROM public.mikro_orm_migrations ORDER BY id')).rows.map(row => row.name)
+            assertRecoveryPoint({ expectedSchema, actualSchema: await schemaSignature(targetPool, 'public'), expectedMigrations,
+              actualMigrations, expectedStorage: restored.manifest, actualStorage: await storageManifest(restored.storageDirectory) })
+            const [restoredEpoch] = (await targetPool.query('SELECT epoch::text FROM public.aonida_cache_history WHERE singleton')).rows.map(row => row.epoch)
+            expect(restoredEpoch).toBe(snapshotEpoch)
+            // Simulate cutover after a source read, before its fill. Pause outside
+            // the version lookup timeout and use the real target version on resume.
+            reader = await open(sourceUrl, oldNamespace)
+            const warmRequest = { ...request, operation: 'findById', id: created.id }
+            await reader.content.query(warmRequest)
+            await reader.content.query(warmRequest)
+            expect((await reader.diagnostics()).cache).toMatchObject({ fills: 1, hits: 1 })
+            const contentDB = reader.database.content
+            const read = contentDB.read.bind(contentDB)
+            const readyToValidate = Promise.withResolvers()
+            vi.spyOn(contentDB, 'read').mockImplementationOnce(async (...args) => {
+              const result = await read(...args)
+              readyToValidate.resolve()
+              await releaseValidation.promise
+              return result
+            })
+            const oldRead = reader.content.query(request)
+            await Promise.race([readyToValidate.promise, oldRead.then(() => { throw new Error('Old read skipped version revalidation.') })])
+            await provisionCache(restored.databaseUrl, compiled)
+            const [rotatedEpoch] = (await targetPool.query('SELECT epoch::text FROM public.aonida_cache_history WHERE singleton')).rows.map(row => row.epoch)
+            expect(rotatedEpoch).not.toBe(restoredEpoch)
+            recovered = await open(restored.databaseUrl, newNamespace)
+            vi.spyOn(contentDB, 'version').mockImplementationOnce(ids => recovered.database.content.version(ids))
+            releaseValidation.resolve()
+            expect(await oldRead).toMatchObject({ results: [{ title: 'At recovery point' }] })
+            expect((await reader.diagnostics()).cache).toMatchObject({ fills: 1, aborted: 1, invalidations: 1 })
+            expect(await recovered.content.query(request)).toMatchObject({ results: [{ title: 'At recovery point' }] })
+            expect((await recovered.diagnostics()).cache).toMatchObject({ fills: 1, misses: 1 })
+            expect(await recovered.content.query(request)).toMatchObject({ results: [{ title: 'At recovery point' }] })
+            expect((await recovered.diagnostics()).cache).toMatchObject({ hits: 1, fills: 1 })
+            const cachePool = new Pool({ connectionString: cacheUrl, max: 1 })
+            try {
+              const { rows } = await cachePool.query(
+                'SELECT count(*)::int AS count FROM public.aonida_cache_results WHERE namespace=$1',
+                [oldNamespace],
+              )
+              expect(rows[0].count).toBe(1)
+            } finally { await cachePool.end() }
+            // Negative control only. Normal admission uses the new namespace above.
+            const isolatedProbe = await open(restored.databaseUrl, oldNamespace)
+            try {
+              await isolatedProbe.content.query(warmRequest)
+              expect((await isolatedProbe.diagnostics()).cache).toMatchObject({ hits: 0, misses: 1, fills: 1 })
+            } finally { await isolatedProbe.close() }
+            return { snapshotElapsedMs: restored.snapshotElapsedMs, restoreElapsedMs: restored.restoreElapsedMs }
+          } finally {
+            releaseValidation.resolve()
+            await Promise.all([reader?.close(), recovered?.close()])
+            await targetPool.end()
+          }
+        },
+      })
+      expect(restore.snapshotElapsedMs).toBeGreaterThanOrEqual(0)
+      expect(restore.restoreElapsedMs).toBeGreaterThanOrEqual(0)
+    } finally { await source.end() }
+  } finally {
+    await writer?.close()
+    try {
+      if (sourceCreated) await admin.query('DROP DATABASE "' + sourceName + '"')
+      if (cacheCreated) await admin.query('DROP DATABASE "' + cacheName + '"')
     } finally {
       await admin.end()
       await rm(scratch, { recursive: true, force: true })
