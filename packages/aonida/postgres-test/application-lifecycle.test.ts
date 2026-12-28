@@ -421,3 +421,44 @@ test('shutdown drains provider work and refuses new calls on a retained App', as
     } finally { accept(); await host.close() }
   })
 }, 30_000)
+
+test('repeated host shutdown settles child resources against an idle process', async () => {
+  const { fork } = await import('node:child_process')
+  const { once } = await import('node:events')
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const clients = async () => (await sql`SELECT count(*)::int AS count FROM pg_stat_activity
+      WHERE datname=current_database() AND backend_type='client backend' AND pid<>pg_backend_pid()`)[0]!.count
+    const initial = await clients()
+    for (const work of [false, true]) {
+      const child = fork(new URL('./lifecycle-probe.ts', import.meta.url), [], {
+        execArgv: ['--expose-gc'], stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      })
+      const exited = once(child, 'exit')
+      const signal = AbortSignal.timeout(40_000)
+      try {
+        const message = once(child, 'message', { signal })
+        child.send({ url, migrations: playgroundMigrations, work })
+        const [report] = await Promise.race([message, exited])
+        expect(report).toMatchObject({ work, cycles: expect.any(Array) })
+        expect(report.cycles).toHaveLength(4)
+        console.info('Lifecycle resource measurements', JSON.stringify(report))
+        // The first close includes one-time runtime initialization. Heap is diagnostic only.
+        const [baseline, ...repeated] = report.cycles
+        for (const sample of repeated) {
+          expect(sample.children).toBe(0)
+          expect(sample.listeners).toBeLessThanOrEqual(baseline.listeners)
+          expect(sample.timers).toBeLessThanOrEqual(baseline.timers)
+          expect(sample.heap).toBeGreaterThan(0)
+        }
+        await expect.poll(clients, { timeout: 2000 }).toBe(initial)
+        child.send('checked')
+        signal.throwIfAborted()
+        await expect(Promise.race([exited, once(signal, 'abort')])).resolves.toEqual([0, null])
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+        await exited
+      }
+    }
+  })
+}, 90_000)

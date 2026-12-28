@@ -1,3 +1,5 @@
+import { Job } from '../../modules/jobs/jobs.js'
+import { z } from 'zod'
 import { createAppServices } from 'aonida/internal'
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'vite-plus/test'
@@ -19,13 +21,24 @@ describe('PostgreSQL content releases', () => {
       await sql`INSERT INTO public.cms_users (user_id, first_name, last_name, status) VALUES (${editorId}, 'Release', 'Editor', 'active')`
 
       let editorCanPublishEnglish = true
-      const runtime = await createAppServices({ models: [{ id: 'categories', lifecycle: { drafts: true, revisions: true },
+      const publications: string[] = []
+      const control = Job({
+        name: 'releaseControl.observe', input: z.string(),
+        async run({ ctx, input }) {
+          if (ctx.actor.type !== 'system' || ctx.actor.id) throw Error('Expected independent system work')
+          return { inspected: input }
+        },
+      })
+      const open = () => createAppServices({ modules: [{ name: 'releaseControl', jobs: [control],
+        hooks: [{ model: 'categories', onPublicContentChange(event) { publications.push(event.id) } }],
+      }], models: [{ id: 'categories', lifecycle: { drafts: true, revisions: true },
         access: { read: ({ user, locale }) => user?.id !== 'english-reader' || locale === 'en',
           publish: ({ user, locale }) => user?.id === editorId && locale === 'en' && editorCanPublishEnglish },
         fields: [
         { name: 'name', type: 'text', required: true },
         { name: 'identifier', type: 'text', localized: false },
       ] }], database: postgres({ url, maxConnections: 4 }) })
+      const runtime = await open()
       try {
         expect((await runtime.project.get()).locales.map(locale => locale.code)).toContain('pl')
         const editorRole = await runtime.accessManagement.createRole({ name: 'Release publisher', permissions: ['publication:publish', 'publication:schedule', 'publication:schedule-manage', 'model.categories:publish'], actorId: ownerId })
@@ -193,14 +206,26 @@ describe('PostgreSQL content releases', () => {
         const permissionRelease = await runtime.contentReleases.create({ name: 'Revoked publisher', entries: [{
           model: 'categories', documentId: permissionDocument.id, operation: 'publish', locales: ['en'], expectedVersion: permissionDocument.version!, includeShared: true,
         }] }, editorId)
+        const deferred = await schedule('revoked-on-peer')
         const permissionSchedule = await runtime.contentReleases.schedule(permissionRelease.id, permissionRelease.version, new Date(Date.now() + 300), 'Europe/Warsaw', editorId)
         await runtime.accessManagement.assignRoles({ userId: editorId, roleIds: [], actorId: ownerId })
         await expect(runtime.contentReleases.reschedule(permissionSchedule.id, permissionSchedule.version,
           new Date(Date.now() + 60_000), 'UTC', editorId)).rejects.toThrow()
         await expect(runtime.contentReleases.cancel(permissionSchedule.id, permissionSchedule.version, editorId)).rejects.toThrow()
         expect(await runtime.contentReleases.get(permissionSchedule.id)).toMatchObject({ version: permissionSchedule.version, status: 'scheduled' })
+        const independent = await runtime.jobs.enqueue(control.name, deferred.documentId, { actor: { type: 'system' } })
+        await sql`UPDATE public.cms_publication_schedule SET starts_at=now()-interval '1 minute' WHERE id=${deferred.id}::uuid`
+        await sql`UPDATE public.cms_job_execution SET scheduled_at=now()-interval '1 minute' WHERE id=${deferred.startExecutionId}::uuid`
         await new Promise(resolve => setTimeout(resolve, 600))
-        await runtime.jobs.processBatch({ limit: 10 })
+        const peer = await open()
+        try {
+          await peer.jobs.processBatch({ limit: 10 })
+          expect(await runtime.jobs.get(independent.id)).toMatchObject({ status: 'succeeded', result: { inspected: deferred.documentId } })
+          expect(await runtime.publicationSchedules.get(deferred.id)).toMatchObject({ status: 'failed', failure: { code: 'RECORD_ACCESS_DENIED' } })
+          expect(await runtime.api.findById({ model: 'categories', id: deferred.documentId, locale: 'en', stage: 'published' })).toBeNull()
+          expect(publications).not.toContain(deferred.documentId)
+          expect(publications).toContain(denied.documentId)
+        } finally { await peer.close() }
         expect(await runtime.contentReleases.get(permissionSchedule.id)).toMatchObject({ status: 'failed', failure: { code: 'INVALID_OPERATION' }, history: [{ status: 'failed', error: { code: 'INVALID_OPERATION' } }] })
         const failed = (await runtime.contentReleases.get(permissionSchedule.id))!
         await expect(runtime.contentReleases.retry(failed.id, failed.version, editorId)).rejects.toThrow()

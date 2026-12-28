@@ -149,6 +149,9 @@ test('independent provider receipts survive rejection, lost response, invalid ou
         await fresh.app.workflows.cancel(id,fresh)
         expect(await fresh.app.workflows.reconcile(id,{ ...decision,outcome: 'noEffect' })).toMatchObject({ status: 'cancelled' })
       } else {
+        await expect(fresh.app.workflows.reconcile(id,{ ...decision,invocation: decision.invocation + 1,outcome: 'committed',output: 'stale' }))
+          .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+        expect(await fresh.app.workflows.get(id,fresh)).toMatchObject({ status: 'reconcile',attempts: 1 })
         await fresh.app.workflows.reconcile(id,{ ...decision,outcome: 'committed',output: 'verified' })
         await processReady(fresh.app)
         expect(await fresh.app.workflows.get(id,fresh)).toMatchObject({ status: 'succeeded',output: 'verified',attempts: 1 })
@@ -156,6 +159,41 @@ test('independent provider receipts survive rejection, lost response, invalid ou
     }
     expect(await sql`SELECT * FROM provider_receipt`).toHaveLength(4)
     expect(calls).toEqual(['reject','lost','invalid','interrupt','retry','retry'])
+  })
+},30000)
+
+test('a stale worker cannot overwrite completion after a peer reclaims its expired lease', async () => {
+  const started = barrier(), release = barrier()
+  let calls = 0
+  const action = Operation.mutation({ name: 'lease.complete',workflow: 'transactional',access,input: z.string(),output: z.string(),
+    async run() {
+      calls++
+      if (calls === 1) { started.open(); await release.ready; return 'stale' }
+      return 'current'
+    } })
+  const flow = Workflow({ name: 'lease.run',version: 1,input: z.string(),access,
+    async run({ step,input }) { return step.run('complete',action,input) } })
+  await fixture({ name: 'lease',workflows: [flow],operations: [action] },async ({ app,actor,sql }) => {
+    const id = await app.workflows.start(flow,'work',{ actor })
+    const stale = app.processJobs({ limit: 1,leaseMs: 300_000 })
+    try {
+      await started.ready
+      expect(await sql`UPDATE public.cms_job_execution SET lease_until = clock_timestamp() - interval '1 second'
+        WHERE status = 'running' RETURNING id`).toHaveLength(1)
+      // A claim can skip a briefly locked row. Stop polling on the first actual claim.
+      const claim = () => app.processJobs({ limit: 1,leaseMs: 300_000 })
+      let peer = await claim()
+      await expect.poll(async () => {
+        if (!peer.claimed) peer = await claim()
+        return peer.claimed
+      }, { timeout: 3000 }).toBe(1)
+      expect(peer.completed).toBe(1)
+    } finally { release.open() }
+    const staleResult = await stale
+    expect(staleResult.leaseLost).toBe(1)
+    expect(calls).toBe(2)
+    await processReady(app)
+    expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'succeeded',output: 'current',attempts: 2 })
   })
 },30000)
 
@@ -204,12 +242,20 @@ test('revision mismatch blocks partial replay until the matching worker returns'
   await fixture(feature,async ({ app,actor,reopen }) => {
     const id = await app.workflows.start(flow,'first',{ actor })
     await app.processJobs()
-    const changed = await reopen({ ...feature,operations: [Operation.mutation({ ...action,revision: 'other' })] })
+    const reordered = Workflow({ name: 'revision.flow',version: 1,revision: 'original',input: z.string(),access,
+      async run({ step,input }) {
+        await step.run('finish',action,'last')
+        return step.run('start',action,input)
+      } })
+    const changed = await reopen({ ...feature,workflows: [reordered] })
     await processReady(changed.app)
     expect(await changed.app.workflows.get(id,changed)).toMatchObject({
       status: 'failed',code: 'INCOMPATIBLE',outcome: 'notStarted',retryable: true,committedEffects: 1,
     })
     await expect(changed.app.workflows.retry(id,changed)).rejects.toThrow()
+    expect(calls).toEqual(['first'])
+    const revised = await reopen({ ...feature,operations: [Operation.mutation({ ...action,revision: 'other' })] })
+    await expect(revised.app.workflows.retry(id,revised)).rejects.toThrow()
     const other = await reopen({ ...feature,workflows: [Workflow({ ...flow,revision: 'changed' })] })
     await expect(other.app.workflows.retry(id,other)).rejects.toThrow()
     const original = await reopen(feature)
