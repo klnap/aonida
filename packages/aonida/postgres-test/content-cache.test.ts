@@ -622,7 +622,9 @@ test('HTTP cancellation precedes pool recovery both while queued and during a bl
     await install(url)
     const plan = await diffSchema({ url, schema: physical })
     await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
-    const reader = await createAppServices({ models, database: postgres({ url, maxConnections: 1 }) })
+    const reader = await createAppServices({ models, database: postgres({ url, maxConnections: 1 }),
+      telemetry() { throw Error('export unavailable') },
+    })
     const peer = await createAppServices({ models, database: postgres({ url, maxConnections: 1 }) })
     try {
       const pool = await applicationPool(reader.database)
@@ -673,6 +675,41 @@ test('HTTP cancellation precedes pool recovery both while queued and during a bl
       expect(phases).toEqual(['acquired', 'running-cancelled', 'released'])
       expect((await read()).status).toBe(200)
       expect(phases.slice(3)).toEqual(['acquired', 'released'])
+      expect((await reader.diagnostics()).telemetry?.dropped).toBeGreaterThan(0)
     } finally { await Promise.all([reader.close(), peer.close()]) }
+  })
+}, 30000)
+
+test('overlapping applications borrow their own one-client pool for PostgreSQL cache reads', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await provisionCache(url, schema)
+    await preparePostgresCache(url)
+    const sessions = async () => (await sql`SELECT pid FROM pg_stat_activity WHERE datname=current_database()
+      AND backend_type='client backend' AND pid<>pg_backend_pid()`).length
+    await vi.waitFor(async () => expect(await sessions()).toBe(0))
+    const cache = postgresCache({ url, namespace: 'shared', secret: crypto.randomUUID(), timeoutMs: 500 })
+    const start = () => createAppServices({ models, database: postgres({ url, maxConnections: 1 }), providers: { cache } })
+    const apps = await Promise.allSettled([start(), start()])
+    try {
+      const [reader, peer] = apps.map(result => {
+        if (result.status === 'rejected') throw result.reason
+        return result.value
+      })
+      if (!reader || !peer) throw Error('Expected two applications')
+      const query = { model: 'authors', select: { name: true } } as const
+      await reader.content.query(query)
+      await peer.content.query(query)
+      expect((await peer.diagnostics()).cache).toMatchObject({ hits: 1 })
+      const pools = await Promise.all([applicationPool(reader.database), applicationPool(peer.database)])
+      expect(new Set(pools).size).toBe(2)
+      expect(pools.map(pool => pool?.totalCount)).toEqual([1, 1])
+      await vi.waitFor(async () => expect(await sessions()).toBe(2))
+    } finally {
+      await Promise.all(apps.filter(result => result.status === 'fulfilled').map(result => result.value.close()))
+    }
+    await vi.waitFor(async () => expect(await sessions()).toBe(0))
   })
 }, 30000)

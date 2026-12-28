@@ -264,6 +264,10 @@ With telemetry enabled, group `content-cache` events by their cache read `reques
 
 Match the same read ID on `content` events. Admission reports queue time and the remaining budget in milliseconds. Transaction entry includes pool wait and transaction startup. Driver dispatch sums statement round trips, including network and driver work. Database-only execution time is unavailable. The transaction event includes commit or failure handling. The release event marks return of the Content admission slot. HTTP cancellation may precede that release.
 
+For mounted Content HTTP routes, join `content-http` arrival and response events to reads by `correlationId`. Each read has its own `requestId`. An early denial can have no admission event. A cache hit skips origin projection and can still serialize a response. Conditional requests can serialize before returning `notModified`. Response time ends when the handler returns, before network delivery. Treat missing measurements as unavailable unless the observed path explicitly skips the phase. Durations overlap, so compare each phase independently.
+
+A `transaction` event with code `AFTER_COMMIT_FAILED` identifies a failed follow-up after a successful write. Reconcile the committed result before retrying. The event omits the exception and its cause.
+
 For a direct job enqueue, match the scoped `correlationId` on the `jobs` event `enqueued` to its `executionId`. Find `attempt.finished` events with that execution ID and compare `attempt`, `outcome`, `retryClass` and `durationMs`. An enqueue can return an existing execution when its idempotency key matches.
 
 When a provider explicitly reports a timeout, a handler can throw a `JobError` with code `PROVIDER_TIMEOUT`. Use `DATABASE_TIMEOUT` for a database deadline. The runner reports its own deadline as `JOB_TIMEOUT`. Other custom codes collapse to `JOB_FAILED` in telemetry. Set `retryable` only when repeating the effect is safe.
