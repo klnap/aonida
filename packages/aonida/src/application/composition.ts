@@ -1,6 +1,6 @@
 import { atCacheRoot } from '../providers/cache/sqlite.js'
 import { OperationError } from '../errors.js'
-import { jsonLogger } from '../logging.js'
+import { jsonLogger, operationalLogger } from '../logging.js'
 import { createAppServices } from './app-services.js'
 import { postgres } from '../database/postgres/index.js'
 import { localStorage } from '@aonida/storage-local'
@@ -29,7 +29,7 @@ export function createAppServicesFromConfig(config: AppConfig, options: { readon
     database: postgres({
       url, deliverEvent: options.deliverEvent, migrations: { folder },
       ...(config.database.maxConnections !== undefined && { maxConnections: config.database.maxConnections }),
-      ...(outbox ? { outbox: { ...outbox, logger } } : {}),
+      ...(outbox ? { outbox: { ...outbox, logger: operationalLogger(logger) } } : {}),
     }),
   }, options.getApp)
 }

@@ -18,6 +18,7 @@ export { createHealthHandler } from './execution/health.js'
 export type { DiagnosticCheck, DiagnosticStatus, Readiness, AppDiagnostics } from './execution/health.js'
 export { jsonLogger } from './logging.js'
 export type { LogEntry, Logger } from './logging.js'
+export type { TelemetrySink } from './telemetry.js'
 export { ContentError, CONTENT_QUERY_LIMITS } from "../../modules/content/public/types.js"
 export { orderingChangedEvent } from "../../modules/content/public/outbox.js"
 export type { ContentAPI } from "../../modules/content/public/index.js"

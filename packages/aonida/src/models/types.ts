@@ -866,4 +866,6 @@ export interface AppDefinition {
   readonly translation?: import("../../../modules/localization/translation.js").TranslationConfig
   /** Structured operational log. The application never logs secrets, documents or connection strings. */
   readonly logger?: import("../logging.js").Logger
+  /** Optional asynchronous export of sanitized operational events, bounded per app. */
+  readonly telemetry?: import("../telemetry.js").TelemetrySink
 }
