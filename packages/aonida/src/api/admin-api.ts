@@ -2762,7 +2762,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         ? authorizeDiscussion(actor, compiled, stage, await options.comments?.(context.req.raw, actor)) : undefined
       if (!scoped) return errorResponse(context, 403, 'FORBIDDEN', 'You do not have access to these comments.')
       const body = context.req.method === 'POST' ? await readObjectBody(context.req.raw) : undefined
-      return context.json(await discussion(runtime, scoped, { model: model.id, id: context.req.param('id'), stage },
+      return context.json(await discussion(discussionServices, scoped, { model: model.id, id: context.req.param('id'), stage },
         new URL(context.req.url).searchParams, dashboardContext, body))
     } catch (error) { return handleError(context, error) }
   })
@@ -3014,7 +3014,18 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
 
-  const inbox = createInboxOperations(runtime.api, runtime.schema.models, runtime.notifications)
+  async function readLocales(database: import('aonida/database').DatabaseTransaction) {
+    const project = await database.localization?.read()
+    if (!project) return undefined
+    return {
+      initialized: project.initialized,
+      defaultLocale: project.defaultLocale,
+      forModel: (model: CompiledModel) => effectiveModelLocales(model, project),
+    }
+  }
+  const discussionServices = { schema: runtime.schema, api: runtime.api, notifications: runtime.notifications,
+    ...(runtime.database && { database: runtime.database }), readLocales }
+  const inbox = createInboxOperations(runtime.api, runtime.schema.models, runtime.notifications, readLocales)
   const inboxActor = () => {
     const actor = currentActor()
     return actor?.type === 'user' && /^user:[A-Za-z0-9_-]{1,128}$/.test(actor.id) ? actor : undefined

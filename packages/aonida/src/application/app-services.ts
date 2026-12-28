@@ -29,6 +29,7 @@ import { RichTextFeatureRegistry } from "../../../modules/content/rich-text/feat
 import { PermissionRegistry } from "../../../modules/auth/permissions.js"
 import { isDocumentId } from '../models/identity.js'
 import { canReadEditorialDocument } from '../../../modules/auth/authorization.js'
+import { recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
 import { activeUserOperationContext } from "../../../modules/auth/access-management.js"
 import { createPublicationScheduling } from "../../../modules/content/publication/publication-scheduling.js"
 import type { PublicationScheduleAPI } from "../../../modules/content/publication/publication-scheduling.js"
@@ -580,7 +581,9 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     api: asValue(api),
     accessManagement: asValue(accessManagement),
     jobs: asFunction(buildJobs).singleton(),
-    mediaRuntime: asFunction(() => createMediaAPI(schema, api, storage, withTransaction, database, contentOptions, config.media?.serverProcessor, config.providers?.upload)).singleton(),
+    mediaRuntime: asFunction(() => createMediaAPI(schema, api, storage, withTransaction,
+      (model, context) => resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context })),
+      database, contentOptions, config.media?.serverProcessor, config.providers?.upload)).singleton(),
     hierarchy: asFunction(({ database, api, schema }) => createHierarchyAPI(database, api, schema.models)).singleton(),
     tags: asFunction(({ api, schema, accessManagement }) => createTags(api, schema.models, accessManagement, contentOptions)).singleton(),
   }).cradle
