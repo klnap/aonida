@@ -17,3 +17,5 @@ export function Notification<T>(definition: NotificationDefinition<T>): Notifica
 export function Notification<T>(definition: NotificationDefinition<T>): NotificationDefinition<T> {
   return definition
 }
+export { localizedEmail, renderNotificationEmail } from './localized-email.js'
+export type { EmailPresentation, LocalizedEmail } from './localized-email.js'

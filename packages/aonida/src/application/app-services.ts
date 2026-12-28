@@ -514,6 +514,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       const preferences = await database.documents.notifications!.preferences(userId)
       return {
         email: profile.email,
+        ...(typeof profile.profile.locale === 'string' && { locale: profile.profile.locale }),
         emailEnabled: preferences.some(preference => preference.category === category && preference.channel === 'email' && preference.enabled),
       }
     }) : undefined

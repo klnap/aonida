@@ -256,7 +256,30 @@ The optional import/export module owns JSON, CSV and XLSX import and export, plu
 
 Authentication is the native `auth` module. Configure [browser sessions and access](authorization-publication.md#authentication-and-session-management) through `authentication`. The module owns human and machine credentials. Use `app.run(({ auth }) => auth.authenticate(request))` at the application boundary. IAM operations still require permission through the Admin API and module operations.
 
-The scoped `notifications` service owns persistent in-app notifications. Notification email is not currently a registered delivery channel. `app.email.send(...)` performs synchronous provider delivery and resolves with the provider's acceptance result; it does not enqueue mail. Queue delivery must be explicitly scheduled by the calling feature, and a missing email adapter uses a development sink rather than blocking unrelated application startup.
+The scoped `notifications` service owns persistent in-app notifications. Configured email delivery uses a durable job per recipient and rechecks preferences and visibility before sending. Direct `app.email.send(...)` waits for provider acceptance. A missing adapter uses a development sink.
+
+### Localized notification email
+
+Place English and optional translated dictionaries under the module's `notifications/emails/i18n/` directory. Bind the module's email catalog from the generated server map. Use the same template for preview and the notification definition's `email` property.
+
+```ts
+import { localizedEmail, renderNotificationEmail } from 'aonida/notifications'
+import { catalogs } from '../../.aonida/i18n-server'
+
+type Order = { number: string }
+const email = localizedEmail(catalogs['module:orders:email'],
+  ({ data, t }: { data: Order; t: import('aonida/i18n').Translator<typeof catalogs['module:orders:email']> }) => ({
+    subject: t('subject', { number: data.number }),
+    preview: t('preview'),
+    body: t('body', { number: data.number }),
+    action: { label: t('action'), url: 'https://shop.example/orders/' + encodeURIComponent(data.number) },
+  }))
+const preview = await renderNotificationEmail('orders.shipped', email, {
+  locale: 'pl-PL', data: { number: 'A17' }, resource: null,
+})
+```
+
+The worker reads `profile.locale` from the active recipient's profile. Missing or invalid language tags use English. The translator falls back per key through the language parent to English. Use the callback's `locale` and an explicit time zone for dates. Supply optional `expiry` as localized text. Build HTTPS links from a trusted origin. Preview renders HTML and plain text without contacting a transport. Existing `subject` and `render` callbacks receive the same resolved locale.
 
 The scoped `locale` service combines project locale management and optional translation suggestions. Localized content remains available without a translation provider; translation requests fail explicitly when no translation adapter is configured. A timeout or cancellation stops the local wait and signals the adapter. The provider may still process or bill the request. The framework does not retry or save suggestions automatically.
 

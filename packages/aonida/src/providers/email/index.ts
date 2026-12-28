@@ -98,7 +98,6 @@ export function createEmailService(config: EmailConfig | EmailAdapter | undefine
     let rendered: EmailMessage = message
     if (react !== undefined) {
       try {
-        const { renderReactEmail } = await import('./email-render.js')
         rendered = { ...message, ...(await renderReactEmail(react)) }
       } catch (cause) {
         logger?.({ level: 'error', component: 'email', event: 'render.failed', code: 'EMAIL_RENDER_FAILED' })
@@ -158,4 +157,9 @@ function hasAddress(value: EmailMessage['to']): boolean {
 
 function validAddress(value: string): boolean {
   return value.length <= 320 && !/[\r\n]/.test(value) && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value)
+}
+
+/** Render server-side previews without configuring a transport. */
+export async function renderReactEmail(react: ReactElement) {
+  return (await import('./email-render.js')).renderReactEmail(react)
 }
