@@ -8,7 +8,6 @@ import { z } from 'zod'
 import { Job, JobError } from '../../jobs/jobs.js'
 import type { JobDefinition, JobExecution, JobsAPI } from '../../jobs/jobs.js'
 import type { AccessManagementAPI } from "../../auth/access-management.js"
-import { activeUserOperationContext } from "../../auth/access-management.js"
 import type { DatabaseAdapter } from "aonida/database"
 import type { DatabaseTransaction } from "aonida/database"
 import type { PublicationScheduleStatus, StoredPublicationSchedule } from './persistence.js'
@@ -54,7 +53,7 @@ export function createPublicationScheduling(options: {
   readonly contentOptions?: { readonly pagination?: PaginationConfig; readonly cursorSecret?: string }
   readonly api: LocalAPI
   readonly database: DatabaseAdapter | undefined
-  readonly accessManagement: AccessManagementAPI
+  readonly accessManagement: Pick<AccessManagementAPI, 'resolveUser' | 'canUser' | 'operationContext'>
   readonly models: readonly CompiledModel[]
   readonly getJobs: () => JobsAPI
 }): { readonly api: PublicationScheduleAPI; readonly job: JobDefinition<JobInput, JsonValue> } {
@@ -178,7 +177,7 @@ export function createPublicationScheduling(options: {
       const model = modelFor(record.model)
       await requirePermission(record.createdBy, record.action, model.id)
       if (record.endsAt) await requirePermission(record.createdBy, 'unpublish', model.id)
-      const actorContext = await activeUserOperationContext(options.accessManagement, record.createdBy, `publication-schedule:${record.id}`)
+      const actorContext = await options.accessManagement.operationContext(record.createdBy, `publication-schedule:${record.id}`)
       if (await activityConflict(record, record.createdAt)) throw new JobError('A newer manual or scheduled publication operation changed this document after the schedule was reviewed.', { code: 'PUBLICATION_INTENT_CHANGED', retryable: false })
       if (input.phase === 'publish' && record.status === 'publishing') {
         const alreadyPublished = await contentHash(model, record.documentId, record.locales, 'published', actorContext).catch(() => '')
@@ -308,7 +307,7 @@ export function createPublicationScheduling(options: {
       if (input.impactTokens.length !== (locales.length || 1)) throw new OperationError('INVALID_OPERATION', 'Review the publication impact for every selected locale before scheduling.')
       const tokens = input.impactTokens
       const id = randomUUID()
-      const actorContext = await activeUserOperationContext(options.accessManagement, actorId, `publication-schedule:${id}`)
+      const actorContext = await options.accessManagement.operationContext(actorId, `publication-schedule:${id}`)
       for (let index = 0; index < (locales.length || 1); index++) {
         const locale = locales[index]
         const includeShared = input.action === 'publish' && index === 0 && input.includeShared

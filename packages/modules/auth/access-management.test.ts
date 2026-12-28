@@ -43,6 +43,7 @@ const store = {
     return { userId: input.userId, email: `${input.userId}@example.test`, name: `${input.firstName} ${input.lastName}`.trim(), firstName: input.firstName, lastName: input.lastName, profile: input.profile, status: 'active' as const, superAdmin: input.userId === 'owner', roles: [], teamMemberships: [], effectiveRoleAssignments: [], version: 2, createdAt: '', updatedAt: '' }
   },
   async setUserStatus() { throw new Error('not used') },
+  async isActiveUser(id: string) { return (await this.getUserAuthorization(id))?.status === 'active' },
   async getUserAuthorization(id: string) {
     if (id === 'missing') return null
     if (id === 'inherited') return { userId: id, status: 'active' as const, superAdmin: false, roles: [], teamMemberships: [{ id: 'team-marketing', name: 'Marketing' }, { id: 'team-design', name: 'Design' }], effectiveRoleAssignments: [{ role: roles[0]!, direct: false, teams: [{ id: 'team-marketing', name: 'Marketing' }, { id: 'team-design', name: 'Design' }] }] }
@@ -68,6 +69,17 @@ const store = {
 
 describe('native access management', () => {
   const api = createAccessManagementAPI({ accessControl: store } as unknown as DatabaseAdapter, new PermissionRegistry())
+  test('operation context refreshes active grants and rejects unavailable identities', async () => {
+    const context = await api.operationContext('inherited', 'job-1')
+    expect(context).toMatchObject({
+      actor: { type: 'user', id: 'user:inherited' }, correlationId: 'job-1',
+      authorization: { roles: ['editor'], superAdmin: false },
+    })
+    expect(context.authorization.permissions).toContain('documents:read')
+    for (const id of ['inactive-inherited', 'missing'])
+      await expect(api.operationContext(id, 'job-2')).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+  })
+
 
   test('unions multiple role grants and drops unknown persisted permissions', async () => {
     const user = await api.resolveUser('editor')

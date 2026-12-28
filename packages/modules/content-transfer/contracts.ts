@@ -134,7 +134,7 @@ export interface ImportExportOptions {
 export type InitializeImportExport = (dependencies: {
   readonly api: LocalAPI
   readonly schema: CompiledSchema
-  readonly accessManagement: Pick<AccessManagementAPI, 'resolveUser'>
+  readonly accessManagement: Pick<AccessManagementAPI, 'resolveUser' | 'operationContext'>
   readonly options: ImportExportOptions
   readonly background?: Omit<TransferJobOptions, 'authorize' | 'storage'> & { readonly storage?: StorageAdapter }
 }) => {
