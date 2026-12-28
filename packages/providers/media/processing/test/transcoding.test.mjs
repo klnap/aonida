@@ -2,6 +2,7 @@ import { expect, test } from 'vite-plus/test'
 import { mkdtemp, readFile, writeFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { createServerMediaProcessor } from '../index.js'
 
 const sound = { codec_type: 'audio', codec_name: 'aac' }
@@ -40,6 +41,9 @@ fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify(args)+'\\n')
 }else if(config.stall){
  fs.writeFileSync(${JSON.stringify(config)}+'.pid',String(process.pid))
  setInterval(()=>{},1000)
+}else if(config.outputSize){
+ fs.writeFileSync(target,'')
+ fs.truncateSync(target,config.outputSize)
 }else if(config.fail){
  console.error('encoding failed')
  process.exitCode=2
@@ -48,12 +52,15 @@ fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify(args)+'\\n')
 }
 `
     for (const path of Object.values(tools)) await writeFile(path, program, { mode: 0o700 })
-    const history = async () =>
-      (await readFile(calls, 'utf8'))
-        .trim()
-        .split('\n')
-        .map((line) => JSON.parse(line))
-    await exercise(createServerMediaProcessor(tools), configure, history, { root, config })
+    const history = async () => {
+      try {
+        return (await readFile(calls, 'utf8')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+      } catch (error) {
+        if (error?.code === 'ENOENT') return []
+        throw error
+      }
+    }
+    await exercise(createServerMediaProcessor(tools), configure, history, { root, config, calls })
     for (const directory of new Set((await history()).map((args) => dirname(args.at(-1)))))
       await expect(stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
   } finally {
@@ -94,6 +101,29 @@ test('rotated source dimensions drive the crop and muted output must contain onl
     await expect(processor.process(source, recipe)).rejects.toThrow(/video dimensions/)
     await configure({ input: rotated, output: metadata([{ ...picture, width: 90, height: 320 }, sound], 4) })
     await expect(processor.process(source, recipe)).rejects.toThrow(/audio stream/)
+  }))
+
+test('rejects audio and video sources beyond the byte budget before materializing them', () =>
+  withTools(async (processor, _configure, history) => {
+    for (const recipe of [video, audio]) {
+      let materialized = false
+      const source = {
+        size: 100 * 1024 * 1024 + 1,
+        async arrayBuffer() {
+          materialized = true
+          throw new Error('an over-budget source must not be read')
+        },
+      }
+      await expect(processor.process(source, recipe)).rejects.toThrow(/100 MB/)
+      expect(materialized).toBe(false)
+    }
+    expect(await history()).toEqual([])
+  }))
+
+test('rejects output beyond the return-memory limit before reading the file', () =>
+  withTools(async (processor, configure) => {
+    await configure({ outputSize: 500 * 1024 * 1024 + 1 })
+    await expect(processor.process(source, video)).rejects.toThrow(/500 MB output limit/)
   }))
 
 test('trim-relative fades and audio output parameters reach the encoder', () =>
@@ -195,3 +225,76 @@ test(
     }),
   30000,
 )
+
+function makeWave(seconds = 1, sampleRate = 16_000) {
+  const sampleCount = seconds * sampleRate
+  const pcm = Buffer.alloc(sampleCount * 2)
+  for (let index = 0; index < sampleCount; index++) {
+    pcm.writeInt16LE(Math.round(Math.sin(index * 2 * Math.PI * 440 / sampleRate) * 12_000), index * 2)
+  }
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0)
+  header.writeUInt32LE(36 + pcm.length, 4)
+  header.write('WAVEfmt ', 8)
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20)
+  header.writeUInt16LE(1, 22)
+  header.writeUInt32LE(sampleRate, 24)
+  header.writeUInt32LE(sampleRate * 2, 28)
+  header.writeUInt16LE(2, 32)
+  header.writeUInt16LE(16, 34)
+  header.write('data', 36)
+  header.writeUInt32LE(pcm.length, 40)
+  return new Blob([header, pcm], { type: 'audio/wav' })
+}
+
+function inspectMedia(ffprobePath, bytes, extension) {
+  const directory = mkdtemp(join(tmpdir(), 'aonida-media-inspect-'))
+  return directory.then(async root => {
+    try {
+      const input = join(root, `output.${extension}`)
+      await writeFile(input, bytes)
+      const result = spawnSync(ffprobePath, [
+        '-v', 'error', '-show_entries',
+        'format=duration:stream=codec_type,codec_name,width,height,sample_rate,channels',
+        '-of', 'json', input,
+      ], { encoding: 'utf8', timeout: 10_000 })
+      if (result.error) throw result.error
+      if (result.status !== 0) throw new Error(result.stderr || `ffprobe exited with ${result.status}`)
+      return JSON.parse(result.stdout)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}
+
+const realFfmpegPath = process.env.AONIDA_TEST_FFMPEG_PATH
+const realFfprobePath = process.env.AONIDA_TEST_FFPROBE_PATH
+test.skipIf(!realFfmpegPath || !realFfprobePath)('encodes real video geometry and a generated audio fixture', async () => {
+  const processor = createServerMediaProcessor({ ffmpegPath: realFfmpegPath, ffprobePath: realFfprobePath })
+  const videoBytes = await readFile(new URL('../../../../modules/media/fixtures/metadata-video.mp4', import.meta.url))
+  const videoOutput = await processor.process(new Blob([videoBytes], { type: 'video/mp4' }), {
+    kind: 'video',
+    rotation: 1,
+    crop: { x: 0, y: .25, width: 1, height: .5 },
+    output: { format: 'video/mp4', width: 48, height: 48 },
+  })
+  const videoProbe = await inspectMedia(realFfprobePath, new Uint8Array(await videoOutput.arrayBuffer()), 'mp4')
+  expect(videoProbe.streams).toEqual([
+    expect.objectContaining({ codec_type: 'video', codec_name: 'h264', width: 48, height: 48 }),
+  ])
+  expect(Number(videoProbe.format.duration)).toBeGreaterThan(.8)
+  expect(Number(videoProbe.format.duration)).toBeLessThan(1.1)
+
+  const audioOutput = await processor.process(makeWave(), {
+    kind: 'audio',
+    trim: { start: .2, end: .8 },
+    output: { format: 'audio/wav', sampleRate: 16_000, channels: 1 },
+  })
+  const audioProbe = await inspectMedia(realFfprobePath, new Uint8Array(await audioOutput.arrayBuffer()), 'wav')
+  expect(audioProbe.streams).toEqual([
+    expect.objectContaining({ codec_type: 'audio', codec_name: 'pcm_s16le', sample_rate: '16000', channels: 1 }),
+  ])
+  expect(Number(audioProbe.format.duration)).toBeGreaterThan(.55)
+  expect(Number(audioProbe.format.duration)).toBeLessThan(.65)
+})
