@@ -49,6 +49,16 @@ test('combined verification and passwordless sign-in request different code purp
   ])
   expect(calls[2].url).toBe('/studio/api/auth/sign-in/email-otp')
 })
+
+test('interactive sign-in preserves the Dashboard API prefix and sends only supplied factor fields', async () => {
+  const { client, calls } = transport()
+  await client.signInInteractive('workforce')
+  await client.signInInteractive('workforce', email, '001234')
+  expect(calls.map(call => [call.url, call.body])).toEqual([
+    ['/studio/api/auth/sign-in/interactive', { method: 'workforce' }],
+    ['/studio/api/auth/sign-in/interactive', { method: 'workforce', email, otp: '001234' }],
+  ])
+})
 test('password recovery and invitation acceptance stay on their respective endpoints and a password change revokes other sessions', async () => {
   const { client, calls } = transport()
   const invitation = {

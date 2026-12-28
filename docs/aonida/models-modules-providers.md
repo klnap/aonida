@@ -258,6 +258,28 @@ Authentication is the native `auth` module. Configure [browser sessions and acce
 
 The scoped `notifications` service owns persistent in-app notifications. Configured email delivery uses a durable job per recipient and rechecks preferences and visibility before sending. Direct `app.email.send(...)` waits for provider acceptance. A missing adapter uses a development sink.
 
+### Email transport outcomes
+
+Configure `providers.email` with a server-side adapter and a sender. The same rendered message works with SMTP, Resend and custom adapters.
+
+```ts
+import { resendAdapter } from 'aonida/email'
+
+const email = {
+  from: 'notices@example.com',
+  adapter: resendAdapter({ apiKey: env.RESEND_API_KEY! }),
+}
+```
+
+| Adapter | Evidence | Retry policy |
+| --- | --- | --- |
+| SMTP | Per-address replies where available | Retry only proven temporary pre-submission failures or explicit temporary recipient rejection. A lost connection after DATA requires reconciliation. |
+| Resend | Aggregate submission and optional message ID | Reuse the same delivery key for throttling or a concurrent keyed request. Timeouts and server errors remain unknown. |
+| Custom | Explicit `disposition` and optional `outcomes` | Retry only addresses explicitly marked `retryable`. A negative boolean alone carries insufficient evidence. |
+| Console | Skipped | No external send. Cannot enable account recovery. |
+
+Acceptance is a provider submission, not a delivery receipt. The notification worker sends to one destination per job and keeps the delivery key stable for bounded automatic retries. Never retry a whole partially accepted message. A terminal rejection needs correction. For an unknown outcome, reconcile with the original provider before any further submission. Provider deduplication windows are finite. A delivery key alone cannot make a late retry safe.
+
 ### Localized notification email
 
 Place English and optional translated dictionaries under the module's `notifications/emails/i18n/` directory. Bind the module's email catalog from the generated server map. Use the same template for preview and the notification definition's `email` property.
