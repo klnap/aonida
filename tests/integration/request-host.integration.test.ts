@@ -1,3 +1,4 @@
+import { workerBatch } from '../../packages/aonida/src/application/worker-batch.js'
 import { hostJob, requestIdentity } from '../../packages/aonida/postgres-test/testing/host-job.js'
 import { randomUUID } from 'node:crypto'
 import { expect, test } from 'vite-plus/test'
@@ -119,7 +120,13 @@ test('one host shares startup, retries a failed boot and drains admitted request
       const worker = await createAppHost({ database, authentication, models: [], modules: [base] }, { production: false })
       try {
         expect(await worker.app.jobs.get(queued.id)).toMatchObject({ status: 'queued' })
-        expect(await worker.app.processJobs({ limit: 1 })).toMatchObject({ completed: 1 })
+        const stopped = new AbortController()
+        const wake = workerBatch(worker.app.processJobs, 1, stopped.signal)
+        stopped.abort()
+        expect(await wake({ signal: new AbortController().signal })).toMatchObject({ claimed: 0 })
+        const processBatch = workerBatch(worker.app.processJobs, 1, new AbortController().signal)
+        expect(await processBatch({ signal: AbortSignal.abort() })).toMatchObject({ claimed: 0 })
+        expect(await processBatch()).toMatchObject({ completed: 1 })
         expect(receipts).toEqual(['after exit'])
       } finally { await worker.close() }
       await expect(host.withRequest(request(), () => 1)).rejects.toThrow('closed')

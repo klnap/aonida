@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
 
+import { workerBatch } from './application/worker-batch.js'
+import { setTimeout as delay } from 'node:timers/promises'
 import { suggestion } from './declaration-checks.js'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -464,6 +466,7 @@ async function run(): Promise<number> {
     try {
       const host = await createAppHost(config, { root })
       const application = host.app
+      const processBatch = workerBatch(application.processJobs, limit, controller.signal)
       let heartbeat: ReturnType<typeof setInterval> | undefined
       let heartbeatWork: Promise<void> | undefined
       const workerId = randomUUID()
@@ -483,14 +486,18 @@ async function run(): Promise<number> {
           }, 10_000)
           heartbeat.unref?.()
           if (config.providers?.queue) {
-            transport = await config.providers.queue.start({ processBatch: application.processJobs })
+            transport = await config.providers.queue.start({ processBatch })
           }
         }
         do {
-          const batch = await application.processJobs({ limit, signal: controller.signal })
+          const batch = await processBatch()
           if (command === 'jobs:process') { present(batch, 'Job batch'); break }
           if (controller.signal.aborted) break
-          if (batch.claimed === 0 && batch.schedules === 0) await new Promise(done => setTimeout(done, transport ? 5000 : 1000))
+          if (batch.claimed === 0 && batch.schedules === 0) {
+            await delay(transport ? 5000 : 1000, undefined, { signal: controller.signal }).catch(error => {
+              if (!controller.signal.aborted) throw error
+            })
+          }
         } while (!controller.signal.aborted)
       } finally {
         await transport?.close().catch(() => {
