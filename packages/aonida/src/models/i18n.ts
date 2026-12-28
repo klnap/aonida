@@ -91,9 +91,21 @@ export function resolveDashboardI18n(config: DashboardI18nConfig | undefined, mo
   return { defaultLanguage, languages, translations, moduleTranslations }
 }
 
+const messageErrors = new WeakMap<Error, string>()
+
+function invalidMessage(detail: string) {
+  const error = new Error(detail)
+  messageErrors.set(error, detail)
+  return error
+}
+
+export function messageDiagnostic(error: unknown) {
+  return error instanceof Error ? messageErrors.get(error) : undefined
+}
+
 function entries(value: unknown, path: string): [string, unknown][] {
   if (typeof value !== 'object' || value === null || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
-    throw new Error(`${path} must be a plain object.`)
+    throw invalidMessage(`${path} must be a plain object.`)
   }
   return Object.entries(value)
 }
@@ -120,23 +132,23 @@ function languageEntries(value: unknown, path: string): [string, unknown][] {
 
 function checkKey(key: string, path: string) {
   if (!/^[\w-]+$/.test(key) || ['__proto__', 'prototype', 'constructor'].includes(key)) {
-    throw new Error(`Invalid translation key at ${path}.`)
+    throw invalidMessage(`Invalid translation key at ${path}[${JSON.stringify(key.slice(0, 100))}].`)
   }
 }
 
 function nonBlank(value: unknown, path: string): string {
-  if (typeof value !== 'string' || !value.trim()) throw new Error(`${path} must be non-empty text.`)
+  if (typeof value !== 'string' || !value.trim()) throw invalidMessage(`${path} must be non-empty text.`)
   return value
 }
 
 export function parseMessages(value: unknown, path: string, depth = 0): TranslationMessages {
-  if (depth > 16) throw new Error(`${path} exceeds the translation nesting limit.`)
+  if (depth > 16) throw invalidMessage(`${path} exceeds the translation nesting limit.`)
   return Object.fromEntries(entries(value, path).map(([key, child]) => {
     checkKey(key, path)
     const childPath = `${path}.${key}`
     if (typeof child !== 'string') return [key, parseMessages(child, childPath, depth + 1)]
     const text = nonBlank(child, childPath)
-    if (text.includes('$t(')) throw new Error(`${childPath} must use plain text and interpolation.`)
+    if (text.includes('$t(')) throw invalidMessage(`${childPath} must use plain text and interpolation.`)
     return [key, text]
   }))
 }

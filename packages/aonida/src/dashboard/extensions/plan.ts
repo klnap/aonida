@@ -3,7 +3,7 @@ import type {
   DashboardInjectionContext,
   DashboardPlanEntry,
 } from './dashboard-actions.js'
-import { targetKind } from './plan-targets.js'
+import { dashboardPlanTarget, isUnknownBuiltinTarget, targetKind } from './plan-targets.js'
 import { positionEntries } from './slots.js'
 
 export interface CompiledDashboardPlanEntry extends DashboardPlanEntry {
@@ -20,6 +20,12 @@ export interface DashboardPlanMetadata {
 
 const segment = /^[a-z][a-zA-Z0-9-]{0,62}$/
 const targetPattern = /^[a-z][a-zA-Z0-9-]*(?:\.[a-z][a-zA-Z0-9-]*)+$/
+
+function exclusiveGroup(operation: DashboardPlanEntry['operation']) {
+  if (operation === 'configure') return 'configure'
+  if (operation === 'replace' || operation === 'remove' || operation === 'move') return 'source'
+  return undefined
+}
 
 function scopesOverlap(a: CompiledDashboardPlanEntry, b: CompiledDashboardPlanEntry) {
   return (['models', 'views', 'fields'] as const).every((key) => {
@@ -44,6 +50,8 @@ export function compileDashboardPlan(
         throw new Error(`Duplicate or invalid Dashboard extension: ${identity}`)
       if (!targetPattern.test(contribution.target))
         throw new Error(`Invalid Dashboard target: ${contribution.target}`)
+      if (isUnknownBuiltinTarget(contribution.target))
+        throw new Error(`Unknown built-in Dashboard target ${contribution.target} in ${identity}`)
       if (
         !['zone', 'configure', 'wrap', 'replace', 'move', 'remove'].includes(contribution.operation)
       )
@@ -60,6 +68,8 @@ export function compileDashboardPlan(
         (!contribution.to || !targetPattern.test(contribution.to))
       )
         throw new Error(`Dashboard move requires a valid destination: ${identity}`)
+      if (contribution.to && isUnknownBuiltinTarget(contribution.to))
+        throw new Error(`Unknown built-in Dashboard destination ${contribution.to} in ${identity}`)
       if (contribution.operation !== 'move' && contribution.to)
         throw new Error(`Only Dashboard move accepts a destination: ${identity}`)
       if (contribution.operation === 'remove' && contribution.component)
@@ -67,14 +77,15 @@ export function compileDashboardPlan(
       if ((contribution.operation === 'zone' && targetKind(contribution.target) !== 'zone') ||
           (contribution.to && targetKind(contribution.to) !== 'zone'))
         throw new Error(`Dashboard contribution ${identity} needs a multi-item zone`)
+      if (contribution.operation === 'move' && !contribution.component &&
+          !dashboardPlanTarget(contribution.target)?.movableRenderer)
+        throw new Error(`Dashboard move ${identity} needs a component because ${contribution.target} has no built-in renderer`)
       for (const scope of [contribution.models, contribution.fields, contribution.views])
         if (scope !== undefined && (!Array.isArray(scope) || !scope.length || scope.some(key => typeof key !== 'string' || !key)))
           throw new Error(`Invalid Dashboard scope: ${identity}`)
       identities.add(identity)
       const entry = { ...contribution, owner: extension.id, identity }
-      const conflictGroup = contribution.operation === 'configure'
-        ? 'configure'
-        : ['replace', 'remove', 'move'].includes(contribution.operation) ? 'source' : undefined
+      const conflictGroup = exclusiveGroup(contribution.operation)
       if (conflictGroup) {
         const key = `${conflictGroup}:${contribution.target}`
         const prior = singletons.get(key) ?? []
@@ -90,17 +101,30 @@ export function compileDashboardPlan(
   // Check dependency edges separately from before/after ordering.
   const visiting = new Set<string>()
   const visited = new Set<string>()
-  const edges = new Map<string, string[]>()
+  const edges = new Map<string, { readonly target: string; readonly identity: string }[]>()
   for (const entry of entries) {
     const parent = entry.to ?? entry.target
     const child = entry.operation === 'move' ? entry.target : entry.identity
-    edges.set(parent, [...(edges.get(parent) ?? []), child])
+    edges.set(parent, [...(edges.get(parent) ?? []), { target: child, identity: entry.identity }])
   }
+  const path: { readonly target: string; readonly identity?: string }[] = []
   function visit(name: string) {
-    if (visiting.has(name)) throw new Error(`Dashboard target cycle at ${name}`)
+    if (visiting.has(name)) {
+      const start = path.findIndex(item => item.target === name)
+      const cycle = [...path.slice(start), { target: name }]
+      const targets = cycle.map(item => item.target).join(' -> ')
+      const owners = path.slice(start).map(item => item.identity).filter(Boolean).join(' -> ')
+      throw new Error(`Dashboard target cycle ${targets}${owners ? ` through ${owners}` : ''}`)
+    }
     if (visited.has(name)) return
     visiting.add(name)
-    for (const child of edges.get(name) ?? []) visit(child)
+    path.push({ target: name })
+    for (const edge of edges.get(name) ?? []) {
+      path[path.length - 1] = { target: name, identity: edge.identity }
+      visit(edge.target)
+      path[path.length - 1] = { target: name }
+    }
+    path.pop()
     visiting.delete(name)
     visited.add(name)
   }
@@ -134,11 +158,23 @@ export function selectDashboardPlan(
 ) {
   const matches = (values: readonly string[] | undefined, value: string | undefined) =>
     !values?.length || (value !== undefined && values.includes(value))
-  return (plan.byTarget.get(target) ?? []).filter(
+  const selected = (plan.byTarget.get(target) ?? []).filter(
     (entry) =>
       (entry.target === target || (entry.operation === 'move' && entry.to === target)) &&
       matches(entry.models, context.model) &&
       matches(entry.views, context.view) &&
-      matches(entry.fields, context.field),
+      (matches(entry.fields, context.field) || matches(entry.fields, context.schemaField)),
   )
+  // The concrete form path and schema path become aliases only inside a mounted field.
+  if (context.schemaField && context.schemaField !== context.field && selected.length > 1) {
+    const seen = new Map<string, string>()
+    for (const entry of selected) {
+      const group = exclusiveGroup(entry.operation)
+      if (!group || entry.target !== target) continue
+      const prior = seen.get(group)
+      if (prior) throw new Error(`Conflicting Dashboard ${entry.operation} at ${target}: ${prior}, ${entry.identity}`)
+      seen.set(group, entry.identity)
+    }
+  }
+  return selected
 }

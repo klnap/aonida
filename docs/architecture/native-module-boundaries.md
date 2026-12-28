@@ -31,6 +31,8 @@ The last column reports outgoing production runtime imports across native folder
 
 The [runtime import inventory](../../tooling/maintainers/native-imports.json) pins exact exceptional source and target pairs. Each native source owner above retires its private peer imports during its 16.9 migration. For shared files the target owner retires its edges with the corresponding migration, including model compiler helpers and the Dashboard Auth and Media facade bindings. Keep only reviewed composition and public contracts after migration. The Dashboard owner removes the fixed list and its temporary regression assertion when the last built-in entry migrates. Existing browser-only helpers may move to the public browser entry. Do not extend the inventory to silence new violations.
 
+RBAC resolves the active user and current grants through `operationContext`. Publication schedules, releases, user jobs and linked notification emails rebuild that context at execution or delivery time. Content transfers use the same authorization snapshot for permission, record and field checks within each operation.
+
 ## Example Usage
 
 A lending application can keep its article model at the root and register lending beside it. During extraction, move the unchanged article declaration once, preserve its storage identity and review the migration plan before applying anything.

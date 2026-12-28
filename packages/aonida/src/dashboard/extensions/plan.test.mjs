@@ -4,6 +4,7 @@ import { expect, test } from 'vite-plus/test'
 import { DashboardExtensionsContext } from './dashboard-actions.js'
 import { DashboardPlanContext, ExtensionPoint } from './injection-zone.js'
 import { compileDashboardPlan, selectDashboardPlan } from './plan.js'
+import { dashboardPlanTargetInventory, dashboardPlanTargets, targetKind } from './plan-targets.js'
 
 const component = () => h('b', null, 'extension')
 const entry = (id, operation = 'zone', extra = {}) => ({
@@ -34,6 +35,16 @@ test('compiles extension-owned metadata and deterministic positions independent 
   expect(a.owners).toEqual(['alpha', 'beta'])
   expect(selectDashboardPlan(a, 'page.aside', { model: 'article' })).toHaveLength(3)
   expect(a.byTarget.get('page.aside')).toHaveLength(3)
+})
+
+test('exports a complete stable inventory with the actual element and zone kinds', () => {
+  expect(dashboardPlanTargetInventory.map(target => target.id)).toEqual(dashboardPlanTargets)
+  expect(new Set(dashboardPlanTargetInventory.map(target => target.id)).size).toBe(dashboardPlanTargets.length)
+  expect(dashboardPlanTargetInventory.every(target => target.owner === 'aonida' && target.operations.includes('wrap') && target.context.length > 0)).toBe(true)
+  expect(dashboardPlanTargetInventory.filter(target => target.kind === 'zone').every(target => target.operations.includes('zone'))).toBe(true)
+  expect(dashboardPlanTargetInventory.filter(target => target.kind === 'element').every(target => !target.operations.includes('zone'))).toBe(true)
+  expect(dashboardPlanTargetInventory.find(target => target.id === 'editor.publish')).toMatchObject({ kind: 'element', movableRenderer: true })
+  for (const target of dashboardPlanTargets) expect(targetKind(target)).toBe(dashboardPlanTargetInventory.find(item => item.id === target)?.kind)
 })
 
 test('rejects duplicate IDs, scoped singleton conflicts, missing targets and cycles', () => {
@@ -106,8 +117,37 @@ test('rejects invalid scopes, single-element destinations and cyclic moves', () 
   const compile = (...plan) => compileDashboardPlan([{ id: 'app', plan }])
   expect(() => compile(entry('first', 'zone', { fields: [] }))).toThrow(/scope/)
   expect(() => compile(entry('first', 'zone', { target: 'field.control' }))).toThrow(/zone/)
-  expect(() => compile(entry('first', 'move', { to: 'editor.save' }))).toThrow(/zone/)
-  expect(() => compile(entry('forward', 'move'), entry('back', 'move', {
-    target: 'page.toolbar', to: 'page.aside',
-  }))).toThrow(/cycle/)
+  expect(() => compile(entry('first', 'move', { to: 'editor.save', component }))).toThrow(/zone/)
+  expect(() => compile(entry('forward', 'move', { component }), entry('back', 'move', {
+    target: 'page.toolbar', to: 'page.aside', component,
+  }))).toThrow(/Dashboard target cycle .*app\.forward.*app\.back/)
+})
+
+test('reports misspelled built-in anchors and moves without a renderer before rendering', () => {
+  expect(() => compileDashboardPlan([{ id: 'app', plan: [entry('publish', 'move', {
+    target: 'editor.pubish', to: 'page.toolbar',
+  })] }])).toThrow(/editor\.pubish.*app\.publish/)
+  expect(() => compileDashboardPlan([{ id: 'app', plan: [entry('publish', 'move', {
+    target: 'page.title', to: 'page.toolbar',
+  })] }])).toThrow(/page\.title has no built-in renderer/)
+})
+
+test('a schema field filter follows the current form path across locales without matching another group', () => {
+  const plan = compileDashboardPlan([{ id: 'editorial', plan: [
+    entry('slug', 'replace', { target: 'field.control', fields: ['slug'], component }),
+  ] }])
+  for (const field of ['shared.slug', 'translations.l1.slug', 'translations.l2.slug']) {
+    expect(selectDashboardPlan(plan, 'field.control', { field, schemaField: 'slug' })).toHaveLength(1)
+  }
+  expect(selectDashboardPlan(plan, 'field.control', { field: 'shared.seo.slug', schemaField: 'seo.slug' })).toHaveLength(0)
+})
+
+test('a concrete locale replacement cannot silently shadow another owner’s schema replacement', () => {
+  const replacement = field => entry('slug', 'replace', { target: 'field.control', fields: [field], component })
+  const plan = compileDashboardPlan([
+    { id: 'editorial', plan: [replacement('slug')] },
+    { id: 'app', plan: [replacement('translations.l1.slug')] },
+  ])
+  expect(() => selectDashboardPlan(plan, 'field.control', { field: 'translations.l1.slug', schemaField: 'slug' }))
+    .toThrow(/field.control.*(editorial.slug.*app.slug|app.slug.*editorial.slug)/)
 })
