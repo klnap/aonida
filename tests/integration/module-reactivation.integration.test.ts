@@ -1,3 +1,4 @@
+import { workerBatch } from '../../packages/aonida/src/application/worker-batch.js'
 import { expect, test } from 'vite-plus/test'
 import { inventoryFixture } from '../../packages/aonida/postgres-test/testing/inventory.js'
 import { createAppServices } from '../../packages/aonida/src/application/app-services.js'
@@ -20,10 +21,13 @@ test('disabled module jobs survive deployment and execute once after reactivatio
     try {
       await expect(disabled.jobs.enqueue('inventory.rebuild', { sku: 'B' })).rejects.toMatchObject({ code: 'OPERATION_NOT_FOUND' })
       const other = await disabled.jobs.enqueue('catalog.rebuild', { sku: 'C' })
-      expect((await disabled.jobs.processBatch()).claimed).toBe(1)
+      await disabled.jobs.enqueue('catalog.rebuild', { sku: 'D' })
+      const processBatch = workerBatch(options => disabled.jobs.processBatch(options), 1, new AbortController().signal)
+      expect((await processBatch({ limit: 10 })).claimed).toBe(1)
+      expect((await processBatch()).claimed).toBe(1)
       expect(await disabled.jobs.get(other.id)).toMatchObject({ status: 'succeeded' })
       expect(await disabled.jobs.get(pending.id)).toMatchObject({ status: 'queued', attemptHistory: [] })
-      expect(independent).toEqual(['C'])
+      expect([...independent].sort()).toEqual(['C', 'D'])
       expect((await disabled.jobs.processBatch()).claimed).toBe(0)
       expect(receipts).toEqual([])
     } finally { await disabled.close() }
@@ -35,7 +39,7 @@ test('disabled module jobs survive deployment and execute once after reactivatio
           status: 'succeeded', result: { indexed: 'A' }, attemptHistory: [{ status: 'succeeded' }],
         })
         expect(receipts).toEqual(['A'])
-        expect(independent).toEqual(['C'])
+        expect([...independent].sort()).toEqual(['C', 'D'])
       } finally { await restored.close() }
     }
   })
