@@ -3,7 +3,10 @@ import type { Pool, PoolClient } from 'pg'
 import type { AuthenticationOptions } from './authentication.js'
 import type { createPasswordCodec } from './password.js'
 
+import { authorizationURL, type SignInMethod } from './interactive-sign-in.js'
+
 interface SessionOptions {
+  methods: ReadonlyMap<string, SignInMethod>
   options: AuthenticationOptions
   pool: Pool
   secret: string
@@ -69,7 +72,7 @@ async function bodyOf(request: Request): Promise<Record<string, unknown> | undef
   finally { reader.releaseLock() }
 }
 
-export function browserSessions({ options, pool, secret, lifetime, password, blocked, minLength, resume }: SessionOptions) {
+export function browserSessions({ options, methods, pool, secret, lifetime, password, blocked, minLength, resume }: SessionOptions) {
   const prefix = options.production ? '__Host-tbd.' : 'tbd.'
   const sessionName = prefix + 'session_token'
   const challengeName = prefix + 'login_challenge'
@@ -173,7 +176,7 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
       ), retired AS (DELETE FROM public.rate_limit WHERE id IN (SELECT id FROM expired))
       DELETE FROM public.verification WHERE id IN (
         SELECT id FROM public.verification WHERE "expiresAt" <= clock_timestamp()
-        AND (identifier LIKE 'mailbox:%' OR identifier LIKE 'recovery:%') LIMIT 64 FOR UPDATE SKIP LOCKED)`)
+        AND (identifier LIKE 'mailbox:%' OR identifier LIKE 'recovery:%' OR identifier LIKE 'interactive:%') LIMIT 64 FOR UPDATE SKIP LOCKED)`)
     }
     return true
   }
@@ -289,11 +292,75 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
     })
   }
 
+  const flowCookie = prefix + 'interactive'
+  const callback = origin + (options.apiPath ?? '/api') + '/auth/sign-in/interactive/callback'
+  const dashboard = origin + (options.dashboardPath ?? '/dashboard') + '/'
+  const flowKey = (state: string, binding: string) => digest('interactive', callback + '\0' + state + '\0' + binding)
+
+  async function begin(headers: Headers, input: Record<string, unknown>, email: string) {
+    const method = typeof input.method === 'string' && methods.get(input.method)
+    if (!method) return failure(400, 'INVALID_REQUEST')
+    const state = random()
+    const binding = random()
+    const id = flowKey(state, binding)
+    return transaction(async client => {
+      let factor = ''
+      if (requireEmailCode) {
+        const challenge = cookie(headers, challengeName)
+        if (!valid(challenge) || typeof input.otp !== 'string' || !/^\d{8}$/.test(input.otp)) return failure()
+        const user = await account(email, client, true)
+        if (user?.status !== 'active' || !await consumeCode(client, user, challenge, input.otp)) return failure()
+        factor = digest('interactive-factor', JSON.stringify([user.id, user.email]))
+      }
+      await client.query(`INSERT INTO public.verification (id, identifier, value, "expiresAt")
+        VALUES ($1, $2, $3, clock_timestamp() + interval '5 minutes')`, [id, 'interactive:' + method.id, factor])
+      return issue(json({ url: authorizationURL(method, callback, state, digest('pkce', id)) }), flowCookie, binding, 300)
+    })
+  }
+
+  async function complete(request: Request, address?: string) {
+    const query = new URL(request.url).searchParams
+    const state = query.get('state')
+    const code = query.get('code')
+    const binding = cookie(request.headers, flowCookie)
+    if (!valid(binding) || !valid(state) || query.getAll('state').length !== 1) return failure()
+    const id = flowKey(state, binding)
+    // Commit consumption before contacting the adapter. An uncertain exchange must never be replayed.
+    const { rows } = await pool.query<{ identifier: string; value: string; expires: Date }>(
+      `DELETE FROM public.verification WHERE id = $1 AND identifier LIKE 'interactive:%'
+        AND "expiresAt" > clock_timestamp() RETURNING identifier, value, "expiresAt" AS expires`, [id])
+    const flow = rows[0]
+    const method = flow && methods.get(flow.identifier.slice('interactive:'.length))
+    if (!method || query.has('error') || !code || code.length > 4096 || query.getAll('code').length !== 1 ||
+        ((methods.size > 1 || query.has('iss')) && (query.getAll('iss').length !== 1 || query.get('iss') !== method.issuer))) return failure()
+    let userId: string | undefined
+    try {
+      const proof = await method.exchange({ code, redirectURI: callback, codeVerifier: digest('pkce', id) })
+      if (proof?.issuer !== method.issuer || typeof proof.subject !== 'string' || !proof.subject.trim()) return failure()
+      userId = await method.linkedUserId(proof.subject)
+    } catch { return failure() }
+    if (typeof userId !== 'string' || !userId || userId.includes('\0')) return failure()
+    return transaction(async client => {
+      const { rows } = await client.query<Account>(`SELECT u.id, u.email, u.name, u."emailVerified", c.status, NULL AS password
+        FROM public."user" u JOIN public.cms_users c ON c.user_id = u.id
+        WHERE u.id = $1 AND clock_timestamp() < $2::timestamptz FOR UPDATE OF u, c`, [userId, flow.expires])
+      const user = rows[0]
+      if (user?.status !== 'active' || (requireEmailCode &&
+          flow.value !== digest('interactive-factor', JSON.stringify([user.id, user.email])))) return failure()
+      const session = await create(client, user, request.headers, address)
+      if (!session.ok) return session
+      session.headers.set('location', dashboard)
+      session.headers.set('referrer-policy', 'no-referrer')
+      return issue(new Response(null, { status: 303, headers: session.headers }), flowCookie, '', 0)
+    })
+  }
+
   async function handle(request: Request, path: string, address?: string) {
     const headers = request.headers
     const site = headers.get('sec-fetch-site')
     const source = headers.get('origin')
     if (source && source !== origin && !trustedOrigins.has(source)) return failure(403, 'ORIGIN_REJECTED')
+    if (path === '/sign-in/interactive/callback') return complete(request, address)
     if (request.method === 'GET') {
       const session = await read(headers, path === '/get-session' && site === 'same-origin' && headers.get('x-aonida-activity') === '1')
       if (!session || session.status !== 'active') return path === '/get-session' ? json(null) : failure()
@@ -322,6 +389,7 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
     if (personal && session?.status !== 'active') return failure()
     const principal = personal ? session!.userId : path === '/reset-password' ? '' : email
     if (!await limit(path, address ?? 'unknown', principal)) return failure(429, 'RATE_LIMITED')
+    if (path === '/sign-in/interactive') return begin(headers, input, email)
     if (path === '/change-password' || path === '/reset-password') {
       const next = input.newPassword
       if (typeof next !== 'string' || next.length < minLength || next.length > 128) return failure(400, 'INVALID_PASSWORD')

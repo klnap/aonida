@@ -186,6 +186,21 @@ test('passwordless sign-in clears the previous password and uses the code endpoi
   expect(signInWithCode).toHaveBeenCalledWith(email, '000123')
 })
 
+test('interactive sign-in starts email verification when required and submits the selected method with the code', async () => {
+  const signInInteractive = vi.fn().mockResolvedValue({ url: 'https://identity.example.test/authorize' })
+  const sendSignInCode = vi.fn()
+  await open({ signInInteractive, sendSignInCode }, '/studio/', {
+    requireEmailCode: true,
+    signInMethods: [{ id: 'workforce', label: 'Work account' }],
+  })
+  await fill('#auth-email', email)
+  await click('Work account')
+  expect(sendSignInCode).toHaveBeenCalledWith(email, true)
+  await fill('#auth-code', '001234')
+  await click('Work account')
+  expect(signInInteractive).toHaveBeenCalledWith('workforce', email, '001234')
+})
+
 test.each([true, false])(
   'setup respects existing project state (%s) and consumes the operator credential once',
   async (projectInitialized) => {

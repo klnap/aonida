@@ -30,7 +30,7 @@ export function AuthenticationFlow({ required }: { required: DashboardAuthRequir
   if (invitationToken !== null) return <AcceptInvitation onAccepted={() => setInvitationToken(null)} token={invitationToken} minPasswordLength={state.minPasswordLength} />
   if (resetToken !== null && state.recovery) return <ResetPassword onLeave={() => setResetToken(null)} token={resetToken} minPasswordLength={state.minPasswordLength} />
   if (view === 'forgot' && state.recovery) return <ForgotPassword onBack={() => setView('sign-in')} />
-  return <SignIn recovery={state.recovery} emailOtp={state.emailOtp} combined={state.requireEmailCode === true} onForgot={() => setView('forgot')} />
+  return <SignIn recovery={state.recovery} emailOtp={state.emailOtp} combined={state.requireEmailCode === true} signInMethods={state.signInMethods ?? []} onForgot={() => setView('forgot')} />
 }
 
 function AcceptInvitation({ token, minPasswordLength, onAccepted }: { onAccepted: () => void; token: string; minPasswordLength: number }) {
@@ -71,7 +71,7 @@ function AcceptInvitation({ token, minPasswordLength, onAccepted }: { onAccepted
   </AuthLayout>
 }
 
-function SignIn({ recovery, emailOtp, combined, onForgot }: { recovery: boolean; emailOtp: boolean; combined: boolean; onForgot(): void }) {
+function SignIn({ recovery, emailOtp, combined, signInMethods, onForgot }: { recovery: boolean; emailOtp: boolean; combined: boolean; signInMethods: readonly { id: string; label: string }[]; onForgot(): void }) {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const queryClient = useQueryClient()
@@ -109,6 +109,21 @@ function SignIn({ recovery, emailOtp, combined, onForgot }: { recovery: boolean;
     catch (reason) { setError(reason instanceof DashboardRequestError && reason.status === 429 ? message('auth.tooManyAttempts') : reason instanceof DashboardRequestError && reason.status === 0 ? message('auth.unreachable') : message('auth.codeFailed')) }
     finally { setBusy(false) }
   }
+  async function interactiveSignIn(id: string) {
+    if (busy || combined && (!email || !codeSent)) {
+      if (combined && !codeSent) await sendCode()
+      return
+    }
+    setBusy(true); setError(undefined)
+    try {
+      const result = await client.signInInteractive(id, combined ? email.trim() : undefined, combined ? code.trim() : undefined)
+      const next = typeof result === 'object' && result !== null ? (result as { url?: unknown }).url : undefined
+      if (typeof next !== 'string' || !next.startsWith('https://')) throw new Error('Invalid sign-in destination')
+      window.location.assign(next)
+    } catch (reason) {
+      setError(reason instanceof DashboardRequestError && reason.status === 429 ? message('auth.tooManyAttempts') : reason instanceof DashboardRequestError && reason.status === 0 ? message('auth.unreachable') : message('auth.invalidCredentials'))
+    } finally { setBusy(false) }
+  }
   return <AuthLayout title={t('auth.signInTitle')} description={t('auth.signInDescription')}>
     <form onSubmit={event => void submit(event)}><FieldGroup>
       <Field><FieldLabel htmlFor="auth-email">{t('auth.email')}</FieldLabel>
@@ -124,6 +139,7 @@ function SignIn({ recovery, emailOtp, combined, onForgot }: { recovery: boolean;
     {recovery && <Button type="button" variant="ghost" onClick={onForgot}>{t('auth.forgotPassword')}</Button>}
     {emailOtp && <Button type="button" variant="ghost" disabled={busy} onClick={() => { setMethod(method === 'password' ? 'otp' : 'password'); setCodeSent(false); setCode(''); setPassword(''); setError(undefined) }}>{method === 'password' ? t('auth.useEmailCode') : t('auth.usePassword')}</Button>}
     {codeSent && <Button type="button" variant="ghost" disabled={busy} onClick={() => void sendCode()}>{t('auth.resendCode')}</Button>}
+    {signInMethods.map(item => <Button key={item.id} type="button" variant="secondary" disabled={busy || combined && (!email || codeSent && !code)} onClick={() => void interactiveSignIn(item.id)}>{item.label}</Button>)}
   </AuthLayout>
 }
 
