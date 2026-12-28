@@ -46,9 +46,22 @@ export function DashboardInspectorRuntime({ resources }: { resources?: Dashboard
   const queryClient = useQueryClient()
   const [queries, setQueries] = useState(() => queryLifecycle(queryClient))
   useEffect(() => {
-    const update = () => setQueries(queryLifecycle(queryClient))
-    update()
-    return queryClient.getQueryCache().subscribe(update)
+    let disposed = false
+    let queued = false
+    setQueries(queryLifecycle(queryClient))
+    const unsubscribe = queryClient.getQueryCache().subscribe(() => {
+      // Query observers can report changes while the editor is rendering.
+      if (queued) return
+      queued = true
+      queueMicrotask(() => {
+        queued = false
+        if (!disposed) setQueries(queryLifecycle(queryClient))
+      })
+    })
+    return () => {
+      disposed = true
+      unsubscribe()
+    }
   }, [queryClient])
 
   return <section aria-label={t('extensionInspector.runtimeTitle')} className="space-y-2">

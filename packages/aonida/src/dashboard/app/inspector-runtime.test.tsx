@@ -33,7 +33,7 @@ test('summarizes query lifecycle without reading query identity or data', () => 
   })
 })
 
-test('shows only route identity and lifecycle counts, and unsubscribes on unmount', () => {
+test('shows only route identity and lifecycle counts, and unsubscribes on unmount', async () => {
   const unsubscribe = vi.fn()
   fixtures.cache.subscribe.mockReturnValue(unsubscribe)
   const host = document.createElement('div')
@@ -44,6 +44,18 @@ test('shows only route identity and lifecycle counts, and unsubscribes on unmoun
   expect(host.textContent).not.toContain('pathname')
   expect(host.textContent).not.toContain('queryKey')
   expect(fixtures.cache.subscribe).toHaveBeenCalledTimes(1)
+  const read = vi.spyOn(fixtures.cache, 'getAll')
+  const notify = fixtures.cache.subscribe.mock.calls[0]![0]
+  await act(async () => {
+    notify()
+    notify()
+    expect(read).not.toHaveBeenCalled()
+  })
+  expect(read).toHaveBeenCalledTimes(1)
+  notify()
   act(() => root.unmount())
+  await Promise.resolve()
+  expect(read).toHaveBeenCalledTimes(1)
+  read.mockRestore()
   expect(unsubscribe).toHaveBeenCalledTimes(1)
 })
