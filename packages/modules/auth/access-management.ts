@@ -29,7 +29,7 @@ export interface EffectiveUserAccess extends Omit<AccessUserState, 'roles'> {
 export type EffectiveAccessUserRecord = AccessUserRecord & { readonly permissions: readonly string[] }
 
 /** Rebuild a trusted operation context from the current native identity, including inherited team grants. */
-export async function activeUserOperationContext(access: Pick<AccessManagementAPI, 'resolveUser'>, userId: string, correlationId: string): Promise<OperationContext> {
+export async function activeUserOperationContext(access: Pick<AccessManagementAPI, 'resolveUser'>, userId: string, correlationId: string): Promise<OperationContext & Required<Pick<OperationContext, 'authorization'>>> {
   const user = await access.resolveUser(userId)
   if (user?.status !== 'active') throw new OperationError('RECORD_ACCESS_DENIED', 'The initiating user is no longer active.')
   return {
@@ -42,6 +42,7 @@ export interface AccessManagementAPI {
   readonly permissions: PermissionRegistry
   readonly userFields: readonly CompiledField[]
   resolveUser(userId: string, reader?: Pick<AccessControlDatabaseOperations, 'getUserAuthorization'>): Promise<EffectiveUserAccess | null>
+  operationContext(userId: string, correlationId: string): ReturnType<typeof activeUserOperationContext>
   canUser(userId: string, permission: string): Promise<boolean>
   listRoles(): Promise<readonly AccessRoleRecord[]>
   createRole(input: { readonly name: string; readonly description?: string; readonly permissions: readonly string[]; readonly actorId: string }): Promise<AccessRoleRecord>
@@ -152,6 +153,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
     permissions,
     userFields: options.userFields ?? [],
     resolveUser,
+    operationContext: (userId, correlationId) => activeUserOperationContext({ resolveUser }, userId, correlationId),
     async canUser(userId, permission) {
       if (!permissions.has(permission)) return false
       const access = await resolveUser(userId)
