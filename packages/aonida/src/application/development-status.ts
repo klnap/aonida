@@ -26,7 +26,7 @@ export async function recordDevelopment(attempt: DevelopmentAttempt) {
     await rename(temp, filename)
   } catch {
     await rm(temp, { force: true }).catch(() => undefined)
-    await rm(filename, { force: true }).catch(() => undefined)
+    // A failed writer never owns the published file. Another worker may already be serving.
   }
 }
 
@@ -44,6 +44,13 @@ export async function developmentStatus() {
         activeRevision !== undefined && (revision === undefined || activeRevision > revision || workerPid === undefined)) return unavailable
     try { process.kill(pid, 0) } catch { return { ...unavailable, status: 'stale', time } as const }
     if (Date.now() - time > 86_400_000) return { ...unavailable, status: 'stale', time } as const
+    if (activeRevision !== undefined) {
+      try { process.kill(workerPid, 0) }
+      catch {
+        // Keep the revision fence even when a worker dies before the supervisor notices.
+        return { ...unavailable, status: 'stale', time, revision } as const
+      }
+    }
     const status = code ? 'failed' : phase !== 'ready' ? 'starting' : recovering ? 'resolved' : 'current'
     return { status, phase, time, recovering: recovering === true, ...(code ? { code } : {}),
       ...(revision === undefined ? {} : { revision }),
