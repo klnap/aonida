@@ -891,7 +891,7 @@ async function isolatedInspection() {
     const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...argv, ...(jsonOutput ? [] : ['--json'])], {
       env: { ...process.env, AONIDA_CLI_RESULT: file }, stdio: 'ignore', timeout: 45_000, killSignal: 'SIGKILL',
     })
-    if (child.status !== 0 && child.status !== 1) throw commandFailure('Inspection failed.')
+    if (child.status !== 0 && child.status !== 1 && !(command === 'migration:review' && child.status === 2)) throw commandFailure('Inspection failed.')
     const result = JSON.parse(readFileSync(file, 'utf8'))
     if (jsonOutput) console.log(JSON.stringify(result))
     else if (result.diagnostic) present(result.diagnostic, 'Diagnostics')
@@ -904,7 +904,7 @@ try {
   const modelInspection = command === 'models:inspect' || command === 'models' || command === 'models:audit'
   const help = argument === '--help' || argument === '-h'
   const isolated = modelInspection && (jsonOutput || !help) ||
-    jsonOutput && ['config:validate', 'app:info', 'doctor', 'migration:status', 'migration:adopt'].includes(command ?? '')
+    jsonOutput && ['config:validate', 'app:info', 'doctor', 'migration:status', 'migration:adopt', 'migration:review'].includes(command ?? '')
   const exitCode = isolated && !resultFile ? await isolatedInspection() : await run()
   // Bun's watch loop remains active after the application has closed its resources.
   if (watchWorker) process.exit(exitCode)

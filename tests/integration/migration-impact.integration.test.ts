@@ -40,6 +40,7 @@ test('a late published gap blocks the generated migration without changing data 
       const cli = join(import.meta.dirname, '../../packages/aonida/src/cli.ts')
       await writeFile(join(fixture.folder, 'app.config.ts'), `
         import { Model, text } from ${JSON.stringify(declaration)}
+        process.stdout.write('consumer startup log')
         export default { database: { url: process.env.DATABASE_URL }, models: [Model({
           name: 'story', localization: 'none', lifecycle: { drafts: true, revisions: true },
           schema: { headline: text({ required: true }) },
