@@ -20,7 +20,7 @@ describe('Authentication delivery against Mailpit', () => {
       await withDatabase(async url => {
         await migrate({ url, folder: migrations.folder })
         const auth = createAuthentication({
-          databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: false, logger: () => {},
+          databaseUrl: url, baseURL: origin, dashboardPath: '/control', trustedOrigins: [origin], production: false, logger: () => {},
           email: createAuthenticationEmailService(createEmailService(smtpAdapter({ host: smtpHost, port: smtpPort, requireTLS: false, from: 'aonida@example.test' }))),
           emailOtp: true,
         })
@@ -30,6 +30,10 @@ describe('Authentication delivery against Mailpit', () => {
         const headers = { origin, 'content-type': 'application/json' }
         try {
           await auth.provisionSuperAdmin({ name: 'Mailpit Acceptance', email, password: originalPassword })
+          const invitationToken = crypto.randomUUID()
+          await auth.sendInvitationEmail({ to: email, token: invitationToken, expiresAt: new Date(Date.now() + 60_000).toISOString() })
+          const invitation = await waitForMessage(email, 'You are invited to aonida.')
+          expect(invitation.HTML?.includes(origin + '/control/#invitation=' + invitationToken)).toBe(true)
           const sent = await auth.handle(new Request(`${origin}/api/auth/email-otp/send-verification-otp`, {
             method: 'POST', headers, body: JSON.stringify({ email, type: 'sign-in' }),
           }), '127.0.0.1')
@@ -47,8 +51,8 @@ describe('Authentication delivery against Mailpit', () => {
             method: 'POST', headers, body: JSON.stringify({ email }),
           }), '127.0.0.1')
           expect(resetRequested.status).toBe(200)
-          const recoveryMessage = await waitForMessage(email, 'Reset your password')
-          const href = /href="([^\"]*\/dashboard\/reset-password[^\"]*)"/.exec(recoveryMessage.HTML ?? '')?.[1]?.replaceAll('&amp;', '&')
+          const recoveryMessage = await waitForMessage(email, 'Set your password')
+          const href = /href="([^\"]*\/control\/reset-password[^\"]*)"/.exec(recoveryMessage.HTML ?? '')?.[1]?.replaceAll('&amp;', '&')
           expect(href).toBeTruthy()
           const token = new URLSearchParams(new URL(href!).hash.slice(1)).get('token')
           expect(token).toBeTruthy()
@@ -57,6 +61,10 @@ describe('Authentication delivery against Mailpit', () => {
             method: 'POST', headers, body: JSON.stringify({ token, newPassword: updatedPassword }),
           }), '127.0.0.1')
           expect(reset.status).toBe(200)
+          const replay = await auth.handle(new Request(`${origin}/api/auth/reset-password`, {
+            method: 'POST', headers, body: JSON.stringify({ token, newPassword: updatedPassword }),
+          }), '127.0.0.1')
+          expect(replay.status).toBe(400)
           const sessions = await withSessionCount(url, email)
           expect(sessions).toBe(0)
 
@@ -85,6 +93,7 @@ async function waitForMessage(to: string, subject: string): Promise<{ HTML?: str
       const message = listing.messages?.find(item => item.Subject === subject && item.To.some(recipient => recipient.Address.toLowerCase() === to.toLowerCase()))
       if (message) {
         const detail = await fetch(new URL(`/api/v1/message/${encodeURIComponent(message.ID)}`, api))
+        expect(message.To).toHaveLength(1)
         if (detail.ok) return await detail.json() as { HTML?: string; Text?: string }
       }
     }
