@@ -33,7 +33,7 @@ Check `isError` before using MCP results. Consume structured content once. Text 
 
 A 401 requires checking the connection or credential with the operator. Report a 403 and stop the denied operation. Correct validation issues at their field paths. On 409 read the current state and compare the requested and intervening edits. Never silently refresh a version. If `error.outcome` is `unknown`, or a mutation loses its response, do not replay. Inspect the document, version, history and relevant side effects. If reconciliation is inconclusive, stop for review. A failed provider call may still incur cost.
 
-[Remote MCP](interfaces.md) is development-only and requires separate OAuth authorization and consent. It is incompatible with combined login and unavailable on the built-in production server. The local tool switches do not configure Remote MCP.
+Remote MCP is unavailable. Remove the `remoteMcp` setting and use local MCP over stdio with a scoped Management API credential. Remote access requires a separately approved authorization design.
 
 ## Experimental WebMCP status
 

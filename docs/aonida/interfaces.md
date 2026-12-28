@@ -57,6 +57,6 @@ Management commands with `--json` now write the failure object to stdout, matchi
 
 ## MCP
 
-Local MCP is an opt-in interface to the local Management API. Remote MCP is incompatible with combined login and unavailable on the built-in production server. Local MCP remains available with its own authorization checks. Remote MCP is separately configured and uses approved OAuth grants. Both retain the Management API authorization boundary; neither exposes database access or arbitrary filesystem and shell tools.
+Remote MCP is unavailable. Remove the `remoteMcp` setting and use local MCP over stdio with a scoped Management API credential. Remote access requires a separately approved authorization design. The Management API enforces authorization for every call. Tool discovery grants no permissions.
 
 In development an administrator can register a public client with HTTPS callbacks on remote hosts. Native clients may use HTTP callbacks on exact loopback hosts (`localhost`, `127.0.0.1` or `[::1]`). Use authorization code with S256 PKCE. Each authorization requires explicit consent. Silent authorization is unavailable. Offline access can outlive the browser session. Refresh rotation cannot extend the 14-day default window from original authentication. After that window, sign in again and renew authorization. Remove the application to retire its grants before changing authentication policy. The grant does not attest how recently or by which factors the administrator authenticated.

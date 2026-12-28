@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -85,4 +86,32 @@ test('explicit module messages override conventional defaults without losing sib
     .toEqual({ en: { shipped: { subject: 'Shipped', action: 'Open' } } })
   expect(defaults.en.shipped.action).toBe('View')
   expect(() => mergeDashboardDefaults(defaults, { 'pt-BR': {}, 'pt-br': {} })).toThrow('more than once')
+})
+
+test('development validates fresh browser dictionaries outside the serving thread', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'aonida-dev-i18n-'))
+  try {
+    const file = join(root, 'en.ts')
+    await writeFile(file, `import { isMainThread } from 'node:worker_threads'
+      if (isMainThread) throw new Error('Imported by the watched host')
+      export default { save: 'Save' }`)
+    const program = `
+      import { writeTranslationCatalogs, catalogDiagnostic } from './translation-catalogs.ts'
+      import { writeFile } from 'node:fs/promises'
+      const { root, file } = JSON.parse(process.env.CATALOG_INPUT)
+      const generate = () => writeTranslationCatalogs(root, { resolved: [{
+        kind: 'translation', owner: 'module:orders', channel: 'dashboard', source: 'en.ts', name: 'en', file,
+      }] })
+      const before = await generate()
+      await writeFile(file, "throw new Error('private details')")
+      const failure = await generate().then(() => null, catalogDiagnostic)
+      await writeFile(file, "export default { save: 'Submit' }")
+      console.log(JSON.stringify([before.orders.en.save, failure, (await generate()).orders.en.save]))
+    `
+    const output = execFileSync('bun', ['-e', program], {
+      cwd: import.meta.dirname, encoding: 'utf8',
+      env: { ...process.env, AONIDA_DEV_SUPERVISOR: String(process.pid), CATALOG_INPUT: JSON.stringify({ root, file }) },
+    })
+    expect(JSON.parse(output)).toEqual(['Save', 'Dashboard translations could not be loaded.', 'Submit'])
+  } finally { await rm(root, { recursive: true, force: true }) }
 })

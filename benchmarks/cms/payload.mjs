@@ -22,7 +22,7 @@ const collection = (slug, fields, extra = {}) => ({
 const title = field('title')
 export async function open(url, seed, password) {
   const config = await buildConfig({
-    secret: process.env.BETTER_AUTH_SECRET,
+    secret: process.env.AONIDA_AUTH_SECRET,
     db: postgresAdapter({ pool: { connectionString: url, max: 5 }, push: seed }),
     localization: { locales: ['en', 'pl'], defaultLocale: 'en', fallback: false },
     collections: [
