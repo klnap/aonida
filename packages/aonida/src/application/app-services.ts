@@ -54,7 +54,7 @@ import { initializeProject } from "../../../modules/localization/project.js"
 import { createTranslationAPI, validateTranslationConfig } from "../../../modules/localization/translation.js"
 import { checkReadiness, collectDiagnostics } from '../execution/health.js'
 import type { Readiness, AppDiagnostics } from '../execution/health.js'
-import type { Logger } from '../logging.js'
+import { operationalLogger, type Logger } from '../logging.js'
 import { createEmailService } from '../providers/email/index.js'
 import type { EmailService } from '../providers/email/index.js'
 import type { TranslationAPI } from "../../../modules/localization/translation.js"
@@ -317,6 +317,7 @@ export function compileAppSchema(config: Omit<AppDefinition, 'database'>): Compi
 
 export async function createAppServices(config: AppDefinition, getApp?: () => import('./instance.js').App): Promise<AppServices> {
   const root = createServiceContainer()
+  const log = operationalLogger(config.logger)
   let email: EmailService | undefined
   let database: DatabaseAdapter | undefined
   try {
@@ -326,7 +327,7 @@ export async function createAppServices(config: AppDefinition, getApp?: () => im
       : undefined)
     email = createEmailService(config.providers?.email, entry => {
       const correlationId = execution.current()?.context.correlationId
-      config.logger?.(correlationId ? { ...entry, correlationId } : entry)
+      log(correlationId ? { ...entry, correlationId } : entry)
     })
     database = config.database ? await config.database.initialize(compiled.schema, compiled.encryption) : undefined
     return await assembleAppServices(root, config, compiled, email, database, execution, getApp)
@@ -334,10 +335,10 @@ export async function createAppServices(config: AppDefinition, getApp?: () => im
     const cleanup = await Promise.allSettled([
       root.dispose(),
       ...(database ? [database.close()] : []),
-      closeConfiguredProviders(config, config.logger),
+      closeConfiguredProviders(config, log),
     ])
     for (const result of cleanup) if (result.status === 'rejected') {
-      config.logger?.({ level: 'error', component: 'runtime', event: 'provider.cleanup.failed', code: 'PROVIDER_CLEANUP_FAILED' })
+      log({ level: 'error', component: 'runtime', event: 'provider.cleanup.failed', code: 'PROVIDER_CLEANUP_FAILED' })
     }
     throw error
   }
@@ -482,7 +483,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   }
   const storage = normalized.providers?.storage ?? {}
   const artifactStorage = storage.private
-  const logger: Logger = config.logger ?? (() => undefined)
+  const logger = operationalLogger(config.logger, () => execution.current()?.context.correlationId)
   const lifecycle = new AbortController()
   const accessManagement = security.rbac.open(database, permissions, { logger, userFields, fieldTypes: fields, richText })
   const notificationEmailDelivery = email.deliveryAvailable && database?.jobs && database.documents.notifications

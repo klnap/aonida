@@ -106,8 +106,10 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     if (options?.idempotencyKey !== undefined && (options.idempotencyKey.length < 1 || options.idempotencyKey.length > 200)) throw new RangeError('Job idempotency keys must be 1-200 characters.')
     const id = options?.executionId ?? randomUUID()
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) throw new TypeError('Job execution IDs must be UUID v4 values.')
-    return toExecution(await store().enqueue({ id, name, input, scheduledAt: scheduled.toISOString(), priority: jobPriority(options?.priority), maxAttempts: definition.maxAttempts ?? 3,
-      ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}), ...(options?.actor ? { actorType: options.actor.type, ...(options.actor.id ? { actorId: options.actor.id } : {}) } : {}) }))
+    const accepted = await store().enqueue({ id, name, input, scheduledAt: scheduled.toISOString(), priority: jobPriority(options?.priority), maxAttempts: definition.maxAttempts ?? 3,
+      ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}), ...(options?.actor ? { actorType: options.actor.type, ...(options.actor.id ? { actorId: options.actor.id } : {}) } : {}) })
+    logger({ level: 'info', component: 'jobs', event: 'enqueued', executionId: accepted.id })
+    return toExecution(accepted)
   }
   const createGroup = async (kind: 'batch' | 'chain', items: readonly { name: string; input: unknown }[]) => {
     if (!Array.isArray(items) || items.length < 1 || items.length > 100) throw new RangeError('Job groups require between 1 and 100 jobs.')
@@ -138,10 +140,17 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     const owner = randomUUID()
     const claimed = await databaseJobs.claim({ owner, limit, leaseMs, activeNames: activeJobNames })
     const executionPromises = claimed.map(async record => {
+      const started = performance.now()
+      const finish = <T extends 'completed' | 'failed' | 'leaseLost'>(outcome: T, retry = false): T => {
+        logger({ level: outcome === 'completed' ? 'info' : 'warn', component: 'jobs', event: 'attempt.finished',
+          executionId: record.id, attempt: record.attempts, outcome, durationMs: performance.now() - started,
+          retryClass: retry ? 'scheduled' : 'none' })
+        return outcome
+      }
       const definition = registry.get(record.name)
       if (!definition) {
-        if (!await databaseJobs.fail({ id: record.id, owner, code: 'DEFINITION_MISSING', message: `Registered handler "${record.name}" is not available in this runtime.` })) return 'leaseLost' as const
-        return 'failed' as const
+        if (!await databaseJobs.fail({ id: record.id, owner, code: 'DEFINITION_MISSING', message: `Registered handler "${record.name}" is not available in this runtime.` })) return finish('leaseLost')
+        return finish('failed')
       }
       const controller = new AbortController()
       const abort = () => controller.abort(signal.reason)
@@ -215,12 +224,12 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
           catch (cause) { throw new OperationError('JOB_RESULT_VALIDATION_ERROR', 'The handler result did not pass its registered schema.', { cause }) }
         }
         const resultJson = JSON.parse(encodeJson(result ?? null, maxResultBytes, 'Job result')) as JsonValue
-        if (lost) return 'leaseLost' as const
-        if (!await databaseJobs.complete({ id: record.id, owner, result: resultJson })) return 'leaseLost' as const
+        if (lost) return finish('leaseLost')
+        if (!await databaseJobs.complete({ id: record.id, owner, result: resultJson })) return finish('leaseLost')
         await notifyTerminal(record, 'succeeded')
-        return 'completed' as const
+        return finish('completed')
       } catch (error) {
-        if (lost) return 'leaseLost' as const
+        if (lost) return finish('leaseLost')
         const message = safeError(error)
         const partial: { result?: JsonValue } = {}
         if (error instanceof JobError && error.options.result !== undefined) {
@@ -231,21 +240,21 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
         if (controller.signal.aborted && error === controller.signal.reason &&
             ((signal.aborted && error === signal.reason) || (options?.signal?.aborted && error === options.signal.reason))) {
           const retryAt = record.attemptsInBudget < record.maxAttempts && record.attempts < 100 ? new Date(Date.now() + 1000).toISOString() : undefined
-          if (!await databaseJobs.fail({ id: record.id, owner, code: 'SHUTDOWN', message: 'Execution stopped during runner shutdown.', ...(retryAt ? { retryAt } : partial) })) return 'leaseLost' as const
-          return 'failed' as const
+          if (!await databaseJobs.fail({ id: record.id, owner, code: 'SHUTDOWN', message: 'Execution stopped during runner shutdown.', ...(retryAt ? { retryAt } : partial) })) return finish('leaseLost')
+          return finish('failed', !!retryAt)
         }
         if (controller.signal.aborted && String(controller.signal.reason).includes('cancellation was requested')) {
-          if (!await databaseJobs.fail({ id: record.id, owner, code: 'CANCELLED', message: 'Job cancelled cooperatively.', ...partial })) return 'leaseLost' as const
-          return 'failed' as const
+          if (!await databaseJobs.fail({ id: record.id, owner, code: 'CANCELLED', message: 'Job cancelled cooperatively.', ...partial })) return finish('leaseLost')
+          return finish('failed')
         }
         // Handler authors opt in only after considering idempotency and external side effects.
         const retryable = error instanceof JobError && error.options.retryable === true
         const retryAt = retryable && record.attemptsInBudget < record.maxAttempts && record.attempts < 100 ? new Date(Date.now() + Math.min(300_000, 1000 * (2 ** (record.attemptsInBudget - 1)))).toISOString() : undefined
         const reported = error instanceof JobError ? error.options.code : error instanceof OperationError ? error.code : undefined
         const code = reported && /^[a-zA-Z][\w.-]{0,79}$/.test(reported) ? reported : 'JOB_FAILED'
-        if (!await databaseJobs.fail({ id: record.id, owner, code, message, ...(retryAt ? { retryAt } : partial) })) return 'leaseLost' as const
+        if (!await databaseJobs.fail({ id: record.id, owner, code, message, ...(retryAt ? { retryAt } : partial) })) return finish('leaseLost')
         if (!retryAt) await notifyTerminal(record, 'failed')
-        return 'failed' as const
+        return finish('failed', !!retryAt)
       } finally {
         if (timeout) clearTimeout(timeout)
         clearInterval(heartbeat)
