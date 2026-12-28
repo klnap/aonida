@@ -5,7 +5,7 @@ import { EditorState as FormScope, FieldState } from "../view-state.js"
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { GlossaryHints } from './glossary-hints.js'
 import { FieldEditing, patchPaths } from './field-editing.js'
-import { autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
+import { EditorSaveInspector, saveObservations, autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
 import { useModelContributions } from '../../extensions/model-contributions.js'
 import { ExtensionPoint, InjectionZone, Slot } from '../../extensions/injection-zone.js'
@@ -22,7 +22,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { LinkFieldControl } from '../fields/link-picker.js'
 import { MarkdownPreview } from '../fields/markdown-preview.js'
-import { createContext, Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createContext, Fragment, lazy, Suspense, use, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ComponentProps, ContextType, ReactNode } from 'react'
 import { Controller, FormProvider, useController, useFieldArray, useForm, useFormContext, useFormState, useWatch } from 'react-hook-form'
 import type { Control, FieldValues, Path } from 'react-hook-form'
@@ -584,6 +584,9 @@ export function DocumentEditor(props: {
   const acknowledged = useRef<EditorData>(structuredClone(initialValues))
   const existingLocales = useRef(new Set(props.workspace?.locales.filter(item => item.values !== null).map(item => item.locale)))
   const version = useRef(props.document.version ?? 1)
+  const trace = useMemo(() => import.meta.env?.DEV ? saveObservations() : undefined, [props.resetKey])
+  const registerTrace = EditorSaveInspector ? use(EditorSaveInspector) : null
+  useEffect(() => trace && registerTrace ? registerTrace(trace) : undefined, [registerTrace, trace])
   const conflictDetected = useRef(false)
   const unconfirmed = useRef(false)
   const applyingIdentity = useRef(false)
@@ -686,6 +689,7 @@ export function DocumentEditor(props: {
       unconfirmed.current = true
       if (timer.current) window.clearTimeout(timer.current)
       timer.current = undefined
+      trace?.record('newer', version.current)
       setState('conflict')
       setMessage({ kind: 'newer' })
       return
@@ -727,6 +731,7 @@ export function DocumentEditor(props: {
       throw error
     }
     if (activeSave.current) {
+      trace?.record('pending', version.current)
       pending.current = structuredClone(data)
       await activeSave.current
       return latestDocument.current
@@ -780,6 +785,7 @@ export function DocumentEditor(props: {
             failedScope = scope
             if (creating) await releaseEditing()
             const edit = creating ? undefined : await editProof(patch, scope.locale)
+            trace?.record('sending', version.current)
             const response = creating && scope.locale ? await currentProps.client.createLocale(currentProps.model.id, workspace.id, {
               locale: scope.locale, data, explicitOnly: true, ...expected,
             }) : await currentProps.client.updateDocument(currentProps.model.id, workspace.id, {
@@ -788,6 +794,7 @@ export function DocumentEditor(props: {
             })
             if (edit) editing.current.get(scope.locale ?? '')?.committed()
             if (!response.document?.version) throw new DashboardMessageError('editor.document.scopeReloadFailed')
+            trace?.record('acknowledged', version.current)
             if (creating && scope.locale) createdTranslationLocale = scope.locale
             if (scope.locale) existingLocales.current.add(scope.locale)
             const document = response.document
@@ -836,6 +843,7 @@ export function DocumentEditor(props: {
         }
         submitted = snapshot
         const edit = await editProof(patch, saveShared ? undefined : currentProps.locale)
+        trace?.record('sending', version.current)
         const response = await currentProps.client.updateDocument(currentProps.model.id, currentProps.document.id, {
           ...(saveShared ? { scope: 'shared' as const }
             : currentProps.locale ? { scope: 'localized' as const, locale: currentProps.locale } : {}),
@@ -847,6 +855,7 @@ export function DocumentEditor(props: {
         const committed = response.document
         if (!committed?.version || committed.id !== currentProps.document.id)
           throw new DashboardMessageError('editor.document.reloadAfterSaveFailed')
+        trace?.record('acknowledged', version.current)
         const assigned = new Map<string, string>()
         visitStructureRows(currentProps.model.fields, snapshot, (item, path) => {
           if (!isTemporaryRowId(item.id)) return
@@ -930,6 +939,8 @@ export function DocumentEditor(props: {
       retryAutosave.current = autosave
       const uncertain = error instanceof DashboardRequestError && (error.outcome === 'unknown' || error.outcome === 'committed')
       const conflict = uncertain || error instanceof DashboardRequestError && error.code === 'CONCURRENCY_CONFLICT'
+      trace?.record(uncertain ? error.outcome === 'committed' ? 'refreshFailed' : 'unknown'
+        : conflict ? 'conflict' : 'failed', version.current)
       setState(conflict ? 'conflict' : 'failed')
       unconfirmed.current = true
       conflictDetected.current = conflict
@@ -957,7 +968,7 @@ export function DocumentEditor(props: {
       recoveryRefresh.current()
       if (workspaceChanged && mounted.current) currentProps.onLocalizationSaved?.()
     }
-  }, [form, editProof, releaseEditing])
+  }, [form, editProof, releaseEditing, trace])
 
   useEffect(() => {
     if (editingDisabled) return
@@ -994,12 +1005,14 @@ export function DocumentEditor(props: {
       if (!props.model.publishing || autosaveInterval === undefined) return
       if (activeSave.current) {
         scheduleAutosave(timer, undefined, () => {})
+        trace?.record('pending', version.current)
         pending.current = structuredClone(current)
         return
       }
       const drafts = props.model.lifecycle?.drafts
       const maxWait = drafts && drafts.autosave ? drafts.autosave.maxWait : undefined
-      scheduleAutosave(timer, autosaveInterval, () => {
+      scheduleAutosave(timer, autosaveInterval, reason => {
+        trace?.record(reason, version.current)
         void save(form.getValues() as EditorData, true).catch(() => undefined)
       }, window, maxWait)
     } })
@@ -1008,7 +1021,7 @@ export function DocumentEditor(props: {
       if (timer.current !== undefined) window.clearTimeout(timer.current)
       timer.current = undefined
     }
-  }, [autosaveInterval, editingDisabled, form, props.model, props.workspace, props.locale, save, editProof, leaseFailure, releaseEditing])
+  }, [autosaveInterval, editingDisabled, form, props.model, props.workspace, props.locale, save, editProof, leaseFailure, releaseEditing, trace])
 
   useEffect(() => {
     if (!invalidJsonPending) return
@@ -1481,7 +1494,10 @@ export function DocumentEditor(props: {
             className="text-ui-fg-subtle data-[state=conflict]:text-ui-fg-error data-[state=failed]:text-ui-fg-error data-[state=saving]:text-ui-fg-interactive">{statusText}</Text>
         </ExtensionPoint>
         {state === 'failed' && <Button type="button" size="sm" variant="ghost" disabled={unparsed || publishing}
-          onClick={() => void flush(retryAutosave.current).catch(() => undefined)}><Icon icon={icons.action.refresh} />{t('common.actions.retry')}</Button>}
+          onClick={() => {
+            trace?.record('retry', version.current)
+            void flush(retryAutosave.current).catch(() => undefined)
+          }}><Icon icon={icons.action.refresh} />{t('common.actions.retry')}</Button>}
         {state === 'conflict' && <Button type="button" size="sm" variant="ghost" onClick={openConflict}><Icon icon={icons.action.configure} />{t('editor.document.resolveConflict')}</Button>}
       </>}
       tools={<>
