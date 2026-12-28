@@ -711,6 +711,7 @@ export interface Module {
    */
   readonly permissions?: Readonly<Record<string, LocalizedDashboardText>>
   /** Notification types contributed by this native module. */
+  readonly notificationChannels?: readonly import('../../../modules/notifications/channel-types.js').ChannelDefinition[]
   readonly notifications?: readonly NotificationDefinition[]
   readonly hooks?: readonly OperationHookRegistration[]
   /** Trusted server-side background handlers contributed by this module. */

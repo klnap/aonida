@@ -8,6 +8,7 @@ import { databaseOf, sql, type Database } from './orm/index.js'
 import { compareHistory, OwnerMigrationError } from './owner-migrations.js'
 import { hierarchySchemaStatements } from '../../../../modules/taxonomy/postgres/hierarchy-schema.js'
 import { orderableSchemaStatements } from '../../../../modules/ordering/postgres/orderable-schema.js'
+import { notificationDeliverySchemaStatements } from '../../../../modules/notifications/postgres/delivery-schema.js'
 
 // The last shared baseline. Earlier journal prefixes are still replayable in isolation.
 export const nativeBaseline = 'Migration20261212060000_managed_media'
@@ -226,7 +227,18 @@ nativeMigrations.push({
   },
 })
 
+const notificationDeliveryMigration = 'Native0002_notifications'
+nativeMigrations.push({
+  name: notificationDeliveryMigration,
+  class: class extends Migration {
+    override up() {
+      for (const statement of notificationDeliverySchemaStatements('aonida_notifications')) this.addSql(statement)
+    }
+  },
+})
+
 function historyFor(id: string) {
+  if (id === 'notifications') return ['Native0001_notifications', notificationDeliveryMigration]
   if (id === 'jobs') return ['Native0001_jobs', jobsMigration]
   if (id === 'localization') return ['Native0001_localization', routingMigration]
   if (id === 'auth') return ['Native0001_auth', avatarMigration]
@@ -246,6 +258,10 @@ export async function sharedStorage(db: Database) {
 export async function consolidate(db: Database, ids: string[], providers: boolean) {
   for (const owner of owners.filter(item => ids.includes(item.id))) {
     for (const table of inventory(owner)) await moveTable(db, owner.schema, table, sharedName(table))
+    if (owner.id === 'notifications') {
+      const [delivery] = await db.execute(sql`SELECT to_regclass(${owner.schema + '.cms_notification_deliveries'}) AS delivery_table`)
+      if (delivery?.delivery_table) await moveTable(db, owner.schema, 'cms_notification_deliveries')
+    }
     await moveHistory(db, owner.schema, nativeHistory(owner.id))
   }
   if (providers) await moveProviders(db)
@@ -263,7 +279,7 @@ export async function nativeStatuses(db: Database, hierarchy: boolean, upgrading
       AND source.relnamespace<>target.relnamespace) AS foreign_edge
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE (n.nspname IN (${sql.join(['public', ...namespaces])}) OR n.nspname ~ '^aonida_owner_[a-f0-9]{48}$')
-      AND c.relkind IN ('r','p','v','m','f') AND (c.relname IN (${sql.join([...mapping.keys(),...historiesByName.keys(),...names,'edit_evidence','field_leases','mikro_orm_migrations'])})
+      AND c.relkind IN ('r','p','v','m','f') AND (c.relname IN (${sql.join([...mapping.keys(),...historiesByName.keys(),...names,'edit_evidence','field_leases','cms_notification_deliveries','mikro_orm_migrations'])})
         OR n.nspname='aonida_content' AND c.relname IN ('tags','tag_assignments')
         OR n.nspname='auth' AND c.relname IN (${sql.join(authTables)}))`)
   if (shared) {
@@ -317,7 +333,12 @@ export async function nativeStatuses(db: Database, hierarchy: boolean, upgrading
       ['language_group', 'fallback_locale'].some(column => r.columns.includes(column) !== ((status.applied ?? 0) >= 2)))
     const invalidJobs = id === 'jobs' && installed.some(r => r.relname === 'cms_job_execution' &&
       ['priority', 'blocked_by_failure'].some(column => r.columns.includes(column) !== ((status.applied ?? 0) >= 2)))
-    const conflict = invalidJobs || invalidRouting || (shared && !status.applied && !canCreate) || invalidAvatar || invalidEvidence || (id === 'workflows' || id === 'operations') && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
+    const deliveryRows = id === 'notifications' ? rows.filter(r => r.relname === 'cms_notification_deliveries') : []
+    const invalidNotificationDeliveries = id === 'notifications' && ((status.applied ?? 0) >= 2
+      ? deliveryRows.length !== 1 || deliveryRows.some(r => r.nspname !== (shared ? 'public' : schema) || r.relkind !== 'r' || r.foreign_edge ||
+        ['delivery_id', 'channel', 'attempt_id', 'state', 'attempts', 'updated_at'].some(column => !r.columns.includes(column)))
+      : deliveryRows.length !== 0)
+    const conflict = invalidJobs || invalidRouting || invalidNotificationDeliveries || (shared && !status.applied && !canCreate) || invalidAvatar || invalidEvidence || (id === 'workflows' || id === 'operations') && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
       tables[r.relname]!.split(' ').some(column => !r.columns.includes(column)) || status.applied && r.foreign_edge)
       || id === 'auth' && authTables.some(name => !rows.some(r => r.nspname === 'auth' && r.relname === name &&
         r.relkind === 'r' && (!status.applied || !r.foreign_edge)))
@@ -350,6 +371,12 @@ export async function migrateNative(em: EntityManager, migrator: Migrator, hiera
       await db.execute(sql.raw('ALTER TABLE public.cms_content_locales ' + routingColumns))
       await db.execute(sql`INSERT INTO public.${sql.identifier(nativeHistory('localization'))} (name) VALUES (${routingMigration})`)
       owners.push({ owner, schema, applied: [routingMigration] })
+      continue
+    }
+    if (shared && owner === 'native:notifications' && count === 1 && migrations.length === 1 && migrations[0] === notificationDeliveryMigration) {
+      for (const statement of notificationDeliverySchemaStatements('public')) await db.execute(sql.raw(statement))
+      await db.execute(sql`INSERT INTO public.${sql.identifier(nativeHistory('notifications'))} (name) VALUES (${notificationDeliveryMigration})`)
+      owners.push({ owner, schema, applied: [notificationDeliveryMigration] })
       continue
     }
     if (shared && count) throw new OwnerMigrationError('Incomplete shared history for ' + owner)

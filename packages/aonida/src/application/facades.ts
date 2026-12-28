@@ -166,9 +166,9 @@ export const notifications: App['notifications'] = Object.freeze({
   get categories() {
     return resolveApp('notifications').notifications.categories
   },
-  ...methods<Pick<App['notifications'], 'send' | 'prune'>>(
+  ...methods<Pick<App['notifications'], 'send' | 'prune' | 'delivery' | 'confirm'>>(
     () => resolveApp('notifications').notifications,
-    { send: true, prune: true },
+    { send: true, prune: true, delivery: true, confirm: true },
   ),
 })
 
