@@ -67,6 +67,10 @@ The [scale probe](../../tooling/maintainers/model-scale.mjs) measures configurat
 
 Reproduce either case with `node tooling/maintainers/model-scale.mjs 1000 minimal` or `node tooling/maintainers/model-scale.mjs 1000 nested` after building the distribution. Timings are single observations on a shared host. They establish neither an editor latency guarantee nor production capacity. See the [qualification register](outstanding-qualification.md#engineering-limitations) for remaining constraints.
 
+Run `node tooling/maintainers/model-scale.mjs --sizes 10,100 --kinds minimal,nested --runs 2` for a smaller paired matrix. The default sizes are 10, 100, 300, 500 and 1,000 models. Each JSON line records a fresh process sample. Compare bounded and inferred exports only when the input hash, toolchain and fixture match. Keep failed samples in the report. An expected TS7056 result still records a failed inferred declaration. A bounded failure or unexpected compiler error makes the matrix exit unsuccessfully after collecting the remaining cases.
+
+Declaration bytes and their gzip sizes cover emitted types only. Peak RSS covers the sample process including TypeScript. These measurements do not establish host readiness, application memory at idle, browser transfer size or a performance trend.
+
 ### Installed contracts
 
 After building packages, run `node tooling/maintainers/consumer.mjs bun`. The external consumer expands shipped wildcard targets and checks each advertised runtime with Node and Bun and each declaration with TypeScript NodeNext. Its temporary `installed-exports.json` records package versions, paths and audience. Dashboard implementation files, module adapters, model and execution wildcards and internal PostgreSQL helpers remain compatibility imports for existing staged code. Prefer documented entry points in application code. The optional server media entry must load without Sharp, and the SDK must remain dependency-free.

@@ -1,129 +1,280 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { gzipSync } from 'node:zlib'
 import { resolve } from 'node:path'
-import { spawnSync } from 'node:child_process'
 import ts from 'typescript'
 
-if (!process.argv[2]) {
-  for (const kind of ['minimal', 'nested'])
-    for (const size of [10, 100, 300, 500, 1000]) {
-      const run = spawnSync(process.execPath, [process.argv[1], String(size), kind], {
-        stdio: 'inherit',
-      })
-      assert.equal(run.status, 0)
+const defaultSizes = [10, 100, 300, 500, 1000]
+const revision = (() => {
+  try { return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() }
+  catch { return 'unknown' }
+})()
+
+const legacySize = /^\d+$/.test(process.argv[2] ?? '')
+if (legacySize) {
+  const mode = process.argv.includes('--inferred-export') ? 'inferred' : 'bounded'
+  const child = spawnSync(process.execPath, [process.argv[1], '--sample', process.argv[2], process.argv[3], mode, '1'], {
+    encoding: 'utf8',
+  })
+  if (child.stdout) process.stdout.write(child.stdout)
+  process.exitCode = child.status ?? 1
+  if (!child.stdout) process.exitCode = 1
+} else if (process.argv[2] !== '--sample') {
+  const args = process.argv.slice(2)
+  const value = (name, fallback) => {
+    const index = args.indexOf(name)
+    return index < 0 ? fallback : args[index + 1]
+  }
+  const sizes = (value('--sizes', defaultSizes.join(',')) ?? '').split(',').map(Number)
+  const runs = Number(value('--runs', '2'))
+  const kinds = (value('--kinds', 'minimal,nested') ?? '').split(',')
+  assert.ok(sizes.length && sizes.every(size => Number.isSafeInteger(size) && size > 0), 'sizes must be positive integers')
+  assert.ok(Number.isSafeInteger(runs) && runs >= 1, 'runs must be a positive integer')
+  assert.ok(kinds.length && kinds.every(kind => ['minimal', 'nested'].includes(kind)), 'kinds must be minimal and/or nested')
+
+  let matrixFailed = false
+  for (const kind of kinds) {
+    for (const size of sizes) {
+      for (let run = 1; run <= runs; run++) {
+        for (const mode of ['bounded', 'inferred']) {
+          const child = spawnSync(process.execPath, [process.argv[1], '--sample', String(size), kind, mode, String(run)], {
+            encoding: 'utf8',
+            maxBuffer: 8 << 20,
+          })
+          const row = child.stdout?.trim().split('\n').map(line => {
+            try { return JSON.parse(line) } catch { return undefined }
+          }).findLast(value => value && value.schemaHash)
+          const result = row ?? {
+            revision,
+            kind,
+            size,
+            run,
+            export: mode,
+            schemaHash: 'unavailable',
+            inputHash: 'unavailable',
+            toolchain: { node: process.version, typescript: ts.version },
+            sampleCount: 0,
+            elapsedMs: null,
+            moduleImportMs: null,
+            modelConstructionMs: null,
+            phasesMs: {},
+            memory: null,
+            artifactBytes: null,
+            compressedArtifactBytes: null,
+            compilerStatus: 'failed',
+            failedSamples: [{
+              phase: 'child-process',
+              status: child.error ? `spawn-error-${child.error.code ?? 'unknown'}` : `exit-${child.status ?? child.signal ?? 'unknown'}`,
+              diagnostics: [],
+            }],
+          }
+          process.stdout.write(JSON.stringify(result) + '\n')
+          if (child.error || child.status !== 0 || !row) matrixFailed = true
+          if (mode === 'bounded' && result.compilerStatus !== 'passed') matrixFailed = true
+          if (mode === 'inferred' && result.compilerStatus === 'failed') {
+            const codes = result.failedSamples.flatMap(sample => sample.diagnostics ?? []).map(diagnostic => diagnostic.code)
+            if (!codes.length || codes.some(code => code !== 7056)) matrixFailed = true
+          }
+        }
+      }
     }
+  }
+  process.exitCode = matrixFailed ? 1 : 0
 } else {
-  const size = Number(process.argv[2])
-  const kind = process.argv[3]
-  const { Model, Config } = await import('aonida')
-  const { text, group, select } = await import('aonida/fields')
-  const nested = kind === 'nested'
-  const shapes = Array.from({ length: size }, (_, i) =>
-    Model({
-      name:
-        'record' +
-        String.fromCharCode(
+  const [, , , rawSize, kind, exportMode, rawRun] = process.argv
+  const size = Number(rawSize)
+  const run = Number(rawRun)
+  const start = performance.now()
+  const failedSamples = []
+  let publicDiagnostics = []
+  let schemaHash = 'unavailable'
+  const phasesMs = {}
+  let artifactBytes = null
+  let compressedArtifactBytes = null
+  let service
+  try {
+    assert.ok(Number.isSafeInteger(size) && size > 0)
+    assert.ok(['minimal', 'nested'].includes(kind), 'kind must be minimal or nested')
+    assert.ok(['bounded', 'inferred'].includes(exportMode), 'exportMode must be bounded or inferred')
+    const importStarted = performance.now()
+    const { Model, Config } = await import('aonida')
+    const { text, group, select } = await import('aonida/fields')
+    const importMs = performance.now() - importStarted
+    const nested = kind === 'nested'
+    const constructionStarted = performance.now()
+    const shapes = Array.from({ length: size }, (_, i) =>
+      Model({
+        name: 'record' + String.fromCharCode(
           97 + Math.floor(i / 676),
           97 + (Math.floor(i / 26) % 26),
           97 + (i % 26),
         ),
-      schema: {
-        title: text(),
-        ...(nested && {
-          details: group({ fields: { code: text().optional() } }),
-          tier: select({ options: ['low', 'high'] }),
-        }),
-      },
-    }),
-  )
-  const start = performance.now()
-  Config({ models: shapes })
-  const configMs = performance.now() - start
-  const file = resolve('packages/aonida/consumer-test/scale.mts')
-  const schema = nested
-    ? "title: text(), details: group({ fields: { code: text().optional() } }), tier: select({ options: ['low','high'] })"
-    : 'title: text()'
-  const inferred = process.argv[4] === '--inferred-export'
-  const source = `
+        schema: {
+          title: text(),
+          ...(nested && {
+            details: group({ fields: { code: text().optional() } }),
+            tier: select({ options: ['low', 'high'] }),
+          }),
+        },
+      }),
+    )
+    const modelConstructionMs = performance.now() - constructionStarted
+    const configStarted = performance.now()
+    const config = Config({ models: shapes })
+    const configMs = performance.now() - configStarted
+    const file = resolve('packages/aonida/consumer-test/scale.mts')
+    const schema = nested
+      ? "title: text(), details: group({ fields: { code: text().optional() } }), tier: select({ options: ['low','high'] })"
+      : 'title: text()'
+    const inferred = exportMode === 'inferred'
+    const source = `
 import { Config, Model, createApp, type AppConfig } from 'aonida'
 import { text, group, select } from 'aonida/fields'
 ${shapes.map(({ name }) => 'export const ' + name + " = Model({ name: '" + name + "', schema: { " + schema + ' } })').join('\n')}
 const config = Config({ models: [${shapes.map(({ name }) => name).join(', ')}] })
-// Keep literal inference in this application. Publish a bounded declaration to the host.
 const runtimeConfig${inferred ? '' : ': AppConfig'} = config
 export default runtimeConfig
 const app = await createApp(config)
 const row = await app.api.create({ model: 'recordaaa', data: { title: 'X'${nested ? ", details: {}, tier: 'low'" : ''} } })
 row.title
+// @ts-expect-error a generated consumer must reject undeclared fields
+row.notADeclaredField
 `
-  const options = {
-    module: ts.ModuleKind.NodeNext,
-    moduleResolution: ts.ModuleResolutionKind.NodeNext,
-    target: ts.ScriptTarget.ES2022,
-    declaration: true,
-    emitDeclarationOnly: true,
-    strict: true,
-    skipLibCheck: true,
-    types: ['node'],
-  }
-  const service = ts.createLanguageService({
-    ...ts.sys,
-    getCompilationSettings: () => options,
-    getScriptFileNames: () => [file],
-    getScriptVersion: () => '1',
-    getScriptSnapshot(path) {
-      const content = path === file ? source : ts.sys.readFile(path)
-      return content === undefined ? undefined : ts.ScriptSnapshot.fromString(content)
-    },
-    getDefaultLibFileName: ts.getDefaultLibFilePath,
-    useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
-  })
-  const before = performance.now()
-  if (process.env.TRACE_SCALE) console.error({ kind, size, configMs })
-  const diagnostics = [
-    ...service.getSyntacticDiagnostics(file),
-    ...service.getSemanticDiagnostics(file),
-  ]
-  const diagnosticsMs = performance.now() - before
-  if (inferred) {
-    assert.deepEqual(diagnostics.map(error => error.code), [7056])
-    assert.equal(source.slice(diagnostics[0].start, diagnostics[0].start + diagnostics[0].length), 'runtimeConfig')
-    console.log(JSON.stringify({ kind, size, diagnostic: 'TS7056' }))
-    service.dispose()
-    process.exit(0)
-  }
-  assert.deepEqual(
-    diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n')),
-    [],
-  )
-  if (process.env.TRACE_SCALE) console.error({ diagnosticsMs })
-  function complete(needle, offset) {
-    const now = performance.now()
-    const result = service.getCompletionsAtPosition(file, source.lastIndexOf(needle) + offset, {})
-    return { ms: performance.now() - now, names: new Set(result?.entries.map((item) => item.name)) }
-  }
-  const fields = complete('row.title', 4)
-  assert.ok(fields.names.has('title'))
-  const names = complete("'recordaaa'", 1)
-  assert.equal(names.names.size, size)
-  const program = service.getProgram()
-  const instantiations = program.getInstantiationCount()
-  const emit = service.getEmitOutput(file, true)
-  assert.equal(emit.emitSkipped, false)
-  const bytes = emit.outputFiles.reduce((sum, output) => sum + Buffer.byteLength(output.text), 0)
-  assert.ok(bytes)
-  assert.ok(emit.outputFiles.some((file) => file.text.includes('runtimeConfig: AppConfig')))
-  console.log(
-    JSON.stringify({
+    const options = {
+      module: ts.ModuleKind.NodeNext,
+      moduleResolution: ts.ModuleResolutionKind.NodeNext,
+      target: ts.ScriptTarget.ES2022,
+      declaration: true,
+      emitDeclarationOnly: true,
+      strict: true,
+      skipLibCheck: true,
+      types: ['node'],
+    }
+    schemaHash = createHash('sha256')
+      .update(JSON.stringify({ kind, size, names: shapes.map(shape => shape.name), schema }))
+      .update(JSON.stringify(options))
+      .update(ts.version)
+      .digest('hex')
+    service = ts.createLanguageService({
+      ...ts.sys,
+      getCompilationSettings: () => options,
+      getScriptFileNames: () => [file],
+      getScriptVersion: () => '1',
+      getScriptSnapshot(path) {
+        const content = path === file ? source : ts.sys.readFile(path)
+        return content === undefined ? undefined : ts.ScriptSnapshot.fromString(content)
+      },
+      getDefaultLibFileName: ts.getDefaultLibFilePath,
+      useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
+    })
+    const compileStarted = performance.now()
+    const diagnostics = [
+      ...service.getSyntacticDiagnostics(file),
+      ...service.getSemanticDiagnostics(file),
+    ]
+    const typecheckMs = performance.now() - compileStarted
+    phasesMs.typecheck = typecheckMs
+    publicDiagnostics = diagnostics.map(error => ({
+      code: error.code,
+      message: ts.flattenDiagnosticMessageText(error.messageText, '\n'),
+    }))
+    if (diagnostics.length) {
+      failedSamples.push({ phase: 'typecheck', status: 'failed', diagnostics: publicDiagnostics })
+    }
+
+    const emitStarted = performance.now()
+    const emit = service.getEmitOutput(file, true)
+    const emitMs = performance.now() - emitStarted
+    phasesMs.declarationEmit = emitMs
+    artifactBytes = emit.outputFiles.reduce((sum, output) => sum + Buffer.byteLength(output.text), 0)
+    compressedArtifactBytes = emit.outputFiles.reduce((sum, output) => sum + gzipSync(output.text).byteLength, 0)
+    if (emit.emitSkipped) {
+      failedSamples.push({
+        phase: 'declaration-emit',
+        status: 'failed',
+        diagnostics: publicDiagnostics.length ? publicDiagnostics : [{ code: null, message: 'TypeScript skipped declaration output without a diagnostic.' }],
+      })
+    }
+    let fieldMs = null
+    let modelMs = null
+    let instantiations = null
+    if (!inferred && !emit.emitSkipped && !diagnostics.length) {
+      const complete = (needle, offset) => {
+        const before = performance.now()
+        const result = service.getCompletionsAtPosition(file, source.lastIndexOf(needle) + offset, {})
+        return { ms: performance.now() - before, names: new Set(result?.entries.map(item => item.name)) }
+      }
+      const fields = complete('row.title', 4)
+      assert.ok(fields.names.has('title'), 'local field completion is missing')
+      const names = complete("'recordaaa'", 1)
+      assert.equal(names.names.size, size, 'model completion count differs from the fixture size')
+      fieldMs = fields.ms
+      modelMs = names.ms
+      instantiations = service.getProgram().getInstantiationCount()
+      if (!emit.outputFiles.some(output => output.text.includes('runtimeConfig: AppConfig')))
+        throw new Error('Bounded consumer declaration omitted runtimeConfig: AppConfig')
+    }
+    phasesMs.config = configMs
+    const memoryUsage = process.memoryUsage()
+    const result = {
+      revision,
       kind,
       size,
-      configMs,
-      diagnosticsMs,
-      fieldMs: fields.ms,
-      modelMs: names.ms,
+      run,
+      export: exportMode,
+      schemaHash,
+      inputHash: schemaHash,
+      toolchain: { node: process.version, typescript: ts.version },
+      sampleCount: 1,
+      elapsedMs: performance.now() - start,
+      phasesMs: { ...phasesMs, localFieldCompletion: fieldMs, modelCompletion: modelMs },
+      moduleImportMs: importMs,
+      modelConstructionMs,
+      memory: {
+        rssBytes: memoryUsage.rss,
+        heapUsedBytes: memoryUsage.heapUsed,
+        peakRssBytes: process.resourceUsage().maxRSS * 1024,
+      },
+      artifactBytes,
+      compressedArtifactBytes,
+      compilerStatus: failedSamples.length ? 'failed' : 'passed',
+      diagnostics: publicDiagnostics,
       instantiations,
-      bytes,
-      rssMiB: process.memoryUsage().rss / 1048576,
-    }),
-  )
-  service.dispose()
+      failedSamples,
+    }
+    assert.equal(config.models.length, size)
+    if (failedSamples.length && (!inferred || !publicDiagnostics.length || publicDiagnostics.some(d => d.code !== 7056))) process.exitCode = 1
+    process.stdout.write(JSON.stringify(result) + '\n')
+  } catch (error) {
+    process.exitCode = 1
+    failedSamples.push({
+      phase: 'harness',
+      status: 'failed',
+      diagnostics: [{ code: error?.code ?? null, message: error instanceof Error ? error.message : String(error) }],
+    })
+    process.stdout.write(JSON.stringify({
+      revision,
+      kind,
+      size,
+      run,
+      export: exportMode,
+      schemaHash,
+      inputHash: schemaHash,
+      toolchain: { node: process.version, typescript: ts.version },
+      sampleCount: 1,
+      elapsedMs: performance.now() - start,
+      moduleImportMs: null,
+      modelConstructionMs: null,
+      phasesMs,
+      memory: { ...process.memoryUsage(), peakRssBytes: process.resourceUsage().maxRSS * 1024 },
+      artifactBytes: null,
+      compressedArtifactBytes: null,
+      compilerStatus: 'failed',
+      diagnostics: publicDiagnostics,
+      failedSamples,
+    }) + '\n')
+  } finally {
+    service?.dispose()
+  }
 }
