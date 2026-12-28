@@ -17,6 +17,8 @@ export default Dashboard({
 
 Each declaration has one operation. `zone`, `replace`, `wrap`, `configure` and `remove` take the target name as their value. `move` takes the source target and requires `to`; it can omit `component` when the destination target supplies its built-in renderer to `ExtensionPoint`. Components receive `{ context, children? }`. Filters for `models`, `views` and `fields` constrain where the operation applies.
 
+When a built-in action moves without a custom component, its scoped wrappers and configuration follow it. If the editor withholds the action, the destination renders neither the action nor its wrappers.
+
 The original owner-scoped API remains available through `DashboardExtension({ id, plan })` and through `extensions` entries with `id` and `plan`. A plan entry uses `{ id, operation, target }`. IDs are stable within each extension owner and are namespaced as `owner.entry` in metadata. `before`, `after` and numeric `order` define deterministic placement; `?id` marks an optional positioning reference. Missing required references and cycles fail during registration. Single-target conflicts are rejected when their filters overlap.
 
 ## Built-in target inventory

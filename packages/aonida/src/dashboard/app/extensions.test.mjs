@@ -90,3 +90,16 @@ test('wrapping a nested section preserves its contents without recursive contrib
   expect(html.match(/Wrapper/g)).toHaveLength(1)
   expect(html).toContain('Nested fields')
 })
+
+test('moving publish preserves its wrapper once and skips it when the guarded action is absent', () => {
+  const plan = [
+    { name: 'label', wrap: 'editor.publish', component: ({ children }) => h('mark', null, children) },
+    { name: 'publish', move: 'editor.publish', to: 'page.toolbar' },
+  ]
+  const page = h(Page.Toolbar, null, h(Slot, { name: 'editor.publish' }, 'Original'))
+  const html = render(plan, page, 'articles', () => h('button', null, 'Publish'))
+  expect(html).toContain('<mark><button>Publish</button></mark>')
+  expect(html.match(/Publish/g)).toHaveLength(1)
+  expect(html).not.toContain('Original')
+  expect(render(plan, page, 'articles', () => null)).not.toContain('<mark>')
+})
