@@ -2,7 +2,6 @@ import { applicationPool } from '../database/postgres/owned-pool.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { bounded } from '../execution/health.js'
 import { OperationError } from '../errors.js'
-import { jsonLogger } from '../logging.js'
 import type { AppServices } from './app-services.js'
 import { security } from './security.js'
 import type { Authentication } from '@aonida/modules/auth'
@@ -25,7 +24,6 @@ export async function createAppResources(
   options: { readonly activeHandlers?: () => string[]; readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean; readonly deliverEvent?: import('../database/postgres/index.js').PostgresOptions['deliverEvent']; readonly getApp?: () => import('./instance.js').App } = {},
 ): Promise<AppResources> {
   const paths = deploymentPaths(config)
-  const logger = config.logger ?? jsonLogger()
   const production = options.production ?? process.env.NODE_ENV === 'production'
   const originValue = config.authentication?.baseURL ?? process.env.AUTH_BASE_URL ??
     (production ? undefined : `http://127.0.0.1:${options.developmentPort ?? 4178}`)
@@ -37,7 +35,7 @@ export async function createAppResources(
     throw new OperationError('INVALID_CONFIG', 'The authentication base URL must be an HTTP(S) origin without credentials or a path; production requires HTTPS.')
   }
 
-  const services = await createAppServicesFromConfig({ ...config, logger }, { deliverEvent: options.deliverEvent, ...(options.root ? { root: options.root } : {}), ...(options.getApp ? { getApp: options.getApp } : {}) })
+  const services = await createAppServicesFromConfig(config, { deliverEvent: options.deliverEvent, ...(options.root ? { root: options.root } : {}), ...(options.getApp ? { getApp: options.getApp } : {}) })
   let authentication: Authentication | undefined
   let closing: Promise<void> | undefined
   let probing: Promise<boolean> | undefined

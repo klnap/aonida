@@ -1,11 +1,11 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test, vi } from 'vite-plus/test'
 import { randomUUID } from 'node:crypto'
 import { createAppServices } from 'aonida/internal'
 import { postgres } from '../src/database/postgres/index.js'
 import { startApp } from '../src/application/index.js'
 import { createAppHost } from '../src/application/instance.js'
 import { Event } from '../src/application/instance.js'
-import { Job } from '../../modules/jobs/jobs.js'
+import { Job, JobError } from '../../modules/jobs/jobs.js'
 import { createAdminAPI } from '../src/api/admin-api.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { aonidaRepositoryRoot, playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
@@ -462,3 +462,70 @@ test('repeated host shutdown settles child resources against an idle process', a
     }
   })
 }, 90_000)
+
+test('two request scopes isolate job admission and link provider timeouts across retry attempts', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const events: import('../src/logging.js').LogEntry[][] = [[], []]
+    const ledger: string[] = []
+    const job = Job({ name: 'test.provider', input: z.string(), maxAttempts: 2,
+      async run({ ctx, app }) {
+        ledger.push(ctx.idempotencyKey)
+        app.logger({ level: 'info', component: 'provider', event: 'submission', attempt: ctx.attempt })
+        if (ctx.attempt === 1) throw new JobError('private-marker', { retryable: true, code: 'PROVIDER_TIMEOUT' })
+      },
+    })
+    const open = (index: number) => createAppHost({
+      models: [], modules: [{ name: 'notificationTest', jobs: [job] }],
+      database: { url, migrations: playgroundMigrations },
+      authentication: { baseURL: 'http://127.0.0.1:4178', secret: randomUUID() },
+      telemetry(entry) { events[index]!.push(entry) },
+    }, { root: aonidaRepositoryRoot, production: false })
+    const stderr = vi.spyOn(process.stderr, 'write')
+    const host = await open(0).catch(error => { stderr.mockRestore(); throw error })
+    try {
+      const peer = await open(1)
+      try {
+        const [accepted] = await Promise.all([
+          host.runRequest(undefined, 'local-api', async () => {
+            host.services.logger({ level: 'info', component: 'request', event: 'approved' })
+            return host.app.jobs.enqueue(job.name, 'private-marker')
+          }),
+          peer.runRequest(undefined, 'local-api', () => {
+            peer.services.logger({ level: 'info', component: 'request', event: 'approved' })
+          }),
+        ])
+        expect(await host.app.processJobs()).toMatchObject({ failed: 1 })
+        await sql`UPDATE public.cms_job_execution SET scheduled_at=clock_timestamp() WHERE id=${accepted.id}::uuid`
+        expect(await host.app.processJobs()).toMatchObject({ completed: 1 })
+        expect(ledger).toHaveLength(2)
+        expect(ledger[1]).toBe(ledger[0])
+        expect((await host.services.diagnostics()).telemetry?.jobs).toMatchObject({
+          enqueued: 1, failed: 1, retries: 1, completed: 1,
+        })
+        expect((await peer.services.diagnostics()).telemetry?.jobs.enqueued).toBe(0)
+      } finally { await peer.close() }
+    } finally {
+      try {
+        await host.close()
+        expect(stderr.mock.calls.some(([line]) => String(line).includes('"component"'))).toBe(false)
+      } finally { stderr.mockRestore() }
+    }
+    const relevant = events[0]!.filter(entry => ['approved', 'enqueued', 'submission', 'attempt.finished'].includes(entry.event))
+    const correlationId = relevant[0]?.correlationId
+    const executionId = relevant[1]?.executionId
+    expect(correlationId).toBeTypeOf('string')
+    expect(executionId).toBeTypeOf('string')
+    expect(events[1]!.find(entry => entry.event === 'approved')?.correlationId).toEqual(expect.any(String))
+    expect(events[1]!.some(entry => entry.correlationId === correlationId)).toBe(false)
+    expect(relevant).toMatchObject([
+      { event: 'approved', correlationId },
+      { event: 'enqueued', correlationId, executionId },
+      { event: 'submission', correlationId: executionId, attempt: 1 },
+      { event: 'attempt.finished', executionId, attempt: 1, code: 'PROVIDER_TIMEOUT', retryClass: 'scheduled' },
+      { event: 'submission', correlationId: executionId, attempt: 2 },
+      { event: 'attempt.finished', executionId, attempt: 2, outcome: 'completed' },
+    ])
+    expect(JSON.stringify(events)).not.toContain('private-marker')
+  })
+}, 30000)
