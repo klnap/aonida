@@ -64,7 +64,21 @@ test('operation grants, atomic history, retry, contention and independent budget
     })
     const other = Operation.mutation({ name: 'stock.other', input, access, run: ({ ctx,input }) =>
       ctx.documents.update({ model, id: input.id, data: { state: 'reserved' }, expectedVersion: input.version }) })
-    const feature = Module({ name: 'stock', modules: { required: ['warehouse'] }, models: [stock], operations: [reserve,other], jobs: [job], events: [event],
+    const callbacks: string[] = []
+    const publish = Operation.mutation({
+      name: 'stock.publish', access, input, idempotent: true, output: z.string(),
+      authorizeReplay: ({ actor, result }) => actor.id === result,
+      async run({ ctx, app, input: { id, version } }) {
+        await ctx.documents.publish({ model, id, expectedVersion: version })
+        await app.jobs.enqueue(job.name, id)
+        await app.events.emit(event, id)
+        return ctx.actor.id
+      },
+    })
+    const feature = Module({ name: 'stock', hooks: [
+      { model, onPublicContentChange() { callbacks.push('first'); throw Error('Observer offline') } },
+      { model, onPublicContentChange() { callbacks.push('second') } },
+    ], modules: { required: ['warehouse'] }, models: [stock], operations: [reserve,other,publish], jobs: [job], events: [event],
       subscriptions: [app => app.events.on(event, () => {}, { id: 'stock.notify' })] })
     const encryption = { key: randomBytes(32).toString('base64') }
     const config = { models: [], modules: [warehouse,feature], encryption, database: { url, migrations: folder },
@@ -137,6 +151,19 @@ test('operation grants, atomic history, retry, contention and independent budget
       expect(await deliveries()).toHaveLength(2)
       expect(await jobs()).toHaveLength(2)
       expect(await allocations()).toHaveLength(2)
+      const draft = await app.api.create({ model, data: { label: 'Publish once' } }, { actor })
+      const key = crypto.randomUUID()
+      const send = () => app.api.execute(publish, { id: draft.id, version: 1 }, { actor, idempotencyKey: key })
+      await expect(send()).rejects.toMatchObject({ code: 'AFTER_COMMIT_FAILED', outcome: 'committed' })
+      const verifyCommit = async () => {
+        expect(callbacks).toEqual(['first'])
+        expect(await sql`select id from reservation where id=${draft.id} and published_at is not null`).toHaveLength(1)
+        expect(await jobs()).toHaveLength(3)
+        expect(await deliveries()).toHaveLength(3)
+      }
+      await verifyCommit()
+      await expect(send()).resolves.toBe(actor.id)
+      await verifyCommit()
       const nestedBudget = Operation.mutation({ name: 'stock.nestedBudget', access, input: z.string(),
         run: ({ app }) => app.rateLimit.consume({ key: 'nested', limit: 1, window: 60 }) })
       await expect(app.api.execute(nestedBudget, id, { actor })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
