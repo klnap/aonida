@@ -3169,8 +3169,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         const result = await api.find({ model: model.id, stage, pagination: { mode: 'page', page: plan.page, limit: plan.limit, total: true },
           ...(locale ? { locale, allLocales: stage === 'draft' || allLocales } : {}),
           ...(search && titleField ? { where: { [titleField.name]: { contains: search } } } : {}), context: dashboardContext })
+        const project = result.results.length && definition.localization !== 'none' ? await db.localization?.read() : undefined
+        const locales = project ? effectiveModelLocales(definition, project) : []
         const findings = await inspectHealthPage(db, api, runtime.schema, runtime.richText, definition, result.results.map(row => row.id),
-          stage, allLocales ? undefined : locale, dashboardContext, canInspect)
+          stage, locales, allLocales ? undefined : locale, dashboardContext, canInspect)
         const rows = result.results.flatMap(document => {
           const title = titleField && typeof document[titleField.name] === 'string' ? String(document[titleField.name]) : document.id
           const issues = findings.get(document.id)!.filter(issue => (!severity || issue.severity === severity) && (!category || healthCategory(issue) === category))

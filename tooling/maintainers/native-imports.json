@@ -31,7 +31,6 @@
   "modules/content/dashboard/index.tsx": ["content/diff.ts"],
   "modules/content/dashboard/playground/ui-playground-fixtures.tsx": ["comments/dashboard/comments/comments-drawer.tsx", "media/dashboard/media/media-inspector.tsx", "media/dashboard/media/media-workspace.tsx"],
   "modules/content/dashboard/rich-text-readonly.tsx": ["content/rich-text/react.tsx"],
-  "modules/content/health.ts": ["localization/localization.ts"],
   "modules/content/postgres/content.ts": ["localization/localization.ts", "media/public/content-queries.ts", "ordering/public/content-queries.ts", "taxonomy/public/content-queries.ts"],
   "modules/content/postgres/documents.ts": ["localization/localization.ts"],
   "modules/content/public/index.ts": ["localization/localization.ts", "redirects/redirects.ts"],
