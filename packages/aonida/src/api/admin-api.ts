@@ -1210,39 +1210,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
 
-  app.get('/api/admin/management/v1/jobs', async context => {
-    try {
-      const params = requireSearch(context.req.url, ['pagination', 'status'])
-      const pagination = readPaginationParameter(params, runtime.config.pagination, 100)
-      const status = params.get('status') ?? undefined
-      if (status && !['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(status)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown job status.')
-      return context.json({ contractVersion: 1, ...await runtime.jobs.list({ ...(pagination !== undefined ? { pagination } : {}), ...(status ? { status: status as import('aonida/internal').JobStatus } : {}) }) })
-    } catch (error) { return handleError(context, error) }
-  })
-  app.get('/api/admin/management/v1/jobs/:id', async context => {
-    try {
-      const job = await runtime.jobs.get(requireJobId(context.req.param('id')))
-      if (!job) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such job execution.')
-      return context.json({ contractVersion: 1, job } satisfies ManagementJobResponse)
-    } catch (error) { return handleError(context, error) }
-  })
-  app.post('/api/admin/management/v1/jobs/:id/cancel', async context => {
-    try {
-      await managementBody(context.req.raw, 'jobAction')
-      const id = requireJobId(context.req.param('id'))
-      const changed = await runtime.jobs.cancel(id)
-      const job = await runtime.jobs.get(id)
-      if (!job) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such job execution.')
-      return context.json({ contractVersion: 1, changed, job })
-    } catch (error) { return handleError(context, error) }
-  })
-  app.post('/api/admin/management/v1/jobs/:id/retry', async context => {
-    try {
-      await managementBody(context.req.raw, 'jobAction')
-      const job = await runtime.jobs.retry(requireJobId(context.req.param('id')))
-      return context.json({ contractVersion: 1, changed: true, job })
-    } catch (error) { return handleError(context, error) }
-  })
+  registerJobRoutes(app, runtime)
   app.get('/api/admin/management/v1/schedules', async context => {
     try { return context.json({ contractVersion: 1, schedules: await runtime.jobs.listSchedules() }) }
     catch (error) { return handleError(context, error) }
@@ -4555,6 +4523,42 @@ function activeDashboardContext(runtime: AppServices) {
     throw new OperationError('INVALID_OPERATION', 'An authenticated actor is required for Dashboard operations.')
   }
   return { ...execution.context, actor: execution.context.actor, authorization: execution.context.authorization }
+}
+
+function registerJobRoutes(app: Hono, runtime: AppServices) {
+  app.get('/api/admin/management/v1/jobs', async context => {
+    try {
+      const params = requireSearch(context.req.url, ['pagination', 'status'])
+      const pagination = readPaginationParameter(params, runtime.config.pagination, 100)
+      const status = params.get('status') ?? undefined
+      if (status && !['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(status)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown job status.')
+      return context.json({ contractVersion: 1, ...await runtime.jobs.list({ ...(pagination !== undefined ? { pagination } : {}), ...(status ? { status: status as import('aonida/internal').JobStatus } : {}) }) })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/jobs/:id', async context => {
+    try {
+      const job = await runtime.jobs.get(requireJobId(context.req.param('id')))
+      if (!job) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such job execution.')
+      return context.json({ contractVersion: 1, job } satisfies ManagementJobResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/jobs/:id/cancel', async context => {
+    try {
+      await managementBody(context.req.raw, 'jobAction')
+      const id = requireJobId(context.req.param('id'))
+      const changed = await runtime.jobs.cancel(id)
+      const job = await runtime.jobs.get(id)
+      if (!job) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such job execution.')
+      return context.json({ contractVersion: 1, changed, job })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/jobs/:id/retry', async context => {
+    try {
+      await managementBody(context.req.raw, 'jobAction')
+      const job = await runtime.jobs.retry(requireJobId(context.req.param('id')))
+      return context.json({ contractVersion: 1, changed: true, job })
+    } catch (error) { return handleError(context, error) }
+  })
 }
 
 async function managementBody<K extends ManagementInputName>(request: Request, name: K) {

@@ -113,7 +113,7 @@ const schemas: Record<string, Schema> = {
   RedirectScopeResponse: envelope({ scope: ref('RedirectScope') }),
   RedirectScopeDeleteResponse: envelope({ deleted: { const: true }, id: str }),
   JobAttempt: obj({ attempt: int, startedAt: str, finishedAt: str, status: str, error: json }, ['attempt', 'startedAt', 'status']),
-  JobExecution: obj({ id: str, name: str, status: { enum: ['queued', 'running', 'succeeded', 'failed', 'cancelled'] }, scheduledAt: str, startedAt: str, completedAt: str, attempts: int, retryAvailable: bool, progress: json, result: json, error: obj({ code: str, message: str }), actor: obj({ type: { enum: ['user', 'system'] }, id: str }, ['type']), attemptHistory: list(ref('JobAttempt')) }, ['id', 'name', 'status', 'scheduledAt', 'attempts']),
+  JobExecution: obj({ id: str, name: str, status: { enum: ['queued', 'running', 'succeeded', 'failed', 'cancelled'] }, scheduledAt: str, priority: { type: 'integer', minimum: 0, maximum: 10 }, startedAt: str, completedAt: str, attempts: int, retryAvailable: bool, progress: json, result: json, error: obj({ code: str, message: str }), actor: obj({ type: { enum: ['user', 'system'] }, id: str }, ['type']), attemptHistory: list(ref('JobAttempt')) }, ['id', 'name', 'status', 'scheduledAt', 'attempts']),
   JobsResponse: envelope(paginated(ref('JobExecution'))),
   JobResponse: envelope({ job: ref('JobExecution') }),
   JobActionResponse: envelope({ changed: bool, job: ref('JobExecution') }, ['contractVersion', 'changed']),

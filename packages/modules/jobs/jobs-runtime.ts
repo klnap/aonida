@@ -17,6 +17,11 @@ const maxInputBytes = 64 * 1024
 const maxProgressBytes = 8 * 1024
 const maxResultBytes = 32 * 1024
 
+function jobPriority(value: number = 0) {
+  if (!Number.isInteger(value) || value < 0 || value > 10) throw new RangeError('Job priority must be an integer from 0 to 10.')
+  return value
+}
+
 function canRetry(record: StoredJobExecution, registry: ReadonlyMap<string, JobDefinition>) {
   const definition = registry.get(record.name)
   return record.status === 'failed' && record.attempts < 100 && !!definition && definition.manualRetry !== false
@@ -24,7 +29,7 @@ function canRetry(record: StoredJobExecution, registry: ReadonlyMap<string, JobD
 
 function executionResult(record: StoredJobExecution, registry: ReadonlyMap<string, JobDefinition>): JobExecution {
   return {
-    id: record.id, name: record.name, status: record.status, scheduledAt: record.scheduledAt,
+    id: record.id, name: record.name, status: record.status, scheduledAt: record.scheduledAt, priority: record.priority ?? 0,
     ...(record.startedAt ? { startedAt: record.startedAt } : {}), ...(record.completedAt ? { completedAt: record.completedAt } : {}),
     attempts: record.attempts, ...(record.progress !== undefined ? { progress: record.progress as JobProgress } : {}),
     ...(record.result !== undefined ? { result: record.result } : {}), ...(record.error ? { error: record.error } : {}),
@@ -44,7 +49,7 @@ export function createJobTransactionAPI(definitions: readonly JobDefinition[], j
       const scheduled = options.runAt ?? new Date()
       if (!Number.isFinite(scheduled.getTime())) throw new TypeError('Job scheduled time must be a valid Date.')
       if (options.idempotencyKey !== undefined && (options.idempotencyKey.length < 1 || options.idempotencyKey.length > 200)) throw new RangeError('Job idempotency keys must be 1-200 characters.')
-      const record = await jobs.enqueue({ id: randomUUID(), name, input, scheduledAt: scheduled.toISOString(), maxAttempts: definition.maxAttempts ?? 3,
+      const record = await jobs.enqueue({ id: randomUUID(), name, input, scheduledAt: scheduled.toISOString(), priority: jobPriority(options?.priority), maxAttempts: definition.maxAttempts ?? 3,
         ...(options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}), actorType: 'system' })
       return executionResult(record, registry)
     },
@@ -57,11 +62,25 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
   onMaintenance?: () => Promise<void>,
   getApp?: () => App,
   contentOptions: { readonly pagination?: PaginationConfig; readonly cursorSecret?: string } = {},
+  operator?: () => string | undefined,
 ): JobsAPI {
   const jobs = database?.jobs
   const store = () => {
     if (!jobs) throw new OperationError('QUEUE_NOT_CONFIGURED', 'Configure a durable Jobs database capability before enqueueing or managing jobs.')
     return jobs
+  }
+  // Unscoped server calls are trusted. A request must retain its live administrator grant
+  // until the execution transition commits, even when called without HTTP.
+  const manage = async <T>(work: (store: Pick<NonNullable<DatabaseAdapter['jobs']>, 'get' | 'attempts' | 'retry' | 'requestCancel'>) => Promise<T>) => {
+    const user = operator?.()
+    if (user === undefined) return work(store())
+    if (!database) return work(store())
+    return database.transaction(async tx => {
+      const current = await tx.accessControl?.getUserAuthorization(user, 'share')
+      if (!current?.superAdmin || current.status !== 'active' || !tx.jobs)
+        throw new OperationError('RECORD_ACCESS_DENIED', 'Job administration requires an active administrator.')
+      return work(tx.jobs)
+    })
   }
   const notifyTerminal = async (record: StoredJobExecution, status: 'succeeded' | 'failed') => {
     try { await onTerminal?.(record, status) }
@@ -77,7 +96,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     const parsed = parseJobInput(definition, value)
     return { definition, input: JSON.parse(encodeJson(parsed, maxInputBytes, 'Job input')) as JsonValue }
   }
-  const enqueue = async (name: string, value: unknown, runAt?: Date, options?: { executionId?: string; idempotencyKey?: string; actor?: { type: 'user' | 'system'; id?: string } }) => {
+  const enqueue = async (name: string, value: unknown, runAt?: Date, options?: { priority?: number; executionId?: string; idempotencyKey?: string; actor?: { type: 'user' | 'system'; id?: string } }) => {
     const { definition, input } = validate(name, value)
     if (options?.actor?.type === 'user' && (!options.actor.id || !definition.authorize)) {
       throw new OperationError('INVALID_OPERATION', 'User initiated jobs require a registered authorization check for execution time.')
@@ -87,7 +106,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     if (options?.idempotencyKey !== undefined && (options.idempotencyKey.length < 1 || options.idempotencyKey.length > 200)) throw new RangeError('Job idempotency keys must be 1-200 characters.')
     const id = options?.executionId ?? randomUUID()
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) throw new TypeError('Job execution IDs must be UUID v4 values.')
-    return toExecution(await store().enqueue({ id, name, input, scheduledAt: scheduled.toISOString(), maxAttempts: definition.maxAttempts ?? 3,
+    return toExecution(await store().enqueue({ id, name, input, scheduledAt: scheduled.toISOString(), priority: jobPriority(options?.priority), maxAttempts: definition.maxAttempts ?? 3,
       ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}), ...(options?.actor ? { actorType: options.actor.type, ...(options.actor.id ? { actorId: options.actor.id } : {}) } : {}) }))
   }
   const createGroup = async (kind: 'batch' | 'chain', items: readonly { name: string; input: unknown }[]) => {
@@ -259,16 +278,16 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
       const result = await store().list({ pagination: plan, ...(contentOptions.cursorSecret ? { cursorSecret: contentOptions.cursorSecret } : {}), ...(options?.status ? { status: options.status } : {}) })
       return { results: result.rows.map(toExecution), pagination: result.pagination as PaginationResult<P> }
     },
-    cancel: id => store().requestCancel(id),
-    async retry(id) {
-      const current = await store().get(id)
+    cancel: id => manage(db => db.requestCancel(id)),
+    retry: id => manage(async db => {
+      const current = await db.get(id)
       if (!current || !canRetry(current, registry)) {
         throw new OperationError('INVALID_OPERATION', 'This job cannot be retried. Reconcile any uncertain content operation before starting another transfer.')
       }
-      const record = await store().retry(id)
+      const record = await db.retry(id, current.attempts)
       if (!record) throw new OperationError('INVALID_OPERATION', 'Only failed jobs can be retried.')
-      return toExecution(record)
-    },
+      return { ...toExecution(record), attemptHistory: await db.attempts(id) }
+    }),
     async createSchedule(input) {
       const { definition, input: payload } = validate(input.name, input.input)
       const timeZone = input.timeZone ?? (await database?.localization?.read())?.defaultSchedulingTimeZone ?? 'UTC'

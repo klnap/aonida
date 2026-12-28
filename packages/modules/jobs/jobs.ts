@@ -72,6 +72,8 @@ export class JobError extends Error {
 export interface JobEnqueueOptions {
   /** Stable execution identity supplied by trusted server integrations that pre-register private artifacts. */
   readonly executionId?: string
+  /** Integer from 0 to 10. Each point gives due work a one-minute ordering advantage. */
+  readonly priority?: number
   readonly runAt?: Date
   readonly idempotencyKey?: string
   readonly actor?: { readonly type: 'user' | 'system'; readonly id?: string }
@@ -79,7 +81,7 @@ export interface JobEnqueueOptions {
 
 /** Transaction-bound job writes for trusted lifecycle hooks. Enqueue is committed or rolled back with the surrounding operation. */
 export interface JobTransactionAPI {
-  enqueue(name: string, input: unknown, options?: { readonly runAt?: Date; readonly idempotencyKey?: string }): Promise<JobExecution>
+  enqueue(name: string, input: unknown, options?: Pick<JobEnqueueOptions, 'runAt' | 'priority' | 'idempotencyKey'>): Promise<JobExecution>
 }
 
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
@@ -89,6 +91,7 @@ export interface JobExecution {
   readonly name: string
   readonly status: JobStatus
   readonly scheduledAt: string
+  readonly priority?: number
   readonly startedAt?: string
   readonly completedAt?: string
   readonly attempts: number

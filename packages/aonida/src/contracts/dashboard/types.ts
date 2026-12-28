@@ -10,6 +10,7 @@ export interface DashboardJobAttempt {
   readonly error?: { readonly code: string; readonly message: string }
 }
 export interface DashboardJobExecution {
+  readonly priority?: number
   readonly id: string
   readonly name: string
   readonly status: DashboardJobStatus

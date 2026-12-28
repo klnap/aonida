@@ -4,6 +4,7 @@ import { compilePostgresSchema } from '../../src/database/postgres/schema.js'
 import { DashboardClient } from '../../src/dashboard/api/client.js'
 import { expect } from 'vite-plus/test'
 import { createAppHost } from '../../src/application/instance.js'
+import { atApiPath } from '../../src/api/route-prefix.js'
 import { createAdminAPI } from '../../src/api/admin-api.js'
 import Categories from '../../../../apps/playground/models/categories.js'
 import { migrate } from '../../src/database/postgres/migrations.js'
@@ -13,7 +14,6 @@ import {
   withDatabase,
 } from '../../../../tooling/testing/postgres/support.js'
 const origin = 'http://127.0.0.1:4178'
-const base = '/api/admin/management/v1/'
 export async function indexSearch({ sql, url }, models = [Categories]) {
   const { preparePostgresSearch, backfillPostgresSearch } =
     await import('../../src/database/postgres/index.js')
@@ -40,6 +40,7 @@ export async function scenario(
     queryPlayground = false,
     discovery = false,
     productionAPI = false,
+    apiPath = '/api',
     contentAPI,
     accessManagement,
   } = {},
@@ -82,7 +83,9 @@ export async function scenario(
           },
         },
       })
-      const api = createAdminAPI(services, {
+      const base = apiPath + '/admin/management/v1/'
+      const api = atApiPath(createAdminAPI(services, {
+        apiPath,
         authentication: auth,
         runRequest: host.runRequest,
         execute: host.app.api.execute,
@@ -93,7 +96,7 @@ export async function scenario(
         allowLocalSearch: discovery,
         allowLocalEditorialFeed: discovery,
         comments,
-      })
+      }), apiPath)
       async function login(address, dashboard = false) {
         const response = await authentication.handle(
           new Request(origin + '/api/auth/sign-in/email', {
@@ -112,7 +115,7 @@ export async function scenario(
         )
       }
       function dashboardClient(cookie) {
-        return new DashboardClient(origin + '/api/admin', (url, init) => {
+        return new DashboardClient(origin + apiPath + '/admin', (url, init) => {
           const headers = new Headers(init.headers)
           headers.set('cookie', cookie)
           headers.set('origin', origin)
