@@ -40,6 +40,7 @@
       "aonida/execution/*": [
         "./src/execution/*"
       ],
+      "aonida/i18n": ["./src/i18n/index.tsx"],
       "aonida/email": [
         "./src/providers/email/index.ts"
       ],

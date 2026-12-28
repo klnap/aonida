@@ -1,3 +1,4 @@
+import { renderNotificationEmail } from './localized-email.js'
 import { z } from 'zod'
 import { Job, JobError } from '../jobs/jobs.js'
 import type { JsonValue } from 'aonida/models'
@@ -34,9 +35,10 @@ export function createNotificationEmailJob(registry: NotificationRegistry,
       if (!/^[^\s@<>\r\n]+@[^\s@<>\r\n]+\.[^\s@<>\r\n]+$/.test(recipient.email) || recipient.email.length > 320) {
         throw new JobError('The active notification recipient has an invalid email address.', { retryable: false, code: 'NOTIFICATION_RECIPIENT_INVALID' })
       }
-      const email = definition.email
-      const message = { data: input.data, resource }
-      const result = await app.email.send({ to: recipient.email, subject: email.subject(message), react: email.render(message) })
+      const { subject, html, text } = await renderNotificationEmail(input.type, definition.email, {
+        data: input.data, resource, ...(recipient.locale && { locale: recipient.locale }),
+      })
+      const result = await app.email.send({ to: recipient.email, subject, html, text })
       if (!result.accepted || result.rejectedRecipients?.some(address => address.toLowerCase() === recipient.email.toLowerCase())) {
         throw new JobError('The email provider did not accept the notification message.', { retryable: true, code: 'EMAIL_DELIVERY_FAILED' })
       }

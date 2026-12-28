@@ -51,7 +51,9 @@ export class NotificationRegistry {
           !definition.channels.length || new Set(definition.channels).size !== definition.channels.length ||
           definition.channels.some(channel => channel !== 'inApp' && channel !== 'email') ||
           !/^([a-z][a-z0-9_-]*\.)+[a-z][a-zA-Z0-9_-]*$/.test(definition.messageKey) || typeof definition.validate !== 'function' ||
-          definition.channels.includes('email') && (!definition.email || typeof definition.email.subject !== 'function' || typeof definition.email.render !== 'function')) {
+          definition.channels.includes('email') && (!definition.email || ('present' in definition.email
+            ? typeof definition.email.present !== 'function' || definition.email.owner !== (definition.owner ? 'module:' + definition.owner : 'application')
+            : typeof definition.email.subject !== 'function' || typeof definition.email.render !== 'function'))) {
         throw new OperationError('INVALID_CONFIG', `Invalid or duplicate notification definition "${definition.name}".`)
       }
       this.#definitions.set(definition.name, Object.freeze({ ...definition, channels: [...definition.channels] }))
