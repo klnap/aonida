@@ -1,3 +1,5 @@
+import { nativeNotificationTypes } from './builtins.js'
+import { emailOverrides, type Contribution } from './overrides.js'
 import { isNotificationTransport } from './channel-types.js'
 import type { ChannelDefinition, DeliveryIdentity, DeliveryAttempt, DeliveryStatus, ExtensionChannel } from './channel-types.js'
 import { enqueueChannel } from './channel-delivery.js'
@@ -50,8 +52,11 @@ export class NotificationRegistry {
 
   readonly #channels = new Map<string, ChannelDefinition>()
 
+  readonly email: ReturnType<typeof emailOverrides>
+
   constructor(definitions: readonly RegisteredNotification[] = [],
-    extensions: readonly { readonly owner: string; readonly channel: ChannelDefinition }[] = []) {
+    extensions: readonly { readonly owner: string; readonly channel: ChannelDefinition }[] = [],
+    overrides: readonly Contribution[] = []) {
     const owners = new Map<string, string>()
     for (const { owner, channel } of extensions) {
       const id = channel?.id
@@ -77,11 +82,20 @@ export class NotificationRegistry {
       }
       this.#definitions.set(definition.name, Object.freeze({ ...definition, channels: [...definition.channels] }))
     }
+    this.email = emailOverrides(this.#definitions, overrides)
   }
 
   channel(id: string) { return this.#channels.get(id) }
   get hasExtensions() { return this.#channels.size > 0 }
-  get(name: string): NotificationDefinition | undefined { return this.#definitions.get(name) }
+  get(name: string): RegisteredNotification | undefined { return this.#definitions.get(name) }
+  queued(type: string, owner: string | undefined) {
+    const current = this.#definitions.get(type)
+    if (!current || current.owner === owner) return current
+    // Older jobs lack ownership evidence. Only the reserved native module can prove its original identity.
+    if (owner === undefined && current.owner === 'inboxNotifications' &&
+        nativeNotificationTypes.some(item => item.name === type && item.validate === current.validate)) return current
+    return undefined
+  }
   all(): readonly NotificationDefinition[] { return [...this.#definitions.values()] }
   categories(emailDeliveryConfigured = false): readonly string[] { return [...new Set(this.describe(emailDeliveryConfigured).map(item => item.category))].sort() }
   describe(emailDeliveryConfigured = false): readonly NotificationTypeInfo[] { return this.all().flatMap(({ name, category, channels, optional, messageKey, email }) => {
@@ -159,11 +173,12 @@ export function createNotificationAPI(registry: NotificationRegistry, storage: N
           if (outcome === 'created') created++
           for (const channel of extensions) {
             if (!tx?.jobs || !target.deliveries) throw new OperationError('QUEUE_NOT_CONFIGURED', 'Channel delivery requires durable notification and job storage.')
-            await enqueueChannel(tx.jobs, { recipientId: userId, type: input.type, data: input.data, resource }, occurrence, channel)
+            await enqueueChannel(tx.jobs, { ...(definition.owner && { owner: definition.owner }), recipientId: userId, type: input.type, data: input.data, resource }, occurrence, channel)
           }
           if (email) {
             if (!tx?.jobs) throw new OperationError('QUEUE_NOT_CONFIGURED', 'Notification email requires configured durable job storage.')
             await emailDelivery!.enqueue(tx, {
+              ...(definition.owner && { owner: definition.owner }),
               recipientId: userId, type: input.type, data: input.data, resource,
               idempotencyKey: `${occurrence}:email`, legacyKey: `${input.idempotencyKey}:email`,
             })
