@@ -18,6 +18,17 @@ Only a visible Dashboard interaction reported by a same-origin session check ren
 
 Password and code endpoints use PostgreSQL counters for the network and principal where available. Login allows five attempts per minute, code delivery three per minute and recovery requests three per five minutes. Configure trusted proxy handling for your ingress. Without a trusted client address, traffic can share a fallback budget. A mailbox code expires after five minutes, allows three attempts and requires the initiating browser. A password reset link expires after one hour. Completed resets consume the proof and retire sessions in the same transaction. Production combined login requires independent [operator recovery](cli-and-diagnostics.md#local-account-recovery).
 
+### Interactive sign-in
+
+Register trusted server adapters in `authentication.signInMethods`. Give each one a unique `id`, an `owner`, a display `label`, an HTTPS `issuer` and `authorizationEndpoint`, a `clientId` and two callbacks. Only IDs and labels reach Dashboard discovery.
+
+- `exchange({ code, redirectURI, codeVerifier })` redeems the code with the configured provider using PKCE. Validate the response, issuer, audience and subject with the provider SDK before returning `{ issuer, subject }`. Keep client secrets inside the server adapter.
+- `linkedUserId(subject)` resolves the verified subject in this issuer's explicit account mapping. Return the existing native user ID or `undefined`. Never link by matching email or accept provider role claims.
+
+Register the exact callback at the application origin plus the API prefix and `/auth/sign-in/interactive/callback`. For example, with API path `/backend` and Dashboard path `/studio`, the callback is `/backend/auth/sign-in/interactive/callback` and success returns to `/studio/`. Multiple methods require providers to return the matching `iss` parameter. Exclude callback query strings from access logs.
+
+Dashboard starts a five-minute, single-use flow bound to the browser. When email verification is required, the native mailbox code must match the linked account. Restart sign-in after a failed exchange. Removing a method prevents further callbacks. Revoke existing sessions separately if access must end immediately. Host `identityProviders` continue to resolve existing sessions independently.
+
 ### Use Cases
 
 - **An employee leaves.** Disable the account through Management with its current version. Check the resulting status and session inventory. Revoke independent API credentials as needed. Review direct assignments and team grants before reactivation. Removing a role does not remove another source of the same permission.

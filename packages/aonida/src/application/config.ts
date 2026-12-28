@@ -39,6 +39,7 @@ export interface AppConfig extends Omit<AppDefinition, 'database' | 'dashboard' 
   readonly administration?: { readonly readOnly?: boolean }
   readonly delivery?: { readonly localAssetIds?: readonly string[]; readonly outbox?: Omit<NonNullable<PostgresOptions['outbox']>, 'logger'> }
   readonly authentication?: {
+    readonly signInMethods?: readonly import('../../../modules/auth/interactive-sign-in.js').SignInMethod[]
     readonly identityProviders?: Readonly<Record<string, import('../../../modules/auth/authentication.js').IdentityProvider>>
     readonly baseURL?: string
     readonly trustedOrigins?: readonly string[]
@@ -132,7 +133,7 @@ export function Config(input: ConfigInput) {
   if (input.authentication !== undefined) checkKeys(input.authentication, 'authentication', {
     baseURL: true, trustedOrigins: true, secret: true, email: true,
     passwordRecovery: true, blockedPasswordSha256: true, checkBreachedPasswords: true, legacyPasswordUntil: true,
-    identityProviders: true, emailOtp: true, requireEmailCode: true, authorizePasswordRecovery: true, trustedProxyHeader: true,
+    signInMethods: true, identityProviders: true, emailOtp: true, requireEmailCode: true, authorizePasswordRecovery: true, trustedProxyHeader: true,
   })
   if (input.providers !== undefined) checkKeys(input.providers, 'providers', { queue: true, cache: true, storage: true, translation: true, email: true, upload: true })
   if (input.providers?.queue !== undefined && typeof input.providers.queue?.start !== 'function')
