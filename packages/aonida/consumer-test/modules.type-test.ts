@@ -1,4 +1,4 @@
-import { Notification } from 'aonida/notifications'
+import { Notification, NotificationOverride } from 'aonida/notifications'
 import { createApp, Config, Module, type ModulePeers } from 'aonida'
 import { z } from 'zod'
 
@@ -189,3 +189,21 @@ Config({ modules: [Exporters], extensions: [Exporters.extend({ formats: [{ name:
 Exporters.extend({ reports: [] })
 // @ts-expect-error invalid contributor input
 Exporters.extend({ formats: [{ name: 'sheet', precision: 'thin' }] })
+
+const shipment = Notification({
+  name: 'orders.shipped', category: 'orders', channels: ['inApp', 'email'],
+  messageKey: 'modules.orders.shipped',
+  validate: (input): input is { number: string } =>
+    typeof input === 'object' && input !== null && 'number' in input && typeof input.number === 'string',
+  email: { owner: 'module:orders', present: ({ data }) => ({ subject: data.number, preview: 'Sent', body: 'Sent' }) },
+})
+Module({ name: 'orders', notifications: [shipment] })
+Module({ name: 'brand', notificationOverrides: [NotificationOverride(shipment, {
+  owner: 'orders', channel: 'email', locale: 'pl',
+  email: { owner: 'module:brand', present: ({ data }) => ({ subject: data.number, preview: 'Wysłano', body: 'Wysłano' }) },
+})] })
+NotificationOverride(shipment, {
+  owner: 'orders', channel: 'email',
+  // @ts-expect-error a presentation cannot change the event payload
+  email: { owner: 'module:brand', present: ({ data }: { data: { number: number } }) => ({ subject: String(data.number), preview: 'Sent', body: 'Sent' }) },
+})

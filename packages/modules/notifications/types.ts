@@ -32,6 +32,7 @@ export interface NotificationEmailTemplate<T = Readonly<Record<string, unknown>>
 }
 
 export interface NotificationEmailJobInput {
+  readonly owner?: string
   readonly recipientId: string
   readonly type: string
   readonly data: Readonly<Record<string, unknown>>
