@@ -18,6 +18,8 @@ export async function recordDevelopment(attempt: DevelopmentAttempt) {
   try {
     await mkdir(join(process.cwd(), '.aonida'), { recursive: true, mode: 0o700 })
     const previous = await developmentStatus()
+    const previousRevision = 'revision' in previous ? previous.revision : undefined
+    if (attempt.revision !== undefined && previousRevision !== undefined && attempt.revision < previousRevision) return
     const recovered = previous.status === 'failed' || previous.status === 'starting' && previous.recovering
     await writeFile(temp, JSON.stringify({ ...attempt, pid: Number(process.env.AONIDA_DEV_SUPERVISOR ?? process.pid), time: Date.now(), recovering: recovered }),
       { flag: 'wx', mode: 0o600 })

@@ -138,6 +138,10 @@ test('development recovery distinguishes a resolved restart from stale or untrus
       expect(await developmentStatus()).toMatchObject({
         status: 'failed', revision: 3, activeRevision: 1, workerPid: process.pid, runtime: 'last_started',
       })
+      await recordDevelopment({ phase: 'configuration', revision: 4 })
+      await recordDevelopment({ phase: 'ready', revision: 3, activeRevision: 3, workerPid: process.pid })
+      expect(await developmentStatus()).toMatchObject({ status: 'starting', phase: 'configuration', revision: 4 })
+      expect(await developmentStatus()).not.toHaveProperty('activeRevision')
       expect(await readdir(join(root, '.aonida'))).toEqual(['development.json'])
       await chmod(path, 0o644)
       expect((await developmentStatus()).status).toBe('unavailable')

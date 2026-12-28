@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vite-plus/test'
 import { DevelopmentHost } from './development-host.js'
+import { invalidateDevelopmentHostAfterFacadeReload } from './development-watch.js'
 
 function resource() { return { close: vi.fn(async () => {}) } }
 
@@ -49,4 +50,17 @@ test('failed candidates keep the active host and late starts cannot replace a ne
   expect(start).toHaveBeenCalledTimes(4)
   await host.close()
   expect(c.close).toHaveBeenCalledTimes(1)
+})
+
+test('facade reload exit invalidates an exited worker before the next acquire', async () => {
+  const start = vi.fn(async () => resource())
+  const host = new DevelopmentHost(start)
+  const first = await host.acquire()
+  expect(first).toBeDefined()
+  expect(invalidateDevelopmentHostAfterFacadeReload(76, 76, () => host.invalidate())).toBe(true)
+  expect(invalidateDevelopmentHostAfterFacadeReload(0, 76, () => host.invalidate())).toBe(false)
+  const next = await host.acquire()
+  expect(next?.resource).not.toBe(first?.resource)
+  expect(start).toHaveBeenCalledTimes(2)
+  await host.close()
 })
