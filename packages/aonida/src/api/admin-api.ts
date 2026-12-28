@@ -526,7 +526,22 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const comments = actor?.type === 'user' && runtime.database?.documents.comments && await options.comments?.(context.req.raw, actor)
     for (const cookie of setCookies) context.header('Set-Cookie', cookie, { append: true })
     const schema = projectSchema(runtime.schema, project)
-    return context.json({ ...schema, ...(administrator ? {} : { models: roleModels ?? [] }), project, projectInitialized: project.initialized,
+    const visibleModels = administrator ? schema.models : roleModels ?? []
+    const storage = runtime.config.providers?.storage ?? {}
+    const transport = administrator ? runtime.config.providers?.upload : undefined
+    const uploads = new Map(runtime.schema.models.map(model => [model.id, model.upload]))
+    const dashboardModels = visibleModels.map(model => {
+      if (!model.upload || !administrator && !model.access?.mediaUpload) return model
+      const upload = uploads.get(model.id)
+      if (!upload?.destinations) return model
+      const destinations = upload.destinations.filter(name => {
+        const adapter = storage[name]
+        return adapter && (!transport || adapter.id === transport.storage && adapter.capabilities.directUpload)
+      })
+      const defaultDestination = destinations.find(name => storage[name]?.id === upload.storage)
+      return { ...model, upload: { ...model.upload, destinations, ...(defaultDestination && { defaultDestination }) } }
+    })
+    return context.json({ ...schema, models: dashboardModels, project, projectInitialized: project.initialized,
       authentication: authenticationState, administrator, dashboardI18n,
       ...(avatars && runtime.database?.accessControl?.replaceAvatar ? { avatars: true } : {}),
       teamActivity: await runtime.database?.accessControl?.teamActivity?.(actor.id.replace(/^user:/, '')) ?? [],
@@ -1823,7 +1838,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       if (!model.upload) throw new OperationError('INVALID_OPERATION', `Model "${model.id}" is not an upload collection.`)
-      const params = requireSearch(context.req.url, ['filename', 'kind', 'kinds'])
+      const params = requireSearch(context.req.url, ['filename', 'kind', 'kinds', 'destination'])
       const filename = params.get('filename')
       if (!filename) throw new OperationError('INVALID_OPERATION', 'filename is required.')
       const kind = params.get('kind') as MediaKind | null
@@ -1831,7 +1846,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const kinds = mediaKindList(params.get('kinds'))
       const body = context.req.raw.body
       if (!body) throw new OperationError('INVALID_OPERATION', 'Upload body is required.')
-      const uploaded = await runtime.media.upload({ model: model.id, filename, contentType: context.req.header('content-type') ?? 'application/octet-stream',
+      const uploaded = await runtime.media.upload({ model: model.id, filename, ...(params.has('destination') && { destination: params.get('destination')! }), contentType: context.req.header('content-type') ?? 'application/octet-stream',
         body, data: {}, ...(kind ? { kind } : {}), ...(kinds ? { kinds } : {}), context: dashboardContext })
       const response: ManagementMediaUploadResponse = { contractVersion: 1, model: model.id, id: uploaded.document.id, file: uploaded.file }
       return context.json(response, 201)
@@ -3165,8 +3180,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         const result = await api.find({ model: model.id, stage, pagination: { mode: 'page', page: plan.page, limit: plan.limit, total: true },
           ...(locale ? { locale, allLocales: stage === 'draft' || allLocales } : {}),
           ...(search && titleField ? { where: { [titleField.name]: { contains: search } } } : {}), context: dashboardContext })
+        const project = result.results.length && definition.localization !== 'none' ? await db.localization?.read() : undefined
+        const locales = project ? effectiveModelLocales(definition, project) : []
         const findings = await inspectHealthPage(db, api, runtime.schema, runtime.richText, definition, result.results.map(row => row.id),
-          stage, allLocales ? undefined : locale, dashboardContext, canInspect)
+          stage, locales, allLocales ? undefined : locale, dashboardContext, canInspect)
         const rows = result.results.flatMap(document => {
           const title = titleField && typeof document[titleField.name] === 'string' ? String(document[titleField.name]) : document.id
           const issues = findings.get(document.id)!.filter(issue => (!severity || issue.severity === severity) && (!category || healthCategory(issue) === category))
@@ -3238,7 +3255,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.post('/api/admin/media/upload-intents', async context => {
     try {
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['model', 'filename', 'contentType', 'size'])
+      assertKeys(body, ['model', 'filename', 'contentType', 'size', 'destination'])
       if (typeof body.size !== 'number' || !Number.isSafeInteger(body.size)) throw new OperationError('INVALID_OPERATION', 'The upload size is invalid.', { errorReason: 'uploadTooLarge' })
       const actor = currentActor()
       if (!actor) throw new OperationError('INVALID_OPERATION', 'An authenticated actor is required.')
@@ -3246,6 +3263,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const origin = options.origin ?? context.req.header('origin') ?? ''
       const apiBase = origin ? new URL(`${(options.apiPath ?? '/api').replace(/\/$/, '')}/`, origin).toString() : ''
       return context.json(await runtime.media.createUploadTransfer({ model: requiredString(body.model, 'model'), filename: requiredString(body.filename, 'filename'),
+        ...(body.destination !== undefined && { destination: requiredString(body.destination, 'destination') }),
         contentType: requiredString(body.contentType, 'contentType'), size: body.size, subject: actor.id, origin: apiBase }), 201)
     } catch (error) { return handleError(context, error) }
   })
@@ -3335,7 +3353,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       if (!model.upload) return errorResponse(context, 400, 'UPLOAD_DISABLED', `Model "${model.id}" is not an upload collection.`)
-      const params = requireSearch(context.req.url, ['filename', 'kind', 'kinds'])
+      const params = requireSearch(context.req.url, ['filename', 'kind', 'kinds', 'destination'])
       const filename = params.get('filename')
       const kind = params.get('kind') as MediaKind | null
       const kinds = mediaKindList(params.get('kinds'))
@@ -3343,7 +3361,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (!filename) return errorResponse(context, 400, 'INVALID_FILENAME', 'A filename query parameter is required.')
       const body = context.req.raw.body
       if (!body) return errorResponse(context, 400, 'BODY_REQUIRED', 'Upload body is required.')
-      const uploaded = await runtime.media.upload({ model: model.id, filename, contentType: context.req.header('content-type') ?? 'application/octet-stream', body, data: {}, ...(kind ? { kind } : {}), ...(kinds ? { kinds } : {}), context: dashboardContext })
+      const uploaded = await runtime.media.upload({ model: model.id, filename, ...(params.has('destination') && { destination: params.get('destination')! }), contentType: context.req.header('content-type') ?? 'application/octet-stream', body, data: {}, ...(kind ? { kind } : {}), ...(kinds ? { kinds } : {}), context: dashboardContext })
       return context.json(await readDocumentResult(runtime, model, uploaded.document.id, undefined, 'draft'), 201)
     } catch (error) { return handleError(context, error) }
   })

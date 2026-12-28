@@ -2556,6 +2556,10 @@ export function CreateDocumentForm(props: {
     return () => cancelAnimationFrame(frame)
   }, [saving, setFocus, props.model, t])
   const upload = props.model.upload
+  const [choice, setChoice] = useState('')
+  const destinations = upload?.destinations
+  const destination = destinations?.length === 1 ? destinations[0] : destinations?.includes(choice) ? choice : upload?.defaultDestination
+  const needsDestination = destinations !== undefined && !destination
   const description = upload
     ? t('editor.document.creatingThenUpload')
     : props.model.publishing ? t('editor.document.creatingDraft') : t('editor.document.creationValidation')
@@ -2571,7 +2575,7 @@ export function CreateDocumentForm(props: {
 
   const submit = form.handleSubmit(async values => {
     const actions = dashboardActions(props.model)
-    if (!actions.create || props.duplicate && !actions.duplicate || inFlight.current || committed.current || (upload && !file)) return
+    if (!actions.create || props.duplicate && !actions.duplicate || inFlight.current || committed.current || (upload && (!file || needsDestination))) return
     const title = props.model.fields.find(field => field.name === props.model.titleField && field.required && field.type === 'text')
     if (!upload && title && (typeof values[title.name] !== 'string' || !values[title.name].trim())) {
       form.setError(title.name, { type: 'required' }, { shouldFocus: true })
@@ -2585,7 +2589,7 @@ export function CreateDocumentForm(props: {
       const data = persistedStructureData(props.model.fields, values)
       for (const field of props.model.fields) if (field.type === 'identifier' && data[field.name] === '') delete data[field.name]
       const input = { ...(props.duplicate && { duplicate: true as const }), ...(props.locale ? { locale: props.locale } : {}), ...(props.model.hierarchy ? { parentId: props.parentId ?? null } : {}), data }
-      const result = upload && file ? await props.client.uploadAsset(props.model.id, file)
+      const result = upload && file ? await props.client.uploadAsset(props.model.id, file, undefined, undefined, destination ? { destination } : {})
         : props.singleton ? await props.client.createSingleton(props.model.id, input) : await props.client.createDocument(props.model.id, input)
       document = result.document
       committed.current = true
@@ -2632,7 +2636,7 @@ export function CreateDocumentForm(props: {
   })
 
   const action = created ? <Button type="button" onClick={() => void openCreated(created)}><Icon icon={icons.action.openExternal} />{t('editor.document.openCreated')}</Button> :
-    <Button type="submit" form={formId} loading={saving} disabled={saving || created === null || Boolean(upload && !file)}><Icon icon={icons.action.create} />{submitLabel}</Button>
+    <Button type="submit" form={formId} loading={saving} disabled={saving || created === null || Boolean(upload && (!file || needsDestination))}><Icon icon={icons.action.create} />{submitLabel}</Button>
   const creationContext = { model: props.model.id, locale: props.locale, stage: 'draft' as const, canWrite: !saving && created === undefined, view: 'create' }
   const formContent = <form ref={formElement} id={formId} className={props.modal ? 'mx-auto grid w-full max-w-3xl gap-4 px-4 py-6 sm:px-8 sm:py-10' : 'mx-auto w-full max-w-[920px] pb-16'} onSubmit={event => void submit(event)}>
     <InjectionZone name="document.main.before" context={creationContext} />
@@ -2651,8 +2655,13 @@ export function CreateDocumentForm(props: {
         event.preventDefault()
         if (!inFlight.current && !committed.current && event.dataTransfer.files[0]) setFile(event.dataTransfer.files[0])
       }}>
+      {destinations && destinations.length > 1 && <Select value={destination ?? ''} onValueChange={setChoice} disabled={saving || created !== undefined}>
+        <Select.Trigger aria-label={t('media.destination')}><Select.Value placeholder={t('media.destination')} /></Select.Trigger>
+        <Select.Content>{destinations.map(name => <Select.Item key={name} value={name}>{name}</Select.Item>)}</Select.Content>
+      </Select>}
+      {destinations?.length === 0 && <Text size="small">{t('media.unavailableValue')}</Text>}
       <Label htmlFor={`${formId}-file`}>{t('editor.document.uploadFile')}</Label>
-      <Input id={`${formId}-file`} type="file" accept={upload.mimeTypes.join(',')} disabled={saving || created !== undefined}
+      <Input id={`${formId}-file`} type="file" accept={upload.mimeTypes.join(',')} disabled={destinations?.length === 0 || saving || created !== undefined}
         onChange={event => setFile(event.currentTarget.files?.[0] ?? null)} />
       {file && <Text size="small" className="wrap-anywhere">{file.name}</Text>}
     </div> : <SchemaFieldTabs model={props.model} active={activeTab} onChange={setActiveTab} errors={errors}

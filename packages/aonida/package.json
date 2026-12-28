@@ -291,6 +291,10 @@
     "./dashboard/assets/content-icons.js": {
       "types": "./dist/packages/aonida/src/dashboard/assets/content-icons.d.ts",
       "import": "./dist/packages/aonida/src/dashboard/assets/content-icons.js"
+    },
+    "./i18n": {
+      "types": "./dist/packages/aonida/src/i18n/index.d.ts",
+      "import": "./dist/packages/aonida/src/i18n/index.js"
     }
   },
   "bin": {

@@ -182,7 +182,7 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
           const baseURL = 'http://127.0.0.1:4178'
           const config = mode === 'root'
             ? { models: [article, topic] }
-            : { models: [], modules: [mode === 'package' ? catalog : Module({ name: 'catalog', models: [article, topic] })] }
+            : { models: [], modules: [mode === 'package' || mode === 'revoked' ? catalog : Module({ name: 'catalog', models: [article, topic] })] }
           const app = await createApp({ ...config, database: { url: process.env.DATABASE_URL, migrations: 'migrations' },
             authentication: { baseURL, secret: 'module-extraction-fixture-secret' } }, { production: false })
           try {
@@ -190,6 +190,10 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
             await app.withRequest(request, async ({ auth }) => {
               assert.equal(auth.actor?.type, 'user')
               const id = 'article_aaaaaaaaaaaaaaaaaaaaaaaaaa'
+              if (mode === 'revoked') {
+                await assert.rejects(app.api.findById({ model: 'article', id }), { code: 'RECORD_ACCESS_DENIED' })
+                return
+              }
               const draft = await app.api.findById({ model: 'article', id })
               const published = await app.api.findById({ model: 'article', id, stage: 'published' })
               assert.deepEqual({ id: draft.id, title: draft.title, topic: draft.topic },
@@ -225,6 +229,25 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
         expect(await sql`SELECT tableoid,id,title FROM product`).toEqual(before)
         await config('modules: [catalog, inventory]')
         extract('package')
+        await writeFile(join(cwd, 'revoke.mjs'), `
+          import assert from 'node:assert/strict'
+          import { createAppHost } from '${join(aonidaRepositoryRoot, 'packages/aonida/dist/packages/aonida/src/application/instance.js')}'
+          import { catalog } from '@sample/catalog'
+          const host = await createAppHost({
+            models: [], modules: [catalog({ enabled: false })],
+            database: { url: process.env.DATABASE_URL, migrations: 'migrations' },
+            authentication: { baseURL: 'http://127.0.0.1:4178', secret: 'module-extraction-fixture-secret' },
+          }, { production: false })
+          try {
+            const access = host.services.accessManagement
+            const [owner] = await access.lookupActiveUsers({ query: 'owner@example.test', limit: 1 })
+            const [reader] = await access.lookupActiveUsers({ query: 'reader@example.test', limit: 1 })
+            assert.ok(owner && reader && owner.id !== reader.id)
+            await access.assignRoles({ userId: reader.id, roleIds: [], actorId: owner.id })
+          } finally { await host.close() }
+        `)
+        execFileSync('bun', ['revoke.mjs'], { cwd, env: { ...process.env, DATABASE_URL: url } })
+        extract('revoked')
         const model = JSON.parse(invoke('models:inspect', 'product', '--storage', '--json'))
         expect(model.configuration.models[0]).toMatchObject({ module: 'catalog', migrationOwner: 'application', storage: { document: 'product' } })
         expect(JSON.parse(invoke('migration:status', '--module', 'inventory', '--json')).state).toBe('pending')

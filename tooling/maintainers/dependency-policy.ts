@@ -37,7 +37,7 @@ export const dep1: Acceptance = {
   remediation: 'DEP-1 · adopt a compatible upstream fix and verify rendering',
   assessment:
     'Inherited from 75817349. No patched 3.x. React escapes text in fixed templates. Conversion calls parseDocument, never getFeed or removeSubsets.',
-  exposure: '5c92c603a3aeed5ea80ad8350bb2ccc50e1fcd65e76592ea8496517babff2f2e',
+  exposure: '9accf1c39f68fbe60013c569e00adb0b5523aef440a5696d3754fdf0acfa4530',
 }
 
 function digest(files: string[], read: (path: string) => Buffer = readFileSync) {
