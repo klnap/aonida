@@ -1,7 +1,8 @@
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Executor } from 'aonida/database/postgres/types'
 import type { SQL } from 'aonida/database/postgres/orm/sql'
-import type { NotificationPage, NotificationRecord, NotificationResource, StoredNotificationInput, NotificationStorage } from '../types.js'
+import type { NotificationChannel, NotificationPage, NotificationRecord, NotificationResource, StoredNotificationInput, NotificationStorage } from '../types.js'
+import { postgresNotificationDeliveries } from './deliveries.js'
 
 type Row = Record<string, unknown>
 const rows = async (db: Executor, query: SQL) => await db.execute(query) as Row[]
@@ -94,7 +95,7 @@ export function postgresNotifications(db: Executor, activeUser: (id: string, loc
     },
     async preferences(recipientId) {
       const result = await rows(db, sql`select category, channel, enabled from public.cms_notification_preferences where ${activeRecipient(recipientId)} order by category, channel`)
-      return result.map(row => ({ category: String(row.category), channel: row.channel as 'inApp' | 'email', enabled: row.enabled === true }))
+      return result.map(row => ({ category: String(row.category), channel: row.channel as NotificationChannel, enabled: row.enabled === true }))
     },
     async savePreferences(recipientId, preferences) {
       const eligible = await rows(db, activeUser(recipientId, true))
@@ -111,5 +112,6 @@ export function postgresNotifications(db: Executor, activeUser: (id: string, loc
       ) select count(*)::int as count from deleted`)
       return Number(result[0]?.count ?? 0)
     },
+    deliveries: postgresNotificationDeliveries(db),
   }
 }

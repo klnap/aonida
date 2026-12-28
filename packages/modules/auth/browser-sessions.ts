@@ -201,16 +201,16 @@ export function browserSessions({ options, methods, pool, secret, lifetime, pass
       if (current?.status !== 'active') return
       const identifier = challengeId(current.id, reset)
       await client.query('DELETE FROM public.verification WHERE identifier = $1', [identifier])
-      await client.query(`INSERT INTO public.verification (id, identifier, value, "expiresAt")
-        VALUES ($1,$2,$3,clock_timestamp() + $4 * interval '1 second')`, [id, identifier, '0:' + proof, reset ? 3600 : 300])
-      return current
+      const issued = await client.query<{ expiresAt: Date }>(`INSERT INTO public.verification (id, identifier, value, "expiresAt")
+        VALUES ($1,$2,$3,clock_timestamp() + $4 * interval '1 second') RETURNING "expiresAt"`, [id, identifier, '0:' + proof, reset ? 3600 : 300])
+      return { ...current, expiresAt: issued.rows[0]!.expiresAt.toISOString() }
     })
     if (!user) return response
     try {
       const result = reset
-        ? await options.email!.sendTemplate({ kind: 'password-recovery', to: user.email,
-          data: { name: user.name, url: origin + (options.dashboardPath ?? '/dashboard') + '/reset-password#token=' + id + binding } })
-        : await options.email!.sendTemplate({ kind: 'email-otp', to: user.email, data: { otp, expiresInMinutes: 5 } })
+        ? await options.email!.sendTemplate({ kind: user.password ? 'password-recovery' : 'set-password', to: user.email,
+          data: { name: user.name, expiresAt: user.expiresAt, url: origin + (options.dashboardPath ?? '/dashboard') + '/reset-password#token=' + id + binding } })
+        : await options.email!.sendTemplate({ kind: 'email-otp', to: user.email, data: { otp, expiresInMinutes: 5, expiresAt: user.expiresAt } })
       if (!result.accepted) throw new Error('Rejected delivery.')
     } catch {
       options.logger({ level: 'error', component: 'authentication', event: reset ? 'recovery-email.failed' : 'otp-email.failed',

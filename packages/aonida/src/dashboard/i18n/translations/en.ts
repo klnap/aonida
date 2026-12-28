@@ -470,7 +470,7 @@ export const en = {
     preferencesDescription: 'Choose which optional updates you receive and where they are delivered.',
     preferencesFailed: 'Notification preferences could not be loaded.',
     preferencesSaveFailed: 'Notification preferences could not be saved. Try again.',
-    channels: { inApp: 'In-app', email: 'Email' },
+    channels: { inApp: 'In-app', email: 'Email', sms: 'SMS' },
     categories: { collaboration: { mentions: 'Mentions', replies: 'Comment replies' } },
     messages: {
       jobSucceeded: 'Your background job completed.',
