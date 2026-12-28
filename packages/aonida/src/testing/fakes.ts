@@ -19,19 +19,43 @@ function calls<T>() {
 }
 
 export interface FakeEmail {
-  readonly calls: Calls<EmailMessage>
+  readonly calls: Calls<FakeEmailCall>
   readonly adapter: EmailAdapter
   readonly accepted: EmailAdapterResult
+  /** Fail the next send after recording its sanitized call. */
+  failNext(error?: Error): void
+}
+
+export interface FakeEmailCall {
+  readonly method: 'send'
+  readonly recipients: number
+  readonly hasHtml: boolean
+  readonly hasText: boolean
 }
 
 export function fakeEmail(): FakeEmail {
-  const captured = calls<EmailMessage>()
+  const captured = calls<FakeEmailCall>()
   const accepted = Object.freeze({ accepted: true })
+  let failure: Error | undefined
   const adapter: EmailAdapter = Object.freeze({
     name: 'test-email', delivers: true, defaultFrom: 'test@localhost.test',
-    async send(message: EmailMessage) { captured.capture(message); return accepted },
+    async send(message: EmailMessage) {
+      captured.capture({
+        method: 'send',
+        recipients: Array.isArray(message.to) ? message.to.length : 1,
+        hasHtml: message.html !== undefined,
+        hasText: message.text !== undefined,
+      })
+      const current = failure
+      failure = undefined
+      if (current) throw current
+      return accepted
+    },
   })
-  return Object.freeze({ calls: captured.view(), adapter, accepted })
+  return Object.freeze({
+    calls: captured.view(), adapter, accepted,
+    failNext(error = new Error('Configured fake email failure.')) { failure = error },
+  })
 }
 
 export interface FakeStorage {
