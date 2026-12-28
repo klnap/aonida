@@ -5,6 +5,7 @@ import { cn } from 'tailwind-variants/merge'
 import { InputGroupInput } from './input-group.js'
 import { SearchField } from './search-input.js'
 import { SelectionDot } from './selection-dot.js'
+import { useDashboardPortalContainer } from '../../layouts/branding.js'
 
 // Adapted from the shadcn Base UI Rhea registry. MIT, see SHADCN-LICENSE.txt.
 function Trigger({ className, children, ...props }: Primitive.Trigger.Props) {
@@ -23,7 +24,8 @@ function Input({ disabled, ...props }: Omit<Primitive.Input.Props, 'placeholder'
 }
 
 function Content({ className, ...props }: Primitive.Popup.Props) {
-  return <Primitive.Portal>
+  const container = useDashboardPortalContainer()
+  return <Primitive.Portal container={container ?? undefined}>
     <Primitive.Positioner sideOffset={6} align="start" className="isolate z-[65]">
       <Primitive.Popup data-slot="combobox-content"
         className={cn('group/combobox-content relative max-h-(--available-height) w-(--anchor-width) max-w-(--available-width) origin-(--transform-origin) overflow-hidden rounded-md bg-ui-bg-base text-ui-fg-base shadow-elevation-flyout ring-1 ring-ui-border-base duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95', className)}

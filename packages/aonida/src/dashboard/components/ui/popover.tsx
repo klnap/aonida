@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { cn } from "tailwind-variants/merge";
+import { useDashboardPortalContainer } from '../../layouts/branding.js'
 
 function PopoverRoot(
   props: React.ComponentProps<typeof PopoverPrimitive.Root>,
@@ -111,9 +112,10 @@ const PopoverContent = React.forwardRef<HTMLDivElement, PopoverContentProps>(
       },
       [finalFocus, onCloseAutoFocus],
     );
+    const container = useDashboardPortalContainer()
 
     return (
-      <PopoverPrimitive.Portal>
+      <PopoverPrimitive.Portal container={container ?? undefined}>
         <PopoverPrimitive.Positioner
           align={align}
           alignOffset={alignOffset}

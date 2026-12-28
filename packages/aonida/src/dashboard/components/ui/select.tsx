@@ -4,6 +4,7 @@ import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { icons } from '../icons.js'
 import { cn } from "tailwind-variants/merge";
 import { SelectionDot } from "./selection-dot.js";
+import { useDashboardPortalContainer } from '../../layouts/branding.js'
 
 const SelectSizeContext = React.createContext<"small" | "medium">("medium");
 
@@ -106,8 +107,9 @@ function SelectContent({
   alignOffset = 0,
   ...props
 }: SelectContentProps) {
+  const container = useDashboardPortalContainer()
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={container ?? undefined}>
       <SelectPrimitive.Positioner
         side={side}
         sideOffset={sideOffset}

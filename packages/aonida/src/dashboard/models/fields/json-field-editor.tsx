@@ -117,8 +117,9 @@ export function JsonFieldEditor({ name, label, disabled, expanded, inputProps, s
     const attributes = new Compartment()
     const theme = new Compartment()
     compartments.current = { editing, wrapping, attributes, theme }
-    const root = mount.ownerDocument.documentElement
-    const dark = root.classList.contains('dark')
+    const root = mount.closest<HTMLElement>('.dashboard-theme-root') ?? mount.ownerDocument.documentElement
+    const isDark = () => root.dataset.mode === 'dark' || root.classList.contains('dark')
+    const dark = isDark()
     const extensions = [
       basicSetup,
       json(),
@@ -149,12 +150,12 @@ export function JsonFieldEditor({ name, label, disabled, expanded, inputProps, s
 
     let previousDark = dark
     const observer = new MutationObserver(() => {
-      const currentDark = root.classList.contains('dark')
+      const currentDark = isDark()
       if (currentDark === previousDark) return
       previousDark = currentDark
       view.dispatch({ effects: theme.reconfigure(EditorView.darkTheme.of(currentDark)) })
     })
-    observer.observe(root, { attributes: true, attributeFilter: ['class'] })
+    observer.observe(root, { attributes: true, attributeFilter: ['class', 'data-mode'] })
     return () => {
       observer.disconnect()
       session.history = view.state.toJSON({ history: historyField })
