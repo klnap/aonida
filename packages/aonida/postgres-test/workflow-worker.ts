@@ -1,4 +1,5 @@
-import { createApp, Event, Model, Operation, Workflow } from 'aonida'
+import { once } from 'node:events'
+import { createApp, Event, Model, Operation, Step, Workflow } from 'aonida'
 import { text } from 'aonida/fields'
 import { z } from 'zod'
 
@@ -19,6 +20,14 @@ process.once('message', async ({ url,migrations,phase }: { url: string; migratio
       if (phase !== 'before') throw Error('Repeated validation')
       return input
     } })
+  const deliver = Step({ name: 'items.deliver', mode: 'idempotent', input: receipt, output: receipt,
+    async run({ input, key }) {
+      // The parent owns the provider ledger independently of this process and its database.
+      const response = once(process, 'message')
+      process.send!({ key, receipt: input })
+      const [accepted] = await response
+      return receipt.parse(accepted)
+    } })
   const send = Operation.mutation({ name: 'items.receipt',access,input: receipt,output: receipt,workflow: 'transactional',
     async run({ input,app }) {
       if (phase !== 'recover') throw Error('Receipt dispatched before recovery')
@@ -38,7 +47,8 @@ process.once('message', async ({ url,migrations,phase }: { url: string; migratio
     async run({ input,step }) {
       const valid = await step.run('validate',validate,input)
       const draft = await step.run('write-draft',insert,valid)
-      return step.run('send-receipt',send,draft)
+      const delivered = await step.run('deliver',deliver,draft)
+      return step.run('send-receipt',send,delivered)
     } })
   const app = await createApp({ models: [model],database: { url,migrations },
     modules: [{ name: 'items',operations: [validate,insert,send],workflows: [flow],events: [created],
@@ -52,6 +62,7 @@ process.once('message', async ({ url,migrations,phase }: { url: string; migratio
   const batch = await app.processJobs()
   if (batch.completed !== 1 || phase === 'before') throw Error('Expected interrupted or completed workflow turn')
   if (phase === 'after') await pause()
+  if ((await app.processJobs()).completed !== 1) throw Error('Missing receipt transaction')
   if ((await app.processJobs()).completed !== 1) throw Error('Missing final workflow turn')
   await app.close()
   process.send!(phase)

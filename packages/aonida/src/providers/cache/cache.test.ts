@@ -9,8 +9,8 @@ const schema = compileAppSchema({ models: [{ id: 'notes', content: { public: tru
   { type: 'text', name: 'title', content: { public: true } },
 ] }] })
 const plan = createContentQueryPlan(schema, { model: 'notes', operation: 'count' }, {})
-function fixture(provider: ContentCacheProvider = memoryCache()) {
-  const cache = createContentCache(provider, schema)
+function fixture(provider: ContentCacheProvider = memoryCache(), logger?: import('../../logging.js').Logger) {
+  const cache = createContentCache(provider, schema, undefined, logger)
   let token = '00000000-0000-4000-8000-000000000001:1,1'
   const db = { async read(): Promise<never> { throw Error('unexpected') }, async version() { return token } }
   const run = (load = async () => 1, signal?: AbortSignal) =>
@@ -237,4 +237,32 @@ test('compressed Content hits still require the exact version and logical size a
     expect(await read('fresh')).toBe('fresh')
     expect(cache.stats()).toMatchObject({ compressed: 1, hits: 1, oversized: 1, fills: 2 })
   } finally { await cache.close() }
+})
+
+test('redacted cache phases distinguish origin, follower, hit and provider failure', async () => {
+  const events: import('../../logging.js').LogEntry[] = []
+  const { cache, run } = fixture(memoryCache(), entry => events.push(entry))
+  try {
+    expect(await Promise.all([run(), run()])).toEqual([1, 1])
+    expect(await run(async () => 2)).toBe(1)
+    const groups = new Set(events.map(entry => entry.requestId))
+    expect(groups.size).toBe(3)
+    expect([...groups].map(id => events.filter(e => e.requestId === id).map(e => e.event + '.' + e.outcome))).toEqual([
+      ['version.available', 'lookup.miss', 'origin.miss', 'revalidate.current', 'fill.stored'],
+      ['version.available', 'wait.follower'],
+      ['version.available', 'lookup.hit'],
+    ])
+    for (const event of events) expect(event.durationMs).toBeGreaterThanOrEqual(0)
+  } finally { await cache.close() }
+
+  events.length = 0
+  const failing = fixture({ open() { throw Error('private-marker') } }, entry => {
+    events.push(entry)
+    throw Error('unavailable sink')
+  })
+  try {
+    expect(await failing.run()).toBe(1)
+    expect(events.map(e => e.outcome)).toEqual(['available', 'unavailable', 'bypass'])
+    expect(JSON.stringify(events)).not.toMatch(/private-marker|notes|aonida:|00000000-0000-4000/)
+  } finally { await failing.cache.close() }
 })

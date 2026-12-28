@@ -11,7 +11,7 @@ function runRequest(runtime: AppServices): RunAppRequest {
   }, () => work(actor))
 }
 
-function fixture(actor: (request: Request) => Promise<unknown>, query: (context?: unknown) => Promise<unknown>, anonymous = true, models: unknown[] = []) {
+function fixture(actor: (request: Request) => Promise<unknown>, query: (context?: unknown) => Promise<unknown>, anonymous = true, models: unknown[] = [], trace?: AppServices['logger']) {
   let calls = 0
   let observedContext: unknown
   const runtime = {
@@ -24,7 +24,7 @@ function fixture(actor: (request: Request) => Promise<unknown>, query: (context?
     },
     schema: { models },
   } as unknown as AppServices
-  const app = createContentHTTPAPI(runtime, { actor } as never, runRequest(runtime), anonymous)
+  const app = createContentHTTPAPI(runtime, { actor } as never, runRequest(runtime), anonymous, trace)
   return { app, calls: () => calls, context: () => observedContext }
 }
 
@@ -143,4 +143,22 @@ test('redirect lookup requires its own project-wide grant when a key is supplied
     expect(response.status).toBe(status)
     if (status === 200) expect(await response.json()).toEqual({ destinationPath: '/target', statusCode: 301 })
   }
+})
+
+test.each([true, false])('correlates safe HTTP phases when anonymous access is %s', async anonymous => {
+  const events: unknown[] = []
+  const { app } = fixture(async () => null, async () => 'private-marker', anonymous, [], entry => {
+    events.push(entry)
+    throw Error('export failed')
+  })
+  const response = await app.request('/api/content/v1/query', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ operation: 'find', model: 'articles' }),
+  })
+  expect(response.status).toBe(anonymous ? 200 : 401)
+  const requestId = response.headers.get('x-request-id')
+  expect(requestId).toBeTruthy()
+  expect(events).toEqual((anonymous ? ['arrival', 'serialization', 'response'] : ['arrival', 'response']).map(event =>
+    expect.objectContaining({ event, requestId, correlationId: requestId, durationMs: expect.any(Number) })))
+  expect(JSON.stringify(events)).not.toContain('private-marker')
 })

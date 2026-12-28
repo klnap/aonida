@@ -1,6 +1,6 @@
 import { binaryBinding, cacheCodec, encryptedCodec, encodedLimit, type Stored } from './codec.js'
 import { applicationCaching } from './application.js'
-import { createHash, createHmac, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { cacheEpoch, compareCacheVersions } from '../../database/cache-version.js'
 import type { JsonValue } from '../../models/types.js'
 import { OperationError } from '../../errors.js'
@@ -53,6 +53,7 @@ export function cacheSettings(provider: CacheProvider) {
 
 export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
   encryption?: import('../../encryption.js').Protection
+  logger?: import('../../logging.js').Logger
   namespace: string
   representation: string
   dependencies(plan: Plan): string[] | undefined
@@ -176,12 +177,32 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
     },
     async read(plan: Plan, eligible: boolean, database: VersionSource, deadline: number,
       check: () => void, load: () => Promise<JsonValue>, signal?: AbortSignal,
-      onRepresentation?: (identity: string) => void, partition?: string): Promise<JsonValue> {
-      const bypass = () => { counters.bypasses++; check(); return load() }
+      onRepresentation?: (identity: string) => void, partition?: string, readId?: string): Promise<JsonValue> {
+      const requestId = policy.logger && (readId ?? randomUUID())
+      const phase = (event: string, outcome: string, start: number) => {
+        if (!policy.logger || !requestId) return
+        try {
+          policy.logger({ level: 'debug', component: 'content-cache', event, outcome, requestId, durationMs: performance.now() - start })
+        } catch { /* Observations cannot affect cache or origin results. */ }
+      }
+      const origin = !requestId ? load : async (reason: 'bypass' | 'miss') => {
+        const start = performance.now()
+        try {
+          const value = await load()
+          phase('origin', reason, start)
+          return value
+        } catch (error) {
+          phase('origin', 'failed', start)
+          throw error
+        }
+      }
+      const bypass = () => { counters.bypasses++; check(); return origin('bypass') }
       if (!eligible || !database.version || closed || retryAfter > Date.now()) return bypass()
       const ids = policy.dependencies(plan)
       if (!ids || ids.length > 32) return bypass()
+      const validation = requestId ? performance.now() : 0
       const before = await version(database, ids, deadline)
+      phase('version', before ? 'available' : 'unavailable', validation)
       check()
       if (!before) return bypass()
       const epoch = cacheEpoch(before, ids.length + 1)
@@ -194,6 +215,7 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
       const flight = flights.get(key)
       if (flight) {
         counters.coalesced++
+        const waiting = requestId ? performance.now() : 0
         let wake!: () => void
         let timer: ReturnType<typeof setTimeout> | undefined
         const interrupted = new Promise<undefined>(resolve => {
@@ -205,6 +227,7 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
           clearTimeout(timer)
           signal?.removeEventListener('abort', wake)
         })
+        phase('wait', signal?.aborted ? 'cancelled' : shared === undefined ? 'unavailable' : 'follower', waiting)
         check()
         if (shared === undefined) return bypass()
         validated()
@@ -218,7 +241,10 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
         const entry = await access(s => s.get(physical, physicalLimit), deadline)
         counters.lookupMs += performance.now() - start
         check()
-        if (!entry) return bypass()
+        if (!entry) {
+          phase('lookup', 'unavailable', start)
+          return bypass()
+        }
         if (entry.value !== undefined) {
           const raw = codec.decode(entry.value, body => sign(physical, body))
           if (raw === null) return bypass()
@@ -231,6 +257,7 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
               const [expires, evidence, data] = JSON.parse(raw)
               if (expires > Date.now() && evidence === before) {
                 validated()
+                phase('lookup', 'hit', start)
                 counters.hits++
                 finish(JSON.stringify(data))
                 return data
@@ -250,6 +277,7 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
             } catch { counters.corrupt++ }
           } else counters.corrupt++
         }
+        phase('lookup', 'miss', start)
         counters.misses++
         if (minUses > 1) {
           const count = (uses.get(physical) ?? 0) + 1
@@ -262,25 +290,35 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
           uses.delete(physical)
         }
         counters.attempts++
-        const data = await load()
+        const data = await origin('miss')
         if (data === null || closed) return data
         const begin = performance.now()
         try {
           const duration = Math.max(1, Math.floor(ttl * (1 - Math.random() * 0.1)))
           const raw = JSON.stringify([Date.now() + duration, before, data])
-          if (Buffer.byteLength(raw) + 43 > bytes) counters.oversized++
-          else if (await version(database, ids, deadline) === before) {
+          const oversized = Buffer.byteLength(raw) + 43 > bytes
+          const validating = requestId ? performance.now() : 0
+          if (oversized) {
+            counters.oversized++
+            phase('fill', 'oversized', begin)
+          } else if (await version(database, ids, deadline) === before) {
+            phase('revalidate', 'current', validating)
             check()
             validated()
             finish(JSON.stringify(data))
             const signed = codec.encode(raw, body => sign(physical, body))
+            const writing = requestId ? performance.now() : 0
             const stored = await access(async s => {
               if (!s.replace) throw Error('Atomic cache replacement unavailable')
               return s.replace(physical, entry.value, signed, duration)
             }, deadline)
+            phase('fill', !stored ? 'unavailable' : stored.value ? 'stored' : 'conflict', writing)
             if (stored?.value) counters.fills++
             else if (stored) counters.conflicts++
-          } else counters.aborted++
+          } else {
+            phase('revalidate', 'changed-or-unavailable', validating)
+            counters.aborted++
+          }
         } catch { counters.providerErrors++ }
         finally { counters.populationMs += performance.now() - begin }
         check()

@@ -41,6 +41,10 @@ test('links initial imports, updates changed files and protects unmanaged files'
     await expect(generateFacades(directory, [], ['loans'])).rejects.toThrow(/No active module API/)
     await generateFacades(directory, [])
     expect(await readFile(file, 'utf8')).not.toContain('loans')
+    for (const output of ['facades.d.ts', 'dashboard-facades.js', 'dashboard-facades.d.ts']) {
+      expect(await readFile(join(directory, '.aonida', output), 'utf8')).not.toContain('loans')
+    }
+    expect(await generateFacades(directory, [])).toBe(false)
     await writeFile(file, 'custom')
     await expect(generateFacades(directory, registry)).rejects.toThrow(/unmanaged/)
     expect(await readFile(file, 'utf8')).toBe('custom')

@@ -7,6 +7,10 @@ export { CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH, CONTENT_REDIRECT_PATH } 
 
 /** Mount at CONTENT_QUERY_PATH in any server that supports standard Request and Response objects. */
 export function createContentRequestHandler(content: Pick<ContentAPI, 'query'> & Partial<Pick<ContentAPI, 'getLocalizationConfig' | 'resolveRedirect'>>): (request: Request, correlationId?: string) => Promise<Response> {
+  return contentHandler(content)
+}
+
+export function contentHandler(content: Parameters<typeof createContentRequestHandler>[0], observe?: (event: string, outcome: string, durationMs: number) => void): ReturnType<typeof createContentRequestHandler> {
   return async (request, correlationId) => {
     const requestId = typeof correlationId === 'string' && /^[\w.:-]{1,128}$/.test(correlationId)
       ? correlationId : crypto.randomUUID()
@@ -73,7 +77,9 @@ export function createContentRequestHandler(content: Pick<ContentAPI, 'query'> &
         signal, ...(eligible ? { onRepresentation: (value: string) => { identity = value } } : {}),
       }), signal)
       signal.throwIfAborted()
+      const started = observe ? performance.now() : 0
       const body = JSON.stringify(result)
+      observe?.('serialization', 'success', performance.now() - started)
       const json = { ...headers, 'Content-Type': 'application/json' }
       if (!identity) return new Response(head ? null : body, { headers: json })
       const digest = createHash('sha256').update(identity).update('\0application/json\0').update(body).digest('base64url')

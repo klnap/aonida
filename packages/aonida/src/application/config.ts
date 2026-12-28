@@ -124,9 +124,11 @@ export function Config(input: ConfigInput) {
     defaults: true, extensions: true, encryption: true, models: true, modules: true, database: true, providers: true,
     media: true, dashboard: true, api: true, accessManagement: true, initialization: true,
     translationDrift: true, localization: true, pagination: true, contentAPI: true, translation: true,
-    logger: true, administration: true, delivery: true, authentication: true,
+    logger: true, telemetry: true, administration: true, delivery: true, authentication: true,
     remoteMcp: true,
   })
+  if (input.telemetry !== undefined && typeof input.telemetry !== 'function')
+    throw new ConfigurationError('Configure telemetry as an event export function.')
   if (input.database !== undefined) checkKeys(input.database, 'database', { url: true, migrations: true, maxConnections: true })
   if (input.authentication !== undefined) checkKeys(input.authentication, 'authentication', {
     baseURL: true, trustedOrigins: true, secret: true, email: true,

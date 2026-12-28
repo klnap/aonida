@@ -72,7 +72,7 @@ export async function startApp(config: AppConfig, options: AppServerOptions) {
     })
     const health = createHealthHandler(async () => ({ ready: await appInstance.ready() }))
     app.on(['GET', 'HEAD'], ['/health/live', '/health/ready'], context => health(context.req.raw))
-    app.route('/', createContentHTTPAPI(services, auth, appInstance.runRequest, config.contentAPI?.anonymous !== false))
+    app.route('/', createContentHTTPAPI(services, auth, appInstance.runRequest, config.contentAPI?.anonymous !== false, config.telemetry ? services.logger : undefined))
     if (publicMediaUrl) app.route('/', createLocalPublicMediaAPI(services))
     if (options.assets) {
       const assets = options.assets

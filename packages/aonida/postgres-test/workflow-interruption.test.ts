@@ -18,6 +18,9 @@ test('native continuation survives worker death before and after the Operation c
     const schema = compilePostgresSchema(compileAppSchema({ models: [model] }))
     const plan = await diffSchema({ url,schema })
     await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    type Receipt = { id: string; version: number }
+    const provider = new Map<string, Receipt>()
+    let submissions = 0
     const worker = async (phase: string) => {
       const child = fork(fileURLToPath(new URL('./workflow-worker.ts',import.meta.url)),[], {
         execArgv: [],stdio: ['ignore','ignore','inherit','ipc'],
@@ -27,7 +30,18 @@ test('native continuation survives worker death before and after the Operation c
       try {
         const ready = once(child,'message',{ signal: AbortSignal.timeout(30000) })
         child.send({ url,migrations,phase })
-        expect((await Promise.race([ready,exited]))[0]).toBe(phase)
+        const [message] = await Promise.race([ready, exited])
+        if (phase === 'accepted' || phase === 'recover') {
+          if (!message || typeof message !== 'object' || !('key' in message) ||
+            typeof message.key !== 'string' || !message.key || !('receipt' in message)) throw Error('Expected provider request')
+          const request = message as { key: string; receipt: Receipt }
+          submissions++
+          if (!provider.has(request.key)) provider.set(request.key, request.receipt)
+          if (phase === 'accepted') return // Lose the response after acceptance.
+          const done = once(child, 'message', { signal: AbortSignal.timeout(30000) })
+          child.send(provider.get(request.key)!)
+          expect((await Promise.race([done, exited]))[0]).toBe(phase)
+        } else expect(message).toBe(phase)
         recovered = phase === 'recover'
       } finally {
         if (!recovered) child.kill('SIGKILL')
@@ -51,7 +65,13 @@ test('native continuation survives worker death before and after the Operation c
     expect(await sql`SELECT resource_id,action FROM public.operation_logs WHERE resource_model='items' AND resource_id=${receipt.id}`)
       .toEqual([{ resource_id: receipt.id,action: 'content.create' }])
     expect(await drafts()).toEqual([{ document_id: receipt.id }])
+    await worker('accepted')
+    expect([...provider.values()]).toEqual([receipt])
+    expect(await effects()).toHaveLength(0)
+    expect(await sql`UPDATE public.cms_job_execution SET lease_until=now() - interval '1 second' WHERE status='running' RETURNING id`).toHaveLength(1)
     await worker('recover')
+    expect(submissions).toBe(2)
+    expect([...provider.values()]).toEqual([receipt])
     expect(await drafts()).toEqual([{ document_id: receipt.id }])
     expect(await sql`SELECT status, body->'output' AS output FROM public.workflow_run`)
       .toEqual([{ status: 'succeeded',output: receipt }])
