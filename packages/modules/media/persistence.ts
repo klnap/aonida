@@ -1,7 +1,8 @@
 import type { DatabasePredicate, DocumentReference } from '../content/persistence.js'
-import type { MediaCatalogPage, MediaCatalogQuery, MediaFileDetails, MediaUsagePage } from './catalog.js'
+import type { MediaCatalogPage, MediaCatalogQuery, MediaUsagePage } from './catalog.js'
 import type { NormalizedPagination } from 'aonida/models/pagination'
 import type { MediaRecipe } from './recipe.js'
+import type { StoredMediaFileDetails } from './metadata.js'
 
 export interface MediaObjectRecord extends DocumentReference {
   /** Opaque identifier owned by the selected storage provider; never derived from the asset ID. */
@@ -9,7 +10,7 @@ export interface MediaObjectRecord extends DocumentReference {
   readonly storage: string
   readonly state: 'staged' | 'ready' | 'pending'
   readonly kind?: 'image' | 'video' | 'audio' | 'file'
-  readonly file?: MediaFileDetails | null
+  readonly file?: StoredMediaFileDetails | null
   readonly uploadIntent?: MediaUploadIntentRecord | null
   readonly createdAt: string
 }
@@ -38,7 +39,7 @@ export interface MediaRenditionRecord extends DocumentReference {
   readonly state: 'staged' | 'ready' | 'pending'
   readonly recipe: MediaRecipe
   readonly kind: 'image' | 'video' | 'audio'
-  readonly file?: MediaFileDetails | null
+  readonly file?: StoredMediaFileDetails | null
   readonly createdAt: string
 }
 

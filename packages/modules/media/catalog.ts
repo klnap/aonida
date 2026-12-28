@@ -18,6 +18,10 @@ export interface MediaFileDetails {
   readonly format?: string
   readonly duration?: number
   readonly orientation?: number
+  readonly channels?: number
+  readonly sampleRate?: number
+  /** SHA-256 identity of the embedded profile, never a converted profile. */
+  readonly colorProfileId?: string
   readonly rotation?: number
   readonly videoCodec?: string
   readonly audioCodec?: string

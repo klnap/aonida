@@ -1,3 +1,4 @@
+import { mediaSourceVersion, sameMediaSource } from './source-version.js'
 import { administrativeFields } from '../content/search.js'
 import { validateTagFilter } from '../content/tags.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
@@ -10,7 +11,7 @@ import type { MediaRecipe } from './recipe.js'
 import type { MediaRendition, MediaRenditionInput } from './rendition.js'
 import type { UploadTransfer, UploadTransport } from './upload-transport.js'
 import { imageMeta } from 'image-meta'
-import { inspectStoredAudioVideo } from './inspect.js'
+import { inspectStoredMedia, mediaInspection, publicMediaFile, staleMediaInspection, withInspection } from './metadata.js'
 import { allowsPublicMedia, resolvePublicMediaUrl } from '../content/public/media-delivery.js'
 import { enqueuePublicMediaChange } from '../content/public/outbox.js'
 import { OperationError } from "aonida/errors"
@@ -26,7 +27,7 @@ import { normalizePagination, pageMetadata } from 'aonida/models/pagination'
 import type { StorageAdapter, StorageObjectMetadata } from "aonida/storage"
 import { SANITY_UPLOAD_PROTOCOL_VERSION, signSanityUploadTicket, verifyFinalizableSanityUploadContext, verifySanityUploadTicket } from './protocol/sanity-upload.js'
 
-export type MediaMetadata = Omit<StorageObjectMetadata, 'key'> & Pick<MediaFileDetails, 'width' | 'height' | 'duration' | 'format' | 'orientation' | 'rotation' | 'videoCodec' | 'audioCodec' | 'trackCount'> & { readonly kind: 'image' | 'video' | 'audio' | 'file' }
+export type MediaMetadata = Omit<StorageObjectMetadata, 'key'> & Pick<MediaFileDetails, 'width' | 'height' | 'duration' | 'format' | 'orientation' | 'rotation' | 'videoCodec' | 'audioCodec' | 'trackCount' | 'channels' | 'sampleRate' | 'colorProfileId'> & { readonly kind: 'image' | 'video' | 'audio' | 'file' }
 
 export interface MediaUploadInput {
   readonly destination?: string
@@ -61,13 +62,14 @@ export interface MediaAPI {
   createServerRendition(input: import('./catalog.js').MediaIdentity & { readonly recipe: import('./recipe.js').MediaRecipe; readonly filename?: string; readonly signal?: AbortSignal }): Promise<import('./rendition.js').MediaRendition>
   createUploadTransfer(input: { readonly destination?: string; readonly model: string; readonly filename: string; readonly contentType: string; readonly size: number; readonly subject: string; readonly origin: string }): Promise<UploadTransfer>
   claimUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string }): Promise<void>
-  completeUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string; readonly receipt: string; readonly subject: string }): Promise<{ readonly document: import('../content/types.js').LocalDocument; readonly file: Omit<import('aonida/storage').StorageObjectMetadata, 'key'> & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
+  completeUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string; readonly receipt: string; readonly subject: string }): Promise<{ readonly document: import('../content/types.js').LocalDocument; readonly file: MediaMetadata }>
   cancelUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string }): Promise<boolean>
-  upload(input: MediaUploadInput): Promise<{ readonly document: import('../content/types.js').LocalDocument; readonly file: Omit<import('aonida/storage').StorageObjectMetadata, 'key'> & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
+  upload(input: MediaUploadInput): Promise<{ readonly document: import('../content/types.js').LocalDocument; readonly file: MediaMetadata }>
   /** Server-only grant. Use get instead when the next request must honor revocation. */
   signRead(input: import('./catalog.js').MediaIdentity & { readonly renditionId?: string; readonly ttlSeconds: number; readonly context?: OperationContext }): Promise<{ readonly url: string; readonly expiresAt: number } | null>
   get(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly start?: number; readonly end?: number; readonly context?: import('../content/types.js').OperationContext }): Promise<Omit<import('aonida/storage').StorageObjectBody, 'key'> | null>
   stat(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly context?: import('../content/types.js').OperationContext }): Promise<MediaMetadata | null>
+  inspect(input: { readonly model: string; readonly id: string; readonly context?: import('../content/types.js').OperationContext }): Promise<import('./metadata.js').MediaInspection | null>
 }
 
 export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: Readonly<Record<string, StorageAdapter>>, transaction: LocalAPI['transaction'],
@@ -122,14 +124,14 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       if (!rendition || rendition.state !== 'ready') return null
       const renditionAdapter = storageFor(rendition.storage)
       const metadata = await renditionAdapter?.stat(rendition.objectKey)
-      return metadata ? { ...enrich(metadata), ...(rendition.file ?? {}) } : null
+      return metadata ? { ...enrich(metadata), ...(publicMediaFile(rendition.file) ?? {}) } : null
     }
     const stored = await database?.documents.media?.findObject({ model: model.id, id })
     if (stored && stored.state !== 'ready') return null
     const delivery = stored ? storageFor(stored.storage) : adapter
     const metadata = await delivery?.stat(stored?.objectKey ?? id)
     if (!metadata) return null
-    return { ...enrich(metadata), ...(stored?.file ?? {}) }
+    return { ...enrich(metadata), ...(publicMediaFile(stored?.file) ?? {}) }
   }
   const dbMedia = (db: DatabaseTransaction) => {
       if (!db.media) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter does not support durable media operations.', { errorReason: 'mediaReferenceIndexUnavailable' })
@@ -296,11 +298,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       intent.contentType !== 'application/octet-stream' && intent.contentType !== detected.mime) throw new OperationError('INVALID_OPERATION', 'The provider object does not match an allowed media format.', { errorReason: 'mediaFormatInvalid' })
     const imageDimensions = dimensions(sample, detected.mime)
     if (imageDimensions.width && imageDimensions.height && imageDimensions.width * imageDimensions.height > 200_000_000) throw new OperationError('INVALID_OPERATION', 'Image dimensions exceed the supported preview limits.', { errorReason: 'mediaPreviewDimensionsExceeded' })
-    const mediaDetails = detected.mime.startsWith('video/') || detected.mime.startsWith('audio/') ? await inspectStoredAudioVideo(adapter, objectKey, metadata.size) : {}
-    const actualMetadata: StorageObjectMetadata = { ...metadata, filename: intent.filename, contentType: detected.mime,
-      ...(imageDimensions.width ? { width: imageDimensions.width } : {}), ...(imageDimensions.height ? { height: imageDimensions.height } : {}) }
-    const storedDetails = { ...fileDetails(actualMetadata), ...imageDimensions, ...mediaDetails }
-    const file = enrich({ ...actualMetadata, ...mediaDetails })
+    const extraction = await inspectStoredMedia(adapter, metadata, detected.mime)
     const reference = { model: model.id, id: input.id }
     if (!intent.providerObjectKey) await transaction(async (_tx, db) => {
       const journal = dbMedia(db)
@@ -325,6 +323,12 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
         }
         if (reserved.state !== 'staged' || reserved.uploadIntent.status !== 'claimed' || Date.parse(reserved.uploadIntent.expiresAt) + 15 * 60_000 <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent is cancelled or expired.', { errorReason: 'mediaUploadIntentUnavailable' })
         if (reserved.uploadIntent.providerObjectKey !== objectKey) throw new OperationError('INVALID_OPERATION', 'The verified provider object changed during finalization.', { errorReason: 'mediaUploadCompletionInvalid' })
+        const currentSource = await adapter.stat(objectKey)
+        if (!currentSource) throw new OperationError('UPLOAD_FAILED', 'The verified provider object disappeared during finalization.', { errorReason: 'mediaUploadOutcomeUnknown' })
+        const currentExtraction = sameMediaSource(metadata, currentSource) ? extraction : staleMediaInspection(extraction.inspection)
+        const actualMetadata: StorageObjectMetadata = { ...currentSource, filename: intent.filename, contentType: detected.mime }
+        const storedDetails = withInspection({ ...fileDetails(actualMetadata), ...currentExtraction.details }, currentExtraction.inspection)
+        const file = { ...enrich(actualMetadata), ...(publicMediaFile(storedDetails) ?? {}) }
         await journal.putObject({ ...reserved, objectKey, state: 'ready', kind: mimeKind(detected.mime), file: storedDetails,
           uploadIntent: { ...reserved.uploadIntent, status: 'completed', receiptHash } })
         const data: Record<string, import("../../aonida/src/models/types.js").JsonValue> = {}
@@ -412,6 +416,19 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       return (await queryMedia().listRenditions(input)).filter((entry): entry is typeof entry & { file: MediaFileDetails } => entry.state === 'ready' && !!entry.file)
         .map(entry => publicRendition(entry))
     },
+    async inspect(input) {
+      checkIdentity(input)
+      const { model } = modelFor(input.model)
+      if (!await assertDocument(model.id, input.id, input.context)) return null
+      const stored = await database?.documents.media?.findObject({ model: model.id, id: input.id })
+      if (!stored || stored.state !== 'ready') return null
+      const inspection = mediaInspection(stored.file)
+      if (!inspection) return null
+      if (inspection.warnings.some(warning => warning.code === 'source-changed')) return inspection
+      const adapter = storageFor(stored.storage)
+      const current = await adapter?.stat(stored.objectKey)
+      return current && mediaSourceVersion(current) === inspection.sourceVersion ? inspection : null
+    },
     async createRendition(input: MediaRenditionInput): Promise<MediaRendition> {
       checkIdentity(input)
       const { model } = modelFor(input.model)
@@ -456,15 +473,13 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
           }
           const metadata = await storage.put({ key: staged.objectKey, body: stream, contentType: expected, filename,
             maxBytes: model.upload!.maxSizeBytes })
-          const details: Pick<MediaFileDetails, 'width' | 'height' | 'orientation' | 'format'> = dimensions(sample, detected.mime)
-          let mediaDetails: Awaited<ReturnType<typeof inspectStoredAudioVideo>> = {}
-          if (recipe.kind !== 'image') mediaDetails = await inspectStoredAudioVideo(storage, metadata.key, metadata.size)
-          if (recipe.kind === 'image' && (!details.width || !details.height) ||
-            recipe.kind === 'video' && (!mediaDetails.videoCodec || !mediaDetails.width || !mediaDetails.height || !mediaDetails.duration) ||
-            recipe.kind === 'audio' && (!mediaDetails.audioCodec || !mediaDetails.duration)) {
+          const extraction = await inspectStoredMedia(storage, metadata, detected.mime)
+          if (recipe.kind === 'image' && (!extraction.details.width || !extraction.details.height) ||
+            recipe.kind === 'video' && (!extraction.details.videoCodec || !extraction.details.width || !extraction.details.height || !extraction.details.duration) ||
+            recipe.kind === 'audio' && (!extraction.details.audioCodec || !extraction.details.duration)) {
             throw new OperationError('INVALID_OPERATION', 'The processed output metadata could not be verified.', { errorReason: 'mediaFormatInvalid' })
           }
-          const file = { ...fileDetails(metadata), ...details, ...mediaDetails }
+          const file = withInspection({ ...fileDetails(metadata), ...extraction.details }, extraction.inspection)
           const ready: import("../../aonida/src/database/types.js").MediaRenditionRecord = { ...staged, objectKey: metadata.key, state: 'ready', file }
           await journal.putRendition(ready)
           return publicRendition(ready)
@@ -712,11 +727,11 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
           const reserved = await journal.lockObject(reference)
           if (reserved?.state !== 'staged') throw new OperationError('UPLOAD_FAILED', 'The upload reservation is unavailable.', { errorReason: 'mediaUploadReservationUnavailable' })
           const metadata = await adapter.put({ key: reservation.objectKey, body: stream, contentType: detected.mime, filename, maxBytes: model.upload!.maxSizeBytes, ...imageDimensions })
-          const mediaDetails = detected.mime.startsWith('video/') || detected.mime.startsWith('audio/')
-            ? await inspectStoredAudioVideo(adapter, metadata.key, metadata.size)
-            : {}
-          const storedDetails = { ...fileDetails(metadata), ...imageDimensions, ...mediaDetails }
-          const file = { ...enrich(metadata), ...storedDetails }
+          const extraction = await inspectStoredMedia(adapter, metadata, detected.mime)
+          const currentSource = await adapter.stat(metadata.key)
+          const currentExtraction = sameMediaSource(metadata, currentSource) ? extraction : staleMediaInspection(extraction.inspection)
+          const storedDetails = withInspection({ ...fileDetails(metadata), ...currentExtraction.details }, currentExtraction.inspection)
+          const file = { ...enrich(metadata), ...(publicMediaFile(storedDetails) ?? {}) }
           await journal.putObject({ ...reservation, objectKey: metadata.key, kind: file.kind, state: 'ready', file: storedDetails })
           const document = await tx.create({ ...reference, data, context: { ...input.context, action: 'media.upload' } })
           if (!model.contentPublic && publiclyDelivered(model, id)) await enqueuePublicMediaChange(db, model.id, id, 'created')
@@ -788,7 +803,7 @@ function enrich(value: StorageObjectMetadata & { width?: number; height?: number
 function publicRendition(record: import("../../aonida/src/database/types.js").MediaRenditionRecord): MediaRendition {
   if (!record.file) throw new OperationError('INVALID_OPERATION', 'Rendition metadata is unavailable.', { errorReason: 'mediaAssetUnavailable' })
   return { model: record.model, id: record.id, renditionId: record.renditionId, kind: record.kind,
-    recipe: record.recipe, file: record.file, createdAt: record.createdAt }
+    recipe: record.recipe, file: publicMediaFile(record.file)!, createdAt: record.createdAt }
 }
 function matchesRecipeFormat(detected: string, requested: MediaRecipe['output']['format']): boolean {
   // ISO BMFF files use the same `ftyp` signature for audio-only and video containers;

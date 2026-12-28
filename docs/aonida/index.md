@@ -30,5 +30,6 @@ For a new field or relationship begin with the model guide, then check authoriza
 - [CLI and application diagnostics](cli-and-diagnostics.md)
 - [Project Configuration](project-configuration.md)
 - [Application testing](testing.md)
+- [Media metadata inspection](media-metadata.md)
 
 These installed guides intentionally cover supported public behavior only.

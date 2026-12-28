@@ -1104,6 +1104,7 @@ test(
     library(async ({ host, credentials, upload, storage, reads, media, options }) => {
       const { origin, fetch } = await session(host, credentials)
       const asset = await upload('original.png', 'Original')
+      const afterInspection = storage.calls.all.length
       const url = origin + '/api/admin/models/asset/assets/' + asset.id + '/thumbnail'
       const { key } = storage.calls.all.find((call) => call.method === 'put')
       const empty = new Blob([]).stream()
@@ -1127,7 +1128,7 @@ test(
       expect(thumbnail.readUInt32BE(20)).toBe(64)
       expect(Buffer.from(await second.arrayBuffer())).toEqual(thumbnail)
       expect(first.headers.get('cache-control')).toContain('no-store')
-      expect(storage.calls.all.filter((call) => call.method === 'get')).toHaveLength(3)
+      expect(storage.calls.all.slice(afterInspection).filter((call) => call.method === 'get')).toHaveLength(3)
       expect(await media.stat(asset, options)).toMatchObject({ size: bytes.length })
     }),
   30000,
