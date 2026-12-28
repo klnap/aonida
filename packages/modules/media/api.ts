@@ -1,3 +1,4 @@
+import { inspectMediaInventory } from './inventory.js'
 import { mediaSourceVersion, sameMediaSource } from './source-version.js'
 import { administrativeFields } from '../content/search.js'
 import { validateTagFilter } from '../content/tags.js'
@@ -43,9 +44,10 @@ export interface MediaUploadInput {
 }
 
 export interface MediaReconcileReport {
+  readonly duplicates?: readonly (readonly (MediaIdentity & { readonly storage: string })[])[]
   readonly indexed: number
   readonly cleaned: readonly { readonly model: string; readonly id: string }[]
-  readonly issues: readonly { readonly model?: string; readonly storage?: string; readonly id: string; readonly status: 'missing' | 'orphan' | 'active' | 'staged' | 'cleanup-failed' | 'index-failed' | 'storage-unavailable' }[]
+  readonly issues: readonly { readonly model?: string; readonly storage?: string; readonly id: string; readonly status: 'missing' | 'orphan' | 'active' | 'staged' | 'cleanup-failed' | 'index-failed' | 'storage-unavailable' | 'listing-unavailable' | 'cleanup-candidate' }[]
 }
 
 export interface MediaAPI {
@@ -57,7 +59,7 @@ export interface MediaAPI {
     readonly pagination: import('@aonida/sdk/contracts').PaginationResult<import('@aonida/sdk/contracts').PaginationInput>
   }>
   delete(input: { readonly model: string; readonly id: string; readonly context?: import('../content/types.js').OperationContext }): Promise<boolean>
-  reconcile(input?: { readonly stagedGraceMs?: number }): Promise<MediaReconcileReport>
+  reconcile(input?: { readonly stagedGraceMs?: number; readonly dryRun?: boolean; readonly compareBytes?: boolean }): Promise<MediaReconcileReport>
   renditions(input: import('./catalog.js').MediaIdentity & { readonly context?: import('../content/types.js').OperationContext }): Promise<readonly import('./rendition.js').MediaRendition[]>
   createRendition(input: import('./rendition.js').MediaRenditionInput): Promise<import('./rendition.js').MediaRendition>
   createServerRendition(input: import('./catalog.js').MediaIdentity & { readonly recipe: import('./recipe.js').MediaRecipe; readonly filename?: string; readonly signal?: AbortSignal }): Promise<import('./rendition.js').MediaRendition>
@@ -866,6 +868,11 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const grace = input?.stagedGraceMs ?? 60 * 60 * 1000
       if (!Number.isSafeInteger(grace) || grace < 1000) throw new TypeError('stagedGraceMs must be at least 1000.')
       const cutoff = Date.now() - grace
+      if (input?.dryRun !== undefined && typeof input.dryRun !== 'boolean') throw new TypeError('Expected boolean dryRun.')
+      if (input?.compareBytes !== undefined && (input.dryRun !== true || typeof input.compareBytes !== 'boolean'))
+        throw new TypeError('Byte comparison requires a dry run.')
+      if (input?.dryRun) return inspectMediaInventory(queryMedia(), storageAdapters,
+        model => models.get(model)!.upload!.storage, activeUploads, cutoff, input.compareBytes === true)
       const issues: MediaReconcileReport['issues'][number][] = []
       const cleaned: { model: string; id: string }[] = []
       await transaction(async (_tx, db) => dbMedia(db).invalidateIndex())

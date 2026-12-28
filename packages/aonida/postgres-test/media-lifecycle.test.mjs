@@ -1021,6 +1021,50 @@ test(
   60000,
 )
 
+test('dry runs inventory duplicate originals and stale objects without changing the journal, index or storage', () =>
+  library(async ({ sql, media, options, upload, storage, listing }) => {
+    const first = await upload('one.png', 'One')
+    const second = await upload('two.png', 'Two')
+    const missing = await upload('missing.png', 'Missing')
+    const keys = storage.calls.all.filter(call => call.method === 'put').map(call => call.key)
+    await storage.adapter.delete(keys[2])
+    for (const filename of ['expired.png', 'live.png']) {
+      await expect(media.upload({ file: image(filename), data: { title: null } }, options)).rejects.toThrow(/title/i)
+    }
+    await sql`UPDATE public.media SET created_at=now()-interval '2 hours'
+      WHERE id=(SELECT id FROM public.media WHERE state='staged' ORDER BY created_at LIMIT 1)`
+    listing.keys = [...storage.calls.all.filter(call => call.method === 'put').map(call => call.key), 'orphan', 'orphan']
+    const snapshot = () => sql`SELECT id, xmin::text AS version FROM public.media
+      UNION ALL SELECT id, xmin::text FROM public.media_index_state ORDER BY id`
+    const before = await snapshot()
+    storage.calls.clear()
+    const inspect = () => media.reconcile({ dryRun: true, compareBytes: true }, options)
+    const report = await inspect()
+    expect(await inspect()).toEqual(report)
+    expect(report.indexed).toBe(0)
+    expect(report.cleaned).toEqual([])
+    expect(report.duplicates).toHaveLength(1)
+    expect(report.duplicates[0]).toHaveLength(2)
+    expect(report.duplicates[0]).toEqual(expect.arrayContaining([first, second].map(item => ({ ...item, storage: 'local' }))))
+    expect(report.issues).toHaveLength(3)
+    expect(report.issues).toEqual(expect.arrayContaining([
+      { ...missing, storage: 'local', status: 'missing' },
+      { id: 'orphan', storage: 'local', status: 'orphan' },
+      expect.objectContaining({ status: 'cleanup-candidate' }),
+    ]))
+    expect(await snapshot()).toEqual(before)
+    expect(storage.calls.all.every(call => ['stat', 'get'].includes(call.method))).toBe(true)
+    await expect(media.reconcile({ dryRun: 'true' }, options)).rejects.toThrow(/boolean/)
+    await expect(media.reconcile({ dryRun: true })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+  }), 60_000)
+
+test('dry run reports incomplete inventory when the adapter cannot list keys', () =>
+  library(async ({ media, options }) => {
+    expect((await media.reconcile({ dryRun: true }, options)).issues).toEqual([
+      { storage: 'local', id: 'local', status: 'listing-unavailable' },
+    ])
+  }, undefined, [], undefined, false), 60_000)
+
 test(
   'reconciliation distinguishes known objects from duplicate orphans and repairs recovered metadata',
   () =>
