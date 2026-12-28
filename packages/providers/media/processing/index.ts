@@ -158,8 +158,12 @@ async function processAudioVideo(source: Blob, recipe: Extract<MediaRecipe, { ki
       }
       expectedVideo = { width: outputSourceWidth, height: outputSourceHeight }
       if ((recipe.output.width || recipe.output.height || recipe.resize) && outputSourceWidth > 0 && outputSourceHeight > 0) {
-        const width = recipe.output.width ?? recipe.resize?.width ?? (outputSourceWidth ? Math.round(outputSourceWidth * (recipe.output.height ?? recipe.resize?.height ?? outputSourceHeight) / outputSourceHeight) : undefined)
-        const height = recipe.output.height ?? recipe.resize?.height ?? (outputSourceHeight ? Math.round(outputSourceHeight * (recipe.output.width ?? recipe.resize?.width ?? outputSourceWidth) / outputSourceWidth) : undefined)
+        const targetWidth = recipe.output.width ?? recipe.resize?.width
+        const targetHeight = recipe.output.height ?? recipe.resize?.height
+        // Preserve explicit dimensions and round only the inferred axis to a chroma pair.
+        const nearestEven = (pixels: number) => Math.max(2, 2 * Math.round(pixels / 2))
+        const width = targetWidth ?? nearestEven(outputSourceWidth * (targetHeight ?? outputSourceHeight) / outputSourceHeight)
+        const height = targetHeight ?? nearestEven(outputSourceHeight * (targetWidth ?? outputSourceWidth) / outputSourceWidth)
         if (width && height) {
           expectedVideo = { width, height }
           if (width * height > MAX_VIDEO_PIXELS) throw new RangeError('Video output dimensions exceed the safe 40 megapixel processing limit.')
@@ -169,6 +173,9 @@ async function processAudioVideo(source: Blob, recipe: Extract<MediaRecipe, { ki
           const finish = fit === 'cover' ? `crop=${width}:${height}` : `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`
           filters.push(resizeFilter, finish)
         }
+      }
+      if (expectedVideo.width % 2 !== 0 || expectedVideo.height % 2 !== 0) {
+        throw new RangeError('Video output dimensions must be even.')
       }
       if (filters.length) args.push('-vf', filters.join(','))
       args.push('-map', '0:v:0')

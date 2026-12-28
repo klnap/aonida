@@ -12,6 +12,22 @@ const video = { kind: 'video', output: { format: 'video/mp4' } }
 const audio = { kind: 'audio', output: { format: 'audio/mpeg' } }
 const source = new Blob(['original'])
 
+test('rejects odd video dimensions before starting an encoder', () =>
+  withTools(async (processor, _configure, history) => {
+    await expect(processor.process(source, {
+      ...video,
+      output: { ...video.output, width: 91 },
+    })).rejects.toThrow(/dimensions must be even/)
+    expect((await history()).map(args => args[0])).toEqual(['-v'])
+  }))
+
+test('rounds the inferred axis to even pixels and verifies the encoded geometry', () =>
+  withTools(async (processor, configure, history) => {
+    await configure({ output: metadata([{ ...picture, width: 120, height: 68 }, sound]) })
+    await processor.process(source, { ...video, output: { ...video.output, width: 120 } })
+    expect((await history())[1].join(' ')).toContain('scale=120:68:')
+  }))
+
 // Real subprocess boundary, deterministic probe and encoder stand-ins. No codecs required.
 async function withTools(exercise) {
   const root = await mkdtemp(join(tmpdir(), 'processing-test-'))
