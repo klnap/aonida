@@ -54,8 +54,6 @@ import type { DatabaseAdapter, DatabaseOperations, DatabaseTransaction } from "a
 import type { DatabasePredicate, LifecycleDocumentSnapshot, StoredDocumentResult } from '../../../modules/content/persistence.js'
 import type { JsonValue } from 'aonida/models'
 import type { Module, OperationHook, OperationHookContext, OperationName, PublicContentChange } from 'aonida/models/types'
-import { createJobTransactionAPI } from '../../../modules/jobs/jobs-runtime.js'
-import { configuredRedirectTransition, modelPathEntries, persistAutomaticRedirectBatch } from '../../../modules/redirects/redirects.js'
 import type { FieldRegistry } from 'aonida/models/registry'
 import type { RichTextFeatureRegistry } from '../../../modules/content/rich-text/features.js'
 import { normalizePagination, pageMetadata } from '../../../modules/content/pagination.js'
@@ -81,18 +79,20 @@ type RedirectPathTransition = { readonly locale?: string; readonly before?: Reco
 type RunLocalTransaction = LocalAPI['transaction']
 
 type PublicSnapshot = ReadonlyMap<string | null, JsonValue>
-interface PublicContent {
+interface ModelOperationServices {
+  hookJobs(store: DatabaseTransaction['jobs']): OperationHookContext['jobs']
+  persistRedirects(db: DatabaseTransaction, model: string, transitions: readonly RedirectPathTransition[]): Promise<void>
   readonly options: import("../../../modules/content/public/types.js").ContentAPIOptions
   snapshot(db: DatabaseTransaction, model: CompiledModel, id?: string): Promise<PublicSnapshot>
   enqueue(db: DatabaseTransaction, model: string, id: string, before: PublicSnapshot, after: PublicSnapshot): Promise<void>
 }
 
-export function createModelOperations(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, content?: PublicContent, email?: EmailService, getApp?: (owner: string) => import('aonida/internal').App, execution?: () => ValidationRuntime | undefined, runOwned: <T>(owner: string, work: () => T) => T = (_, work) => work()): { api: LocalAPI; withTransaction: RunLocalTransaction; readDocuments: RunLocalTransaction } {
+export function createModelOperations(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, services?: ModelOperationServices, email?: EmailService, getApp?: (owner: string) => import('aonida/internal').App, execution?: () => ValidationRuntime | undefined, runOwned: <T>(owner: string, work: () => T) => T = (_, work) => work()): { api: LocalAPI; withTransaction: RunLocalTransaction; readDocuments: RunLocalTransaction } {
   if (!email) throw new OperationError('INVALID_CONFIG', 'The runtime Email Service is unavailable to module hooks.')
-  const contentOptions = content?.options
-  function publicChanges(): PublicContent {
-    if (!content) throw new OperationError('INVALID_CONFIG', 'Public content changes require a configured projection and outbox.')
-    return content
+  const contentOptions = services?.options
+  function publicChanges(): ModelOperationServices {
+    if (!services) throw new OperationError('INVALID_CONFIG', 'Public content changes require a configured projection and outbox.')
+    return services
   }
   async function enqueueChanges(db: DatabaseTransaction, model: CompiledModel, id: string, before: PublicSnapshot) {
     const changes = publicChanges()
@@ -111,26 +111,6 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
   }
   const modelMap = new Map(schema.models.map(model => [model.id, model]))
   const hooks = modules.flatMap(module => (module.hooks ?? []).map(hook => ({ ...hook, owner: module.name })))
-  const jobDefinitions = modules.flatMap(module => module.jobs ?? [])
-  const redirectsConfiguration = modules.find(module => module.name === 'redirects')?.redirects
-  const persistRedirectTransitions = async (db: DatabaseTransaction, model: CompiledModel, transitions: readonly RedirectPathTransition[]): Promise<void> => {
-    const automaticPaths = redirectsConfiguration?.paths?.[model.id]
-    if (!automaticPaths) return
-    const store = db.redirects
-    if (!store) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'The configured database adapter does not provide Redirects storage.')
-    if (!await store.isReadCommitted()) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Automatic redirects require PostgreSQL READ COMMITTED transactions.')
-    const changes: Array<{ scopeId: string; sourcePath: string; destinationPath: string }> = []
-    for (const [scopeKey, pathOptions] of [...modelPathEntries(automaticPaths)].sort(([left], [right]) => left.localeCompare(right))) {
-      const scope = await store.findScopeByKey(scopeKey)
-      if (!scope) throw new OperationError('INVALID_CONFIG', `Automatic redirects for "${model.id}" reference unknown redirect scope "${scopeKey}". Create the scope in Dashboard before publishing this content.`)
-      const prefixes = pathOptions.localePrefixes ?? (scopeKey === 'default' ? redirectsConfiguration?.localePrefixes : undefined)
-      for (const transition of transitions) {
-        const change = configuredRedirectTransition(pathOptions, transition.before, transition.after, transition.locale, prefixes)
-        if (change) changes.push({ scopeId: scope.id, ...change })
-      }
-    }
-    await persistAutomaticRedirectBatch(store, changes, db.outbox)
-  }
   const validateCustomField = (field: import("aonida/models/schema").CompiledField, value: JsonValue, path: string) =>
     fieldTypes.validateValue(field.type, value, { field, path })
   for (const registration of hooks) if (!modelMap.has(registration.model)) {
@@ -510,7 +490,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       if (registration.model !== model) continue
       const hook = registration[`${phase}${capitalize(operation)}` as keyof typeof registration] as OperationHook | undefined
       if (!hook) continue
-      const transactionalJobs = transaction.jobs ? createJobTransactionAPI(jobDefinitions, transaction.jobs) : undefined
+      const transactionalJobs = services?.hookJobs(transaction.jobs)
       const replacement = await runOwned(registration.owner, () => hook({ ...context, data, transaction, email, ...(getApp ? { app: getApp(registration.owner) } : {}), ...(transactionalJobs ? { jobs: transactionalJobs } : {}) }))
       if (phase === 'before' && replacement !== undefined) data = validateHookData(replacement, model, phase)
     }
@@ -522,7 +502,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       if (registration.model !== model) continue
       const hook = registration[`after${capitalize(operation)}` as keyof typeof registration] as OperationHook | undefined
       if (hook) {
-        const transactionalJobs = transaction.jobs ? createJobTransactionAPI(jobDefinitions, transaction.jobs) : undefined
+        const transactionalJobs = services?.hookJobs(transaction.jobs)
         await runOwned(registration.owner, () => hook({ ...context, email, transaction, ...(getApp ? { app: getApp(registration.owner) } : {}), ...(transactionalJobs ? { jobs: transactionalJobs } : {}) }))
       }
     }
@@ -1083,7 +1063,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const hierarchy = hierarchyFor(model, connection)
     const placementChanged = await hierarchy?.publish({ model: model.id, id: input.id, ...(locale ? { locale } : {}) }) ?? false
     if (!sharedChanged && !localizedWrite && !placementChanged) {
-      if (!batch) await persistRedirectTransitions(connection, model, [])
+      if (!batch) await services?.persistRedirects(connection, model.id, [])
       return composeDocument(model, working, version)
     }
     const publishedAt = batch?.publishedAt ?? new Date().toISOString()
@@ -1107,7 +1087,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
             after: contentData(model, composeWithData(model, publishedShared, localizedData, input.id, otherLocale)) as Record<string, unknown> })
         }
       }
-      await persistRedirectTransitions(connection, model, redirects)
+      await services?.persistRedirects(connection, model.id, redirects)
     }
     const reread: StoredDocumentResult | null = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
@@ -1193,7 +1173,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
           before: contentData(model, composeWithData(model, snapshot.published.data, beforeVariant.data, input.id, locale)) as Record<string, unknown>,
           after: contentData(model, composeWithData(model, afterSnapshot.published.data, afterVariant.data, input.id, locale)) as Record<string, unknown> })
       }
-      await persistRedirectTransitions(connection, model, transitions)
+      await services?.persistRedirects(connection, model.id, transitions)
     }
     if (publicBefore?.size) await enqueueChanges(connection, model, input.id, publicBefore)
     if (publishedLocales.length) queuePublicChange(after, { model: model.id, id: input.id, operation: 'publish',

@@ -14,6 +14,8 @@ import { ConfigurationError } from '../errors.js'
 export interface AppConfig extends Omit<AppDefinition, 'database' | 'dashboard' | 'inactiveModules'> {
   readonly database: {
     readonly url: string
+    /** Maximum connections in this application instance’s PostgreSQL pool. Defaults to five. */
+    readonly maxConnections?: number
     /** Application-owned migration directory, relative to the project root. */
     readonly migrations?: string
   }
@@ -126,7 +128,7 @@ export function Config(input: ConfigInput) {
     logger: true, administration: true, delivery: true, authentication: true,
     remoteMcp: true,
   })
-  if (input.database !== undefined) checkKeys(input.database, 'database', { url: true, migrations: true })
+  if (input.database !== undefined) checkKeys(input.database, 'database', { url: true, migrations: true, maxConnections: true })
   if (input.authentication !== undefined) checkKeys(input.authentication, 'authentication', {
     baseURL: true, trustedOrigins: true, secret: true, email: true,
     passwordRecovery: true, blockedPasswordSha256: true, checkBreachedPasswords: true, legacyPasswordUntil: true,
@@ -214,6 +216,10 @@ function checkFlags<T extends object>(options: T | undefined, section: string, k
 export function migrationOptions(config: AppConfig, root: string) {
   if (!config.database || typeof config.database.url !== 'string' || !config.database.url.trim()) {
     throw new ConfigurationError('Set DATABASE_URL and pass it as database.url in app.config.ts.')
+  }
+  const { maxConnections } = config.database
+  if (maxConnections !== undefined && (!Number.isSafeInteger(maxConnections) || maxConnections < 1)) {
+    throw new ConfigurationError('database.maxConnections must be a positive integer.')
   }
   if (config.database.migrations !== undefined && (typeof config.database.migrations !== 'string' || !config.database.migrations.trim())) {
     throw new ConfigurationError('database.migrations must be a non-empty directory path.')

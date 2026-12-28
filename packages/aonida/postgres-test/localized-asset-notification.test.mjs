@@ -69,6 +69,13 @@ test('a localized cover, reviewer mention and inbox intent commit or roll back t
         }
       })).rejects.toMatchObject({ code })
     }
+    // A configured inbox that cannot persist its intent must abort the whole edit.
+    await sql`ALTER TABLE public.cms_notifications ADD CONSTRAINT reject_mention CHECK (type <> 'comment.mentioned')`
+    try {
+      await expect(save(false)).rejects.toMatchObject({ code: 'DATABASE_TRANSACTION_ERROR' })
+    } finally {
+      await sql`ALTER TABLE public.cms_notifications DROP CONSTRAINT reject_mention`
+    }
     const committed = await save(false)
     await expect(save(true)).rejects.toThrow('Reject review')
     expect((await services.api.find({ model, locale })).results).toHaveLength(1)

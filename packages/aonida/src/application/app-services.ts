@@ -62,8 +62,8 @@ import type { ImportExportAPI, ImportExportBackgroundAPI } from "../../../module
 import type { ConfigurationAPI } from "../../../modules/localization/configuration.js"
 import { Job } from '../../../modules/jobs/jobs.js'
 import { checkKeys, unknownDeclaration } from '../declaration-checks.js'
-import { createJobsAPI } from "../../../modules/jobs/jobs-runtime.js"
-import { createRedirectAPI, validateRedirectConfiguration } from "../../../modules/redirects/redirects.js"
+import { createJobsAPI, createJobTransactionAPI } from "../../../modules/jobs/jobs-runtime.js"
+import { createRedirectAPI, persistPublicationRedirects, validateRedirectConfiguration } from "../../../modules/redirects/redirects.js"
 import type { RedirectAPI } from "../../../modules/redirects/redirects.js"
 import { NotificationRegistry, createNotificationAPI } from "../../../modules/notifications/registry.js"
 import { canDeliverCommentEmail, createNotificationEmailDelivery, createNotificationEmailJob } from "../../../modules/notifications/email-delivery.js"
@@ -415,10 +415,12 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       },
     }
   }
+  const hookJobs = orderedModules.flatMap(module => module.jobs ?? [])
   const { api, withTransaction, readDocuments } = createModelOperations(schema, orderedModules, database, richText, async (model, id) => {
     await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)
   }, fields, {
     options: contentOptions,
+    hookJobs: store => createJobTransactionAPI(hookJobs, store),
     snapshot: (db, model, id) => snapshotPublicContent(db, schema, model, id, contentOptions, richText.definitions, async () => {
       const registry = await db.localization?.read()
       if (!registry?.initialized || !registry.defaultLocale) {
@@ -427,6 +429,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       return effectiveModelLocales(model, registry)
     }),
     enqueue: enqueuePublicChanges,
+    persistRedirects: (db, model, transitions) => persistPublicationRedirects(redirectsModule?.redirects, db, model, transitions),
   }, email, getApp ? moduleLifecycle.view : undefined, fieldRuntime, runOwned)
   const search = createContentSearch(schema, database?.search, database?.localization, contentOptions)
   const authorizedSearch: AppServices['authorizedSearch'] = async (input, options) => {
