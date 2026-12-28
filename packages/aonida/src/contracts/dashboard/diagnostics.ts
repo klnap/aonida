@@ -15,4 +15,22 @@ export interface DiagnosticCheck {
   readonly causeCode?: string
   readonly frames?: readonly { readonly file: string; readonly line: number; readonly column: number }[]
   readonly correlationId?: string
+  readonly phase?: 'configuration' | 'startup' | 'dashboard' | 'ready'
+  readonly owner?: string
+  readonly declarationPath?: string
+  readonly dependencyChain?: readonly string[]
+  readonly evidence?: 'declared' | 'probed' | 'not-probed'
+}
+
+export interface StorageProviderDiagnostic {
+  readonly purpose: string
+  readonly provider: string
+  readonly source: 'explicit' | 'inferred' | 'framework-default'
+  readonly probe: 'not-run' | 'healthy' | 'failed'
+}
+
+export interface DevelopmentDiagnosticStatus {
+  readonly status: 'failed' | 'starting' | 'resolved' | 'current' | 'stale' | 'unavailable'
+  readonly phase?: 'configuration' | 'startup' | 'dashboard' | 'ready'
+  readonly diagnostic?: DiagnosticCheck
 }

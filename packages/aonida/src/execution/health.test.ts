@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vite-plus/test'
 import { OperationError } from '../errors.js'
-import { collectDiagnostics, diagnosticFromError } from './health.js'
+import { collectDiagnostics, diagnosticFromError, moduleDependencyChecks } from './health.js'
 
 describe('shared runtime diagnostics', () => {
   test('only explains exact workflow declaration failures in local inspection', () => {
@@ -29,6 +29,29 @@ describe('shared runtime diagnostics', () => {
       code: 'INVALID_FIELD', subject: 'article.kind', remediation: expect.stringContaining('option objects'),
     })
     expect(diagnosticFromError(error).subject).toBeUndefined()
+  })
+
+  test('attaches required and absent optional module dependencies to their declaring owner', () => {
+    expect(moduleDependencyChecks([
+      { name: 'orders', modules: { required: ['inventory'], optional: ['mail'] } },
+      { name: 'inventory' },
+    ])).toMatchObject([
+      { code: 'MODULE_DEPENDENCY_AVAILABLE', owner: 'orders', declarationPath: 'modules.required', dependencyChain: ['orders', 'inventory'], status: 'healthy' },
+      { code: 'OPTIONAL_DEPENDENCY_ABSENT', owner: 'orders', declarationPath: 'modules.optional', dependencyChain: ['orders', 'mail'], status: 'disabled' },
+    ])
+  })
+
+  test('extracts only controlled missing-module chains from startup failures', () => {
+    const error = new OperationError('MISSING_DEPENDENCY', 'Missing module dependency: orders -> inventory.')
+    expect(diagnosticFromError(error, '/project', 'configuration')).toMatchObject({
+      code: 'MISSING_DEPENDENCY', phase: 'configuration', owner: 'orders', declarationPath: 'modules.required',
+      dependencyChain: ['orders', 'inventory'], remediation: expect.stringContaining('modules.required'),
+    })
+    const trailing = new OperationError('MISSING_DEPENDENCY', 'Missing module dependency: orders -> inventory. secret-sentinel')
+    expect(JSON.stringify(diagnosticFromError(trailing, '/project'))).not.toContain('secret-sentinel')
+    expect(diagnosticFromError(error)).not.toHaveProperty('dependencyChain')
+    const unsafe = new OperationError('MISSING_DEPENDENCY', 'Missing module dependency: orders -> token-secret.')
+    expect(JSON.stringify(diagnosticFromError(unsafe, '/project'))).not.toContain('token-secret')
   })
 
   test('distinguishes intentionally disabled features from unavailable infrastructure', async () => {
