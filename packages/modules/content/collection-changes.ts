@@ -9,7 +9,6 @@ import { collectionBatchLimit, replaceableText } from "aonida/contracts/dashboar
 import type { CollectionChange, CollectionChangeRecord } from "aonida/contracts/dashboard"
 import type { DashboardModel } from "aonida/contracts/dashboard"
 import type { ProjectAPI } from '../localization/localization.js'
-import { effectiveModelLocales } from '../localization/localization.js'
 import { diffContent } from './diff.js'
 import type { ImpactResult } from './integrity-types.js'
 import type { RichTextFeatureRegistry } from './rich-text/features.js'
@@ -18,7 +17,7 @@ import { validateValue } from './validation.js'
 
 interface CollectionServices {
   readonly schema: Pick<CompiledSchema, 'models'>
-  readonly project: Pick<ProjectAPI, 'get'>
+  readonly project: Pick<ProjectAPI, 'getModelLocalePolicy'>
   readonly api: Pick<LocalAPI, 'find' | 'getLifecycleMetadata' | 'previewImpact' | 'update' | 'publishAll' | 'unpublish' | 'delete' | 'publish'>
   readonly richText: RichTextFeatureRegistry
 }
@@ -60,8 +59,8 @@ export function collectionChanges(runtime: CollectionServices) {
     if (!Array.isArray(ids) || !ids.length || ids.length > collectionBatchLimit || ids.some(id => typeof id !== 'string' || !isDocumentId(id)) || new Set(ids).size !== ids.length) {
       throw new OperationError('INVALID_OPERATION', `Select 1–${collectionBatchLimit} distinct documents.`, { errorReason: 'bulkSelectionLimit', params: { limit: collectionBatchLimit } })
     }
-    const project = await runtime.project.get()
-    const localeCodes = effectiveModelLocales(compiled, project)
+    const localeCodes = compiled.localization === 'none' ? []
+      : (await runtime.project.getModelLocalePolicy(compiled.id)).effectiveLocales
     const change = parseChange(model, localeCodes, body.change)
     requireLifecycleAction(compiled, change.kind === 'trash' ? 'delete' : change.kind === 'publish-all' ? 'publish' :
       change.kind === 'publish' || change.kind === 'unpublish' ? change.kind : 'update')

@@ -206,6 +206,13 @@ Protected diagnostics separate `application-cache` totals (TTL hits, misses, byp
 
 Leave the cache disabled (omit `providers.cache`) for low reuse, very frequent edits or cheap, mostly distinct reads. A warm eligible public list with Memory needs one PostgreSQL validation statement. A new cacheable result normally adds two statements to the existing read. No provider changes the Local API, Dashboard editing, authentication, sessions, remote access or frontend caching.
 
+| Request | Reuse rule |
+| --- | --- |
+| Anonymous published record or list | Match the public projection, filters, pagination and current model versions. |
+| Related fields | Validate the projected dependencies too. A committed author change invalidates a cached article with that author. |
+| Localized result | Match the requested locale and fallback configuration. |
+| Draft, preview or restricted result | Bypass shared public entries and apply the request's grants. |
+
 ### Enable strict validation
 
 Use a matching application build and authoritative writable PostgreSQL primary for every replica. In your existing configuration:
