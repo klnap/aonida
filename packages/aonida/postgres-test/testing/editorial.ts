@@ -10,7 +10,7 @@ const article = Model({
 const access = { permission: 'editorial:statistics' } as const
 const updated = Event({ name: 'editorial.updated', durable: true, schema: z.string() })
 
-export function editorialFixture(delivered: unknown[]) {
+export function editorialFixture(delivered: unknown[], afterWrite?: () => void) {
   const editorial = Module({
     name: 'editorial', models: [article], permissions: { statistics: 'View editorial statistics' },
     events: [updated],
@@ -38,6 +38,7 @@ export function editorialFixture(delivered: unknown[]) {
         input: z.object({ rollback: z.boolean() }), output: z.number(), access,
         async run({ input }) {
           await api.create({ model: 'article', data: { title: 'New' } })
+          afterWrite?.()
           const pending = await api.execute('editorial.countVisible', {})
           if (input.rollback) throw Error('rollback after count ' + pending)
           return z.number().parse(pending)

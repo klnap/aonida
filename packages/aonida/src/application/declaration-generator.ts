@@ -6,13 +6,31 @@ import { join } from 'node:path'
 const valid = /^[a-z][A-Za-z0-9]{0,62}$/
 const binding = (name: string) => name[0]!.toUpperCase() + name.slice(1)
 
-function registration(source: string, key: 'models' | 'modules', symbol: string, move?: string) {
+function literalConfig(source: string) {
   const tree = parse(source, { ecmaVersion: 'latest', sourceType: 'module' })
   const statement = tree.body.find(item => item.type === 'ExportDefaultDeclaration')
   const call = statement?.declaration
   if (call?.type !== 'CallExpression' || call.callee.type !== 'Identifier' || call.callee.name !== 'Config') return
   const config = call.arguments[0]
   if (config?.type !== 'ObjectExpression' || config.properties.some(p => p.type !== 'Property' || p.computed || p.key.type !== 'Identifier')) return
+  return { tree, config }
+}
+
+function registered(source: string, key: 'models' | 'modules', symbol: string, specifier: string) {
+  const parsed = literalConfig(source)
+  if (!parsed) return false
+  const imported = parsed.tree.body.some(node => node.type === 'ImportDeclaration' && node.source.value === specifier &&
+    node.specifiers.some(item => item.type === 'ImportDefaultSpecifier' && item.local.name === symbol))
+  if (!imported) return false
+  const matches = parsed.config.properties.filter(prop => prop.type === 'Property' && prop.key.type === 'Identifier' && prop.key.name === key)
+  const property = matches[0]
+  if (matches.length !== 1 || property?.type !== 'Property' || property.value.type !== 'ArrayExpression') return false
+  return property.value.elements.filter(item => item?.type === 'Identifier' && item.name === symbol).length === 1
+}
+
+function registration(source: string, key: 'models' | 'modules', symbol: string, move?: string) {
+  const config = literalConfig(source)?.config
+  if (!config) return
   const edits: { start: number; end: number; text: string }[] = []
   let found = false, removed = false
   for (const prop of config.properties) {
@@ -22,14 +40,14 @@ function registration(source: string, key: 'models' | 'modules', symbol: string,
     const array = prop.value
     if (array.type !== 'ArrayExpression' || array.elements.some(item => item?.type !== 'Identifier')) return
     if (name === key) {
-      if (found) return
+      if (found || array.elements.some(item => item?.type === 'Identifier' && item.name === symbol)) return
       found = true
       const start = array.start + 1
       edits.push({ start, end: start, text: symbol + (array.elements.length ? ', ' : '') })
     } else {
       const index = array.elements.findIndex(item => item?.type === 'Identifier' && item.name === move)
       const item = array.elements[index]
-      if (!item || removed) return
+      if (!item || removed || array.elements.slice(index + 1).some(other => other?.type === 'Identifier' && other.name === move)) return
       const next = array.elements[index + 1]
       const previous = array.elements[index - 1]
       const start = previous ? previous.end : item.start
@@ -44,7 +62,7 @@ function registration(source: string, key: 'models' | 'modules', symbol: string,
   for (const edit of edits.sort((a, b) => b.start - a.start)) {
     source = source.slice(0, edit.start) + edit.text + source.slice(edit.end)
   }
-  return source
+  return { source, edits }
 }
 
 async function existing(path: string) {
@@ -57,6 +75,46 @@ async function existing(path: string) {
   return readFile(path, 'utf8')
 }
 
+// Inspect conventional local registrations without importing application code.
+async function registeredName(root: string, source: string, key: 'models' | 'modules', name: string) {
+  const parsed = literalConfig(source)
+  if (!parsed) return
+  const property = parsed.config.properties.find(item =>
+    item.type === 'Property' && item.key.type === 'Identifier' && item.key.name === key)
+  if (!property) return false
+  if (property.type !== 'Property' || property.value.type !== 'ArrayExpression') return
+  const imports = new Map<string, string>()
+  for (const node of parsed.tree.body) {
+    if (node.type !== 'ImportDeclaration' || typeof node.source.value !== 'string') continue
+    for (const item of node.specifiers) {
+      if (item.type === 'ImportDefaultSpecifier') imports.set(item.local.name, node.source.value)
+    }
+  }
+  for (const item of property.value.elements) {
+    if (item?.type !== 'Identifier') return
+    const path = imports.get(item.name)
+    if (!path || !/^\.\/(?:[\w-]+\/)*[\w-]+\.[jt]s$/.test(path)) return
+    const parts = path.slice(2).split('/')
+    const file = parts.pop()!
+    let directory = root
+    for (const part of parts) {
+      directory = join(directory, part)
+      if (!(await lstat(directory)).isDirectory()) throw new Error('Unsafe declaration directory.')
+    }
+    const declaration = await existing(join(directory, file.replace(/\.js$/, '.ts'))) ?? await existing(join(directory, file))
+    if (!declaration) return
+    const tree = parse(declaration, { ecmaVersion: 'latest', sourceType: 'module' })
+    const call = tree.body.find(node => node.type === 'ExportDefaultDeclaration')?.declaration
+    if (call?.type !== 'CallExpression' || call.arguments[0]?.type !== 'ObjectExpression') return
+    const entries = call.arguments[0].properties
+    if (entries.some(entry => entry.type !== 'Property' || entry.computed)) return
+    const id = entries.find(entry => entry.type === 'Property' && entry.key.type === 'Identifier' && entry.key.name === 'name')
+    if (id?.type !== 'Property' || id.value.type !== 'Literal' || typeof id.value.value !== 'string') return
+    if (id.value.value === name) return true
+  }
+  return false
+}
+
 export async function generateDeclaration(root: string, kind: 'model' | 'module', name: string, move?: string, apply?: string) {
   if (!valid.test(name) || (move !== undefined && (kind !== 'module' || !valid.test(move)))) throw new Error('Invalid declaration name.')
   const symbol = binding(name)
@@ -67,7 +125,8 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
   const config = join(root, 'app.config.ts')
   const source = await existing(config)
   if (!source) throw new Error('Missing configuration.')
-  const imported = `import ${symbol} from './${file.slice(0, -3)}.js'`
+  const specifier = `./${file.slice(0, -3)}.js`
+  const imported = `import ${symbol} from '${specifier}'`
   const model = move && binding(move)
   const content = kind === 'model'
     ? `import { Model } from 'aonida'\nimport { text } from 'aonida/fields'\n\nexport default Model({ name: '${name}', schema: { title: text({ required: true }) } })\n`
@@ -84,31 +143,69 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
   await checkDirectories(false)
   const current = await existing(target)
   const snippet = { imported, registration: `${key}: [${symbol}]`, removeRootModel: model }
-  const plan = { file, owner: kind === 'module' ? name : 'application', content, ...snippet }
-  if (current !== undefined) return { ...plan, status: current === content && source.includes(imported) ? 'unchanged' : 'conflict' }
-  const originalImport = `import ${model} from './models/${move}.js'`
-  let edited: string | undefined
-  try {
-    if (!move || source.split('\n').includes(originalImport)) {
-      edited = registration(source, key, symbol, model)
-      if (edited && move && model) {
-        const withoutImport = edited.replace(originalImport + '\n', '')
-        if (!new RegExp(`\\b${model}\\b`).test(withoutImport)) edited = withoutImport
+  const plan = { file, config: 'app.config.ts', binding: symbol, owner: kind === 'module' ? name : 'application', content, ...snippet }
+  if (current !== undefined) {
+    try {
+      if (current === content && registered(source, key, symbol, specifier)) return { ...plan, status: 'unchanged' }
+      // A model extracted into a module is no longer imported by the root.
+      // Without proving module ownership, never offer to register that model again.
+      if (kind === 'model' && literalConfig(source)?.config.properties.some(property =>
+        property.type === 'Property' && property.key.type === 'Identifier' && property.key.name === 'modules' &&
+        (property.value.type !== 'ArrayExpression' || property.value.elements.length > 0))) {
+        return { ...plan, status: 'conflict' }
       }
-      if (edited) parse(imported + '\n' + edited, { ecmaVersion: 'latest', sourceType: 'module' })
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
     }
-  } catch { edited = undefined }
-  if (!edited || symbol === model) return { ...plan, status: 'manual' }
-  const revision = createHash('sha256').update(source).update(content).digest('hex')
-  if (apply === undefined) return { ...plan, status: 'new', revision }
+    if (current !== content || source.includes(specifier)) return { ...plan, status: 'conflict' }
+  }
+  async function modelSource() {
+    if (!move) return ''
+    const directory = join(root, 'models')
+    if (!(await lstat(directory)).isDirectory()) throw new Error('Unsafe model directory.')
+    const declaration = await existing(join(directory, move + '.ts'))
+    if (!declaration) throw new Error('Missing model declaration.')
+    return declaration
+  }
+  let change: ReturnType<typeof registration>
+  try {
+    const collision = await registeredName(root, source, key, name)
+    if (collision) return { ...plan, status: 'conflict' }
+    const original = move && literalConfig(source)?.tree.body.find(node =>
+      node.type === 'ImportDeclaration' && node.source.value === `./models/${move}.js` &&
+      node.specifiers.length === 1 && node.specifiers[0]?.type === 'ImportDefaultSpecifier' &&
+      node.specifiers[0].local.name === model)
+    if (collision === false && (!move || original)) {
+      change = registration(source, key, symbol, model)
+      if (change && original && model && change.edits.every(edit => edit.start >= original.end)) {
+        const { start, end } = original
+        const after = source.slice(end).match(/^\r?\n/)?.[0] ?? ''
+        const withoutImport = change.source.slice(0, start) + change.source.slice(end + after.length)
+        if (!/\/\*|\/\//.test(source.slice(start, end)) && !new RegExp(`\\b${model}\\b`).test(withoutImport)) {
+          change.edits.push({ start, end: end + after.length, text: '' })
+          change.source = withoutImport
+        }
+      }
+      if (change) parse(imported + '\n' + change.source, { ecmaVersion: 'latest', sourceType: 'module' })
+    }
+  } catch { change = undefined }
+  if (!change || symbol === model) return { ...plan, status: current === undefined ? 'manual' : 'conflict' }
+  const edits = [...change.edits, { start: 0, end: 0, text: imported + '\n' }]
+    .sort((a, b) => b.start - a.start || b.end - a.end)
+  const updated = edits.reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), source)
+  if (updated !== imported + '\n' + change.source) throw new Error('Ambiguous configuration edits.')
+  const movedSource = await modelSource()
+  const revision = createHash('sha256').update(JSON.stringify([source, content, movedSource, current, edits])).digest('hex')
+  if (apply === undefined) return { ...plan, status: current === undefined ? 'new' : 'resume', edits, revision }
   if (apply !== revision) throw new Error('Stale preview.')
   await checkDirectories(true)
   const temporary = config + '.' + randomUUID()
   const mode = (await lstat(config)).mode & 0o777
-  await writeFile(temporary, imported + '\n' + edited, { flag: 'wx', mode })
+  await writeFile(temporary, updated, { flag: 'wx', mode })
   try {
-    await writeFile(target, content, { flag: 'wx' })
-    if (await existing(config) !== source) throw new Error('Configuration changed during generation.')
+    if (current === undefined) await writeFile(target, content, { flag: 'wx' })
+    if (await existing(target) !== content) throw new Error('Declaration changed during generation.')
+    if (await existing(config) !== source || await modelSource() !== movedSource) throw new Error('Configuration changed during generation.')
     await rename(temporary, config)
   } finally {
     await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error })
