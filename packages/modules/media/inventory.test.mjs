@@ -24,3 +24,35 @@ test('one shared physical key is not a duplicate and live reservations remain pr
   expect(report).toEqual({ issues: [], duplicates: [], cleaned: [], indexed: 0 })
   expect(adapter.get).toHaveBeenCalledTimes(1)
 })
+
+test('reports detached originals and renditions only after grace and without a live physical owner', async () => {
+  const local = { model: 'image', storage: 'local', state: 'ready', createdAt: new Date(0).toISOString() }
+  const asset = { model: 'image', id: 'existing' }
+  const entry = id => ({ ...local, id, objectKey: id })
+  const inventory = {
+    listAssets: async () => [asset],
+    listObjects: async () => [
+      entry('detached'), entry('missing'), { ...entry('alias'), objectKey: asset.id },
+      { ...entry('new'), createdAt: new Date(2000).toISOString() },
+      { ...entry('reserved'), state: 'staged', objectKey: 'transfer' },
+      { ...entry('other'), objectKey: 'transfer' },
+    ],
+    listAllRenditions: async () => [{ ...entry('detached'), renditionId: 'thumb', objectKey: 'preview' }],
+  }
+  const adapter = {
+    id: 'local',
+    stat: async key => key === 'missing' ? null : { key },
+    async *listKeys() { yield 'detached'; yield 'preview'; yield 'transfer'; yield asset.id },
+  }
+  const inspect = () => inspectMediaInventory(inventory, [adapter], () => adapter.id, new Set(['reserved']), 1000, false)
+  const expected = {
+    indexed: 0, cleaned: [],
+    issues: [
+      { model: 'image', id: 'detached', storage: 'local', status: 'orphan' },
+      { model: 'image', id: 'missing', storage: 'local', status: 'missing' },
+      { model: 'image', id: 'thumb', storage: 'local', status: 'orphan' },
+    ],
+  }
+  expect(await inspect()).toEqual(expected)
+  expect(await inspect()).toEqual(expected)
+})

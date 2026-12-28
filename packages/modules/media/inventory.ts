@@ -48,18 +48,27 @@ export async function inspectMediaInventory(
   const identity = ({ model, id }: MediaIdentity) => JSON.stringify([model, id])
   const documents = new Set(assets.map(identity))
   const journal = new Map(objects.map(entry => [identity(entry), entry]))
-  const known = new Set([...objects, ...renditions].map(entry => JSON.stringify([entry.storage, entry.objectKey])))
+  const entries = [...objects, ...renditions]
+  const physicalKey = (storage: string, key: string) => JSON.stringify([storage, key])
+  const known = new Set(entries.map(entry => physicalKey(entry.storage, entry.objectKey)))
+  const protectedKeys = new Set<string>()
+  const detached = (entry: typeof entries[number]) => entry.state === 'ready' &&
+    !documents.has(identity(entry)) && !active.has(entry.id) && Date.parse(entry.createdAt) <= cutoff
+  for (const entry of entries) {
+    if (!detached(entry)) protectedKeys.add(physicalKey(entry.storage, entry.objectKey))
+  }
   const groups = new Map<string, Identity[]>()
   const compared = new Set<string>()
   const now = Date.now()
-  async function inspect(item: Identity, key: string, original: boolean) {
+  async function inspect(item: Identity, key: string, kind: 'original' | 'rendition' | 'detached') {
     const adapter = adapters.find(candidate => candidate.id === item.storage)
     try {
       if (!adapter) { issues.push({ ...item, status: 'storage-unavailable' }); return }
       const metadata = await adapter.stat(key)
       if (!metadata) { issues.push({ ...item, status: 'missing' }); return }
-      if (original && compareBytes) {
-        const physical = JSON.stringify([item.storage, key])
+      if (kind === 'detached') issues.push({ ...item, status: 'orphan' })
+      if (kind === 'original' && compareBytes) {
+        const physical = physicalKey(item.storage, key)
         if (compared.has(physical)) return
         const hash = await digest(adapter, key, metadata.size)
         compared.add(physical)
@@ -74,15 +83,22 @@ export async function inspectMediaInventory(
     if (object && object.state !== 'ready') continue
     const storage = object?.storage ?? defaultStorage(model)
     const key = object?.objectKey ?? id
-    known.add(JSON.stringify([storage, key]))
-    await inspect({ model, id, storage }, key, true)
+    known.add(physicalKey(storage, key))
+    protectedKeys.add(physicalKey(storage, key))
+    await inspect({ model, id, storage }, key, 'original')
   }
-  for (const entry of [...objects, ...renditions]) {
+  for (const entry of entries) {
     const { model, id, storage } = entry
     const rendition = 'renditionId' in entry
     const item = { model, id: rendition ? entry.renditionId : id, storage }
     if (entry.state === 'ready') {
-      if (rendition) await inspect(item, entry.objectKey, false)
+      if (detached(entry)) {
+        const key = physicalKey(storage, entry.objectKey)
+        if (!protectedKeys.has(key)) {
+          protectedKeys.add(key)
+          await inspect(item, entry.objectKey, 'detached')
+        }
+      } else if (rendition && documents.has(identity(entry))) await inspect(item, entry.objectKey, 'rendition')
       continue
     }
     if (active.has(id) || (!rendition && documents.has(identity(entry)))) continue
@@ -96,7 +112,7 @@ export async function inspectMediaInventory(
     if (!adapter.listKeys) { issues.push({ storage, id: storage, status: 'listing-unavailable' }); continue }
     try {
       for await (const id of adapter.listKeys()) {
-        const key = JSON.stringify([storage, id])
+        const key = physicalKey(storage, id)
         if (known.has(key)) continue
         known.add(key)
         issues.push({ storage, id, status: 'orphan' })
