@@ -24,7 +24,7 @@
   "modules/auth/access-management.ts": ["content/validation.ts"],
   "modules/auth/field-access.ts": ["content/computation.ts"],
   "modules/comments/dashboard/index.tsx": ["comments/types.ts"],
-  "modules/comments/discussion.ts": ["auth/authorization.ts", "auth/field-access.ts", "auth/permissions.ts", "localization/localization.ts"],
+  "modules/comments/discussion.ts": ["auth/authorization.ts", "auth/field-access.ts", "auth/permissions.ts"],
   "modules/content-transfer/authorization.ts": ["auth/access-management.ts", "auth/authorization.ts", "auth/field-access.ts", "auth/permissions.ts"],
   "modules/content-transfer/content-transfer.ts": ["content/validation.ts", "jobs/jobs.ts"],
   "modules/content/collection-changes.ts": ["localization/localization.ts"],

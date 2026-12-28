@@ -13,7 +13,7 @@ import type { NotificationPreference, NotificationQuery, NotificationResource } 
 
 interface InboxLocales {
   readonly defaultLocale: string | undefined
-  allows(model: CompiledModel, locale: string): boolean
+  forModel(model: CompiledModel): readonly string[]
 }
 
 type ReadLocales = (database: DatabaseTransaction) => Promise<InboxLocales | undefined>
@@ -57,7 +57,7 @@ async function visibleNotificationResources(options: {
       if (resource.kind === 'document.comment' && (!comments || comments.actor.id !== actor.id ||
           !resource.threadId || !commentId.test(resource.threadId) || !resource.commentId || !commentId.test(resource.commentId))) return []
       const locale = resource.locale ?? project?.defaultLocale ?? undefined
-      if (model.localization === 'none' ? resource.locale !== undefined : !locale || !project || !project.allows(model, locale)) return []
+      if (model.localization === 'none' ? resource.locale !== undefined : !locale || !project || !project.forModel(model).includes(locale)) return []
       const key = JSON.stringify([model.id, stage, model.localization === 'none' ? null : locale])
       let group = groups.get(key)
       if (!group) {
