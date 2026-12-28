@@ -262,6 +262,8 @@ For asynchronous export, set `telemetry(entry, signal)` on the app configuration
 
 For a direct job enqueue, match the scoped `correlationId` on the `jobs` event `enqueued` to its `executionId`. Find `attempt.finished` events with that execution ID and compare `attempt`, `outcome`, `retryClass` and `durationMs`. An enqueue can return an existing execution when its idempotency key matches.
 
+Document hooks emit `enqueued` only after the surrounding transaction commits. A rollback or reuse of an existing idempotency key produces no new hook admission event.
+
 In-process delivery awaits each handler and rejects emission inside a transaction. For deferred delivery, configure `delivery.outbox`, declare a durable event, and register a stable handler ID in a module shared by the App and worker.
 
 ```ts

@@ -38,7 +38,7 @@ function executionResult(record: StoredJobExecution, registry: ReadonlyMap<strin
   }
 }
 
-export function createJobTransactionAPI(definitions: readonly JobDefinition[], jobs: Pick<NonNullable<DatabaseAdapter['jobs']>, 'enqueue'> | undefined): JobTransactionAPI | undefined {
+export function createJobTransactionAPI(definitions: readonly JobDefinition[], jobs: Pick<NonNullable<DatabaseAdapter['jobs']>, 'enqueue'> | undefined, admitted?: (executionId: string) => void): JobTransactionAPI | undefined {
   if (!jobs) return undefined
   const registry = new Map(definitions.map(definition => [definition.name, definition]))
   return {
@@ -49,8 +49,10 @@ export function createJobTransactionAPI(definitions: readonly JobDefinition[], j
       const scheduled = options.runAt ?? new Date()
       if (!Number.isFinite(scheduled.getTime())) throw new TypeError('Job scheduled time must be a valid Date.')
       if (options.idempotencyKey !== undefined && (options.idempotencyKey.length < 1 || options.idempotencyKey.length > 200)) throw new RangeError('Job idempotency keys must be 1-200 characters.')
-      const record = await jobs.enqueue({ id: randomUUID(), name, input, scheduledAt: scheduled.toISOString(), priority: jobPriority(options?.priority), maxAttempts: definition.maxAttempts ?? 3,
+      const id = randomUUID()
+      const record = await jobs.enqueue({ id, name, input, scheduledAt: scheduled.toISOString(), priority: jobPriority(options?.priority), maxAttempts: definition.maxAttempts ?? 3,
         ...(options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}), actorType: 'system' })
+      if (record.id === id) admitted?.(id)
       return executionResult(record, registry)
     },
   }
