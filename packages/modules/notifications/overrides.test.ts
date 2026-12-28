@@ -38,12 +38,15 @@ const subject = (template: ReturnType<NotificationRegistry['email']>, number = '
 test('resolves exact locale, normalized locale, general override, and owner default in order', () => {
   const general = NotificationOverride(ownerDefinition, { owner: 'orders', channel: 'email', email: presentation('general') })
   const polish = NotificationOverride(ownerDefinition, { owner: 'orders', channel: 'email', locale: 'pl', email: presentation('polski') })
+  const regional = NotificationOverride(ownerDefinition, { owner: 'orders', channel: 'email', locale: 'pl-pl', email: presentation('regional') })
   const app = new NotificationRegistry([{ ...ownerDefinition }], [], [
     { source: 'app-general', override: general },
     { source: 'app-pl', override: polish },
+    { source: 'app-region', override: regional },
   ])
 
-  expect(subject(app.email(type, 'pl-PL'))).toBe('polski A17')
+  expect(subject(app.email(type, 'pl-PL'))).toBe('regional A17')
+  expect(subject(app.email(type, 'pl-LT'))).toBe('polski A17')
   expect(subject(app.email(type, 'pl'))).toBe('polski A17')
   expect(subject(app.email(type, 'en-US'))).toBe('general A17')
   expect(subject(new NotificationRegistry([{ ...ownerDefinition }]).email(type, 'pl'), 'A17')).toBe('Owner A17')
