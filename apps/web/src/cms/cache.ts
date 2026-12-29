@@ -2,6 +2,7 @@ import 'server-only'
 import { revalidateTag } from 'next/cache'
 import * as v from 'valibot'
 import { defineCache } from '@klnap/cache-invalidation/consumers/next'
+import { contentInvalidation } from './content-invalidation'
 import { websiteConfig } from './config'
 
 /** CloudEvent types the CMS Transactional Outbox emits for public delivery. */
@@ -50,15 +51,13 @@ export const cache = defineCache({
     [contentChanged]: on(contentChanged, ({ data }) => {
       const ns = websiteConfig().namespace
       const { model, id } = data
-      const locale = data.locale ?? 'shared'
+      const { locale, immediate, slugs } = contentInvalidation(data, immediateModels)
       const dependents = [tags.model({ ns, model }), tags.modelLocale({ ns, model, locale }), tags.document({ ns, model, id }), tags.documentLocale({ ns, model, id, locale })]
-      const slugChanged = data.before?.slug !== data.after?.slug
-      if (data.change === 'updated' && !slugChanged && !immediateModels.has(model)) {
+      if (!immediate) {
         return { operations: dependents.map(tag => ({ layer: 'staleWhileRevalidate', value: tag })) }
       }
       // Old and new lookups: a changed slug must stop resolving the old one and start resolving the new one.
-      const slugs = [...new Set([data.before?.slug, data.after?.slug])].flatMap(slug => slug === undefined ? [] : [tags.slug({ ns, model, locale, slug })])
-      return { tags: [...dependents, ...slugs] }
+      return { tags: [...dependents, ...slugs.map(slug => tags.slug({ ns, model, locale, slug }))] }
     }),
     [localizationChanged]: on(localizationChanged, ({ data }) => {
       const ns = websiteConfig().namespace
