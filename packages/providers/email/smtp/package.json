@@ -15,6 +15,9 @@
     "nodemailer": "10.6.4",
     "aonida": "workspace:*"
   },
+  "nx": {
+    "includedScripts": ["build", "typecheck", "test"]
+  },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",

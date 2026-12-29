@@ -1,8 +1,6 @@
 {
   "tags": ["type:package"],
   "targets": {
-    "lint": {
-      "cache": true
-    }
+    "lint": {}
   }
 }

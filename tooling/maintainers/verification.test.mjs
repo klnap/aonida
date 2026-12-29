@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { globSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { expect, test } from 'vite-plus/test'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -8,8 +8,8 @@ const manifest = (dir) => JSON.parse(readFileSync(join(root, dir, 'package.json'
 const workspace = manifest('.').scripts
 
 function plan(script) {
-  const [runner, ...args] = workspace[script].split(' ')
-  expect(runner).toBe('nx')
+  const [runner, guard, ...args] = workspace[script].split(' ')
+  expect([runner, guard]).toEqual(['node', 'tooling/maintainers/workspace-build.mjs'])
   return JSON.parse(
     execFileSync(join(root, 'node_modules/.bin/nx'), [...args, '--graph=stdout'], {
       cwd: root,
@@ -81,3 +81,79 @@ test('the full build checks both projects strictly before omitting duplicate no-
     ]),
   )
 })
+
+test('only reproducible SDK outputs cache and native modules retain focused source suites', () => {
+  const show = (name) =>
+    JSON.parse(
+      execFileSync(join(root, 'node_modules/.bin/nx'), ['show', 'project', name, '--json'], {
+        cwd: root,
+        encoding: 'utf8',
+      }),
+    ).targets
+  const inputs = JSON.parse(
+    execFileSync(
+      join(root, 'node_modules/.bin/nx'),
+      ['show', 'target', '@aonida/sdk:build', 'inputs'],
+      { cwd: root, encoding: 'utf8' },
+    ),
+  )
+  expect(inputs.environment).toEqual(
+    expect.arrayContaining(['NODE_ENV', 'CI', 'TZ', 'BUN_ENV', 'NODE_OPTIONS', 'LANG']),
+  )
+  expect(inputs.files).toEqual(
+    expect.arrayContaining([
+      'bun.lock',
+      'packages/sdk/src/index.ts',
+      'packages/sdk/tsconfig.json',
+      'tsconfig.json',
+    ]),
+  )
+  expect(inputs.files).not.toContain('packages/sdk/README.md')
+  const sdk = show('@aonida/sdk')
+  expect(sdk.build).toMatchObject({
+    cache: true,
+    outputs: ['{projectRoot}/dist'],
+    inputs: ['sdkBuild'],
+  })
+  expect(Object.keys(sdk).filter((name) => sdk[name].cache)).toEqual(['build'])
+  expect(sdk.prepublishOnly).toBeUndefined()
+  const playground = show('@aonida/playground')
+  expect(Object.keys(playground).sort()).toEqual(['build', 'content:typegen', 'lint', 'typecheck'])
+  const modules = show('@aonida/modules')
+  for (const name of ['auth', 'content', 'jobs', 'notifications', 'workflows']) {
+    const target = modules['test:' + name]
+    expect(target.options.command).toContain('packages/modules/' + name + '/')
+    expect(target.cache).not.toBe(true)
+  }
+}, 30000)
+
+test('Nx discovers each Bun workspace and schedules only the SDK build from cache', () => {
+  const { nodes, dependencies } = JSON.parse(
+    execFileSync(
+      join(root, 'node_modules/.bin/nx'),
+      ['run-many', '-t', 'build', '--graph=stdout'],
+      { cwd: root, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 },
+    ),
+  ).graph
+  const files = globSync(
+    manifest('.').workspaces.map((pattern) => pattern + '/package.json'),
+    { cwd: root },
+  )
+  const projects = files.map((file) => dirname(file).replaceAll('\\', '/'))
+  expect(Object.keys(nodes).sort()).toEqual(projects.map((dir) => manifest(dir).name).sort())
+  for (const dir of projects) {
+    const { name, dependencies: runtime, devDependencies, peerDependencies } = manifest(dir)
+    const { root: projectRoot, targets } = nodes[name].data
+    expect(projectRoot).toBe(dir)
+    expect(Object.keys(targets).filter((key) => targets[key].cache)).toEqual(
+      name === '@aonida/sdk' ? ['build'] : [],
+    )
+    for (const dep of Object.keys({ ...runtime, ...devDependencies, ...peerDependencies })) {
+      if (nodes[dep])
+        expect(
+          dependencies[name].map((edge) => edge.target),
+          name,
+        ).toContain(dep)
+    }
+  }
+}, 30000)

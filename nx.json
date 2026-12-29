@@ -4,9 +4,36 @@
   "cacheDirectory": ".nx/cache",
   "neverConnectToCloud": true,
   "namedInputs": {
-    "default": [
-      "{projectRoot}/**/*",
-      "sharedGlobals",
+    "default": ["{projectRoot}/**/*", "sharedGlobals", "runtime"],
+    "sharedGlobals": [
+      "{workspaceRoot}/bun.lock",
+      "{workspaceRoot}/bunfig.toml",
+      "{workspaceRoot}/package.json",
+      "{workspaceRoot}/nx.json",
+      "{workspaceRoot}/tsconfig*.json",
+      "{workspaceRoot}/vite.config.ts",
+      "{workspaceRoot}/coverage.config.ts",
+      "{workspaceRoot}/scripts/**/*",
+      "{workspaceRoot}/docs/aonida/**/*",
+      "{workspaceRoot}/skills/aonida/**/*",
+      "{workspaceRoot}/docs/third-party/**/*",
+      "{workspaceRoot}/packages/providers/media/**/*"
+    ],
+    "sdkBuild": [
+      "{projectRoot}/src/**/*",
+      "{projectRoot}/package.json",
+      "{projectRoot}/project.json",
+      "{projectRoot}/tsconfig.json",
+      "{projectRoot}/vite.config.ts",
+      "{workspaceRoot}/bun.lock",
+      "{workspaceRoot}/bunfig.toml",
+      "{workspaceRoot}/package.json",
+      "{workspaceRoot}/nx.json",
+      "{workspaceRoot}/tsconfig*.json",
+      "{workspaceRoot}/vite.config.ts",
+      "runtime"
+    ],
+    "runtime": [
       {
         "runtime": "bun --version"
       },
@@ -31,20 +58,6 @@
       {
         "env": "LANG"
       }
-    ],
-    "sharedGlobals": [
-      "{workspaceRoot}/bun.lock",
-      "{workspaceRoot}/bunfig.toml",
-      "{workspaceRoot}/package.json",
-      "{workspaceRoot}/nx.json",
-      "{workspaceRoot}/tsconfig*.json",
-      "{workspaceRoot}/vite.config.ts",
-      "{workspaceRoot}/coverage.config.ts",
-      "{workspaceRoot}/scripts/**/*",
-      "{workspaceRoot}/docs/aonida/**/*",
-      "{workspaceRoot}/skills/aonida/**/*",
-      "{workspaceRoot}/docs/third-party/**/*",
-      "{workspaceRoot}/packages/providers/media/**/*"
     ]
   },
   "targetDefaults": {
@@ -66,7 +79,8 @@
           "projects": ["@aonida/sdk"]
         },
         "cache": true,
-        "outputs": ["{projectRoot}/dist"]
+        "outputs": ["{projectRoot}/dist"],
+        "inputs": ["sdkBuild"]
       },
       {
         "filter": {
@@ -100,17 +114,6 @@
       },
       {
         "filter": {
-          "projects": ["@aonida/playground"]
-        },
-        "dependsOn": [
-          {
-            "target": "build",
-            "projects": ["aonida"]
-          }
-        ]
-      },
-      {
-        "filter": {
           "projects": ["@aonida/jobs-bullmq"]
         },
         "dependsOn": [
@@ -122,12 +125,6 @@
       }
     ],
     "typecheck": [
-      {
-        "filter": {
-          "projects": ["@aonida/sdk"]
-        },
-        "cache": true
-      },
       {
         "filter": {
           "projects": [
@@ -159,12 +156,6 @@
       }
     ],
     "test": [
-      {
-        "filter": {
-          "projects": ["@aonida/sdk"]
-        },
-        "cache": true
-      },
       {
         "filter": {
           "projects": [

@@ -36,33 +36,4 @@ export default defineConfig({
       },
     },
   },
-  run: {
-    cache: { scripts: false, tasks: true },
-    tasks: {
-      'check:build-tooling': {
-        command:
-          'vp check vite.config.ts packages/sdk/vite.config.ts scripts/stage-framework.ts scripts/stage-bullmq.ts scripts/check-package-exports.ts',
-        cache: {
-          env: ['CI', 'NODE_ENV'],
-          input: [
-            { auto: true },
-            'bun.lock',
-            'bunfig.toml',
-            'package.json',
-            'packages/aonida/package.json',
-            'packages/sdk/package.json',
-            'vite.config.ts',
-            'packages/sdk/vite.config.ts',
-            'scripts/stage-framework.ts',
-            'scripts/stage-bullmq.ts',
-            'scripts/check-package-exports.ts',
-            'tsconfig.json',
-            'packages/aonida/tsconfig.json',
-            'packages/sdk/tsconfig.json',
-          ],
-          output: [],
-        },
-      },
-    },
-  },
 })

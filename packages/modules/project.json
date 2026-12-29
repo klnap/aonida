@@ -1,6 +1,21 @@
 {
   "tags": ["type:package"],
   "targets": {
-    "lint": {}
+    "lint": {},
+    "test:auth": {
+      "command": "bun run vp test --config coverage.config.ts --maxWorkers=2 --exclude \"**/*.integration.test.ts\" packages/modules/auth/"
+    },
+    "test:content": {
+      "command": "bun run vp test --config coverage.config.ts --maxWorkers=2 --exclude \"**/*.integration.test.ts\" packages/modules/content/"
+    },
+    "test:jobs": {
+      "command": "bun run vp test --config coverage.config.ts --maxWorkers=2 --exclude \"**/*.integration.test.ts\" packages/modules/jobs/"
+    },
+    "test:notifications": {
+      "command": "bun run vp test --config coverage.config.ts --maxWorkers=2 --exclude \"**/*.integration.test.ts\" packages/modules/notifications/"
+    },
+    "test:workflows": {
+      "command": "bun run vp test --config coverage.config.ts --maxWorkers=2 --exclude \"**/*.integration.test.ts\" packages/modules/workflows/"
+    }
   }
 }
