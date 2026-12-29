@@ -19,7 +19,7 @@ import { MediaPlayer } from '@aonida/modules/media/ui'
 import { useDashboardLayout } from 'aonida/dashboard/layouts/use-dashboard-layout.js'
 import type { LayoutDefinition } from 'aonida/dashboard/layouts/types.js'
 import type { ReactNode } from 'react'
-import { mediaOccurrenceFieldIdentity } from './media-usage-path.js'
+import { mediaOccurrenceDestination } from './media-usage-path.js'
 
 const mediaInspectorLayout: LayoutDefinition = {
   id: 'dashboard.media.inspector', zones: [{ id: 'main' }], entries: [
@@ -209,10 +209,11 @@ function MediaReferences({ client, asset, bootstrap, suspended = false }: { clie
         const label = ref.title ?? ref.id
         const locale = ref.locale ?? (model?.localization === 'none' ? undefined : bootstrap.defaultLocale)
         const search = { ...(locale ? { locale } : {}), stage: ref.scope === 'published' ? 'published' as const : 'draft' as const }
-        const fieldIdentity = model ? mediaOccurrenceFieldIdentity(model, ref.path, ref.locale) : undefined
-        const hash = fieldIdentity
-          ? `field=${encodeURIComponent(JSON.stringify(fieldIdentity))}`
-          : undefined
+        const destination = model && mediaOccurrenceDestination(model, ref.path, ref.locale)
+        const parameters = new URLSearchParams()
+        if (destination) parameters.set('field', JSON.stringify(destination.field))
+        if (destination?.gallery) parameters.set('media', JSON.stringify([asset.model, asset.id, ref.poster ? 'poster' : 'asset']))
+        const hash = parameters.toString()
         return <li key={ref.occurrenceId}>
           <div>{model && ref.scope !== 'revision' ? model.upload ?
             <Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(ref.model, ref.id) }}>{label}</Link> : model.singleton ?

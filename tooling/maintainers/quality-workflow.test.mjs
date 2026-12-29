@@ -99,6 +99,31 @@ test('shards cover the full suite and service jobs target disposable loopback da
   }
 })
 
+test('required delivery runs exercise both Auth and queued notifications against Mailpit', () => {
+  const { services, env, steps } = jobs.integration
+  expect(services.mailpit.image).toMatch(/^axllent\/mailpit:/)
+  expect(services.mailpit.ports).toEqual(['1025:1025', '8025:8025'])
+  expect(env).toMatchObject({
+    AONIDA_REQUIRE_MAILPIT: '1',
+    MAILPIT_SMTP_HOST: '127.0.0.1',
+    MAILPIT_API_URL: 'http://127.0.0.1:8025',
+  })
+  for (const run of [
+    'bun run --filter @aonida/modules test:integration',
+    'node_modules/.bin/vp test --maxWorkers=1 tests/integration',
+  ]) {
+    expect(steps).toContainEqual({ if: "!cancelled() && steps.prepared.outcome == 'success'", run })
+  }
+  for (const suite of [
+    'packages/modules/auth/authentication-mailpit.integration.test.ts',
+    'tests/integration/notification-mailpit.integration.test.ts',
+  ]) {
+    expect(readFileSync(new URL('../../' + suite, import.meta.url), 'utf8')).toContain('mailpitSettings(skip)')
+  }
+  const { scripts } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url)))
+  expect(scripts['check:release']).toContain('AONIDA_REQUIRE_MAILPIT=1 bun run test:integration')
+})
+
 test('the isolated audit uses an external approval and cannot ignore failures', () => {
   const gate = jobs.audit.steps.at(-1)
   expect(gate.env.APPROVED_POLICY_SHA256).toBe('${{ vars.APPROVED_POLICY_SHA256 }}')

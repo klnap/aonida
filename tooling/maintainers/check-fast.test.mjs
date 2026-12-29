@@ -126,7 +126,7 @@ test('dependency changes preserve focused source checks and root scripts-only ed
   ).toHaveLength(1)
   const scriptsOnly = commands(['package.json'])
   expect(scriptsOnly).toEqual([
-    'node_modules/.bin/vp test --maxWorkers=2 tooling/maintainers/quality-workflow.test.mjs tooling/maintainers/verification.test.mjs',
+    'node_modules/.bin/vp test --maxWorkers=2 tooling/maintainers/email-preview-selection.test.mjs tooling/maintainers/quality-workflow.test.mjs tooling/maintainers/verification.test.mjs',
   ])
   expect(scriptsOnly.some((command) => command.includes('fast-types.mjs'))).toBe(false)
   expect(scriptsOnly.some((command) => command.includes('install'))).toBe(false)

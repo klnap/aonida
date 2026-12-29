@@ -111,6 +111,31 @@ describe('shared runtime diagnostics', () => {
     expect(report.checks.find(item => item.capability === 'worker')?.status).toBe('unknown')
   })
 
+  test('an active worker and recent success cannot mask overdue work or incomplete evidence', async () => {
+    const database = {
+      operations: { ping: async () => undefined, migrationStatus: async () => ({ state: 'up-to-date' }) },
+      localization: { read: async () => ({ initialized: true, defaultLocale: 'en' }) },
+      jobs: {
+        list: async () => [], workerStatus: async () => ({ active: 1, stale: 0 }),
+        queueProgress: async () => ({ oldestDueSeconds: 3600, overdueCount: 1, capped: false, lastSuccess: new Date().toISOString() }),
+      },
+      publicationSchedules: { progress: async () => ({ oldestDueSeconds: 700, overdueCount: 1, capped: false, failed: 0, conflicts: 0 }) },
+    }
+    const report = () => collectDiagnostics({ database: database as never, registeredJobs: ['private-task'], storageConfigured: false, translationConfigured: false })
+    const active = await report()
+    expect(active.checks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ capability: 'worker', status: 'healthy' }),
+      expect.objectContaining({ capability: 'queue', status: 'healthy' }),
+      expect.objectContaining({ code: 'JOBS_OVERDUE', status: 'degraded', message: expect.stringContaining('3600 s') }),
+      expect.objectContaining({ code: 'PUBLICATION_OVERDUE', status: 'degraded' }),
+    ]))
+    database.jobs.queueProgress = async () => { throw new Error('private-task') }
+    database.publicationSchedules.progress = async () => ({} as never)
+    const failed = await report()
+    expect(failed.checks.filter(item => item.capability.endsWith('.progress')).map(item => item.status)).toEqual(['unavailable', 'unavailable'])
+    expect(JSON.stringify(failed)).not.toContain('private-task')
+  })
+
   test('reports active, stale, and unreadable worker heartbeat evidence independently', async () => {
     const jobs = { list: async () => [], workerStatus: async () => ({ active: 2, stale: 0 }) }
     const database = {

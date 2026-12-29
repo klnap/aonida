@@ -10,7 +10,7 @@ See the [Stage 10 assessment](docs/architecture/security-assurance.md) for the t
 - Provision the first Super Admin in a trusted development environment before production startup. Production exposes neither the setup form nor its API routes, even with a configured setup token. General public signup remains disabled.
 - Development setup requires an operator token by default. The writable repository Playground opts into token-free setup on HTTP 127.0.0.1 with a loopback peer when no token is configured. Anyone with local access could claim an uninitialized Playground. Use only on a trusted single-user machine and never proxy or forward this port.
 - Application APIs accept Actors established by authentication or framework-owned system execution. Caller-supplied identity, permission arrays, role names, audit fields, or missing identity never imply administrator authority.
-- Management operations declare access rules and are checked at execution time. Machine keys and delegated OAuth clients retain explicit, scoped grants. Revocation and current grants are rechecked at the server boundary.
+- Management operations declare access rules and are checked at execution time. Machine keys retain explicit, scoped grants. Revocation and current grants are rechecked at the server boundary. Remote MCP is unsupported. Historical OAuth client, consent and token records are retained but cannot authorize new work.
 - The public Content API defaults to published data. Draft reads require a separate authorized grant. The Dashboard uses the authenticated Admin API. Internal application operations are not automatically exposed as HTTP routes, CLI commands, or MCP tools.
 
 ## Authenticated human sessions
@@ -21,7 +21,7 @@ The Dashboard reports trusted pointer presses, keystrokes, input and wheel event
 
 The Dashboard checks for expiration passively every minute while mounted. Suspended tabs may learn of expiry later. Existing authorized local draft recovery remains limited to eligible documents and the same identity and browser. It is not a backup. Reauthenticate and reconcile server state before repeating an uncertain operation.
 
-Before rollout stop older writers and follow the session and grant cutover below. Pre-policy browser cookies are rejected and cannot be renewed. Expect existing users to sign in again. Concurrent sessions have independent deadlines. This policy adds no concurrency limit. Machine credentials and OAuth grants retain their separate expiry and revocation rules.
+Before rollout stop older writers and follow the session cutover below. Pre-policy browser cookies are rejected and cannot be renewed. Expect existing users to sign in again. Concurrent sessions have independent deadlines. This policy adds no concurrency limit. Machine credentials retain their configured expiry and revocation rules.
 
 ## Persistence and execution
 
@@ -87,4 +87,4 @@ Recovery mail uses a URL fragment. The Dashboard removes it from history and sub
 - Stop old writers and listeners, reconcile retained keys, retire superseded sessions, credentials and grants, and verify rejection across every replica. Check clock synchronization, idle expiry, absolute expiry and successful fresh sign-in.
 - Verify context exclusions and any configured password exclusions across all five password-setting paths. Assess ranked coverage and breach screening separately.
 
-Remote MCP is unavailable. Remove the `remoteMcp` setting and use local MCP over stdio with a scoped Management API credential. Remote access requires a separately approved authorization design. Existing consents, tokens and queued delegated identities cannot authorize new work. Historical grant records are preserved.
+Remote MCP is unsupported. An existing `remoteMcp` setting is rejected during configuration validation and prevents application startup. Remove it when upgrading. Historical OAuth clients, consents and tokens are preserved but cannot authorize new work. Use local MCP over stdio with a scoped Management API Secret Key supplied through `AONIDA_API_KEY` and the explicit loopback application URL in `AONIDA_URL`. The Management API checks current authorization for each call. Tool discovery grants no permissions.

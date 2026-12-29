@@ -12,6 +12,8 @@ Read the [development skill](skills/aonida-development/SKILL.md) directly. The s
 
 ## Authorized editorial tasks
 
+### Connect local MCP
+
 Local MCP uses the running Management API. Configure a stdio client with the project root as working directory, command `bun` and arguments `["run","aonida","management","mcp"]`. Supply the explicit loopback origin in `AONIDA_URL` and inject a scoped Secret Key as `AONIDA_API_KEY` through the client environment. Never put the key in arguments, content or prompts. Protocol messages use stdout. Startup messages use stderr. Close the client and reconnect with a new process to change startup options.
 
 - Start read-only. Add `--allow-writes` only for authorized changes. The independent `--allow-translation` switch exposes provider-backed suggestions, which can disclose unpublished content and incur cost. A configured provider does not grant permission. Limit document and missing modes with `fields`. Only field mode accepts `field`. Suggestions do not save changes.
@@ -33,7 +35,7 @@ Check `isError` before using MCP results. Consume structured content once. Text 
 
 A 401 requires checking the connection or credential with the operator. Report a 403 and stop the denied operation. Correct validation issues at their field paths. On 409 read the current state and compare the requested and intervening edits. Never silently refresh a version. If `error.outcome` is `unknown`, or a mutation loses its response, do not replay. Inspect the document, version, history and relevant side effects. If reconciliation is inconclusive, stop for review. A failed provider call may still incur cost.
 
-Remote MCP is unavailable. Remove the `remoteMcp` setting and use local MCP over stdio with a scoped Management API credential. Remote access requires a separately approved authorization design.
+Remote MCP is unsupported. An existing `remoteMcp` setting is rejected during configuration validation and prevents application startup. Remove it when upgrading. Historical OAuth records cannot authorize new work. Use the [local stdio setup](#connect-local-mcp) with a scoped Management API Secret Key in `AONIDA_API_KEY` and the explicit loopback application URL in `AONIDA_URL`.
 
 ## Experimental WebMCP status
 
