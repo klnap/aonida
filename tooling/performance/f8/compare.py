@@ -42,7 +42,7 @@ def classify(stream):
     return dict(historical=Counter(row["group"] for row in comparisons), comparisons=comparisons)
 
 
-def summarize(rounds):
+def summarize(rounds, *, expected_rounds=None, expected_samples=None):
     """One homogeneous cell, with None for missing rounds and failed observations."""
     reports = []
     for samples in rounds:
@@ -56,12 +56,17 @@ def summarize(rounds):
             for rank in (50, 95, 99) if count >= 1000 else (50, 95):
                 result[f"p{rank}"] = ordered[(rank * count - 1) // 100]
         reports.append(result)
+    complete = bool(reports) and (expected_rounds is None or len(reports) == expected_rounds) and all(
+        row and row["samples"] and not row["failures"]
+        and (expected_samples is None or row["samples"] == expected_samples)
+        for row in reports
+    )
     summary = {}
-    for key in ("p50", "p95", "p99"):
-        if reports and all(row and key in row for row in reports):
-            values = [row[key] for row in reports]
-            summary[key] = dict(low=min(values), median=median(values), high=max(values))
-    complete = bool(reports) and all(row and row["samples"] and not row["failures"] for row in reports)
+    if complete:
+        for key in ("p50", "p95", "p99"):
+            if all(key in row for row in reports):
+                values = [row[key] for row in reports]
+                summary[key] = dict(low=min(values), median=median(values), high=max(values))
     return dict(rounds=reports, summary=summary, complete=complete)
 
 

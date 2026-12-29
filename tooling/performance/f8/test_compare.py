@@ -48,3 +48,17 @@ class HistoricalComparison(unittest.TestCase):
         self.assertEqual(report["rounds"], [dict(samples=2, failures=1, p50=1, p95=1),
                                             dict(samples=0, failures=0), None])
         self.assertEqual(report["summary"], {})
+
+    def test_fixed_work_rejects_short_or_extra_rounds_and_samples(self):
+        def measured(rounds):
+            return summarize(rounds, expected_rounds=3, expected_samples=40)
+
+        full = [1] * 40
+        self.assertTrue(measured([full] * 3)["complete"])
+        for rounds in ([full] * 2, [full] * 4, [full, full, full[:-1]],
+                       [full, full + [1], full], [full, [None] + full[1:], full]):
+            with self.subTest(lengths=list(map(len, rounds))):
+                report = measured(rounds)
+                self.assertFalse(report["complete"])
+                self.assertEqual([row["samples"] for row in report["rounds"]], list(map(len, rounds)))
+                self.assertEqual(report["summary"], {})
