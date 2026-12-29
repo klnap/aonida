@@ -30,6 +30,41 @@ async function withJobs<T>(run: (jobs: ReturnType<typeof postgresJobs>, sql: Tes
 const row = (jobs: ReturnType<typeof postgresJobs>, id = randomUUID()) => jobs.enqueue({ id, name: 'test.rebuild', input: { value: 1 }, scheduledAt: new Date().toISOString(), maxAttempts: 3 })
 
 describe('PostgreSQL jobs', () => {
+  test('progress counts only due registered attempts independently of worker liveness and success', async () => {
+    await withJobs(async (jobs, sql) => {
+      const probe = () => jobs.queueProgress!(['test.rebuild'], 600)
+      expect(await probe()).toEqual({ oldestDueSeconds: null, overdueCount: 0, capped: false, lastSuccess: null })
+      await jobs.registerWorker({ id: randomUUID(), leaseMs: 30000 })
+      const group = randomUUID()
+      await sql`INSERT INTO public.cms_job_group (id, kind, total, queued) VALUES (${group}, 'chain', 2, 2)`
+      await sql`INSERT INTO public.cms_job_execution
+          (id, job_name, input, status, scheduled_at, max_attempts, attempts_in_budget, cancel_requested, lease_until, group_kind, group_id, group_step)
+        SELECT gen_random_uuid(), CASE WHEN n = 8 THEN 'unregistered' ELSE 'test.rebuild' END, '{}',
+          CASE WHEN n IN (2,3) THEN 'running' WHEN n = 4 THEN 'cancelled' ELSE 'queued' END,
+          now() + CASE WHEN n IN (5,6) THEN interval '1 hour' ELSE interval '-2 hours' END,
+          3, CASE WHEN n = 6 THEN 1 WHEN n = 9 THEN 3 ELSE 0 END, n = 7,
+          CASE WHEN n = 2 THEN now() - interval '1 hour' WHEN n = 3 THEN now() + interval '1 hour' END,
+          CASE WHEN n = 1 THEN 'chain' END, CASE WHEN n = 1 THEN ${group}::uuid END, CASE WHEN n = 1 THEN 1 END
+        FROM generate_series(1,9) n`
+      const late = await probe()
+      expect(late).toMatchObject({ overdueCount: 1, capped: false, lastSuccess: null })
+      expect(late.oldestDueSeconds).toBeGreaterThanOrEqual(3600)
+      expect(late.oldestDueSeconds).toBeLessThan(3610)
+      expect(await jobs.workerStatus()).toMatchObject({ active: 1 })
+      await sql`INSERT INTO public.cms_job_execution (id, job_name, input, status, scheduled_at, completed_at, max_attempts)
+        VALUES (gen_random_uuid(), 'test.rebuild', '{}', 'succeeded', now(), now(), 3)`
+      expect(await probe()).toMatchObject({ overdueCount: 1, lastSuccess: expect.any(String) })
+      expect(await sql`SELECT count(*)::int AS count FROM public.cms_job_attempt`).toEqual([{ count: 0 }])
+      await sql`UPDATE public.cms_job_execution SET status = 'succeeded', completed_at = now()
+        WHERE status = 'running' AND lease_until < now()`
+      await row(jobs)
+      expect(await probe()).toMatchObject({ overdueCount: 0, oldestDueSeconds: expect.any(Number), lastSuccess: expect.any(String) })
+      await sql`INSERT INTO public.cms_job_execution (id, job_name, input, status, scheduled_at, max_attempts)
+        SELECT gen_random_uuid(), 'test.rebuild', '{}', 'queued', now() - interval '1 hour', 3 FROM generate_series(1,1001)`
+      expect(await probe()).toMatchObject({ overdueCount: 1000, capped: true })
+    })
+  })
+
   test('a restarted chain retries only preview and commits one notification', async () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })

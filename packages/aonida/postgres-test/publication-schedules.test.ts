@@ -58,7 +58,8 @@ describe('PostgreSQL publication schedules', () => {
       await migrate({ url, folder: playgroundMigrations })
       const orm = await createOrm({ url, maxConnections: 4 })
       const db = databaseOf(orm.em)
-      const schedules = postgresPublicationSchedules(query => db.execute(query))
+      const schedules = postgresPublicationSchedules(query => db.execute(query), callback =>
+        db.transaction(transaction => callback({ execute: query => transaction.execute(query) }), { readOnly: true }))
       const id = randomUUID()
       const executionId = randomUUID()
       try {
@@ -100,6 +101,60 @@ describe('PostgreSQL publication schedules', () => {
         const cancelled = await schedules.update({ id, expectedVersion: active!.version, status: 'cancelled' })
         expect(cancelled).toMatchObject({ status: 'cancelled' })
         expect((await schedules.listRange({ from: rescheduledAt, to: new Date(Date.parse(rescheduledAt) + 1).toISOString(), limit: 10 })).find(schedule => schedule.id === id)?.status).toBe('cancelled')
+      } finally { await orm.close() }
+    })
+  })
+
+  test('reports only overdue publication phases and caps the backlog without exposing schedule data', async () => {
+    await withDatabase(async (url) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const orm = await createOrm({ url, maxConnections: 4 })
+      const db = databaseOf(orm.em)
+      const schedules = postgresPublicationSchedules(query => db.execute(query), callback =>
+        db.transaction(transaction => callback({ execute: query => transaction.execute(query) }), { readOnly: true }))
+      try {
+        expect(await schedules.progress!(1)).toEqual({ oldestDueSeconds: null, overdueCount: 0, capped: false, failed: 0, conflicts: 0 })
+        const now = Date.now()
+        const due = new Date(now - 5_000).toISOString()
+        const future = new Date(now + 60_000).toISOString()
+        const create = (status: 'scheduled' | 'active' | 'unpublishing' | 'failed' | 'conflict', action: 'publish' | 'unpublish', startsAt: string, endsAt?: string) => schedules.create({
+          id: randomUUID(), model: 'article', documentId: 'private-document-id', locales: ['pl'], action,
+          startsAt, ...(endsAt ? { endsAt } : {}), timeZone: 'Europe/Warsaw', expectedVersion: 1,
+          includeShared: true, contentHash: 'a'.repeat(64), impactTokens: [], status,
+          createdBy: 'private-actor-id', generation: 1,
+        })
+        await create('scheduled', 'publish', due)
+        await create('active', 'publish', new Date(now - 60_000).toISOString(), due)
+        await create('scheduled', 'unpublish', due)
+        await create('unpublishing', 'unpublish', due)
+        await create('scheduled', 'publish', future)
+        await create('active', 'publish', due, future)
+        await create('failed', 'publish', due)
+        await create('conflict', 'publish', due)
+        const withinThreshold = await schedules.progress!(10)
+        expect(withinThreshold).toMatchObject({ overdueCount: 0, capped: false, failed: 1, conflicts: 1 })
+        expect(withinThreshold.oldestDueSeconds).toBeGreaterThanOrEqual(4)
+        const ordinary = await schedules.progress!(1)
+        expect(Object.keys(ordinary).sort()).toEqual(['capped', 'conflicts', 'failed', 'oldestDueSeconds', 'overdueCount'])
+        expect(ordinary.overdueCount).toBe(4)
+        expect(ordinary.capped).toBe(false)
+        expect(ordinary.oldestDueSeconds).toBeGreaterThanOrEqual(4)
+        expect(ordinary.failed).toBe(1)
+        expect(ordinary.conflicts).toBe(1)
+
+        const ids = Array.from({ length: 1_001 }, () => randomUUID())
+        await db.execute((await import('../src/database/postgres/orm/sql.js')).sql`
+          INSERT INTO public.cms_publication_schedule
+            (id, model, document_id, locales, action, starts_at, time_zone, expected_version, include_shared, content_hash, impact_tokens, status, created_by)
+          SELECT id, 'article', 'private-document-id', '[]'::jsonb, 'publish',
+            statement_timestamp() - interval '20 seconds', 'UTC', 1, false, repeat('a', 64), '[]'::jsonb, 'scheduled', 'private-actor-id'
+          FROM unnest(${ids}::uuid[]) AS id`)
+        const bounded = await schedules.progress!(10)
+        expect(bounded).toMatchObject({ overdueCount: 1_000, capped: true, failed: 1, conflicts: 1 })
+        expect(bounded.oldestDueSeconds).toBeGreaterThanOrEqual(19)
+        await expect(schedules.progress!(-1)).rejects.toThrow(RangeError)
+        await expect(schedules.progress!(86_401)).rejects.toThrow(RangeError)
+        await expect(schedules.progress!(1.5)).rejects.toThrow(RangeError)
       } finally { await orm.close() }
     })
   })

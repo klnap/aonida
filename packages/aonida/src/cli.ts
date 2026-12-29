@@ -452,6 +452,8 @@ async function run(): Promise<number> {
         mediaProcessingConfigured: config.media?.serverProcessor !== undefined,
         uploadTransportConfigured: config.providers?.upload !== undefined,
         registeredModules: activeModules.length,
+        registeredJobs: [...diagnosticModules.flatMap(module => (module.jobs ?? []).map(job => job.name)),
+          'cms.publication.execute', 'cms.content-release.execute'],
         moduleChecks: moduleDependencyChecks(diagnosticModules),
         registeredWorkflows: activeModules.flatMap(module => module.workflows ?? []).length ?? 0,
         importExportConfigured: activeModules.some(module => module.initializeImportExport !== undefined) ?? false,
