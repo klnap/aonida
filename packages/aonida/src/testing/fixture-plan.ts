@@ -9,6 +9,7 @@ export interface FixtureRecord {
 }
 
 export interface FixtureStep {
+  readonly locale?: string
   readonly key: string
   readonly model: string
   readonly dependencies: readonly string[]
@@ -102,7 +103,7 @@ export function planFixtures(definitions: ReadonlyMap<string, Model>, records: r
     }
     pending.set(key, dependencies)
     steps.set(key, {
-      key, model, dependencies: [...dependencies],
+      key, model, ...(locale !== undefined && { locale }), dependencies: [...dependencies],
       resolve(ids) {
         return { key, model, ...(locale !== undefined && { locale }), data: mapData(fields, data, key, (target, _expected, path) => {
           const id = ids.get(target)

@@ -36,6 +36,7 @@ const running = new WeakSet<Map<string, Saved | 'unresolved'>>()
 export async function applyFixtures(
   target: TestDatabase, url: string, models: readonly Model[], api: AppAPI, actor: TrustedActor,
   { scenario, records }: FixtureBatch,
+  locales?: (model: string) => Promise<readonly string[]>,
 ): Promise<readonly FixtureOutcome[]> {
   assertFixtureTarget(target, url)
   if (typeof scenario !== 'string' || !scenario.trim()) throw new TypeError('Expected a fixture scenario name.')
@@ -52,6 +53,14 @@ export async function applyFixtures(
   const ids = new Map<string, string>()
   const results: FixtureOutcome[] = []
   try {
+    const allowed = new Map<string, readonly string[]>()
+    for (const { key, model, locale } of steps) {
+      if (locale === undefined) continue
+      if (!locales) throw new TypeError('Missing locale policy at ' + key)
+      const codes = allowed.get(model) ?? await locales(model)
+      allowed.set(model, codes)
+      if (!codes.includes(locale)) throw new TypeError('Unavailable fixture locale at ' + key + '.locale')
+    }
     for (const step of steps) {
       assertFixtureTarget(target, url)
       const { key, model } = step

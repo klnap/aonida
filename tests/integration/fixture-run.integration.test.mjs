@@ -87,6 +87,10 @@ async function runScenario(seed, reconcile = false) {
 
     const translated = { ...run.define(notice, () => ({ title: 'Ogłoszenie' })).build(), locale: 'pl' }
     const localized = { scenario: 'localized', records: [translated] }
+    const invalid = { ...translated, locale: 'xx' }
+    await expect(app.applyFixtures(request, { scenario: 'preflight', records: [authorFixture, invalid] }))
+      .rejects.toThrow(translated.key + '.locale')
+    expect(await app.api.count({ model: author.id }, { actor: authenticated.actor })).toBe(1)
     const [polish] = await app.applyFixtures(request, localized)
     expect(polish.status).toBe('created')
     const localizedNotice = await app.api.findById({ model: notice.id, locale: 'pl', id: polish.id }, { actor: authenticated.actor })

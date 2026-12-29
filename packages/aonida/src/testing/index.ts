@@ -126,7 +126,8 @@ export async function createTestApp(config: AppConfig, options: CreateTestAppOpt
       assertFixtureTarget(target, database.url)
       const result = await host.app.auth.authenticate(request)
       if (result.status !== 'ok') throw new Error('Fixture writes require an authenticated request.')
-      return applyFixtures(target, database.url, config.models, host.app.api, result.actor, batch)
+      return applyFixtures(target, database.url, config.models, host.app.api, result.actor, batch,
+        async model => (await host.app.locale.getModelLocalePolicy(model)).effectiveLocales)
     },
     async createFixture(request: Request, fixture: Pick<CreateInput, 'model' | 'data'>, input?: Pick<CreateInput, 'locale' | 'mode'>) {
       assertFixtureTarget(target, database.url)
