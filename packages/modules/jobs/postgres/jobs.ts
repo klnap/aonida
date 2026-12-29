@@ -53,6 +53,42 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
     async unregisterWorker(id) {
       await operational(async tx => { await tx(sql`DELETE FROM public.cms_job_worker WHERE id = ${id}::uuid`) })
     },
+    async probeQueue() {
+      await operational(async tx => { await tx(sql`SELECT 1 FROM public.cms_job_execution LIMIT 1`) })
+    },
+    async queueProgress(activeNames, thresholdSeconds) {
+      if (!Number.isSafeInteger(thresholdSeconds) || thresholdSeconds < 0 || thresholdSeconds > 86_400) throw new RangeError('Invalid delay threshold.')
+      return operational(async tx => {
+        // Read a bounded prefix of each runnable queue without taking a claim.
+        // An expired lease cannot have been waiting before its expiry.
+        const [row] = await tx(sql`WITH registered AS (
+          SELECT jsonb_array_elements_text(${JSON.stringify(activeNames)}::jsonb) AS name
+        ), eligible AS NOT MATERIALIZED (
+          SELECT scheduled_at, lease_until, status FROM public.cms_job_execution j
+          WHERE NOT cancel_requested AND job_name IN (SELECT name FROM registered)
+            AND scheduled_at <= statement_timestamp() AND attempts_in_budget < max_attempts AND attempts < 100
+            AND (COALESCE(group_kind, '') <> 'chain' OR group_step =
+              (SELECT current_step FROM public.cms_job_group WHERE id = j.group_id))
+        ), due AS (
+          (SELECT scheduled_at AS due_at FROM eligible WHERE status = 'queued' ORDER BY scheduled_at LIMIT 1001)
+          UNION ALL
+          (SELECT greatest(scheduled_at, lease_until) FROM eligible
+            WHERE status = 'running' AND lease_until < statement_timestamp() ORDER BY 1 LIMIT 1001)
+        )
+        SELECT floor(extract(epoch FROM statement_timestamp() - min(due_at))) AS oldest,
+          count(*) FILTER (WHERE due_at < statement_timestamp() - ${thresholdSeconds}::integer * interval '1 second') AS overdue,
+          (SELECT max(completed_at) FROM public.cms_job_execution
+            WHERE status = 'succeeded' AND job_name IN (SELECT name FROM registered)) AS success
+        FROM due`)
+        if (!row) throw new Error('Missing Jobs progress evidence.')
+        return {
+          oldestDueSeconds: row.oldest === null ? null : Number(row.oldest),
+          overdueCount: Math.min(Number(row.overdue), 1000),
+          capped: Number(row.overdue) > 1000,
+          lastSuccess: row.success === null ? null : new Date(String(row.success)).toISOString(),
+        }
+      })
+    },
     async workerStatus() {
       return operational(async tx => {
         const [row] = await tx(sql`WITH observed AS (SELECT clock_timestamp() AS now)

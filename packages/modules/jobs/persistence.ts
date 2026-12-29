@@ -33,6 +33,13 @@ export interface JobsDatabaseOperations {
   /** Persistent-process evidence. `expiresAt` is the lease boundary used by Doctor to detect stale workers. */
   registerWorker(input: { id: string; leaseMs: number }): Promise<void>
   unregisterWorker(id: string): Promise<void>
+  probeQueue?(): Promise<void>
+  queueProgress?(activeNames: readonly string[], thresholdSeconds: number): Promise<{
+    oldestDueSeconds: number | null
+    overdueCount: number
+    capped: boolean
+    lastSuccess: string | null
+  }>
   workerStatus(): Promise<{ readonly active: number; readonly stale: number }>
   createGroup(input: { id: string; kind: 'batch' | 'chain'; jobs: readonly { id: string; name: string; input: JsonValue; scheduledAt: string; maxAttempts: number }[] }): Promise<void>
   getGroup(id: string): Promise<{ id: string; kind: 'batch' | 'chain'; status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'; total: number; queued: number; running: number; succeeded: number; failed: number; cancelled: number; completedSteps: number; currentStep: number } | null>

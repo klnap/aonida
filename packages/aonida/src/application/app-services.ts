@@ -611,6 +611,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       return 'healthy' as const
     }, storageConfigured: Object.keys(storage).length > 0, storagePurposes: Object.keys(storage), translationConfigured: config.providers?.translation !== undefined, emailDeliveryAvailable: email.deliveryAvailable,
     mediaProcessingConfigured: config.media?.serverProcessor !== undefined, uploadTransportConfigured: config.providers?.upload !== undefined, registeredModules: orderedModules.length,
+    registeredJobs: [...registeredJobs, ...importExportJobs, ...reservedJobs].map(job => job.name),
     moduleChecks: moduleDependencyChecks(orderedModules),
     registeredWorkflows: orderedModules.flatMap(module => module.workflows ?? []).length,
     importExportConfigured: importExport !== undefined, backgroundImportExportConfigured: importExportBackground !== undefined }
