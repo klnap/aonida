@@ -18,7 +18,7 @@ import { Heading, Text } from '../../components/ui/typography.js'
 import { Skeleton } from '../../components/ui/skeleton.js'
 import type { DashboardClient } from '../../api/client.js'
 import type { DashboardDocument } from 'aonida/contracts/dashboard'
-import { useBootstrap } from '../../api/dashboard-queries.js'
+import { dashboardAccessScope, useBootstrap } from '../../api/dashboard-queries.js'
 import { resolveLocaleScope } from '../../workspace/locale-scope.js'
 import type { ReactNode } from 'react'
 import { EditorialFields } from '../components/editorial-navigation.js'
@@ -127,6 +127,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
   const related = useContext(RelatedDocuments)
   const bootstrap = useBootstrap().data
   const target = bootstrap?.models.find(candidate => candidate.id === model)
+  const accessScope = bootstrap ? dashboardAccessScope(bootstrap) : undefined
   const sortable = Boolean(ordered && multiple && !linkOnly)
   const gallery = sortable && Boolean(target?.upload)
   const editorial = useContext(EditorialFields)
@@ -145,7 +146,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
   const selected = multiple
     ? Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
     : typeof value === 'string' ? [value] : []
-  const scopeKey = JSON.stringify([model, targetLocale, filters, stage])
+  const scopeKey = JSON.stringify([model, accessScope, targetLocale, filters, stage])
   const [query, setQuery] = useState<{ search: string; scope?: string; pagination?: import('@aonida/sdk/contracts').PaginationInput }>({ search: '' })
   const pagination = query.scope === scopeKey ? query.pagination : undefined
   const [settled, setSettled] = useState('')
@@ -155,7 +156,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
   }, [query.search])
   const [pickedLabels, setPickedLabels] = useState<Record<string, string>>({})
   const results = useQuery({
-    queryKey: ['dashboard', 'collection', model, 'relationship', targetLocale, query.search, pagination, filters, stage],
+    queryKey: ['dashboard', 'collection', model, 'relationship', accessScope, targetLocale, query.search, pagination, filters, stage],
     enabled: query.search === settled && canBrowse && !disabled && !gallery && Boolean(target) && target?.hierarchy !== true,
     staleTime: 20_000, gcTime: 30_000,
     refetchOnWindowFocus: false,
@@ -170,7 +171,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
     setQuery({ search: query.search, scope: scopeKey, pagination })
   }
   const resolvedReferences = useQuery({
-    queryKey: ['dashboard', 'relationship-references', model, selected, targetLocale, stage],
+    queryKey: ['dashboard', 'relationship-references', model, selected, accessScope, targetLocale, stage],
     enabled: selected.length > 0 && Boolean(target) && !target?.upload,
     staleTime: 0,
     refetchOnWindowFocus: true,
@@ -191,7 +192,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
     },
   })
   const hierarchy = useQuery({
-    queryKey: ['dashboard', 'hierarchy', model, targetLocale, stage],
+    queryKey: ['dashboard', 'hierarchy', model, accessScope, targetLocale, stage],
     enabled: !disabled && target?.hierarchy === true,
     staleTime: 20_000,
     queryFn: ({ signal }) => client.hierarchy(model, { locale: targetLocale, stage }, signal),
