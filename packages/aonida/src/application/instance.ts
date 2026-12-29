@@ -789,6 +789,8 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       deleteMany: (input, options) => mediaCall(options, 'deleteMedia', input.map(item => item.model), context => services.media.deleteMany(input, context)),
       // Native maintenance and transport methods have no record-scoped context.
       reconcile: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.reconcile(input)),
+      planStorageMigration: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.planStorageMigration(input)),
+      migrateStorage: (input, options) => mediaCall(options, 'maintenance', [input.model], () => services.media.migrateStorage(input)),
       createServerRendition: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.createServerRendition(input)),
       createUploadTransfer: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.createUploadTransfer(input)),
       claimUploadTransfer: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.claimUploadTransfer(input)),
