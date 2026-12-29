@@ -1,3 +1,4 @@
+import { evidence } from './fast-evidence.mjs'
 import { guidanceInput } from './instructions.mjs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -200,7 +201,8 @@ function run({ args, reason }) {
 
 export function main(argv = process.argv.slice(2)) {
   const planOnly = argv.includes('--plan')
-  const explicitPaths = argv.filter((arg) => arg !== '--plan')
+  const json = argv.includes('--json')
+  const explicitPaths = argv.filter((arg) => arg !== '--plan' && arg !== '--json')
   const base = (() => {
     try {
       return git(['rev-parse', '--verify', 'origin/main'])
@@ -216,7 +218,7 @@ export function main(argv = process.argv.slice(2)) {
         tracked: base ? git(['diff', '--name-only', '--no-renames', '-z', 'HEAD']) : '',
         untracked: git(['ls-files', '--others', '--exclude-standard', '-z']),
       })
-  if (!paths.length) {
+  if (!paths.length && !json) {
     console.log('check:fast: no changed paths against origin/main')
     return
   }
@@ -229,6 +231,12 @@ export function main(argv = process.argv.slice(2)) {
     existingFiles,
     importers,
   })
+  if (json) {
+    const report = evidence({ paths, base, explicit: explicitPaths.length > 0, planOnly, checks })
+    console.log(JSON.stringify(report))
+    if (!['passed', 'selected', 'no-changes'].includes(report.status)) process.exitCode = 1
+    return
+  }
   console.log(
     `check:fast: ${paths.length} changed path(s)${explicitPaths.length ? ' (explicit)' : ' against origin/main'}`,
   )
@@ -244,7 +252,8 @@ if (import.meta.main) {
   try {
     main()
   } catch (error) {
-    console.error(`check:fast: ${error.message}`)
+    if (process.argv.includes('--json')) console.log(JSON.stringify({ version: 1, status: 'incomplete', failure: 'planning-or-execution-error' }))
+    else console.error(`check:fast: ${error.message}`)
     process.exitCode = 1
   }
 }

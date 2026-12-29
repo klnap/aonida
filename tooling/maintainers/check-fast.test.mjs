@@ -166,3 +166,19 @@ test('each guidance input selects the validator once, including deletions and mo
   expect(combined.filter(command => command === 'bun run check:agents')).toHaveLength(1)
   expect(combined.some(command => command.includes('vp test') && command.includes('instructions.test.mjs'))).toBe(false)
 })
+
+test('structured focus reports distinguish a plan and unclassified changes without exposing paths', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const inspect = (...args) => {
+    const result = spawnSync(process.execPath, ['tooling/maintainers/check-fast.mjs', '--json', ...args], { encoding: 'utf8' })
+    expect(result.stdout).not.toContain(process.cwd())
+    return JSON.parse(result.stdout)
+  }
+  const plan = inspect('--plan', 'CLAUDE.md')
+  expect(plan).toMatchObject({ version: 1, mode: 'plan', status: 'selected', checks: [{ id: 'check:agents', status: 'selected' }] })
+  if (plan.base !== null) expect(plan.base).toMatch(/^[a-f0-9]{40}$/)
+  const unknown = inspect('--plan', 'secret-value.unknown')
+  expect(unknown.status).toBe('unclassified')
+  expect(JSON.stringify(unknown)).not.toContain('secret-value')
+  expect(inspect('--plan', '/private/secret-value')).toMatchObject({ status: 'incomplete' })
+})
