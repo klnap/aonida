@@ -1,3 +1,4 @@
+import { checkpointName, compareCheckpoint } from './fast-evidence.mjs'
 import { expect, test } from 'vite-plus/test'
 import { directImporters } from './fast-types.mjs'
 import { collectChangedPaths, planChecks } from './check-fast.mjs'
@@ -181,4 +182,30 @@ test('structured focus reports distinguish a plan and unclassified changes witho
   expect(unknown.status).toBe('unclassified')
   expect(JSON.stringify(unknown)).not.toContain('secret-value')
   expect(inspect('--plan', '/private/secret-value')).toMatchObject({ status: 'incomplete' })
+})
+
+test('checkpoint comparison binds the exact selection without replaying command text', () => {
+  const report = {
+    version: 1,
+    source: 'git',
+    base: 'a'.repeat(40),
+    head: 'b'.repeat(40),
+    checkout: 'checkout',
+    fingerprint: 'inputs',
+  }
+  const checks = [{ args: ['test', 'private-path'] }]
+  const name = checkpointName(report, checks)
+  expect(name).toMatch(/^check:fast\/[a-f0-9]{64}$/)
+  const previous = { name, head: report.head, result: 'passed', at: 1 }
+  expect(compareCheckpoint(name, report.head, { verification: previous })).toBe('passed')
+  expect(() => compareCheckpoint(name, report.head, { verification: [previous] })).toThrow()
+  for (const result of ['passed', 'failed', 'blocked'])
+    expect(compareCheckpoint(name, report.head, { ...previous, result })).toBe(result)
+  for (const key of Object.keys(report)) {
+    const changed = checkpointName({ ...report, [key]: 'other' }, checks)
+    expect(compareCheckpoint(changed, report.head, previous)).toBe('stale')
+  }
+  expect(compareCheckpoint(checkpointName(report, []), report.head, previous)).toBe('stale')
+  expect(compareCheckpoint(name, report.base, previous)).toBe('stale')
+  expect(() => compareCheckpoint(name, report.head, { ...previous, result: 'unknown' })).toThrow()
 })
