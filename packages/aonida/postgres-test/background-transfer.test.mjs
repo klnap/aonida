@@ -742,13 +742,15 @@ test.each([false, true])('reviewed imports preserve intervening creates and upda
 test('changed reviewed input is rejected before the first write', () =>
   transfers(async ({ client, all }) => {
     const input = file(['news,Before,news'])
-    for (const [source, settings] of [
+    for (const [source, settings, language = locale] of [
       [file(['news,After,news']), config],
       [input, { ...config, emptyCell: 'null' }],
+      [input, { ...config, mapping: config.mapping.slice(0, 2) }],
+      [input, config, 'pl'],
     ]) {
       const review = await client.validateContentTransfer(model, input, config, locale)
       expect(review.reviewId).toBeTruthy()
-      await expect(client.importContentTransfer(model, source, settings, locale, undefined, review.reviewId))
+      await expect(client.importContentTransfer(model, source, settings, language, undefined, review.reviewId))
         .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
     }
     expect(await all()).toEqual([])
