@@ -17,6 +17,7 @@ const operations: Partial<Record<DocumentMethod, string>> = {
   find: 'listDocuments',
   findOne: 'listDocuments',
   count: 'listDocuments',
+  aggregate: 'listDocuments',
   findById: 'getDocument',
   get: 'getSingleton',
   getSingletonIdentity: 'getSingleton',
@@ -102,7 +103,7 @@ export function authorizeApplicationDocument(
         !roleReadableFields(model.id, model.fields, roleFieldScope(model, models, actor.permissions)).length)
       deny('Document results require model, field and relationship read grants.')
     const permissions = roleFieldScope(model, models, actor.permissions)
-    const lifecycle = !['find', 'findOne', 'findById', 'count', 'create', 'update'].includes(method)
+    const lifecycle = !['find', 'findOne', 'findById', 'count', 'aggregate', 'create', 'update'].includes(method)
     if (lifecycle) {
       const modelAction = method === 'publish' || method === 'publishAll' ? 'publish'
         : method === 'unpublish' ? 'unpublish'
@@ -143,6 +144,10 @@ export function authorizeApplicationDocument(
 
   if (input.where && [...whereFieldNames(input.where as Where, model.fields)].some(path => path !== 'id' && !isRoleQueryablePath(model.id, model.fields, path, grants))) {
     deny('The credential cannot filter by one or more fields.')
+  }
+  if (method === 'aggregate' && [input.field, input.dimension].some(path =>
+    path !== undefined && (typeof path !== 'string' || !isRoleQueryablePath(model.id, model.fields, path, grants)))) {
+    deny('The credential cannot aggregate one or more fields.')
   }
   const sorts = typeof input.sort === 'string' ? [input.sort] : input.sort
   if (Array.isArray(sorts) && sorts.some(value => typeof value !== 'string' || !isDocumentSortAllowed(model, value, grants))) {

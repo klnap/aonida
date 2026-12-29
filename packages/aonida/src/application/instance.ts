@@ -147,7 +147,9 @@ export async function invokeOperation<Input, Output>(operation: Operation<Input,
 type RequestInput<Input, Raw> = unknown extends Raw ? Input : Raw
 type ExecutionOptions = { readonly actor?: unknown; readonly locale?: string; readonly idempotencyKey?: string }
 type DocumentOptions = { readonly actor?: unknown }
-type DocumentInput<K extends 'find' | 'create' | 'count' | 'findOne' | 'findById'> = Omit<Parameters<AppContext['documents'][K]>[0], K extends 'create' ? 'id' : never>
+type DocumentInput<K extends 'find' | 'create' | 'count' | 'findOne' | 'findById' | 'aggregate'> = K extends 'aggregate'
+  ? Parameters<AppContext['documents']['aggregate']>[0]
+  : Omit<Parameters<AppContext['documents'][K]>[0], K extends 'create' ? 'id' : never>
 interface ModelActions {
   get(input: Parameters<AppContext['documents']['get']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['get']>
   getSingletonIdentity(input: Parameters<AppContext['documents']['getSingletonIdentity']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['getSingletonIdentity']>
@@ -174,6 +176,7 @@ export interface AppAPI extends ModelActions {
     options?: DocumentOptions & PaginationIterationOptions,
   ): PaginationIterator<import('../../../modules/content/types.js').LocalDocument, IterationMode<P>>
   count(input: DocumentInput<'count'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['count']>
+  aggregate(input: DocumentInput<'aggregate'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['aggregate']>
   findById(input: DocumentInput<'findById'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['findById']>
   findOne(input: DocumentInput<'findOne'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['findOne']>
   search(input: GroupSearchInput, options?: DocumentOptions): Promise<GroupSearchResult>
@@ -315,7 +318,7 @@ export type ConfiguredApp<C> = Omit<AppInstance, 'services' | 'storage' | 'api' 
   readonly jobs: ConfiguredJobs<RegisteredCall<C>>
   readonly storage: StorageAPI<StoreNames<C>>
   readonly api: ConfiguredExecution<C> & ConfiguredActions<C, Omit<ModelActions, 'update' | 'delete' | 'get'>>
-    & DocumentMethods<C, Pick<AppAPI, 'count' | 'findById' | 'findOne' | 'get' | 'paginate' | 'find' | 'create' | 'search' | 'update' | 'delete'>>
+    & DocumentMethods<C, Pick<AppAPI, 'count' | 'aggregate' | 'findById' | 'findOne' | 'get' | 'paginate' | 'find' | 'create' | 'search' | 'update' | 'delete'>>
 }
 /** Compose a non-HTTP App. Authorized operations receive a transaction-bound context. */
 export function createApp<const C extends AppConfig>(config: C, options?: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean }): Promise<ConfiguredApp<C>>
@@ -729,6 +732,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       restoreTrash: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.restoreTrash(input)),
       restoreRevision: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.restoreRevision(input)),
       count: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.count(input), true),
+      aggregate: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.aggregate(input), true),
       findById: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.findById(input), true),
       findOne: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.findOne(input), true),
       find: ({ select, ...input }, options = {}) => runAuthorized(options, async ctx =>
