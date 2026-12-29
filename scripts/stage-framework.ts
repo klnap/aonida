@@ -110,8 +110,47 @@ for (const entry of await readdir(dist, { recursive: true, withFileTypes: true }
     result = result.slice(0, start) + value + result.slice(end)
   if (result !== source) await writeFile(path, result)
 }
-const { version } = JSON.parse(await readFile(join(root, 'packages/aonida/package.json'), 'utf8'))
+const { version, exports: packageExports } = JSON.parse(
+  await readFile(join(root, 'packages/aonida/package.json'), 'utf8'),
+)
+type GuideImport = { entry: string; symbol: string; local: string; typeOnly: boolean; line: number }
 const documents = []
+const declarations = new Map<string, string>()
+function guideImports(name: string, body: string) {
+  const imports: GuideImport[] = []
+  for (const match of body.matchAll(/^```[^\n]*\n([\s\S]*?)^```/gm)) {
+    const source = ts.createSourceFile('guide.tsx', match[1]!, ts.ScriptTarget.Latest)
+    for (const node of source.statements) {
+      if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue
+      const entry = node.moduleSpecifier.text
+      const clause = node.importClause
+      if (
+        !/^aonida(?:\/|$)/.test(entry) ||
+        !clause?.namedBindings ||
+        !ts.isNamedImports(clause.namedBindings)
+      )
+        continue
+      const target = packageExports['.' + entry.slice('aonida'.length)]?.types
+      if (!target) throw new Error(name + ': unknown public entry ' + entry)
+      declarations.set(entry, resolve(root, 'packages/aonida', target))
+      const line =
+        body.slice(0, match.index).split('\n').length +
+        1 +
+        source.getLineAndCharacterOfPosition(node.getStart(source)).line
+      for (const item of clause.namedBindings.elements) {
+        const symbol = (item.propertyName ?? item.name).text
+        imports.push({
+          entry,
+          symbol,
+          local: item.name.text,
+          typeOnly: clause.isTypeOnly || item.isTypeOnly,
+          line,
+        })
+      }
+    }
+  }
+  return imports
+}
 for (const name of (await readdir(join(root, 'docs/aonida'))).sort()) {
   if (!name.endsWith('.md')) continue
   const body = await readFile(join(root, 'docs/aonida', name), 'utf8')
@@ -119,11 +158,32 @@ for (const name of (await readdir(join(root, 'docs/aonida'))).sort()) {
     .split(/^```/m)
     .filter((_, index) => index % 2 === 0)
     .flatMap((section) => Array.from(section.matchAll(/^#{1,3} (.+)$/gm), (match) => match[1]))
-  documents.push({ name, headings })
+  documents.push({ name, headings, imports: guideImports(name, body) })
+}
+// Check the declarations actually shipped by each subpath without importing runtime code.
+const program = ts.createProgram([...declarations.values()], {
+  module: ts.ModuleKind.NodeNext,
+  types: [],
+  noLib: true,
+  skipLibCheck: true,
+})
+const checker = program.getTypeChecker()
+for (const [entry, file] of declarations) {
+  const source = program.getSourceFile(file)
+  const module = source && checker.getSymbolAtLocation(source)
+  if (!module) throw new Error('Missing public declarations for ' + entry)
+  const names = new Set(checker.getExportsOfModule(module).map((item) => item.name))
+  for (const guide of documents)
+    for (const item of guide.imports) {
+      if (item.entry === entry && !names.has(item.symbol))
+        throw new Error(
+          guide.name + ':' + item.line + ' missing export ' + entry + ' ' + item.symbol,
+        )
+    }
 }
 await writeFile(
   join(dist, 'packages/aonida/src/application/guidance.json'),
-  JSON.stringify({ version, documents }),
+  JSON.stringify({ formatVersion: 2, version, documents }),
 )
 
 await Promise.all([
