@@ -48,6 +48,25 @@ test('aggregates only observed safe spans and reports nested overlap without inv
   expect(trace?.spans).toHaveLength(3)
 })
 
+test('wall time includes the outer span when a nested span starts later', () => {
+  let now = 30
+  const inspector = createRequestInspector({
+    development: true,
+    sessionId: 'session-one',
+    now: () => now,
+  })
+
+  inspector.record(span(firstRequest, 'inner', 10))
+  now = 100
+  inspector.record(span(firstRequest, 'outer', 100))
+
+  expect(inspector.traces()[0]).toMatchObject({
+    wallMs: 100,
+    observedWorkMs: 100,
+    overlapMs: 10,
+  })
+})
+
 test('bounds traces to one development session and clears them when the session changes', () => {
   let now = 20
   const inspector = createRequestInspector({
