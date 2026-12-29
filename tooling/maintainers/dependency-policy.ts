@@ -85,14 +85,27 @@ export function policyDigest(commit?: string) {
   const listing = commit
     ? ['ls-tree', '-r', '-z', '--name-only', commit, '--']
     : ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--']
-  const workflows = execFileSync('git', [...listing, '.github/workflows', '.github/actions'], {
-    encoding: 'utf8',
-  })
+  // ls-tree does not support glob pathspecs. Filter both listings identically.
+  const controls = execFileSync('git', listing, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
     .split('\0')
-    .filter(Boolean)
+    .filter(
+      (path) =>
+        path.startsWith('.github/workflows/') ||
+        path.startsWith('.github/actions/') ||
+        path === 'nx.json' ||
+        path === 'project.json' ||
+        path.endsWith('/project.json') ||
+        path === 'tooling/maintainers/workspace-build.mjs' ||
+        path === 'tooling/maintainers/affected.mjs' ||
+        path === 'tooling/maintainers/check-fast.mjs' ||
+        path === 'tooling/maintainers/fast-evidence.mjs' ||
+        path === 'tooling/maintainers/fast-types.mjs' ||
+        path === 'tooling/maintainers/instructions.mjs' ||
+        path === 'tsconfig.architecture.json',
+    )
   return digest(
     [
-      ...workflows,
+      ...controls,
       'tooling/maintainers/dependency-policy.ts',
       'tooling/maintainers/dependency-policy.test.mjs',
       'tooling/maintainers/quality-workflow.test.mjs',

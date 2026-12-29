@@ -118,7 +118,9 @@ test('required delivery runs exercise both Auth and queued notifications against
     'packages/modules/auth/authentication-mailpit.integration.test.ts',
     'tests/integration/notification-mailpit.integration.test.ts',
   ]) {
-    expect(readFileSync(new URL('../../' + suite, import.meta.url), 'utf8')).toContain('mailpitSettings(skip)')
+    expect(readFileSync(new URL('../../' + suite, import.meta.url), 'utf8')).toContain(
+      'mailpitSettings(skip)',
+    )
   }
   const { scripts } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url)))
   expect(scripts['check:release']).toContain('AONIDA_REQUIRE_MAILPIT=1 bun run test:integration')
@@ -130,4 +132,45 @@ test('the isolated audit uses an external approval and cannot ignore failures', 
   expect(gate.run).toBe('bun run check:integration-audit')
   expect(gate.if).toBeUndefined()
   expect(JSON.stringify(jobs.audit)).not.toContain('continue-on-error')
+})
+
+test('range discovery widens unknown bases and includes Nx controls in consumer scope', () => {
+  const range = jobs.build.steps.find((step) => step.id === 'range').run.split('scan_dir=')[0]
+  const preview = jobs.build.steps.find((step) => step.run?.includes('nx show projects'))
+  expect(preview.env.BASE_SHA).toBe('${{ steps.range.outputs.base }}')
+  const run = (base, file) =>
+    execFileSync(
+      'bash',
+      [
+        '-c',
+        `
+    set -eu
+    dir=$(mktemp -d)
+    trap 'rm -rf -- "$dir"' EXIT
+    cd "$dir"
+    git init -q
+    git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm base --allow-empty
+    mkdir -p "$(dirname "$FILE")"
+    echo change > "$FILE"
+    git add -- "$FILE"
+    git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm change
+    if [[ "$BASE_SHA" == valid ]]; then BASE_SHA=$(git rev-parse HEAD^); fi
+    ${range}
+    cat "$GITHUB_OUTPUT"
+  `,
+      ],
+      {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, GITHUB_OUTPUT: 'result', BASE_SHA: base, FILE: file },
+      },
+    )
+  expect(run('valid', 'README.md')).toContain('consumers=false')
+  for (const file of [
+    'apps/web/project.json',
+    'nx.json',
+    'tooling/maintainers/workspace-build.mjs',
+  ])
+    expect(run('valid', file)).toContain('consumers=true')
+  for (const base of ['', 'invalid', '0'.repeat(40), 'f'.repeat(40)])
+    expect(run(base, 'README.md')).toContain('base=\nconsumers=true')
 })

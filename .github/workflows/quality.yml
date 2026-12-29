@@ -52,18 +52,23 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
-          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          if [[ "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
+          if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+            git fetch --unshallow --no-tags origin
+          fi
+          if ! [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$BASE_SHA" HEAD; then
+            echo "Base unavailable or divergent. Checking the full tree and reachable history."
+            BASE_SHA=''
             git diff --check "$(git hash-object -t tree /dev/null)" HEAD
             scan_range=HEAD
           else
             git diff --check "$BASE_SHA" HEAD
             scan_range="$BASE_SHA..HEAD"
           fi
+          echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
           consumers=true
           if [[ "$scan_range" != HEAD ]]; then
             if git diff --quiet "$BASE_SHA" HEAD -- packages scripts docs/aonida docs/third-party skills/aonida apps/playground \
-                .github tooling/maintainers/{consumer.mjs,fixtures} package.json bun.lock bunfig.toml \
+                .github tooling/maintainers '**/project.json' package.json bun.lock bunfig.toml \
                 'tsconfig*.json' vite.config.ts nx.json; then
               consumers=false
             else
@@ -86,9 +91,9 @@ jobs:
           build: 'false'
       - name: Report affected workspace projects
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ steps.range.outputs.base }}
         run: |
-          if [[ "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
+          if [[ -z "$BASE_SHA" ]]; then
             bunx nx show projects --json
           else
             bunx nx show projects --affected --base="$BASE_SHA" --head=HEAD --json
