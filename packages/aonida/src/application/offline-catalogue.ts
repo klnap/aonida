@@ -69,6 +69,42 @@ export function RequestList({ rows }: { rows: RequestRow[] }) {
     modules: [],
   },
   {
+    id: 'dashboard.list-view',
+    kind: 'component',
+    title: 'Browse an authorized model collection',
+    owner: 'dashboard',
+    environment: 'browser',
+    importPath: 'aonida/dashboard',
+    summary: 'Use ListView for a paginated list with the registered Dashboard controls.',
+    example: `import { ListView } from 'aonida/dashboard'
+
+export function ArticleList() {
+  return <ListView model="article" pageSize={20} />
+}`,
+    keywords: ['list', 'records', 'collection', 'pagination', 'browse'],
+    requires: ['react', 'dashboard', 'registered article model', 'read access'],
+    guidance: 'dist/docs/views.md',
+    modules: [],
+  },
+  {
+    id: 'dashboard.detail-view',
+    kind: 'component',
+    title: 'Open a single model record',
+    owner: 'dashboard',
+    environment: 'browser',
+    importPath: 'aonida/dashboard',
+    summary: 'Use DetailView to display the authorized document editor for a record ID.',
+    example: `import { DetailView } from 'aonida/dashboard'
+
+export function ArticleDetail({ id }: { id: string }) {
+  return <DetailView model="article" id={id} />
+}`,
+    keywords: ['detail', 'form', 'edit', 'document', 'record'],
+    requires: ['react', 'dashboard', 'registered article model', 'read access'],
+    guidance: 'dist/docs/views.md',
+    modules: [],
+  },
+  {
     id: 'review.notice',
     kind: 'capability',
     title: 'Register a reusable review notice block',
