@@ -127,6 +127,7 @@ test('dependency changes preserve focused source checks and root scripts-only ed
   const scriptsOnly = commands(['package.json'])
   expect(scriptsOnly).toEqual([
     'node_modules/.bin/vp test --maxWorkers=2 tooling/maintainers/email-preview-selection.test.mjs tooling/maintainers/quality-workflow.test.mjs tooling/maintainers/verification.test.mjs',
+    'bun run check:agents',
   ])
   expect(scriptsOnly.some((command) => command.includes('fast-types.mjs'))).toBe(false)
   expect(scriptsOnly.some((command) => command.includes('install'))).toBe(false)
@@ -149,4 +150,19 @@ test('deleted paths are never passed to tools as inputs', () => {
       },
     ),
   ).toEqual([])
+})
+
+test('each guidance input selects the validator once, including deletions and moves', () => {
+  const paths = [
+    'CLAUDE.md', 'skills/aonida/SKILL.md', 'docs/aonida/skills/aonida-development/SKILL.md',
+    'docs/aonida/agent-experience.md', 'nested/AGENTS.override.md', 'SECURITY.md',
+    'tooling/maintainers/instructions.mjs', 'docs/maintainer-framework.md',
+  ]
+  for (const path of paths) {
+    expect(commands([path])).toContain('bun run check:agents')
+    expect(commands([path, 'moved.txt'], { existingFiles: new Set(['moved.txt']) })).toEqual(['bun run check:agents'])
+  }
+  const combined = commands([...paths, 'tooling/maintainers/instructions.test.mjs'])
+  expect(combined.filter(command => command === 'bun run check:agents')).toHaveLength(1)
+  expect(combined.some(command => command.includes('vp test') && command.includes('instructions.test.mjs'))).toBe(false)
 })

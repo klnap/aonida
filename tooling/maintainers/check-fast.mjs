@@ -1,3 +1,4 @@
+import { guidanceInput } from './instructions.mjs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, resolve, sep } from 'node:path'
@@ -106,6 +107,8 @@ export function planChecks(
     if (!isCurrent(snapshotTest)) throw Error('Missing Management OpenAPI snapshot test')
     tests.add(snapshotTest)
   }
+  const checkGuidance = paths.some(guidanceInput)
+  if (checkGuidance) tests.delete('tooling/maintainers/instructions.test.mjs')
   const testFiles = [...tests].sort((left, right) => left.localeCompare(right))
   if (testFiles.length) {
     const sourceTests = testFiles.some(
@@ -142,14 +145,7 @@ export function planChecks(
     )
   )
     add(['bun', 'run', 'i18n:check'], 'Dashboard localization contract')
-  if (
-    paths.some(
-      (path) =>
-        /(^|\/)AGENTS(?:\.override)?\.md$/.test(path) ||
-        path.startsWith('.agents/') ||
-        ['docs/maintenance.md', 'docs/quality-gates.md'].includes(path),
-    )
-  )
+  if (checkGuidance)
     add(['bun', 'run', 'check:agents'], 'maintainer instruction chain')
 
   const architectureConfigChanged = paths.some((path) =>
@@ -216,8 +212,8 @@ export function main(argv = process.argv.slice(2)) {
     ? validatePaths(explicitPaths)
     : collectChangedPaths({
         base,
-        committed: base ? git(['diff', '--name-only', '-z', 'origin/main...HEAD']) : '',
-        tracked: base ? git(['diff', '--name-only', '-z', 'HEAD']) : '',
+        committed: base ? git(['diff', '--name-only', '--no-renames', '-z', 'origin/main...HEAD']) : '',
+        tracked: base ? git(['diff', '--name-only', '--no-renames', '-z', 'HEAD']) : '',
         untracked: git(['ls-files', '--others', '--exclude-standard', '-z']),
       })
   if (!paths.length) {
