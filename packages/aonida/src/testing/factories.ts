@@ -1,3 +1,4 @@
+import { planFixtures, type FixtureRecord, type FixtureStep } from './fixture-plan.js'
 import type { WriteInput } from '../application/document-api.js'
 import type { Model } from '../models/types.js'
 
@@ -23,6 +24,8 @@ interface Factory<M extends Model> {
 }
 
 export interface FactoryRun {
+  /** Order logical references using the models defined in this run, without writes. */
+  plan(records: readonly FixtureRecord[]): readonly FixtureStep[]
   define<const M extends Model>(model: M, recipe: (context: FactoryContext) => Data<M>): Factory<M>
 }
 
@@ -36,10 +39,15 @@ export function factories({ seed, now }: FactoryOptions): FactoryRun {
   if (!Number.isSafeInteger(seed) || !Number.isFinite(Date.parse(now)) || !/(Z|[+-]\d\d:\d\d)$/.test(now))
     throw new TypeError('Provide an integer seed and a timestamp with an explicit time zone.')
   const clock = new Date(now).toISOString()
+  const models = new Map<string, Model>()
   const sequences = new Map<string, number>()
 
   return {
+    plan: records => planFixtures(models, records),
     define<const M extends Model>(model: M, recipe: (context: FactoryContext) => Data<M>) {
+      if (models.has(model.id) && models.get(model.id) !== model)
+        throw new TypeError('Conflicting fixture model ' + model.id)
+      models.set(model.id, model)
       const fields = new Set(model.fields.map(field => field.name))
       function build(overrides: Partial<Data<M>> = {}): Fixture<M> {
         const sequence = (sequences.get(model.id) ?? 0) + 1

@@ -1,0 +1,111 @@
+import type { Field, JsonValue, Model } from '../models/types.js'
+
+type Data = Readonly<Record<string, JsonValue>>
+export interface FixtureRecord {
+  readonly key: string
+  readonly model: string
+  readonly data: Data
+}
+
+export interface FixtureStep {
+  readonly key: string
+  readonly model: string
+  readonly dependencies: readonly string[]
+  resolve(ids: ReadonlyMap<string, string>): FixtureRecord
+}
+
+function object(value: JsonValue): value is Data {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function mapData(fields: readonly Field[], data: Data, path: string, resolve: (key: string, model: string, path: string) => string): Data {
+  return Object.fromEntries(Object.entries(data).map(([name, value]) => {
+    const field = fields.find(item => item.name === name)
+    const at = path + '.' + name
+    if (!field) throw new TypeError('Unknown fixture field ' + at)
+    const invalid = () => new TypeError('Invalid fixture value at ' + at)
+    if (value === null) return [name, null]
+    if (field.type === 'group') {
+      if (!object(value) || !field.fields) throw invalid()
+      return [name, mapData(field.fields, value, at, resolve)]
+    }
+    if (field.type === 'array') {
+      const children = field.fields
+      if (!children) throw invalid()
+      if (!Array.isArray(value)) throw invalid()
+      return [name, value.map((row: JsonValue, index) => {
+        if (!object(row)) throw invalid()
+        return mapData(children, row, at + '[' + index + ']', resolve)
+      })]
+    }
+    if (field.type !== 'relationship' && field.type !== 'polymorphicRelationship') return [name, structuredClone(value)]
+    const link = (target: JsonValue) => {
+      if (field.type === 'relationship') {
+        if (typeof target !== 'string' || !field.relationTo) throw invalid()
+        return resolve(target, field.relationTo, at)
+      }
+      if (!object(target) || typeof target.model !== 'string' || typeof target.id !== 'string' || !('targets' in field) || !field.targets?.includes(target.model)) throw invalid()
+      return { model: target.model, id: resolve(target.id, target.model, at) }
+    }
+    if (!field.hasMany) return [name, link(value)]
+    if (!Array.isArray(value)) throw invalid()
+    return [name, value.map(link)]
+  }))
+}
+
+/** Resolve logical references before opening a test application. */
+export function planFixtures(definitions: ReadonlyMap<string, Model>, records: readonly FixtureRecord[]): readonly FixtureStep[] {
+  const rows = new Map<string, FixtureRecord>()
+  for (const row of records) {
+    if (!row.key.trim() || rows.has(row.key)) throw new TypeError('Missing or duplicate fixture key ' + row.key)
+    if (!definitions.has(row.model)) throw new TypeError('Unknown fixture model ' + row.model)
+    rows.set(row.key, structuredClone(row))
+  }
+  const steps = new Map<string, FixtureStep>()
+  const pending = new Map<string, Set<string>>()
+  const dependents = new Map<string, string[]>()
+  for (const { key, model, data } of rows.values()) {
+    const fields = definitions.get(model)!.fields
+    const dependencies = new Set<string>()
+    mapData(fields, data, key, (target, expected, path) => {
+      if (rows.get(target)?.model !== expected) throw new TypeError('Unresolved ' + expected + ' fixture at ' + path + ': ' + target)
+      dependencies.add(target)
+      return target
+    })
+    for (const target of dependencies) {
+      const list = dependents.get(target) ?? []
+      list.push(key)
+      dependents.set(target, list)
+    }
+    pending.set(key, dependencies)
+    steps.set(key, {
+      key, model, dependencies: [...dependencies],
+      resolve(ids) {
+        return { key, model, data: mapData(fields, data, key, (target, _expected, path) => {
+          const id = ids.get(target)
+          if (!id) throw new TypeError('Missing saved ID at ' + path + ': ' + target)
+          return id
+        }) }
+      },
+    })
+  }
+  const ordered = [...steps.values()].filter(step => !step.dependencies.length)
+  for (const step of ordered) {
+    pending.delete(step.key)
+    for (const next of dependents.get(step.key) ?? []) {
+      const remaining = pending.get(next)!
+      remaining.delete(step.key)
+      if (!remaining.size) ordered.push(steps.get(next)!)
+    }
+  }
+  if (pending.size) {
+    const chain = new Set<string>()
+    let key = pending.keys().next().value!
+    while (!chain.has(key)) {
+      chain.add(key)
+      key = pending.get(key)!.values().next().value!
+    }
+    throw new TypeError('Cyclic fixture references: ' + [...chain, key].join(' -> '))
+  }
+  return ordered
+}
