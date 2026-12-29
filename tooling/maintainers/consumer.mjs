@@ -114,7 +114,9 @@ try {
   assert.equal(registry.address().address, '127.0.0.1')
   origin = 'http://127.0.0.1:' + registry.address().port
   assert.equal((await fetch(origin + '/aonida', { method: 'PUT' })).status, 403)
-  const managers = process.argv.slice(2)
+  const release = process.argv.includes('--release')
+  const managers = process.argv.slice(2).filter(arg => arg !== '--release')
+  const results = new Map()
   for (const manager of managers.length ? managers : ['bun', 'npm', 'pnpm', 'yarn']) {
     assert.ok(['bun', 'npm', 'pnpm', 'yarn'].includes(manager))
     const home = join(root, manager)
@@ -164,6 +166,16 @@ try {
     if (manager === 'pnpm') args.push('--store-dir', join(home, 'store'))
     await run(manager, args, options)
     assert.deepEqual(requests, new Set(packages.keys()))
+    if (release) {
+      const { auditConsumer } = await import('./consumer-audit.mjs')
+      const { installedEmail } = await import('./consumer-email.mjs')
+      const audit = await auditConsumer(manager, options, packages, publicNames)
+      const email = await installedEmail(cwd)
+      const version = (await run(manager, ['--version'], options)).stdout.trim()
+      const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+      console.log(JSON.stringify({ revision, manager, version, ...audit, email }))
+      results.set(manager, audit.passed)
+    }
     if (manager === 'bun') await packLoans(options)
     if (manager === 'bun') await installedExports(options)
     if (manager === 'bun') await installedProjection(cwd)
@@ -426,6 +438,13 @@ createClient({})
     console.log(manager, 'verified', origin)
     // Release the completed installation and its private cache before the next manager.
     await rm(home, { recursive: true, force: true })
+  }
+  if (release) {
+    for (const manager of ['bun', 'npm', 'pnpm', 'yarn']) {
+      if (results.get(manager)) continue
+      console.error(manager, results.has(manager) ? 'release audit blocked' : 'release audit missing')
+      process.exitCode = 1
+    }
   }
 } finally {
   registry.close()
