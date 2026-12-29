@@ -21,6 +21,48 @@ test('production cannot import test code across source and type boundaries', () 
   expect(violates(app, 'packages/aonida/src/application/test-environment.ts')).toBe(false)
 })
 
+test('the PostgreSQL management fixture has only its explicit application and harness imports', () => {
+  const fixture = 'packages/aonida/postgres-test/testing/management.mjs'
+  const applies = (rule, source, target) =>
+    new RegExp(rule.from.path).test(source) &&
+    (!rule.from.pathNot || !new RegExp(rule.from.pathNot).test(source)) &&
+    (!rule.to.path || new RegExp(rule.to.path).test(target)) &&
+    (!rule.to.pathNot || !new RegExp(rule.to.pathNot).test(target))
+
+  const product = config.forbidden.find((rule) => rule.name === 'product-not-apps')
+  const appException = config.forbidden.find(
+    (rule) => rule.name === 'test-fixtures-do-not-import-applications',
+  )
+  const packageBoundary = config.forbidden.find(
+    (rule) => rule.name === 'no-private-imports-from-packages-aonida',
+  )
+  const fixtureBoundary = config.forbidden.find(
+    (rule) => rule.name === 'postgres-test-private-imports',
+  )
+
+  const testFile = 'packages/aonida/postgres-test/app-documents.test.ts'
+  const support = 'tooling/testing/postgres/support.ts'
+  expect(applies(packageBoundary, 'packages/aonida/src/application/index.ts', support)).toBe(true)
+  expect(applies(product, testFile, 'apps/playground/models/categories.ts')).toBe(true)
+  expect(applies(fixtureBoundary, testFile, support)).toBe(false)
+  expect(applies(fixtureBoundary, testFile, 'tooling/testing/postgres/other.ts')).toBe(true)
+  expect(applies(product, fixture, 'apps/playground/models/categories.ts')).toBe(false)
+  expect(applies(appException, fixture, 'apps/playground/models/categories.ts')).toBe(false)
+  expect(applies(appException, fixture, 'apps/playground/other-model.ts')).toBe(true)
+  expect(
+    applies(
+      product,
+      'packages/aonida/src/application/index.ts',
+      'apps/playground/models/categories.ts',
+    ),
+  ).toBe(true)
+  expect(applies(packageBoundary, fixture, 'tooling/testing/postgres/support.ts')).toBe(false)
+  expect(applies(fixtureBoundary, fixture, 'tooling/testing/postgres/support.ts')).toBe(false)
+  expect(applies(fixtureBoundary, fixture, 'apps/playground/models/categories.ts')).toBe(false)
+  expect(applies(fixtureBoundary, fixture, 'tooling/testing/postgres/support.ts.bak')).toBe(true)
+  expect(applies(fixtureBoundary, fixture, 'packages/private/internal.ts')).toBe(true)
+})
+
 test('generic registration and browser code cannot acquire private native implementations', () => {
   const allows = (rule, path) => new RegExp(rule.path).test(path) &&
     (!rule.pathNot || !new RegExp(rule.pathNot).test(path))
