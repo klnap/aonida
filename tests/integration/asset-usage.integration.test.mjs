@@ -20,7 +20,16 @@ function withAssetOwner(owner, run) {
       name: 'asset', localization: 'none', upload: { mimeTypes: ['image/png', 'video/mp4'] },
       schema: { title: text({ required: true }) },
     })
-    const config = { models: [asset, owner], providers: { storage: { default: fakeStorage().adapter } } }
+    const storage = fakeStorage()
+    const failedDeletes = new Set()
+    const adapter = {
+      ...storage.adapter,
+      async delete(key) {
+        if (failedDeletes.has(key)) throw new Error('Delete unavailable')
+        await storage.adapter.delete(key)
+      },
+    }
+    const config = { models: owner ? [asset, owner] : [asset], providers: { storage: { default: adapter } } }
     const plan = await diffSchema({ url, schema: compilePostgresSchema(compileAppSchema(config)) })
     await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     const host = await createAppHost({ ...config, database: { url, migrations: playgroundMigrations } }, { production: false })
@@ -45,7 +54,7 @@ function withAssetOwner(owner, run) {
         const { document } = await media.upload({ file, data: { title } }, options)
         return { model: 'asset', id: document.id }
       }
-      await run({ host, media, upload, options, sql })
+      await run({ host, media, upload, options, sql, storage, failedDeletes })
     } finally { await host.close() }
   })
 }
@@ -168,3 +177,38 @@ test('rich text posters, framing and immutable revisions share one occurrence le
     ])
   })
 }, 60000)
+
+test('replacement keeps an invalidated rendition hidden until failed cleanup can retry', () =>
+  withAssetOwner(undefined, async ({ media, options, upload, sql, storage, failedDeletes }) => {
+    const asset = await upload('original.png', 'Original')
+    const original = await media.inspect(asset, options)
+    const recipe = { kind: 'image', output: { format: 'image/png' } }
+    const { renditionId } = await media.createRendition(
+      { ...asset, recipe, body: image('preview.png').stream(), filename: 'preview.png' }, options,
+    )
+    const preview = { ...asset, renditionId }
+    const pending = () => sql`SELECT state, object_key FROM public.media_renditions
+      WHERE model=${asset.model} AND asset_id=${asset.id} AND rendition_id=${preview.renditionId}`
+    const [{ object_key: key }] = await pending()
+    failedDeletes.add(key)
+    const next = await media.replace({
+      ...asset, expectedSourceVersion: original.sourceVersion,
+      file: new File([bytes, 'next'], 'next.png', { type: 'image/png' }),
+    }, options)
+    expect(next.sourceVersion).not.toBe(original.sourceVersion)
+    expect((await media.reconcile({}, options)).issues).toContainEqual(
+      expect.objectContaining({ id: preview.renditionId, status: 'cleanup-failed' }),
+    )
+    expect(await pending()).toEqual([{ state: 'pending', object_key: key }])
+    expect(await storage.adapter.stat(key)).not.toBeNull()
+    expect(await media.get(preview, options)).toBeNull()
+    expect(await media.renditions(asset, options)).toEqual([])
+
+    failedDeletes.clear()
+    await media.reconcile({}, options)
+    expect(await pending()).toEqual([])
+    expect(await storage.adapter.stat(key)).toBeNull()
+    expect((await media.inspect(asset, options)).sourceVersion).toBe(next.sourceVersion)
+    const retained = await media.get({ ...asset, sourceVersion: original.sourceVersion }, options)
+    expect(Buffer.from(await new Response(retained.body).arrayBuffer())).toEqual(bytes)
+  }), 60000)
