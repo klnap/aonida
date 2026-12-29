@@ -18,7 +18,27 @@ function object(value: JsonValue): value is Data {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+// Inspect declared defaults without executing application initializers during planning.
+function canInitialize(field: Field, siblings: readonly Field[], data: Data, seen = new Set<Field>()): boolean {
+  if (seen.has(field)) return false
+  seen.add(field)
+  if (field.defaultValue !== undefined) return true
+  if (field.defaultFrom) {
+    const source = siblings.find(item => item.name === field.defaultFrom)
+    if (source && (Object.hasOwn(data, source.name) || canInitialize(source, siblings, data, seen))) return true
+  }
+  return field.type === 'group' && !!field.fields?.some(child => canInitialize(child, field.fields ?? [], {}, seen))
+}
+
 function mapData(fields: readonly Field[], data: Data, path: string, resolve: (key: string, model: string, path: string) => string): Data {
+  for (const field of fields) {
+    if (field.required !== true) continue
+    const supplied = Object.hasOwn(data, field.name)
+    if (supplied ? data[field.name] === undefined || (data[field.name] === null && !field.nullable)
+      : !canInitialize(field, fields, data)) {
+      throw new TypeError('Missing required fixture value at ' + path + '.' + field.name)
+    }
+  }
   return Object.fromEntries(Object.entries(data).map(([name, value]) => {
     const field = fields.find(item => item.name === name)
     const at = path + '.' + name
