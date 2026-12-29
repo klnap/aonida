@@ -19,6 +19,21 @@ function plan(script) {
   ).tasks
 }
 
+const independentCompilers = new Set([
+  '@aonida/modules',
+  '@aonida/cli',
+  '@aonida/mcp',
+  '@aonida/jobs-bullmq',
+  '@aonida/email-smtp',
+  '@aonida/storage-local',
+  '@aonida/storage-sanity',
+  '@aonida/storage-s3',
+  '@aonida/translation-deepl',
+])
+test('root tooling excludes transient declarations during parallel SDK packing', () => {
+  expect(JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')).exclude).toContain('**/dist')
+})
+
 const full = plan('build')
 const dependencies = (graph, task) => graph.dependencies[task].map(({ id }) => id)
 
@@ -34,7 +49,9 @@ test('distribution builds retain the workspace prerequisite graph without buildi
       expect(packages.tasks[name]).toEqual(task)
       expect(packages.dependencies[name]).toEqual(full.dependencies[name])
     }
-    expect(task.cache).toBe(name === '@aonida/sdk:build')
+    expect(task.cache).toBe(
+      name === '@aonida/sdk:build' || independentCompilers.has(task.target.project),
+    )
   }
 })
 
@@ -82,7 +99,7 @@ test('the full build checks both projects strictly before omitting duplicate no-
   )
 })
 
-test('only reproducible SDK outputs cache and native modules retain focused source suites', () => {
+test('SDK inputs track tools and focused module suites stay uncached', () => {
   const show = (name) =>
     JSON.parse(
       execFileSync(join(root, 'node_modules/.bin/nx'), ['show', 'project', name, '--json'], {
@@ -115,7 +132,11 @@ test('only reproducible SDK outputs cache and native modules retain focused sour
     outputs: ['{projectRoot}/dist'],
     inputs: ['sdkBuild'],
   })
-  expect(Object.keys(sdk).filter((name) => sdk[name].cache)).toEqual(['build'])
+  expect(
+    Object.keys(sdk)
+      .filter((name) => sdk[name].cache)
+      .sort(),
+  ).toEqual(['build', 'lint', 'test', 'typecheck'])
   expect(sdk.prepublishOnly).toBeUndefined()
   const playground = show('@aonida/playground')
   expect(Object.keys(playground).sort()).toEqual(['build', 'content:typegen', 'lint', 'typecheck'])
@@ -127,7 +148,7 @@ test('only reproducible SDK outputs cache and native modules retain focused sour
   }
 }, 30000)
 
-test('Nx discovers each Bun workspace and schedules only the SDK build from cache', () => {
+test('Nx discovers each Bun workspace and caches only isolated tasks', () => {
   const { nodes, dependencies } = JSON.parse(
     execFileSync(
       join(root, 'node_modules/.bin/nx'),
@@ -145,9 +166,33 @@ test('Nx discovers each Bun workspace and schedules only the SDK build from cach
     const { name, dependencies: runtime, devDependencies, peerDependencies } = manifest(dir)
     const { root: projectRoot, targets } = nodes[name].data
     expect(projectRoot).toBe(dir)
-    expect(Object.keys(targets).filter((key) => targets[key].cache)).toEqual(
-      name === '@aonida/sdk' ? ['build'] : [],
-    )
+    const tags = nodes[name].data.tags
+    if (dir.startsWith('packages/')) expect(tags).toContain('type:package')
+    if (tags.includes('type:package')) {
+      for (const { target } of dependencies[name]) {
+        if (!nodes[target]) continue
+        expect(nodes[target].data.tags, name).not.toContain('type:app')
+        expect(name).not.toBe('@aonida/sdk')
+      }
+    }
+    const allowed =
+      name === '@aonida/sdk'
+        ? ['build', 'lint', 'test', 'typecheck']
+        : independentCompilers.has(name)
+          ? targets.typecheck
+            ? ['build', 'typecheck']
+            : ['build']
+          : []
+    expect(
+      Object.keys(targets)
+        .filter((key) => targets[key].cache)
+        .sort(),
+      name,
+    ).toEqual(allowed)
+    if (independentCompilers.has(name)) {
+      expect(targets.build).toMatchObject({ inputs: ['compiler'], outputs: ['{projectRoot}/dist'] })
+      expect(manifest(dir).scripts.build).toBe('rm -rf dist && tsc -p tsconfig.json')
+    }
     for (const dep of Object.keys({ ...runtime, ...devDependencies, ...peerDependencies })) {
       if (nodes[dep])
         expect(

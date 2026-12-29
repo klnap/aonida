@@ -1,6 +1,20 @@
 {
   "tags": ["type:package"],
   "targets": {
-    "lint": {}
+    "lint": {
+      "cache": true,
+      "inputs": ["sdkChecks"],
+      "outputs": []
+    },
+    "test": {
+      "cache": true,
+      "inputs": ["sdkChecks"],
+      "outputs": []
+    },
+    "typecheck": {
+      "cache": true,
+      "inputs": ["sdkChecks"],
+      "outputs": []
+    }
   }
 }

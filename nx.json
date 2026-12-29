@@ -58,6 +58,33 @@
       {
         "env": "LANG"
       }
+    ],
+    "compiler": [
+      "{projectRoot}/**/*",
+      "{workspaceRoot}/packages/**/*",
+      "!{workspaceRoot}/packages/**/*.md",
+      "{workspaceRoot}/scripts/**/*",
+      "{workspaceRoot}/vite.config.ts",
+      "{workspaceRoot}/tsconfig*.json",
+      "{workspaceRoot}/package.json",
+      "{workspaceRoot}/bun.lock",
+      "{workspaceRoot}/bunfig.toml",
+      "{workspaceRoot}/nx.json",
+      "runtime"
+    ],
+    "sdkChecks": [
+      "sdkBuild",
+      "{projectRoot}/**/*",
+      "{workspaceRoot}/coverage.config.ts",
+      {
+        "env": "VITEST_MODE"
+      },
+      {
+        "env": "VITEST_POOL_ID"
+      },
+      {
+        "env": "VITE_USER_NODE_ENV"
+      }
     ]
   },
   "targetDefaults": {
@@ -99,7 +126,10 @@
             "target": "build:contracts",
             "projects": ["aonida"]
           }
-        ]
+        ],
+        "cache": true,
+        "inputs": ["compiler"],
+        "outputs": ["{projectRoot}/dist"]
       },
       {
         "filter": {
@@ -110,7 +140,10 @@
             "target": "build",
             "projects": ["@aonida/mcp"]
           }
-        ]
+        ],
+        "cache": true,
+        "inputs": ["compiler"],
+        "outputs": ["{projectRoot}/dist"]
       },
       {
         "filter": {
@@ -121,7 +154,10 @@
             "target": "compile",
             "projects": ["aonida"]
           }
-        ]
+        ],
+        "cache": true,
+        "inputs": ["compiler"],
+        "outputs": ["{projectRoot}/dist"]
       }
     ],
     "typecheck": [
@@ -132,8 +168,7 @@
             "@aonida/email-smtp",
             "@aonida/translation-deepl",
             "@aonida/jobs-bullmq",
-            "@aonida/modules",
-            "@aonida/playground"
+            "@aonida/modules"
           ]
         },
         "dependsOn": [
@@ -141,7 +176,10 @@
             "target": "build",
             "projects": ["aonida"]
           }
-        ]
+        ],
+        "cache": true,
+        "inputs": ["compiler"],
+        "outputs": []
       },
       {
         "filter": {
@@ -151,6 +189,17 @@
           {
             "target": "build",
             "projects": ["@aonida/sdk"]
+          }
+        ]
+      },
+      {
+        "filter": {
+          "projects": ["@aonida/playground"]
+        },
+        "dependsOn": [
+          {
+            "target": "build",
+            "projects": ["aonida"]
           }
         ]
       }
@@ -183,5 +232,8 @@
         }
       ]
     }
+  },
+  "tui": {
+    "enabled": true
   }
 }
