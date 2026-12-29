@@ -24,6 +24,9 @@
     "@aonida/cloudflare-upload": "workspace:*",
     "@aonida/modules": "workspace:*"
   },
+  "nx": {
+    "includedScripts": ["typecheck", "content:typegen", "build"]
+  },
   "scripts": {
     "start": "aonida start",
     "typecheck": "bun run content:typegen && tsc -p tsconfig.json --noEmit",

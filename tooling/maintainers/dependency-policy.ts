@@ -80,27 +80,50 @@ export function exposure(read?: (path: string) => Buffer) {
 }
 
 // The approved value is held outside the checkout. CI only reads it.
-export function policyDigest(commit?: string) {
+export function policyDigest(commit?: string, read: (path: string) => Buffer = readFileSync) {
   if (commit && !/^[0-9a-f]{40}$/.test(commit)) throw Error('Expected full commit SHA')
   const listing = commit
     ? ['ls-tree', '-r', '-z', '--name-only', commit, '--']
     : ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--']
-  const workflows = execFileSync('git', [...listing, '.github/workflows', '.github/actions'], {
-    encoding: 'utf8',
-  })
+  // ls-tree does not support glob pathspecs. Filter both listings identically.
+  const controls = execFileSync('git', listing, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
     .split('\0')
-    .filter(Boolean)
+    .filter(
+      (path) =>
+        path.startsWith('.github/workflows/') ||
+        path.startsWith('.github/actions/') ||
+        // Workspace scripts and includedScripts define inferred Nx tasks.
+        /^(?:packages|apps\/(?:playground|web))\/.*package\.json$/.test(path) ||
+        path === 'nx.json' ||
+        path === 'project.json' ||
+        path.endsWith('/project.json') ||
+        path === 'tooling/maintainers/workspace-build.mjs' ||
+        path === 'tooling/maintainers/affected.mjs' ||
+        path === 'tooling/maintainers/check-fast.mjs' ||
+        path === 'tooling/maintainers/fast-evidence.mjs' ||
+        path === 'tooling/maintainers/fast-types.mjs' ||
+        path === 'tooling/maintainers/instructions.mjs' ||
+        path === 'tsconfig.architecture.json',
+    )
   return digest(
     [
-      ...workflows,
+      ...controls,
       'tooling/maintainers/dependency-policy.ts',
       'tooling/maintainers/dependency-policy.test.mjs',
       'tooling/maintainers/quality-workflow.test.mjs',
+      '.dependency-cruiser.cjs',
+      '.dependency-cruiser-runtime.cjs',
+      'tooling/maintainers/native-imports.json',
+      'tooling/maintainers/fast-architecture.mjs',
+      'tooling/maintainers/workspace-boundaries.test.mjs',
+      'tooling/maintainers/verification.test.mjs',
+      'tooling/maintainers/affected.test.mjs',
+      'vite.config.ts',
+      'tsconfig.json',
       'docs/quality-gates.md',
       'package.json',
-      ...['aonida', 'create-aonida', 'sdk'].map((name) => 'packages/' + name + '/package.json'),
     ],
-    commit ? (file) => execFileSync('git', ['show', commit + ':' + file]) : readFileSync,
+    commit ? (file) => execFileSync('git', ['show', commit + ':' + file]) : read,
   )
 }
 

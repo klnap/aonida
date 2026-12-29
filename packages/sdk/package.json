@@ -17,6 +17,9 @@
       "import": "./dist/contracts.js"
     }
   },
+  "nx": {
+    "includedScripts": ["build", "test", "typecheck"]
+  },
   "scripts": {
     "prepublishOnly": "cd ../.. && bun run check:release",
     "build": "vp pack",

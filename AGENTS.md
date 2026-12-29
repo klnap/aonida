@@ -1,15 +1,17 @@
 # Aonida maintainers
 
-TypeScript headless CMS and modular application framework. Use English and Bun workspaces. Leave apps/medusa-reference frozen. Register explicitly, keep domain logic in modules, App instances local, PostgreSQL authoritative and browser code server-free. Consumers use public exports only. Preserve persisted IDs, migration history and public contracts.
+TypeScript CMS framework. English, Bun workspaces. Leave apps/medusa-reference frozen. Register explicitly, keep domain logic in modules, App instances local, PostgreSQL authoritative and browser code server-free. Consumers use public exports only. Preserve persisted IDs, migration history and public contracts.
 Use Module.api, Operation.query/mutation, direct dependencies and permissions. Roles belong to RBAC. See [Stage 16](docs/architecture/foundation.md).
 
 Use `Config`, `Model` and `Module` from `aonida`. Import factories from `aonida/fields`, key fields by name and register models explicitly. Prefer singular names for new models. Preserve existing identifiers.
 
 Feature freeze. Public release blocked. No publishing packages, deploying, production Remote MCP, hosted graph, force pushes or bypassing gates. Preserve unrelated work. Deny by default, resolve identity on the server and never log secrets. Use disposable infrastructure only, never the working database. Never retry uncertain effects without reconciliation.
 
-Run `node tooling/maintainers/resume.mjs --github` and `--all`. Follow [GitHub coordination](docs/maintenance.md#github-coordination) and [parallel development](docs/maintenance.md#parallel-development). Reserve approved work before editing. Run `bun run check:fast`. Continue independent work through CI. Serialize merges through green main.
+Run `node tooling/maintainers/resume.mjs --github` and `--all`. See [GitHub coordination](docs/maintenance.md#github-coordination) and [parallel development](docs/maintenance.md#parallel-development). Reserve approved work before editing. Run `bun run check:fast`. Continue independent work through CI. Serialize merges through green main.
 
-Discovery depends on launch directory. Read scoped AGENTS.md and relevant guides before edits, tests or review. Check installed docs and actual source. Keep Dashboard UI/UX last. Keep maintainer guidance outside docs/aonida and the starter.
+Use [Nx](docs/quality-gates.md#build-once-and-reuse-evidence) first. Preview `bun run check:affected --plan --json`, then run `bun run check:affected` in your worktree.
+
+Read scoped AGENTS.md, guides, installed docs and source first. Keep Dashboard UI/UX last. Exclude maintainer guidance from docs/aonida and starter.
 
 | Task | Read |
 | --- | --- |
@@ -22,7 +24,7 @@ Discovery depends on launch directory. Read scoped AGENTS.md and relevant guides
 | Every change, including recovery and review | [Verification policy](docs/quality-gates.md) · [Focused checks](.agents/skills/aonida-verify/SKILL.md) |
 | Memory, resume, PRs, release boundaries | [Maintenance](docs/maintenance.md) |
 
-Use [efficient sessions](docs/quality-gates.md#efficient-sessions). Recover [limitations](docs/architecture/outstanding-qualification.md#engineering-limitations). Record dispositions. Level 1 locally, 2 on PRs and main, approved 3 for release. Require independent policy and exception review. Preserve coverage and gates. Check instructions via `bun run check:agents`. Refresh the block via CLI.
+See [efficient sessions](docs/quality-gates.md#efficient-sessions). Recover [limitations](docs/architecture/outstanding-qualification.md#engineering-limitations). Record dispositions. Level 1 locally, 2 on PRs and main, approved 3 for release. Require independent policy and exception review. Preserve coverage and gates. Check instructions via `bun run check:agents`. Refresh the block via CLI.
 
 <!-- BEGIN:aonida-agent-rules -->
 ## aonida. — Version-matched documentation

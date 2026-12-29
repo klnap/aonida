@@ -1,0 +1,18 @@
+{
+  "tags": ["type:app"],
+  "targets": {
+    "lint": {},
+    "build": {
+      "command": "bun ../../packages/aonida/dist/packages/aonida/src/cli.js build",
+      "options": {
+        "cwd": "apps/playground"
+      },
+      "dependsOn": [
+        {
+          "target": "build",
+          "projects": ["aonida"]
+        }
+      ]
+    }
+  }
+}

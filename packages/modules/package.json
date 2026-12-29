@@ -140,6 +140,9 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
+  "nx": {
+    "includedScripts": ["build", "test", "typecheck"]
+  },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
     "test": "vp test --maxWorkers=2 auth comments content content-transfer jobs localization media notifications ordering redirects taxonomy",
