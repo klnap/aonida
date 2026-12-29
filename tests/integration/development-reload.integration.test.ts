@@ -79,7 +79,7 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
       const catalog = join(cwd, '.aonida/i18n-dashboard.ts')
       const manifest = join(cwd, '.aonida/features.json')
       const waitForCatalog = async (check: () => boolean) => {
-        const deadline = Date.now() + 30000
+        const deadline = Date.now() + 15000
         while (Date.now() < deadline) {
           if (check()) return
           await new Promise(resolve => setTimeout(resolve, 25))

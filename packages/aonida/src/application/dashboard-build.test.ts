@@ -41,6 +41,8 @@ test('Dashboard catalog edits refresh browser resources through HMR', async () =
     } as never
     const plugin = dashboardTranslationHmr({ modules: [{ name: 'orders', dashboardTranslations: { en: { save: 'Custom' } } }] } as never, root, features)
     const send = vi.fn()
+    const emit = vi.fn()
+    let raw: ((event: string, file: string) => Promise<void>) | undefined
     const update = (eventFile = file, type = 'update') => {
       const hook = plugin.hotUpdate
       if (!hook) throw new Error('Dashboard translation HMR hook is missing.')
@@ -51,7 +53,7 @@ test('Dashboard catalog edits refresh browser resources through HMR', async () =
         modules: [],
         timestamp: Date.now(),
         read: () => readFile(file, 'utf8'),
-        server: { ws: { send } },
+        server: { watcher: { add: vi.fn(), emit }, ws: { send } },
       } as never)
     }
     await update()
@@ -86,15 +88,19 @@ test('Dashboard catalog edits refresh browser resources through HMR', async () =
     }))
 
     // No Vite event for this replacement. The registered file still needs a refresh.
-    const emit = vi.fn()
     const configure = plugin.configureServer!
     const close = plugin.closeBundle!
     try {
       await (typeof configure === 'function' ? configure : configure.handler).call(
-        {} as never, { watcher: { add: vi.fn(), emit } } as never)
+        {} as never, { watcher: {
+          add: vi.fn(), emit,
+          on: (_event: string, listener: typeof raw) => { raw = listener },
+          off: vi.fn(),
+        } } as never)
       await writeFile(temporary, "export default { save: 'Replaced' }")
       await rename(temporary, file)
-      await expect.poll(() => emit.mock.calls, { timeout: 5000 }).toEqual([['change', file]])
+      await raw?.('add', file)
+      expect(emit.mock.calls).toEqual([['change', file]])
     } finally {
       await (typeof close === 'function' ? close : close.handler).call({} as never)
     }
@@ -113,21 +119,49 @@ test('Dashboard locale membership follows registered owners and recovers after i
     const plugin = dashboardTranslationHmr({ modules: [{ name: 'orders' }] } as never, root,
       { manifest: { version: 1, entries: [] }, resolved: [] })
     const send = vi.fn()
+    const emit = vi.fn()
+    let raw: ((event: string, file: string) => Promise<void>) | undefined
+    const configure = plugin.configureServer!
+    const close = plugin.closeBundle!
     const hook = plugin.hotUpdate!
     const handler = typeof hook === 'function' ? hook : hook.handler
     const update = (type: string) => handler.call({ environment: { name: 'client' } } as never,
-      { type, file, server: { ws: { send } } } as never)
+      { type, file, server: { watcher: { add: vi.fn(), emit }, ws: { send } } } as never)
     const manifest = () => readFile(join(root, '.aonida/features.json'), 'utf8')
-    await writeFile(file, "export default { save: 123 }")
-    await expect(update('create')).rejects.toThrow()
-    expect(send).not.toHaveBeenCalled()
-    await writeFile(file, "export default { save: 'Zapisz' }")
-    await update('update')
-    expect(await manifest()).toContain('dashboard/i18n/pl.ts')
-    expect(send.mock.calls[0]![0].data.moduleTranslations.pl.modules.orders.save).toBe('Zapisz')
-    await rm(file)
-    await update('delete')
-    expect(await manifest()).not.toContain('dashboard/i18n/pl.ts')
-    expect(send.mock.calls[1]![0].data.moduleTranslations.pl).toBeUndefined()
+    try {
+      await (typeof configure === 'function' ? configure : configure.handler).call(
+        {} as never, { watcher: {
+          add: vi.fn(), emit,
+          on: (_event: string, listener: typeof raw) => { raw = listener },
+          off: vi.fn(),
+        } } as never)
+      await writeFile(file, "export default { save: 123 }")
+      await expect(update('create')).rejects.toThrow()
+      expect(send).not.toHaveBeenCalled()
+      await writeFile(file, "export default { save: 'Zapisz' }")
+      await update('update')
+      expect(await manifest()).toContain('dashboard/i18n/pl.ts')
+      expect(send.mock.calls[0]![0].data.moduleTranslations.pl.modules.orders.save).toBe('Zapisz')
+
+      // The new manifest entry must be watched even if its next edit is only an atomic rename.
+      const temporary = file + '.tmp'
+      await writeFile(temporary, "export default { save: 'Nowe' }")
+      await rename(temporary, file)
+      await raw?.('add', file)
+      expect(emit.mock.calls).toEqual([['change', file]])
+
+      await rm(file)
+      await update('delete')
+      expect(await manifest()).not.toContain('dashboard/i18n/pl.ts')
+      expect(send.mock.calls[1]![0].data.moduleTranslations.pl).toBeUndefined()
+
+      // Removing a locale also removes its file watcher.
+      await writeFile(temporary, "export default { save: 'Wznowione' }")
+      await rename(temporary, file)
+      await raw?.('add', file)
+      expect(emit).toHaveBeenCalledTimes(1)
+    } finally {
+      await (typeof close === 'function' ? close : close.handler).call({} as never)
+    }
   } finally { await rm(root, { force: true, recursive: true }) }
 })
