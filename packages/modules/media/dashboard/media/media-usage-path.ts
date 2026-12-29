@@ -10,33 +10,35 @@ export function mediaOccurrenceDestination(
   let fields = model.fields
   let field: (typeof fields)[number] | undefined
   let localized = false
-  let galleryDepth: number | undefined
+  let offset = 0
   for (const match of path.matchAll(/([^.[\]{}]+)|\[([^\]]+)\]|\{([^}]+)\}/g)) {
+    const separator = offset === 0 || match[2] !== undefined ? '' : '.'
+    if (path.slice(offset, match.index) !== separator) return undefined
+    offset = match.index + match[0].length
     if (match[2] !== undefined) {
-      const gallery = field?.type === 'array' && field.fields?.length === 1 &&
-        field.fields[0]?.name === 'asset' && field.fields[0]?.type === 'assetUsage'
+      if (field?.type !== 'array' && field?.type !== 'blocks') return undefined
       identity.push(`@${match[2]}`)
-      galleryDepth = gallery ? identity.length : undefined
-      fields = field?.type === 'blocks'
+      fields = field.type === 'blocks'
         ? (field.blocks?.flatMap(block => block.fields) ?? [])
-        : (field?.fields ?? [])
+        : (field.fields ?? [])
       field = undefined
     } else if (match[3] === undefined) {
       field = fields.find(candidate => candidate.name === match[1])
       if (!field) return undefined
       localized ||= field.localized === true
       identity.push(field.name)
+      const suffix = path.slice(offset)
       if (field.type === 'richText') {
-        const suffix = path.slice(match.index + match[0].length)
         const node = /^\{([^{}]+)\}(?:\.poster)?$/.exec(suffix)?.[1]
-        return { field: [localized ? locale : null, ...identity, '#media:' + (node ?? '')], gallery: false, richText: true }
+        if (suffix && suffix !== '.poster' && !node) return undefined
+        return { field: [localized ? locale : null, ...identity, '#media:' + (node ?? '')], verifyMedia: true }
       }
-      fields = field.fields ?? []
-      if (galleryDepth !== undefined && identity.length === galleryDepth + 1 &&
-          field.name === 'asset' && field.type === 'assetUsage') {
-        return { field: [localized ? locale : null, ...identity], gallery: true }
+      if (field.type === 'assetUsage') {
+        if (suffix && suffix !== '.poster') return undefined
+        return { field: [localized ? locale : null, ...identity], verifyMedia: true }
       }
-    }
+      fields = field.type === 'group' ? field.fields ?? [] : []
+    } else return undefined
   }
-  return identity.length ? { field: [localized ? locale : null, ...identity], gallery: false } : undefined
+  return offset === path.length && field ? { field: [localized ? locale : null, ...identity], verifyMedia: false } : undefined
 }

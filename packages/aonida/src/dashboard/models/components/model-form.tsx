@@ -8,7 +8,7 @@ import { GlossaryHints } from './glossary-hints.js'
 import { FieldEditing, patchPaths } from './field-editing.js'
 import { EditorRuleInspector, EditorRuleTrace, EditorSaveInspector, advanceOptionRequest, isCurrentOptionRequest, ruleObservations, saveObservations, autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
-import { useModelContributions } from '../../extensions/model-contributions.js'
+import { useModelContributions, useOptionalModelContributions } from '../../extensions/model-contributions.js'
 import { ExtensionPoint, InjectionZone, Slot } from '../../extensions/injection-zone.js'
 import { ExtensionScope, TargetRendererContext } from '../../extensions/scope.js'
 import { Page } from '../../layouts/page.js'
@@ -2873,9 +2873,11 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
   const { field, editorial } = props
   const { control, getValues } = useFormContext<FieldValues>()
   const name = field.name as Path<FieldValues>
-  const watchValue = ['empty', 'modified', 'unsaved'].includes(editorial.filter)
+  const media = useOptionalModelContributions('media')
+  const watchValue = field.type === 'assetUsage' || ['empty', 'modified', 'unsaved'].includes(editorial.filter)
   const watched = useWatch({ control, name, disabled: !watchValue })
   const value = watchValue ? getValues(name) : watched
+  const mediaUsage = field.type === 'assetUsage' ? media?.asUsage(value) : undefined
   const { errors } = useFormState({ control, name, exact: true })
   const path = editorialPath(field.name, editorial.workspace, getValues)
   const isStable = path.every(part => part && !part.startsWith('@new:'))
@@ -2892,6 +2894,8 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
     ).changes.length > 0) ||
     filter === 'shared' && !field.localized || filter === 'localized' && field.localized
   return <div data-editorial-field={key} data-editorial-label={label} data-editorial-form-path={field.name} data-editorial-invalid={hasError || undefined}
+    data-editorial-media-model={mediaUsage?.model} data-editorial-media-id={mediaUsage?.assetId}
+    data-editorial-poster-model={mediaUsage?.poster?.model} data-editorial-poster-id={mediaUsage?.poster?.assetId}
     data-editorial-search={[label, field.name, props.historyPath, field.description].filter(Boolean).join(' ')}
     tabIndex={key ? -1 : undefined} hidden={!visible || field.admin?.hidden === true}>
     <ActiveEditorTab.Provider value={activeTab && visible}>
