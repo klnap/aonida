@@ -2,27 +2,36 @@
 
 ## Delivery standard
 
-Use GitHub Project #3 as the only MVP queue. Update [the board](https://github.com/users/klnap/projects/3) directly at every transition. No reservation branches, coordination commits or local registers.
+Use GitHub Project #3 as the only MVP queue. Update [the board](https://github.com/users/klnap/projects/3) at each transition. No claims or custom coordination branches, commits, registers, schedulers or daemons.
 
-Fetch origin. Reconcile issues, worktrees, branches, PRs and CI. Preserve unpublished work. Resume In Progress and In Review first. Follow Epic priority and native blockers. Favor work that unblocks others. Keep Dashboard UI/UX last.
+### Continuous Delivery Loop
 
-- **Backlog** until Epic and child are approved and specified. Reassess **Ready** after dependency changes.
-- **In Progress** for active implementation. Check assignments, assign on GitHub and start unblocked work. Return idle available work to Ready with context.
-- **In Review** for open PRs, CI and integration. Resume partial work in In Progress.
-- **Blocked** only for real obstacles. Record privately, recheck and restore status when clear.
-- **Done** immediately after full acceptance, passing tests and CI, resolved review, merge, verification on main and issue closure. Remove safely merged branches and reassess dependents.
+Every agent repeats at session start and end, after each subagent completion or CI result, before new batches and every five minutes when feasible.
 
-Own every started issue through Done. Maximize independent work during CI and review. Refill capacity without overlapping edits. Use one isolated worktree per issue and `<type>/<number>-<description>` branches (feat, fix, refactor, test, docs, ci, chore). Group coherent changes. Use Conventional Commits and descriptive PR titles.
+1. Fetch origin. Reconcile Project #3, worktrees, branches and open PRs. Preserve edits. Resume active work.
+2. Check GitHub Actions, reviews and conflicts. Fix causes, retest, push and rerun failed checks. Merge every ready PR after independent review and required gates. Use native auto-merge if available with only checks pending. Assess Merge Queue for repeated CI or conflicts.
+3. After acceptance, close issues, update statuses, clean merged branches and unblock dependents.
+4. Work in parallel during CI and review. Revisit pending PRs. Prioritize completion. Avoid overlapping edits and routine approvals.
 
-Monitor GitHub Actions, fix failures and conflicts, retest and push. Merge promptly after independent review and required gates. Continue other work without routine approval.
+Own every started issue through Done.
+- **Backlog** until Epic and child are approved and specified.
+- **Ready** when unblocked. Follow Epic priority, favor dependency unlocks, keep Dashboard UI/UX last.
+- **In Progress** for active implementation. Check and assign on GitHub first. Return idle work to Ready with notes.
+- **In Review** for PRs, CI and integration. Resume partial work in In Progress.
+- **Blocked** only for real obstacles. Record privately and recheck.
+- **Done** immediately after full scope, passing tests and CI, resolved review, merge, acceptance verification on main and issue closure.
+
+Use one isolated worktree per issue and `<type>/<number>-<description>` branches (feat, fix, refactor, test, docs, ci, chore). Group edits. Use Conventional Commits and descriptive PR titles.
 
 ## Engineering
 
-Keep Core domain-neutral, register models and modules explicitly, preserve public contracts and migration history, and enforce authorization, data integrity and transaction guarantees. Use Bun workspaces and keep `apps/medusa-reference` frozen.
+Use Bun workspaces. Keep Core domain-neutral and registrations explicit. Preserve public contracts, migration history, authorization, integrity and transactions. Freeze features and `apps/medusa-reference`.
 
-Keep repository content in English and reply to the maintainer briefly in Polish. Deny by default, resolve identity on the server, never log secrets, and use disposable infrastructure rather than the working database. Preserve unrelated changes and reconcile uncertain writes before retrying. Keep the feature freeze active. Do not publish, deploy, use production Remote MCP, force-push or bypass gates.
+Write in English, reply to the maintainer briefly in Polish. Deny by default. Resolve identity server-side. Never log secrets. Use disposable infrastructure. Preserve unrelated edits. Reconcile uncertain writes before retry. No deployment, publishing, production Remote MCP, force pushes or gate bypasses.
 
-Reuse valid Nx caches. Preview `bun run check:affected --plan --json` and run `bun run check:fast` plus focused checks. For instruction changes run `bun run check:agents`. Follow [private integration](docs/maintenance.md#private-integration) for independent review and hosted verification. See the [verification skill](.agents/skills/aonida-verify/SKILL.md), [framework](docs/maintainer-framework.md), [interfaces](docs/maintainer-interfaces.md), [Dashboard](docs/maintainer-dashboard.md), [maintenance](docs/maintenance.md), [quality gates](docs/quality-gates.md) and [security](SECURITY.md). Release qualification needs separate approval.
+Reuse valid Nx caches. Run `bun run check:affected --plan --json`, `bun run check:fast` and focused checks. For instructions run `bun run check:agents`. Follow [integration](docs/maintenance.md#private-integration). Release qualification requires approval.
+
+[Verify](.agents/skills/aonida-verify/SKILL.md), [framework](docs/maintainer-framework.md), [interfaces](docs/maintainer-interfaces.md), [Dashboard](docs/maintainer-dashboard.md), [maintenance](docs/maintenance.md), [quality gates](docs/quality-gates.md) and [security](SECURITY.md).
 
 <!-- BEGIN:aonida-agent-rules -->
 ## aonida. — Version-matched documentation
