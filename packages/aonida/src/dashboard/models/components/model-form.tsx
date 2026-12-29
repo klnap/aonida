@@ -1,3 +1,4 @@
+import { SlugControl } from './slug-control.js'
 import { EditorTitle } from './editor-title.js'
 import { ViewRegion } from '../view-regions.js'
 import { Composer, FieldContent } from "../composer.js"
@@ -3301,17 +3302,8 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
         {palette.length > 0 && <span className="text-xs text-ui-fg-subtle">{current || t('common.actions.blank')}</span>}
         {!field.required && <Button type="button" size="sm" variant="ghost" disabled={disabled || !current} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
       </div>
-    }} /> : field.type === 'slug' ? <Controller control={control} name={name} render={({ field: input }) => {
-      const sourceName = name.replace(/[^.]+$/, field.source!) as Path<FieldValues>
-      const generate = () => {
-        const source = getValues(sourceName)
-        if (typeof source === 'string') input.onChange(slugify(source))
-      }
-      return <div className="grid min-w-0 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-        <Input {...a11y} type="text" placeholder={placeholder} ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={typeof input.value === 'string' ? input.value : ''} onChange={input.onChange} />
-        <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={generate}>{t(input.value ? 'editor.fields.regenerateSlug' : 'editor.fields.generateSlug')}</Button>
-      </div>
-    }} /> : field.type === 'code' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
+    }} /> : field.type === 'slug' ? <SlugControl key={name} name={name} source={field.source}
+      inputProps={a11y} placeholder={placeholder} disabled={disabled} /> : field.type === 'code' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
       <Controller control={control} name={name} render={({ field: input }) => <CodeFieldControl value={input.value} language={field.language} disabled={disabled}
         inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur} onChange={input.onChange} />} />
     </Suspense> : field.type === 'markdown' ? <Controller control={control} name={name} render={({ field: input }) => {
@@ -4261,7 +4253,6 @@ function humanize(value: string): string {
   return leaf.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, char => char.toUpperCase())
 }
 function toLocalDateTime(value: string): string { const date = new Date(value); if (Number.isNaN(date.getTime())) return ''; const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000); return local.toISOString().slice(0, 16) }
-function slugify(value: string): string { return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') }
 function validationPath(error: unknown, root: string): string | undefined {
   const raw = error instanceof DashboardRequestError ? error.validation?.path ?? error.validationIssues[0]?.path : undefined
   return raw ? validationIssueFieldPath(raw, root) : undefined
