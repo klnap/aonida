@@ -34,9 +34,9 @@ function createMock({
       {
         id: 'project-1',
         title: 'Aonida Development',
-        number: 9,
+        number: 3,
         public: false,
-        resourcePath: '/users/klnap/projects/9',
+        resourcePath: '/users/klnap/projects/3',
       },
     ],
     fields: fields ?? [
@@ -134,19 +134,15 @@ function createMock({
     if (query.includes('query AonidaIssue')) {
       return { data: { node: state.issueById[variables.id] } }
     }
-    if (query.includes('query NewProjectItems')) {
-      return { data: { node: { items: { nodes: [] } } } }
+    if (query.includes('mutation CreateView')) {
+      const view = { ...variables.input, id: 'view-' + state.views.length }
+      state.views.push(view)
+      return { data: { createProjectV2View: { projectV2View: view } } }
     }
-    if (query.includes('mutation CreateProject(')) {
-      const project = {
-        id: 'project-created',
-        title: 'Aonida Development',
-        number: 10,
-        public: false,
-        resourcePath: '/users/klnap/projects/10',
-      }
-      state.projects = [project]
-      return { data: { createProjectV2: { projectV2: project } } }
+    if (query.includes('mutation FilterView')) {
+      const view = state.views.find((x) => x.id === variables.input.viewId)
+      view.filter = variables.input.filter
+      return { data: { updateProjectV2View: { projectV2View: view } } }
     }
     if (query.includes('mutation LinkProjectRepository')) {
       state.repositories.push({ id: variables.input.repositoryId, nameWithOwner: 'klnap/aonida' })
@@ -198,68 +194,31 @@ function issue(number, values = []) {
 }
 
 test('setup paginates project data, adds only missing native views, and is idempotent', () => {
-  const existingViews = [{ id: 'view-backlog', name: 'Backlog', number: 1, layout: 'TABLE_LAYOUT' }]
-  const { api, calls, state } = createMock({ views: existingViews, paginate: true })
+  const existing = {
+    id: 'view-backlog',
+    name: 'Backlog',
+    filter: 'status:Backlog',
+    number: 1,
+    layout: 'TABLE_LAYOUT',
+  }
+  const { api, calls, state } = createMock({ views: [existing], paginate: true })
   const project = createProject({ api })
-
-  const first = project.setup()
-  expect(first).toMatchObject({
-    title: 'Aonida Development',
-    number: 9,
-    url: 'https://github.com/users/klnap/projects/9',
-    repository: 'klnap/aonida',
+  expect(project.setup()).toMatchObject({
+    number: 3,
+    url: 'https://github.com/users/klnap/projects/3',
   })
-  expect(
-    state.views.map(({ name }) => name).sort((left, right) => left.localeCompare(right)),
-  ).toEqual(['Active Development', 'Backlog', 'Board', 'Roadmap'])
-  const postsAfterFirst = calls.filter(
-    (call) => call.method === 'POST' && call.endpoint !== 'graphql',
-  ).length
-  expect(postsAfterFirst).toBe(3)
-
+  expect(state.views).toHaveLength(7)
+  expect(state.views[0]).toBe(existing)
+  const mutations = () => calls.filter((c) => c.body?.query?.includes('mutation '))
+  expect(mutations()).toHaveLength(12)
   project.setup()
-  expect(
-    calls.filter((call) => call.method === 'POST' && call.endpoint !== 'graphql'),
-  ).toHaveLength(postsAfterFirst)
-  expect(calls.find((call) => call.body?.name === 'Board')?.body.vertical_group_by).toEqual([11])
-  expect(calls.some((call) => call.body?.group_by?.includes(15))).toBe(true)
-  expect(calls.some((call) => call.body?.filter?.includes('In Review'))).toBe(true)
+  expect(mutations()).toHaveLength(12)
 })
 
-test('fresh setup replaces default Todo with the exact Status options and creates exact fields once', () => {
-  const { api, calls, state } = createMock({
-    projects: [],
-    fields: [
-      field('Status', 'field-status', 11, ['Todo', 'In Progress', 'Done']),
-      field('Priority', 'field-priority', 12, ['P0', 'P1', 'P2', 'P3']),
-    ],
-  })
-  const project = createProject({ api })
-  project.setup()
-
-  expect(
-    state.fields.find(({ name }) => name === 'Status').options.map(({ name }) => name),
-  ).toEqual(statusNames)
-  expect(
-    state.fields.find(({ name }) => name === 'Priority').options.map(({ name }) => name),
-  ).toEqual(priorityNames)
-  expect(state.fields.find(({ name }) => name === 'Planning ID').dataType).toBe('TEXT')
-  const fieldMutations = calls.filter((call) =>
-    /mutation (CreateProjectField|UpdateProjectFieldOptions)/.test(call.body?.query ?? ''),
-  ).length
-  const viewPosts = calls.filter(
-    (call) => call.method === 'POST' && call.endpoint !== 'graphql',
-  ).length
-
-  project.setup()
-  expect(
-    calls.filter((call) =>
-      /mutation (CreateProjectField|UpdateProjectFieldOptions)/.test(call.body?.query ?? ''),
-    ),
-  ).toHaveLength(fieldMutations)
-  expect(
-    calls.filter((call) => call.method === 'POST' && call.endpoint !== 'graphql'),
-  ).toHaveLength(viewPosts)
+test('setup never creates a substitute project or selects one by title', () => {
+  const { api, calls } = createMock({ projects: [{ title: 'Aonida Development', number: 9 }] })
+  expect(() => createProject({ api }).setup()).toThrow('inaccessible')
+  expect(calls.some((c) => c.body?.query?.includes('mutation '))).toBe(false)
 })
 
 test('setup preserves custom select options on an existing project while adding required options', () => {
@@ -419,17 +378,17 @@ test('list detects a mismatched field type without changing the project', () => 
 })
 
 test('setup detects duplicate projects and leaves visibility untouched', () => {
-  const duplicate = { id: 'project-2', title: 'Aonida Development', number: 10, public: false }
+  const duplicate = { id: 'project-2', title: 'Renamed project', number: 3, public: false }
   const { api } = createMock({
     projects: [
-      { id: 'project-1', title: 'Aonida Development', number: 9, public: false },
+      { id: 'project-1', title: 'Aonida Development', number: 3, public: false },
       duplicate,
     ],
   })
   expect(() => createProject({ api }).setup()).toThrow('Multiple GitHub projects')
 
   const publicProject = createMock({
-    projects: [{ id: 'project-1', title: 'Aonida Development', number: 9, public: true }],
+    projects: [{ id: 'project-1', title: 'Aonida Development', number: 3, public: true }],
   })
   expect(() => createProject({ api: publicProject.api }).setup()).toThrow(
     'visibility was left unchanged',
@@ -440,6 +399,6 @@ test('setup detects duplicate projects and leaves visibility untouched', () => {
 test('GraphQL and REST permission failures are surfaced without fallback mutations', () => {
   const graphFailure = createMock({ failAt: 'graphql' })
   expect(() => createProject({ api: graphFailure.api }).setup()).toThrow('Resource not accessible')
-  const restFailure = createMock({ failAt: '/users/42/projectsV2/9/views' })
-  expect(() => createProject({ api: restFailure.api }).setup()).toThrow('Resource not accessible')
+  const collision = createMock({ views: [{ name: 'Epic overview', filter: 'custom' }] })
+  expect(() => createProject({ api: collision.api }).setup()).toThrow('Reconcile')
 })

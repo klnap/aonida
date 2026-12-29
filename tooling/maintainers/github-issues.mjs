@@ -4,6 +4,7 @@ import { planningId } from './github-lifecycle.mjs'
 const page = 'pageInfo { hasNextPage endCursor }'
 const issueFields = `
   id number title closed stateReason author {login}
+  repository {nameWithOwner} parent {number repository {nameWithOwner}}
   blockedBy(first:50) {nodes {number closed stateReason repository {nameWithOwner}} ${page}}
   subIssuesSummary {total completed}
   closedByPullRequestsReferences(first:50, includeClosedPrs:true) {
@@ -56,7 +57,55 @@ export function readClaims(request = api) {
 }
 
 export function readIssues(request = api) {
-  return records(request, 'issues', '', issueFields).flatMap((issue) => {
+  return summarize(records(request, 'issues', '', issueFields))
+}
+
+// Only hydrate cards (or known recovery IDs). Never discover candidates via repository search.
+export function readProjectIssues(items, request = api) {
+  const issues = []
+  const query = `query($ids:[ID!]!){nodes(ids:$ids){... on Issue{${issueFields}}}}`
+  for (let offset = 0; offset < items.length; offset += 20) {
+    const batch = items.slice(offset, offset + 20)
+    const ids = batch.map((item) => item.nodeId)
+    const { nodes } = request('graphql', { body: { query, variables: { ids } } }).data
+    if (nodes?.length !== ids.length) throw Error('Incomplete project issue inventory')
+    for (const [index, issue] of nodes.entries()) {
+      if (
+        !issue ||
+        issue.id !== ids[index] ||
+        issue.number !== batch[index].number ||
+        issue.repository?.nameWithOwner !== 'klnap/aonida' ||
+        (issue.parent && issue.parent.repository?.nameWithOwner !== 'klnap/aonida')
+      )
+        throw Error('Unexpected project issue identity')
+      for (const name of ['blockedBy', 'closedByPullRequestsReferences', 'timelineItems']) {
+        const connection = issue[name]
+        const seen = new Set()
+        while (connection.pageInfo.hasNextPage) {
+          const after = connection.pageInfo.endCursor
+          if (!after || seen.has(after)) throw Error('Incomplete project issue evidence')
+          seen.add(after)
+          const fields = issueFields.replace(name + '(first:50', name + '(first:50, after:$after')
+          const more = `query($id:ID!, $after:String!){node(id:$id){... on Issue{${fields}}}}`
+          const node = request('graphql', {
+            body: { query: more, variables: { id: issue.id, after } },
+          }).data.node
+          if (node?.id !== issue.id) throw Error('Project issue changed during pagination')
+          connection.nodes.push(...node[name].nodes)
+          connection.pageInfo = node[name].pageInfo
+        }
+      }
+      issues.push(issue)
+    }
+  }
+  const rows = summarize(issues)
+  if (rows.length !== items.length || rows.some((row) => !row.complete))
+    throw Error('Incomplete project issue evidence')
+  return rows
+}
+
+function summarize(rows) {
+  return rows.flatMap((issue) => {
     const id = planningId(issue.title)
     if (!id) return []
     const {
@@ -108,9 +157,14 @@ export function readIssues(request = api) {
       {
         number,
         planningId: id,
+        ...(Object.hasOwn(issue, 'parent') ? { parent: issue.parent?.number ?? null } : {}),
+        epic: id.startsWith('EPIC-') || subIssuesSummary.total > 0,
+        deferred: /^\[[^\]]+\]\s+Deferred\b/i.test(issue.title),
+        childCount: subIssuesSummary.total,
         nodeId: issue.id,
         owner: issue.author?.login === 'klnap',
         closed,
+        closureVerified: issue.stateReason === 'COMPLETED',
         completed,
         complete,
         dependenciesReady,
@@ -137,24 +191,46 @@ export function reconcile(issues, items, claims, localTasks = []) {
     const bound = mapping?.state === 'bound' && mapping.number === issue.number
     // A planning session can prepare the private project without running local tools.
     // Bind that existing issue on the first authorized start. Never replace a mapping.
-    const eligible = !mapping && issue.owner && item?.status === 'Ready'
+    const eligible =
+      !mapping &&
+      issue.owner &&
+      (issue.epic ||
+        item?.status === 'Ready' ||
+        (item?.status === 'Blocked' && item.approvedAfterDependencies))
     const trusted =
       unique &&
       (bound || eligible) &&
+      local.every(
+        (t) =>
+          (!t.itemId || t.itemId === item?.itemId) &&
+          (!Object.hasOwn(t, 'parent') || t.parent === issue.parent),
+      ) &&
       matches.length === 1 &&
       item.planningId === key &&
       item.nodeId === issue.nodeId &&
       issue.complete
     return {
       ...issue,
+      itemId: item?.itemId,
+      approvedAfterDependencies: item?.approvedAfterDependencies,
       status: item?.status,
       priority: item?.priority,
       trusted,
       unique,
       bound,
+      held: claim?.state === 'held',
+      released: claim?.state === 'released',
       claimed: claim?.state === 'held' || local.length > 0,
       reservation: claim?.oid,
-      local: local.map(({ id, status, conflicts }) => ({ id, status, conflicts })),
+      local: local.map(({ id, status, conflicts, branch, head, pr, action }) => ({
+        id,
+        status,
+        conflicts,
+        branch,
+        head,
+        pr,
+        action,
+      })),
     }
   })
 }

@@ -11,6 +11,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vite-plus/test'
 import { inspect, overview, save } from './resume.mjs'
 
@@ -284,17 +285,93 @@ test('an invalid task requires reconciliation before another task can reserve ca
 test('GitHub task identity survives local recovery without a second backlog', (ctx) => {
   const { add, task } = fixture(ctx)
   const cwd = add('planned')
-  const identity = { issue: 42, planningId: 'DX-01' }
+  const identity = {
+    issue: 42,
+    planningId: 'DX-01',
+    itemId: 'PVTI_private-independent-id',
+    parent: null,
+  }
   save(cwd, 'planned', 0, { ...start, ...identity })
   expect(task('planned')).toMatchObject(identity)
   expect(() => save(cwd, 'planned', 1, { issue: 43 })).toThrow('Preserve GitHub issue identity')
   expect(() => save(cwd, 'planned', 1, { planningId: 'DX-02' })).toThrow(
     'Preserve GitHub issue identity',
   )
+  expect(() => save(cwd, 'planned', 1, { itemId: 'PVTI_replacement' })).toThrow(
+    'Preserve GitHub project identity',
+  )
+  expect(() => save(cwd, 'planned', 1, { parent: 41 })).toThrow('Preserve GitHub project identity')
   expect(save(cwd, 'planned', 1, { status: 'pr_pending', pr: 100 })).toMatchObject({
     issue: 42,
     version: 2,
   })
+})
+
+test('resume counts private Git changes and omits the offline queue suggestion only from CLI output', (ctx) => {
+  const { main } = fixture(ctx)
+  const modified = join(main, 'modified private name.txt')
+  writeFileSync(modified, 'initial')
+  git(main, 'add', '--', modified)
+  git(main, 'commit', '-qm', 'tracked fixture')
+  const staged = join(main, 'staged private name.txt')
+  writeFileSync(staged, 'staged')
+  git(main, 'add', '--', staged)
+
+  writeFileSync(modified, 'changed')
+
+  writeFileSync(join(main, 'untracked private name.txt'), 'untracked')
+  save(main, 'queue', 0, {
+    title: 'Queue item',
+    scope: 'approved',
+    next: 'check',
+    status: 'queued',
+  })
+
+  const state = overview(main, 2, false)
+  expect(state.worktrees[0]).toMatchObject({ staged: 1, unstaged: 1, untracked: 1 })
+  expect(state.selection.next).toBe('queue')
+  expect(JSON.stringify(state)).not.toMatch(
+    /staged private name|modified private name|untracked private name/,
+  )
+
+  const cli = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [fileURLToPath(new URL('./resume.mjs', import.meta.url)), '--all'],
+      {
+        cwd: main,
+        encoding: 'utf8',
+      },
+    ),
+  )
+  expect(cli.selection).not.toHaveProperty('next')
+  expect(cli.worktrees[0]).toMatchObject({ staged: 1, unstaged: 1, untracked: 1 })
+  expect(JSON.stringify(cli)).not.toMatch(
+    /staged private name|modified private name|untracked private name/,
+  )
+})
+
+test('GitHub project fields are optional but only valid on bound checkpoints', (ctx) => {
+  const { main } = fixture(ctx)
+  expect(() => save(main, 'bad-item', 0, { ...start, itemId: 'PVTI_orphan' })).toThrow(
+    'Invalid task fields',
+  )
+  expect(() =>
+    save(main, 'bad-parent', 0, {
+      ...start,
+      issue: 43,
+      planningId: 'DX-43',
+      parent: '42',
+    }),
+  ).toThrow('Invalid task fields')
+  expect(() =>
+    save(main, 'bad-item', 0, {
+      ...start,
+      issue: 43,
+      planningId: 'DX-43',
+      itemId: ' '.repeat(129),
+    }),
+  ).toThrow('Invalid task fields')
 })
 
 test('preflight rejects overlapping ownership before a remote claim', (ctx) => {

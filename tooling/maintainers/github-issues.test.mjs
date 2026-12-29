@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { register, readIssues, reconcile } from './github-issues.mjs'
+import { register, readProjectIssues, readIssues, reconcile } from './github-issues.mjs'
 import { selectReady } from './github-lifecycle.mjs'
 
 const pageInfo = { hasNextPage: false }
@@ -130,4 +130,47 @@ test('binds only the existing planning handoff without creating or rewriting iss
   for (const rows of [[], read({ ...row, number: 43 }), read({ ...row, closed: true })])
     expect(() => register(task, { ...context, list: () => rows })).toThrow('approved issue')
   expect(bindings).toEqual([['planning-DX-01', 42]])
+})
+
+test('card hydration pages long timelines and checks repository and node identities', () => {
+  const issue = {
+    ...row,
+    parent: null,
+    repository: { nameWithOwner: 'klnap/aonida' },
+    timelineItems: { nodes: [], pageInfo: { hasNextPage: true, endCursor: 'next' } },
+  }
+  const request = (_endpoint, { body }) => {
+    if (body.variables.ids) {
+      expect(body.variables.ids).toEqual(['I'])
+      return { data: { nodes: [structuredClone(issue)] } }
+    }
+    expect(body.variables.after).toBe('next')
+    return {
+      data: {
+        node: {
+          id: 'I',
+          timelineItems: connection({
+            isCrossRepository: false,
+            source: {
+              number: 99,
+              authorAssociation: 'OWNER',
+              state: 'OPEN',
+              baseRefName: 'main',
+            },
+          }),
+        },
+      },
+    }
+  }
+  expect(readProjectIssues([linked], request)[0].prs[0].number).toBe(99)
+  expect(() => readProjectIssues([{ ...linked, number: 43 }], request)).toThrow('identity')
+  expect(() => readProjectIssues([linked], () => ({ data: { nodes: [] } }))).toThrow('Incomplete')
+})
+
+test('recovery detects a root checkpoint moved under an Epic', () => {
+  const issue = { ...read(row)[0], parent: 77 }
+  const trusted = (parent) =>
+    reconcile([issue], [linked], claims, [{ issue: 42, parent }])[0].trusted
+  expect(trusted(null)).toBe(false)
+  expect(trusted(77)).toBe(true)
 })
