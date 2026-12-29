@@ -31,6 +31,8 @@ export { createApp } from './application/instance.js'
 export { createRequestHost } from './application/request-host.js'
 export { Event, Operation } from './application/instance.js'
 export type { AppInstance as App, AppAPI, AppAuth, AppContext, AppEvent, AppEventContext as EventContext, AppImportExport, AppLocale, InputParser } from './application/instance.js'
+export { where, whereFor } from './application/document-api.js'
+export type { ModelPredicate, ModelPredicateBuilder } from './application/document-api.js'
 
 
 export { Workflow, Step, WorkflowRetry } from '../../modules/workflows/contracts.js'

@@ -146,7 +146,7 @@ type Condition<T> = Pick<FieldCondition, 'isNull'> & {
 type Filter<T> = { readonly [K in keyof T]?: Condition<T[K]> } & {
   readonly and?: readonly Filter<T>[]
   readonly or?: readonly Filter<T>[]
-}
+} & ('not' extends keyof T ? {} : { readonly not?: Filter<T> })
 // Bound recursive expansion when a caller passes a non-literal, recursive Field union.
 type QueryPath<C, F, Prefix extends string = '', Depth extends 0[] = []> = Depth['length'] extends 8 ? never : F extends { name: infer K extends string }
   ? F extends { type: 'group' } ? QueryPath<C, Fields<F>, `${Prefix}${K}.`, [...Depth, 0]>
@@ -250,6 +250,38 @@ export type ConfiguredDocuments<C> = {
 
 export type DocumentMethods<C, Base> = [Registered<C>] extends [never] ? Base :
   string extends Names<C> ? Base : ConfiguredDocuments<C>
+
+type RegisteredConfig = import('./facades.js').RegisteredApplication extends { readonly config: infer C } ? C : never
+
+/** A model-specific local predicate accepted by the configured Local API. */
+export type ModelPredicate<C, N extends Names<C>> = Filter<Queryable<C, ModelOf<C, N>>>
+
+/** Pure composition helpers for predicates on one registered model. */
+export type ModelPredicateBuilder<C, N extends Names<C>> = {
+  and(...predicates: readonly [ModelPredicate<C, N>, ...ModelPredicate<C, N>[]]): ModelPredicate<C, N>
+  or(...predicates: readonly [ModelPredicate<C, N>, ...ModelPredicate<C, N>[]]): ModelPredicate<C, N>
+} & ('not' extends keyof Queryable<C, ModelOf<C, N>> ? {
+  readonly not: never
+} : {
+  not(predicate: ModelPredicate<C, N>): ModelPredicate<C, N>
+})
+
+// Composition does not read a live App. The model argument narrows the public
+// signature while validation remains at the authorized document boundary.
+const predicates = Object.freeze({
+  and: (...and: readonly unknown[]) => ({ and }),
+  or: (...or: readonly unknown[]) => ({ or }),
+  not: (not: unknown) => ({ not }),
+})
+
+/** Build a predicate helper for an explicitly supplied application config. */
+export function whereFor<C>() {
+  return <const N extends Names<C>>(_model: N): ModelPredicateBuilder<C, N> =>
+    predicates as unknown as ModelPredicateBuilder<C, N>
+}
+
+/** Build typed predicates using the registered application config. */
+export const where: <const N extends Names<RegisteredConfig>>(model: N) => ModelPredicateBuilder<RegisteredConfig, N> = whereFor<RegisteredConfig>()
 
 const metadata = new Set(['id', 'createdAt', 'updatedAt', 'locale', 'localeId', 'status', 'version', 'publishedAt', 'hasLocalizedChanges', 'hasSharedChanges'])
 

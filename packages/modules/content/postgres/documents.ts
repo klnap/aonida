@@ -1359,6 +1359,7 @@ function statusPredicate(source: PostgresModelSchema, input: Parameters<Database
 function predicateSql(predicate: DatabasePredicate, model: PostgresModelSchema,
   status: (field: '$publication' | '$translation', value: unknown) => SQL): SQL {
   if ('predicates' in predicate) {
+    if (predicate.kind === 'not') return sql`NOT (${predicateSql(predicate.predicates[0], model, status)})`
     const children = predicate.predicates.map(child => predicateSql(child, model, status))
     if (children.length === 0) throw new OperationError('DATABASE_OPERATION_ERROR', `Empty ${predicate.kind.toUpperCase()} query group.`)
     return sql`(${sql.join(children, sql.raw(predicate.kind === 'and' ? ' AND ' : ' OR '))})`

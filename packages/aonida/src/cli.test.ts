@@ -142,6 +142,39 @@ test('offline discovery distinguishes missing results, bad flags and incompatibl
     expect(lookup(['components', 'list', '--private'])).toMatchObject({ exit: 1, status: 'invalid_arguments' })
     expect(lookup(['capabilities', '--app-info'], '{"modules":["private-snapshot"],"version":"0.0.0-invalid"}'))
       .toMatchObject({ exit: 1, status: 'version_mismatch' })
+    const components = lookup(['components', 'list'])
+    for (const symbol of ['ListView', 'DetailView']) {
+      const match = lookup(['examples', 'search', symbol.toLowerCase()])
+      expect(match.results).toHaveLength(1)
+      expect(match.results[0]).toMatchObject({
+        importPath: 'aonida/dashboard', environment: 'browser', guidance: 'dist/docs/views.md',
+        example: expect.stringContaining('import { ' + symbol + " } from 'aonida/dashboard'"),
+      })
+      expect(components.results).toContainEqual(match.results[0])
+    }
+    for (const registered of [false, true]) {
+      const snapshot = JSON.stringify({ version: components.packageVersion, modules: registered ? ['review'] : [] })
+      const match = lookup(['examples', 'search', 'review.notice', '--app-info'], snapshot)
+      expect(match.results).toMatchObject([{ id: 'review.notice', availability: {
+        installed: true, registration: registered ? 'registered' : 'disabled', readiness: 'unknown',
+      } }])
+    }
     expect(lookup(['examples', 'search', 'approval'])).toMatchObject({ exit: 0, status: 'ok', formatVersion: 1 })
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 15000)
+
+test('readable examples distinguish module registration from runtime readiness', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-offline-readable-'))
+  try {
+    const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8'))
+    const args = [join(import.meta.dirname, 'cli.ts'), 'examples', 'search', 'review.notice', '--app-info']
+    for (const registered of [false, true]) {
+      const input = JSON.stringify({ version, modules: registered ? ['review'] : [] })
+      const readable = spawnSync('bun', args, { cwd, input, encoding: 'utf8' })
+      expect(readable.status).toBe(0)
+      expect(readable.stdout).toContain('Registration: ' + (registered ? 'registered' : 'disabled'))
+      expect(readable.stdout).toContain('Readiness: unknown')
+      expect(readable.stdout.includes('Enable required modules: review')).toBe(!registered)
+    }
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 15000)

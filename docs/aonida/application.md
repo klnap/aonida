@@ -203,6 +203,22 @@ const draft = await api.create({ model: 'article', data: { title: 'First post' }
 
 A nonempty `select` returns the requested top-level fields after authorization. Omit it or use `{}` to keep the full authorized result. Retain the inferred config type when passing it to `createApp` for model-specific fields, filters and results.
 
+Compose reusable local filters with a typed helper. The plain filter object remains the value passed to `find` or `count`.
+
+```ts
+import { api, where } from 'aonida'
+
+const article = where('article')
+const current = article.and(
+  { title: { contains: 'Published' } },
+  article.or({ title: { contains: 'Aonida' } }, { title: { containsInsensitive: 'framework' } }),
+  article.not({ title: { eq: 'Archived' } }),
+)
+const page = await api.find({ model: 'article', where: current })
+```
+
+`where` uses the config merged into `RegisteredApplication`. In a module or isolated test without that app-level registration, use `whereFor<typeof config>()`. Both forms infer valid model fields and scalar operators. A model with a field named `not` keeps that field's condition type, so the helper does not expose unary negation for that model.
+
 ## Concurrent edits and recovery
 
 A write protects the whole source document while it reads, changes and indexes it. A competing edit can receive `REFERENCE_BUSY` even for another field or locale. A reference assignment also protects its target against deletion or unpublication. Independent edits may share a target. With Media enabled, ordinary non-upload updates and autosaves share the index lock. Asset lifecycle changes, deletion and index rebuilds still require exclusive access and can wait.

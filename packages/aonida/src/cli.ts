@@ -116,7 +116,15 @@ async function run(): Promise<number> {
     const report = await discoverOffline(command, argv.slice(1), await installedVersion())
     if (jsonOutput) present(report, 'Catalogue')
     else if (!report.results.length) console.log(report.status)
-    else for (const entry of report.results) console.log([entry.title, entry.guidance, entry.summary, entry.example].filter(Boolean).join('\n') + '\n')
+    else for (const entry of report.results) {
+      const availability = entry.availability
+      const status = availability && [
+        'Registration: ' + availability.registration,
+        'Readiness: ' + availability.readiness,
+        availability.reason,
+      ].join('\n')
+      console.log([entry.title, entry.guidance, entry.summary, status, entry.example].filter(Boolean).join('\n') + '\n')
+    }
     return report.status === 'ok' || report.status === 'no_matches' ? 0 : 1
   }
   if (jsonOutput && argv.filter(value => value === '--json').length > 1) throw commandFailure('Specify --json only once.')
