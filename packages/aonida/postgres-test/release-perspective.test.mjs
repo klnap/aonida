@@ -112,6 +112,8 @@ test('historical locale uses the reviewed shared fields and optional fallback pa
       { ...member(edited, 'unpublish', model), includeShared: false, locales: ['en'] },
     ] }, owner.id)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
     const perspective = { release: release.id }
+    // Older releases persisted the submitted spelling. Review and SQL preview must agree without rewriting it.
+    await sql`UPDATE cms_content_release SET entries = jsonb_set(entries, '{0,locales,0}', '"EN"'::jsonb) WHERE id = ${release.id}`
     const effects = async () => ({
       release: await contentReleases.get(release.id),
       published: await api.findById({ model, id, locale: 'en', stage: 'published' }),
