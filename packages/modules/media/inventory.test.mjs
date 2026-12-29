@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vite-plus/test'
 import { inspectMediaInventory } from './inventory.js'
+import { mediaSourceVersion } from './source-version.js'
 
 test('one shared physical key is not a duplicate and live reservations remain protected', async () => {
   const assets = ['one', 'two'].map(id => ({ model: 'image', id }))
@@ -22,7 +23,7 @@ test('one shared physical key is not a duplicate and live reservations remain pr
     listAllRenditions: async () => [],
   }
   const report = await inspectMediaInventory(inventory, [adapter], () => adapter.id, new Set(['active']), Date.now(), true)
-  expect(report).toEqual({ issues: [], duplicates: [], cleaned: [], indexed: 0 })
+  expect(report).toEqual({ issues: [], duplicates: [], cleaned: [], indexed: 0, retainedSources: [], derivatives: [] })
   expect(adapter.get).toHaveBeenCalledTimes(1)
 })
 
@@ -48,7 +49,9 @@ test('reports detached originals and renditions only after grace and without a l
   }
   const inspect = () => inspectMediaInventory(inventory, [adapter], () => adapter.id, new Set(['reserved']), 1000, false)
   const expected = {
-    indexed: 0, cleaned: [],
+    indexed: 0, cleaned: [], retainedSources: [], derivatives: [
+      { model: 'image', id: 'detached', renditionId: 'thumb', storage: 'local', objectKey: 'preview', state: 'ready', status: 'ready' },
+    ],
     issues: [
       { model: 'image', id: 'detached', storage: 'local', status: 'orphan' },
       { model: 'image', id: 'missing', storage: 'local', status: 'missing' },
@@ -57,4 +60,63 @@ test('reports detached originals and renditions only after grace and without a l
   }
   expect(await inspect()).toEqual(expected)
   expect(await inspect()).toEqual(expected)
+})
+
+
+test('dry-run inventories retained versions and derivatives at their recorded providers without writes', async () => {
+  const priorMetadata = { key: 'same-key', start: 0, size: 3, createdAt: '2026-01-01T00:00:00.000Z' }
+  const currentMetadata = { key: 'same-key', start: 0, size: 4, createdAt: '2026-02-01T00:00:00.000Z' }
+  const calls = { a: [], b: [], writes: 0 }
+  const providerA = {
+    id: 'storage-a',
+    async stat(key) { calls.a.push(key); return key === 'same-key' ? priorMetadata : null },
+    async *listKeys() { yield 'same-key' },
+  }
+  const providerB = {
+    id: 'storage-b',
+    async stat(key) {
+      calls.b.push(key)
+      if (key === 'same-key') return currentMetadata
+      if (key === 'preview') return { key, start: 0, size: 2, createdAt: '2026-02-02T00:00:00.000Z' }
+      return null
+    },
+    async *listKeys() { yield 'same-key'; yield 'preview' },
+    async put() { calls.writes++ },
+    async delete() { calls.writes++ },
+  }
+  const inventory = {
+    listObjects: async () => [{ model: 'image', id: 'asset', storage: 'storage-b', objectKey: 'same-key',
+      state: 'ready', createdAt: '2026-02-01T00:00:00.000Z' }],
+    listAssets: async () => [{ model: 'image', id: 'asset' }],
+    retainedSources: async () => [
+      { model: 'image', id: 'asset', storage: 'storage-a', objectKey: 'same-key', version: mediaSourceVersion(priorMetadata) },
+      { model: 'image', id: 'asset', storage: 'storage-a', objectKey: 'gone', version: 'prior-version' },
+      { model: 'image', id: 'asset', storage: 'storage-a', objectKey: 'same-key', version: 'changed-version' },
+    ],
+    listAllRenditions: async () => [
+      { model: 'image', id: 'asset', renditionId: 'thumbnail', storage: 'storage-b', objectKey: 'preview', state: 'ready' },
+      { model: 'image', id: 'asset', renditionId: 'pending', storage: 'storage-b', objectKey: 'pending-key', state: 'pending' },
+    ],
+  }
+
+  const report = await inspectMediaInventory(inventory, [providerA, providerB],
+    () => 'storage-b', new Set(), Date.now(), false)
+
+  expect(report.retainedSources).toEqual([
+    { model: 'image', id: 'asset', storage: 'storage-a', objectKey: 'same-key',
+      version: mediaSourceVersion(priorMetadata), status: 'verified' },
+    { model: 'image', id: 'asset', storage: 'storage-a', objectKey: 'gone',
+      version: 'prior-version', status: 'missing' },
+    { model: 'image', id: 'asset', storage: 'storage-a', objectKey: 'same-key',
+      version: 'changed-version', status: 'version-mismatch' },
+  ])
+  expect(report.derivatives).toEqual([
+    { model: 'image', id: 'asset', renditionId: 'thumbnail', storage: 'storage-b',
+      objectKey: 'preview', state: 'ready', status: 'ready' },
+    { model: 'image', id: 'asset', renditionId: 'pending', storage: 'storage-b',
+      objectKey: 'pending-key', state: 'pending', status: 'pending' },
+  ])
+  expect(calls.a).toEqual(['same-key', 'gone', 'same-key'])
+  expect(calls.b).toContain('preview')
+  expect(calls.writes).toBe(0)
 })

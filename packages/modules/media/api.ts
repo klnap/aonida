@@ -43,10 +43,27 @@ export interface MediaUploadInput {
   readonly context?: import('../content/types.js').OperationContext
 }
 
+export interface MediaRetainedSourceInventoryEntry extends MediaIdentity {
+  readonly storage: string
+  readonly objectKey: string
+  readonly version: string
+  readonly status: 'verified' | 'missing' | 'version-mismatch' | 'storage-unavailable'
+}
+
+export interface MediaDerivativeInventoryEntry extends MediaIdentity {
+  readonly renditionId: string
+  readonly storage: string
+  readonly objectKey: string
+  readonly state: 'ready' | 'pending' | 'staged'
+  readonly status: 'ready' | 'missing' | 'pending' | 'staged' | 'storage-unavailable'
+}
+
 export interface MediaReconcileReport {
   readonly duplicates?: readonly (readonly (MediaIdentity & { readonly storage: string })[])[]
   readonly indexed: number
   readonly cleaned: readonly { readonly model: string; readonly id: string }[]
+  readonly retainedSources?: readonly MediaRetainedSourceInventoryEntry[]
+  readonly derivatives?: readonly MediaDerivativeInventoryEntry[]
   readonly issues: readonly { readonly model?: string; readonly storage?: string; readonly id: string; readonly status: 'missing' | 'orphan' | 'active' | 'staged' | 'cleanup-failed' | 'index-failed' | 'storage-unavailable' | 'listing-unavailable' | 'cleanup-candidate' }[]
 }
 
@@ -415,7 +432,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     for (const prior of await media.retainedSources({ model, id })) {
       const owner = storageFor(prior.storage)
       if (!owner) return 'cleanup-failed' as const
-      try { if (!await media.sharedKey({ model, id, ...prior }, 'history')) await owner.delete(prior.objectKey) }
+      try { if (!await media.sharedKey(prior, 'history')) await owner.delete(prior.objectKey) }
       catch { return 'cleanup-failed' as const }
     }
     await media.removeSources({ model, id })
