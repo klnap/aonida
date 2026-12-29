@@ -80,6 +80,9 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   const app = new Hono()
   let activeTransfers = 0
   const maxConcurrentTransfers = 2
+  type TransferAPI = NonNullable<typeof runtime.importExport>
+  type Review = NonNullable<Parameters<TransferAPI['importFile']>[0]['review']>
+  const reviews = new Map<string, { actor: string; expires: number; review: Review }>()
   const thumbnailCache = new Map<string, Blob>()
   const thumbnailJobs = new Map<string, Promise<Blob>>()
   const getCachedThumbnail = async (key: string, create: () => Promise<Blob>): Promise<Blob> => {
@@ -2246,12 +2249,35 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         }
         const selectedLocale = config?.locale ?? locale
         const request = { bytes, filename: file.name, model: model.id, ...(config?.worksheet ? { worksheet: config.worksheet } : {}), ...(config?.mapping ? { mapping: config.mapping } : {}), ...(config?.idColumn ? { idColumn: config.idColumn } : {}), ...(config?.localeColumn ? { localeColumn: config.localeColumn } : {}), ...(selectedLocale ? { locale: selectedLocale } : {}), mode: config!.mode, ...(config?.matchField ? { matchField: config.matchField } : {}), ...(config?.emptyCell ? { emptyCell: config.emptyCell } : {}), authorization }
-        if (action === 'validate') return context.json({ contractVersion: 1, ...await runtime.importExport.validate(request) })
+        const actor = currentActor()
+        const principal = JSON.stringify([actor?.type, actor?.id])
+        if (action === 'validate') {
+          const subset = form.get('reviewItems')
+          if (subset !== null && (typeof subset !== 'string' || subset.length > 10000 || !/^[1-9]\d{0,3}(?:,[1-9]\d{0,3})*$/.test(subset)))
+            throw new OperationError('INVALID_OPERATION', 'Invalid review selection.')
+          let reviewId: string | undefined
+          const result = await runtime.importExport.validate({ ...request, ...(subset ? { items: subset.split(',').map(Number) } : {}), captureReview(review) {
+            if (!actor?.id) return
+            const now = Date.now()
+            for (const [id, entry] of reviews) if (entry.expires <= now) reviews.delete(id)
+            if (reviews.size >= 128) reviews.delete(reviews.keys().next().value!)
+            reviewId = crypto.randomUUID()
+            reviews.set(reviewId, { actor: principal, expires: now + 15 * 60_000, review })
+          } })
+          return context.json({ contractVersion: 1, ...result, ...(reviewId ? { reviewId } : {}) })
+        }
+        // Direct callers may import without a preview. A submitted review must never fall back to that mode.
+        const token = form.get('reviewId')
+        const saved = typeof token === 'string' ? reviews.get(token) : undefined
+        if (token !== null && (!saved || saved.actor !== principal || saved.expires <= Date.now()))
+          throw new OperationError('CONCURRENCY_CONFLICT', 'The import review is unavailable. Validate the file again.')
+        if (typeof token === 'string') reviews.delete(token)
+        const reviewed = saved ? { ...request, review: saved.review } : request
         if (background) {
-          const job = await background.enqueueImport({ ...request, ownerId: transferOwner() })
+          const job = await background.enqueueImport({ ...reviewed, ownerId: transferOwner() })
           return context.json({ contractVersion: 1, job }, 202)
         }
-        const result = await runtime.importExport.importFile({ ...request, context: dashboardContext, signal: context.req.raw.signal })
+        const result = await runtime.importExport.importFile({ ...reviewed, context: dashboardContext, signal: context.req.raw.signal })
         return context.json({ contractVersion: 1, ...result })
       } catch (error) { return handleError(context, error) }
     })

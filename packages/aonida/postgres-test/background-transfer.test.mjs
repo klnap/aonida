@@ -706,3 +706,97 @@ test('a short private input cannot commit a valid prefix or leave a locked strea
     },
   )
 }, 30000)
+
+test.each([false, true])('reviewed imports preserve intervening creates and updates (queued=%s)', queued =>
+  transfers(async ({ client, execute, all }) => {
+    const options = { ...config, mode: 'upsert', matchField: 'identifier' }
+    await client.importContentTransfer(model, file(['news,Before,news']), config, locale)
+    const input = file(['news,Spreadsheet,news', 'sport,Spreadsheet,sport', 'music,Music,music'])
+    const review = await client.validateContentTransfer(model, input, options, locale)
+    expect(review).toMatchObject({ creates: 2, updates: 1, invalid: 0, reviewId: expect.any(String) })
+    const job = queued && await client.queueContentImport(model, input, options, locale, undefined, review.reviewId)
+    await client.importContentTransfer(model, file(['news,Manual,news', 'sport,New,sport']), options, locale)
+    const manual = await all()
+    expect(manual).toHaveLength(2)
+    const result = queued
+      ? (await execute(), (await client.contentTransferJob(job.id)).result)
+      : await client.importContentTransfer(model, input, options, locale, undefined, review.reviewId)
+    expect(result).toMatchObject({ created: 1, updated: 0, failed: 2, unknown: 0 })
+    if (queued) expect(result.conflicts).toEqual([1, 2])
+    if (!queued) expect(result.items.slice(0, 2).map(item => item.issues[0].code))
+      .toEqual(['IMPORT_REVIEW_CONFLICT', 'IMPORT_REVIEW_CONFLICT'])
+    const after = await all()
+    expect(after).toHaveLength(3)
+    expect(after).toEqual(expect.arrayContaining(manual))
+    const music = after.find(item => item.identifier === 'music')
+    const retry = await client.validateContentTransfer(model, input, options, locale, undefined, [1, 2])
+    expect(retry).toMatchObject({ total: 2, updates: 2, invalid: 0 })
+    expect(retry.reviewId).toBeTruthy()
+    expect(await client.importContentTransfer(model, input, options, locale, undefined, retry.reviewId))
+      .toMatchObject({ total: 2, updated: 2, failed: 0 })
+    expect(await all()).toContainEqual(music)
+    await expect(client.importContentTransfer(model, input, options, locale, undefined, review.reviewId))
+      .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+  }), 30000)
+
+test('changed reviewed input is rejected before the first write', () =>
+  transfers(async ({ client, all }) => {
+    const input = file(['news,Before,news'])
+    for (const [source, settings, language = locale] of [
+      [file(['news,After,news']), config],
+      [input, { ...config, emptyCell: 'null' }],
+      [input, { ...config, mapping: config.mapping.slice(0, 2) }],
+      [input, config, 'pl'],
+    ]) {
+      const review = await client.validateContentTransfer(model, input, config, locale)
+      expect(review.reviewId).toBeTruthy()
+      await expect(client.importContentTransfer(model, source, settings, language, undefined, review.reviewId))
+        .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    }
+    expect(await all()).toEqual([])
+  }), 30000)
+
+test('reviewed unique match cannot be redirected to another document with the same version', () =>
+  transfers(async ({ client, all }) => {
+    await client.importContentTransfer(model, file(['news,Before,news']), config, locale)
+    const [original] = await all()
+    const options = { ...config, mode: 'update', matchField: 'identifier' }
+    const input = file(['news,Overwrite,news'])
+    const review = await client.validateContentTransfer(model, input, options, locale)
+    expect(review).toMatchObject({ updates: 1, reviewId: expect.any(String) })
+    const moved = new File(['id,identifier,name,slug\n' + original.id + ',other,Other,other'], 'move.csv')
+    await client.importContentTransfer(model, moved, { ...config, mode: 'update', idColumn: 'id' }, locale)
+    await client.importContentTransfer(model, file(['news,Manual,news']), config, locale)
+    const before = await all()
+    expect(before).toHaveLength(2)
+    const result = await client.importContentTransfer(model, input, options, locale, undefined, review.reviewId)
+    expect(result).toMatchObject({ updated: 0, failed: 1, items: [{ issues: [{ code: 'IMPORT_REVIEW_CONFLICT' }] }] })
+    expect(await all()).toEqual(before)
+  }), 30000)
+
+test('a concurrent write after the last reviewed lookup wins at the transaction boundary', () =>
+  transfers(async ({ client, services, all }) => {
+    await client.importContentTransfer(model, file(['news,Before,news']), config, locale)
+    const source = file(['news,Spreadsheet,news'])
+    const settings = { ...config, mode: 'update', matchField: 'identifier' }
+    let review
+    const input = {
+      ...settings, locale, model, filename: source.name, bytes: new Uint8Array(await source.arrayBuffer()),
+      authorization: { assertModel() {}, assertFields() {}, assertDocument() {} },
+    }
+    await services.importExport.validate({ ...input, captureReview(value) { review = value } })
+    expect(review).toBeDefined()
+    let intervening
+    const result = await services.importExport.importFile({
+      ...input, review, authorization: {
+        ...input.authorization,
+        async assertDocument() {
+          await client.importContentTransfer(model, file(['news,Manual,news']), settings, locale)
+          intervening = await all()
+        },
+      },
+    })
+    expect(intervening).toMatchObject([{ name: 'Manual' }])
+    expect(result).toMatchObject({ updated: 0, failed: 1, items: [{ issues: [{ code: 'IMPORT_REVIEW_CONFLICT' }] }] })
+    expect(await all()).toEqual(intervening)
+  }), 30000)

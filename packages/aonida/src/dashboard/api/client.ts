@@ -734,16 +734,18 @@ export class DashboardClient {
       { method: 'POST', body: form }).then(({ contractVersion: _version, ...result }) => result)
   }
 
-  validateContentTransfer(model: string, file: File, config: Record<string, unknown>, locale?: string, signal?: AbortSignal): Promise<import('@aonida/modules/browser').ImportValidationResult> {
+  validateContentTransfer(model: string, file: File, config: Record<string, unknown>, locale?: string, signal?: AbortSignal, items?: readonly number[]): Promise<import('@aonida/modules/browser').ImportValidationResult> {
     const form = new FormData(); form.set('file', file, file.name); form.set('config', JSON.stringify(config))
+    if (items) form.set('reviewItems', items.join(','))
     const query = locale ? `?locale=${encodeURIComponent(locale)}` : ''
     return this.#request(`/management/v1/models/${encodeURIComponent(model)}/content-transfer/validate${query}`, signal,
       (value): value is { contractVersion: 1 } & import('@aonida/modules/browser').ImportValidationResult => isRecord(value) && value.contractVersion === 1 && isNumber(value.total) && isNumber(value.valid) && isNumber(value.invalid) && Array.isArray(value.issues),
       { method: 'POST', body: form }).then(({ contractVersion: _version, ...result }) => result)
   }
 
-  importContentTransfer(model: string, file: File, config: Record<string, unknown>, locale?: string, signal?: AbortSignal): Promise<import('@aonida/modules/browser').ImportResult> {
+  importContentTransfer(model: string, file: File, config: Record<string, unknown>, locale?: string, signal?: AbortSignal, reviewId?: string): Promise<import('@aonida/modules/browser').ImportResult> {
     const form = new FormData(); form.set('file', file, file.name); form.set('config', JSON.stringify(config))
+    if (reviewId !== undefined) form.set('reviewId', reviewId)
     const query = locale ? `?locale=${encodeURIComponent(locale)}` : ''
     return this.#request(`/management/v1/models/${encodeURIComponent(model)}/content-transfer/import${query}`, signal,
       (value): value is { contractVersion: 1 } & import('@aonida/modules/browser').ImportResult => isRecord(value) && value.contractVersion === 1 && isNumber(value.total) && isNumber(value.created) && isNumber(value.updated) && isNumber(value.unknown) && Array.isArray(value.items),
@@ -757,10 +759,11 @@ export class DashboardClient {
       `${model}-content.${input.format === 'xlsx' ? 'xlsx' : input.format === 'csv' ? 'csv' : 'json'}`, signal)
   }
 
-  queueContentImport(model: string, file: File, config: Record<string, unknown>, locale?: string, signal?: AbortSignal): Promise<JobExecution> {
+  queueContentImport(model: string, file: File, config: Record<string, unknown>, locale?: string, signal?: AbortSignal, reviewId?: string): Promise<JobExecution> {
     const form = new FormData()
     form.set('file', file, file.name)
     form.set('config', JSON.stringify(config))
+    if (reviewId !== undefined) form.set('reviewId', reviewId)
     const query = locale ? `?locale=${encodeURIComponent(locale)}` : ''
     return this.#request(`/management/v1/models/${encodeURIComponent(model)}/content-transfer/import-job${query}`, signal,
       isJobResponse, { method: 'POST', body: form }).then(value => value.job)

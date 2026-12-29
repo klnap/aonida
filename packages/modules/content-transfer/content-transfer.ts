@@ -1,3 +1,4 @@
+import { assertReview, reviewBinding, selectReviewItems, targetFingerprint } from './review.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { createHash } from 'node:crypto'
 import { Job, JobError } from '../jobs/jobs.js'
@@ -334,7 +335,7 @@ function xlsxCellValue(value: string): CellValue { return value }
 function getPath(source: Readonly<Record<string, JsonValue>>, path: string): JsonValue | undefined { return path.split('.').reduce<JsonValue | undefined>((value, segment) => value && typeof value === 'object' && !Array.isArray(value) ? (value as Readonly<Record<string, JsonValue>>)[segment] : undefined, source) }
 function fieldValue(model: CompiledModel, path: string): CompiledModel['fields'][number] { return allFields(model.fields).find(field => field.path === path)! }
 
-async function validateContentTransfer(api: LocalAPI, schema: CompiledSchema, file: ImportExportFile, input: { model: string; mode: ImportMode; matchField?: string; locale?: string; authorization: ImportExportAuthorization; locales?: (model: CompiledModel) => Promise<readonly string[]>; richText?: ImportExportOptions['richText']; validateCustomField?: (field: import('aonida/models/schema').CompiledField, value: JsonValue, path: string) => import('aonida/errors').OperationMessage | undefined }): Promise<ImportValidationResult> {
+async function validateContentTransfer(api: LocalAPI, schema: CompiledSchema, file: ImportExportFile, input: { targets?: string[]; model: string; mode: ImportMode; matchField?: string; locale?: string; authorization: ImportExportAuthorization; locales?: (model: CompiledModel) => Promise<readonly string[]>; richText?: ImportExportOptions['richText']; validateCustomField?: (field: import('aonida/models/schema').CompiledField, value: JsonValue, path: string) => import('aonida/errors').OperationMessage | undefined }): Promise<ImportValidationResult> {
   const model = schema.models.find(candidate => candidate.id === input.model)
   if (!model || model.singleton || model.upload) throw new TypeError('Transfer supports registered non-upload collections only.')
   const context = input.authorization.context
@@ -404,6 +405,7 @@ async function validateContentTransfer(api: LocalAPI, schema: CompiledSchema, fi
         await input.authorization.assertModel({ model: model.id, ...(locale ? { locale } : {}), operation: 'create' })
         creates++; counted = 'create'
       }
+      input.targets?.push(targetFingerprint(existing))
       if (scopes.some(values => hasRelationshipContent(model.fields, values))) addIssue('REFERENCE_RECHECK', 'Relationships and asset references are revalidated by native operations during execution.', undefined, 'warning')
     } catch (error) {
       addIssue(error instanceof OperationError ? error.code : 'INVALID_TRANSFER_ITEM', safeError(error), error instanceof OperationError ? error.validation?.path : undefined)
@@ -558,6 +560,13 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
     return bytes
   }
+  // The job input is limited to 64 KiB. Keep large review baselines with the private artifact.
+  const maxReviewBytes = 160 * 1024
+  const reviewSchema = z.object({
+    items: z.array(z.number().int().positive()).max(defaults.maxDocuments).optional(),
+    binding: z.string().regex(/^[a-f0-9]{64}$/),
+    targets: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(defaults.maxDocuments),
+  })
   const importConfigSchema = z.object({
     worksheet: z.string().optional(),
     mapping: z.array(z.object({ column: z.string(), field: z.string().nullable() })).optional(),
@@ -574,6 +583,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
     sort: z.array(z.string()).optional(), fields: z.array(z.string()).optional(), maxDocuments: z.number().int().positive().optional(),
   }).passthrough()
   const importInput = z.object({ operation: z.literal('import'), jobId: z.string().min(1), ownerId: z.string().min(1), model: z.string().min(1),
+    reviewBytes: z.number().int().positive().max(maxReviewBytes).optional(),
     artifactId: z.string().min(1), inputSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(), filename: z.string().min(1), config: importConfigSchema }).passthrough()
   const exportInput = z.object({ operation: z.literal('export'), jobId: z.string().min(1), ownerId: z.string().min(1), model: z.string().min(1),
     request: exportRequestSchema }).passthrough()
@@ -599,19 +609,24 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
       const stored = await storage.get({ key: artifact.storageKey })
       if (!stored) throw new OperationError('OPERATION_NOT_FOUND', 'The private import artifact is unavailable.')
       try {
-        if (stored.size !== artifact.size || stored.size > maxBytes || stored.key !== artifact.storageKey) {
+        const limit = maxBytes + (input.reviewBytes ?? 0)
+        if (stored.size !== artifact.size || stored.size > limit || stored.key !== artifact.storageKey) {
           await stored.body.cancel().catch(() => undefined)
           throw new OperationError('INVALID_OPERATION', 'The stored import artifact does not match the queued input.')
         }
-        const bytes = await readStoredBytes(stored.body, artifact.size, maxBytes)
+        const payload = await readStoredBytes(stored.body, artifact.size, limit)
         // Older queued jobs predate the digest and still require the original artifact identity and size.
-        if (input.inputSha256 !== undefined && createHash('sha256').update(bytes).digest('hex') !== input.inputSha256) {
+        if (input.reviewBytes && !input.inputSha256 || input.inputSha256 !== undefined && createHash('sha256').update(payload).digest('hex') !== input.inputSha256) {
           throw new OperationError('INVALID_OPERATION', 'The stored import artifact does not match the queued input.')
         }
+        const bytes = payload.subarray(input.reviewBytes ?? 0)
+        const review = input.reviewBytes
+          ? reviewSchema.parse(JSON.parse(new TextDecoder().decode(payload.subarray(0, input.reviewBytes))))
+          : undefined
         const authorization = await options.authorize(input.ownerId, input.model, input.config.locale, 'draft', 'import')
         await reportProgress({ percent: 0, phase: 'validating' })
         const result = await transfer.importFile({
-          ...input.config, bytes, filename: artifact.filename, model: input.model,
+          ...input.config, ...(review ? { review } : {}), bytes, filename: artifact.filename, model: input.model,
           authorization, ...(authorization.context ? { context: authorization.context } : {}), signal,
           onProgress: async progress => reportProgress({
             percent: progress.total ? Math.floor(progress.processed / progress.total * 100) : 100,
@@ -674,7 +689,10 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
       requireArtifactSupport(input.model)
       await input.authorization.assertModel({ model: input.model, ...(input.locale ? { locale: input.locale } : {}), operation: 'write' })
       if (input.bytes.byteLength > maxBytes) throw new RangeError(`Transfer input exceeds the ${maxBytes}-byte limit.`)
-      const inputSha256 = createHash('sha256').update(input.bytes).digest('hex')
+      const prefix = input.review && new TextEncoder().encode(JSON.stringify(reviewSchema.parse(input.review)))
+      if (prefix && prefix.length > maxReviewBytes) throw new RangeError('Import review exceeds its size limit.')
+      const payload = prefix ? Buffer.concat([prefix, input.bytes]) : input.bytes
+      const inputSha256 = createHash('sha256').update(payload).digest('hex')
       const storage = options.storage
       const jobId = crypto.randomUUID()
       const artifactId = crypto.randomUUID()
@@ -682,14 +700,14 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
       let registrationStarted = false
       try {
         await options.artifacts.create({ id: artifactId, jobId, ownerId: input.ownerId, storageId: storage.id, storageKey,
-          purpose: 'input', filename: input.filename, contentType: 'application/octet-stream', size: input.bytes.byteLength, expiresAt: new Date(Date.now() + retentionMs).toISOString() })
-        const stored = await storeBytes(storage, input.bytes, input.filename, 'application/octet-stream', maxBytes, storageKey)
+          purpose: 'input', filename: input.filename, contentType: 'application/octet-stream', size: payload.byteLength, expiresAt: new Date(Date.now() + retentionMs).toISOString() })
+        const stored = await storeBytes(storage, payload, input.filename, 'application/octet-stream', maxBytes + (prefix?.length ?? 0), storageKey)
         await bindStorageKey(artifactId, storageKey, stored.key)
-        if (stored.size !== input.bytes.byteLength) throw new TypeError('The private storage adapter returned an inconsistent file size.')
+        if (stored.size !== payload.byteLength) throw new TypeError('The private storage adapter returned an inconsistent file size.')
         registrationStarted = true
         return await options.jobs().enqueue('content-transfer.import', {
           operation: 'import', jobId, ownerId: input.ownerId, model: input.model,
-          artifactId, inputSha256, filename: input.filename,
+          artifactId, inputSha256, filename: input.filename, ...(prefix ? { reviewBytes: prefix.length } : {}),
           config: { ...(input.worksheet ? { worksheet: input.worksheet } : {}), ...(input.mapping ? { mapping: input.mapping } : {}),
             ...(input.idColumn ? { idColumn: input.idColumn } : {}), ...(input.localeColumn ? { localeColumn: input.localeColumn } : {}),
             ...(input.locale ? { locale: input.locale } : {}), mode: input.mode, ...(input.matchField ? { matchField: input.matchField } : {}),
@@ -725,6 +743,10 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
         const result = Object.fromEntries(['total', 'processed', 'created', 'updated', 'failed', 'unknown', 'cancelled']
           .filter(key => Object.hasOwn(execution.result as Record<string, unknown>, key))
           .map(key => [key, (execution.result as Record<string, unknown>)[key]]))
+        const conflicts = execution.result.conflicts
+        if (result.unknown === 0 && Array.isArray(conflicts) && conflicts.length <= defaults.maxDocuments &&
+            conflicts.every(item => Number.isSafeInteger(item) && item > 0 && item <= defaults.maxDocuments))
+          result.conflicts = conflicts
         return { ...execution, result: result as JsonValue }
       }
       return execution
@@ -793,13 +815,16 @@ interface TransferImportJobInput {
   readonly model: string
   readonly artifactId: string
   readonly inputSha256?: string
+  readonly reviewBytes?: number
   readonly filename: string
-  readonly config: Omit<Parameters<ImportExportAPI['importFile']>[0], 'bytes' | 'filename' | 'model' | 'authorization' | 'context' | 'signal' | 'limits'>
+  readonly config: Omit<Parameters<ImportExportAPI['importFile']>[0], 'bytes' | 'filename' | 'model' | 'authorization' | 'context' | 'signal' | 'limits' | 'review'>
 }
 interface TransferExportJobInput { readonly operation: 'export'; readonly jobId: string; readonly ownerId: string; readonly model: string; readonly request: ExportInput }
 
 function compactImportResult(result: ImportResult): JsonValue {
+  const conflicts = result.items.filter(item => item.issues.some(issue => issue.code === 'IMPORT_REVIEW_CONFLICT')).map(item => item.index)
   return {
+    ...(conflicts.length && !result.unknown ? { conflicts } : {}),
     total: result.total, processed: result.processed, created: result.created, updated: result.updated,
     failed: result.failed, unknown: result.unknown, cancelled: result.cancelled,
   }
@@ -851,7 +876,12 @@ export function createImportExportAPI(api: LocalAPI, schema: CompiledSchema, opt
       const file = source.kind === 'json' ? source.file : tabularToTransfer(model, source.rows, input.mapping ?? suggestTransferMapping(model, source.headers), {
         ...(input.idColumn ? { idColumn: input.idColumn } : {}), ...(input.localeColumn ? { localeColumn: input.localeColumn } : {}), ...(input.locale ? { locale: input.locale } : {}), ...(input.emptyCell ? { emptyCell: input.emptyCell } : {}),
       })
-      return validateContentTransfer(api, schema, file, { model: input.model, mode: input.mode, ...(input.matchField ? { matchField: input.matchField } : {}), ...(input.locale ? { locale: input.locale } : {}), authorization: input.authorization, ...(options.locales ? { locales: options.locales } : {}), ...(options.richText ? { richText: options.richText } : {}), ...(options.validateCustomField ? { validateCustomField: options.validateCustomField } : {}) })
+      const targets: string[] = []
+      const binding = input.captureReview && reviewBinding(input, model)
+      const result = await validateContentTransfer(api, schema, selectReviewItems(file, input.items), { ...(binding ? { targets } : {}), model: input.model, mode: input.mode, ...(input.matchField ? { matchField: input.matchField } : {}), ...(input.locale ? { locale: input.locale } : {}), authorization: input.authorization, ...(options.locales ? { locales: options.locales } : {}), ...(options.richText ? { richText: options.richText } : {}), ...(options.validateCustomField ? { validateCustomField: options.validateCustomField } : {}) })
+      if (binding && !result.invalid && targets.length === result.total) input.captureReview?.({ binding, targets, ...(input.items ? { items: input.items } : {}) })
+      const items = input.items
+      return items ? { ...result, issues: result.issues.map(issue => ({ ...issue, item: items[issue.item - 1]! })) } : result
     },
     async importFile(input) {
       const source = await readTransferFile(input.bytes, input.filename, input.limits, input.worksheet)
@@ -860,7 +890,27 @@ export function createImportExportAPI(api: LocalAPI, schema: CompiledSchema, opt
       const file = source.kind === 'json' ? source.file : tabularToTransfer(model, source.rows, input.mapping ?? suggestTransferMapping(model, source.headers), {
         ...(input.idColumn ? { idColumn: input.idColumn } : {}), ...(input.localeColumn ? { localeColumn: input.localeColumn } : {}), ...(input.locale ? { locale: input.locale } : {}), ...(input.emptyCell ? { emptyCell: input.emptyCell } : {}),
       })
-      return executeImport(api, schema, file, { targetModel: model.id, mode: input.mode, ...(input.matchField ? { match: { field: input.matchField } } : {}), ...(input.locale ? { locale: input.locale } : {}), authorization: input.authorization, ...(options.locales ? { locales: options.locales } : {}), ...(input.context ? { context: input.context } : {}), ...(input.signal ? { signal: input.signal } : {}), ...(input.onProgress ? { onProgress: input.onProgress } : {}) })
+      const items = input.review?.items
+      const selected = selectReviewItems(file, items)
+      if (input.review) assertReview(input.review, input, model, selected.documents.length)
+      const result = await executeImport(api, schema, selected, { ...(input.review ? { targets: input.review.targets } : {}), targetModel: model.id, mode: input.mode, ...(input.matchField ? { match: { field: input.matchField } } : {}), ...(input.locale ? { locale: input.locale } : {}), authorization: input.authorization, ...(options.locales ? { locales: options.locales } : {}), ...(input.context ? { context: input.context } : {}), ...(input.signal ? { signal: input.signal } : {}), ...(input.onProgress ? { onProgress: input.onProgress } : {}) })
+      if (!input.review) return result
+      const rows = new Map<string, number[]>()
+      if (source.kind !== 'json' && input.idColumn && input.localeColumn) {
+        for (const [offset, row] of source.rows.entries()) {
+          const id = row[input.idColumn] as string
+          const group = rows.get(id) ?? []
+          group.push(offset + 2)
+          rows.set(id, group)
+        }
+      }
+      return { ...result, items: result.items.map(item => {
+        const index = items?.[item.index - 1] ?? item.index
+        const id = file.documents[index - 1]?.id
+        const sourceRows = source.kind === 'json' ? undefined : (id && rows.get(id)) || [index + 1]
+        return { ...item, index, ...(sourceRows ? { sourceRows } : {}),
+          issues: item.issues.map(issue => ({ ...issue, item: index })) }
+      }) }
     },
     async importJson({ text, options: importOptions, limits }) {
       const file = parseImportExportJson(text, limits)
@@ -925,7 +975,7 @@ export function createImportExportAPI(api: LocalAPI, schema: CompiledSchema, opt
 }
 
 /** Bounded, per-document writes; every write runs through the authoritative Local API. No publish/delete operations occur. */
-export async function executeImport(api: LocalAPI, schema: CompiledSchema, file: ImportExportFile, options: ImportOptions & { readonly targetModel?: string }): Promise<ImportResult> {
+export async function executeImport(api: LocalAPI, schema: CompiledSchema, file: ImportExportFile, options: ImportOptions & { readonly targetModel?: string; readonly targets?: readonly string[] }): Promise<ImportResult> {
   const outcomes: ImportItemResult[] = []; let created = 0, updated = 0, failed = 0, unknown = 0, cancelled = false, stoppedAfterUnknown = false
   const seen = new Set<string>()
   for (let index = 0; index < file.documents.length; index++) {
@@ -976,6 +1026,8 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
         if (current && matches.results[0] && current.id !== matches.results[0].id) throw new Error('Document ID and unique field resolve to different documents.')
         current = current ?? matches.results[0] ?? null
       }
+      if (options.targets && options.targets[index] !== targetFingerprint(current))
+        throw new OperationError('CONCURRENCY_CONFLICT', 'The reviewed target changed.')
       if (options.mode === 'create' && current) throw new Error('Document already exists; create mode never overwrites.')
       if (options.mode === 'update' && !current) throw new Error('Update target does not exist.')
       if (options.mode === 'upsert' && !options.match && !item.id) throw new Error('Upsert requires a document ID or an explicit unique matching field.')
@@ -1026,7 +1078,12 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
         break
       }
       failed++
-      outcomes.push({ index: index + 1, ...(item.id ? { id: item.id } : {}), outcome: 'failed', issues: [{ item: index + 1, code: 'IMPORT_FAILED', severity: 'error', message: safeError(error) }] })
+      const conflict = options.targets && error instanceof OperationError &&
+        ['CONCURRENCY_CONFLICT', 'UNIQUE_CONFLICT', 'DUPLICATE_DOCUMENT_LOCALE'].includes(error.code)
+      outcomes.push({ index: index + 1, ...(item.id ? { id: item.id } : {}), outcome: 'failed', issues: [{
+        item: index + 1, code: conflict ? 'IMPORT_REVIEW_CONFLICT' : 'IMPORT_FAILED', severity: 'error',
+        message: conflict ? 'The reviewed target changed. Review this item again.' : safeError(error),
+      }] })
     }
     if (options.signal?.aborted) { cancelled = true; break }
     try {
