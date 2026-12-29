@@ -49,10 +49,12 @@ import { cacheSettings } from '../providers/cache/coordinator.js'
 import { createContentCache } from '../../../modules/content/public/cache.js'
 import { createContentAPI } from "../../../modules/content/public/index.js"
 import type { ContentAPI } from "../../../modules/content/public/index.js"
-import { effectiveModelLocales } from "../../../modules/localization/localization.js"
+import { canonicalLocaleCode, effectiveModelLocales } from "../../../modules/localization/localization.js"
 import { initializeProject } from "../../../modules/localization/project.js"
 import { createTranslationAPI, validateTranslationConfig } from "../../../modules/localization/translation.js"
-import { checkReadiness, collectDiagnostics } from '../execution/health.js'
+import { checkReadiness, collectDiagnostics, moduleDependencyChecks } from '../execution/health.js'
+import { developmentStatus } from './development-status.js'
+import type { DevelopmentDiagnosticStatus, DiagnosticCheck } from '../contracts/dashboard/diagnostics.js'
 import type { Readiness, AppDiagnostics } from '../execution/health.js'
 import { createTelemetry } from '../telemetry.js'
 import { operationalLogger, type Logger } from '../logging.js'
@@ -312,11 +314,31 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   return { encryption, orderedModules, moduleRegistry, permissions, fields, blocks, richText, models, schema, userFields, notifications }
 }
 
+export function searchRequested(config: Pick<AppDefinition, 'models' | 'modules'>) {
+  return config.models.some(model => Boolean(model.search)) ||
+    Boolean(config.modules?.some(module => module.enabled !== false &&
+      (module.searchableFields?.length || module.models?.some(model => Boolean(model.search)))))
+}
+
+export function referenceIndexProbe(schema: CompiledSchema, database: DatabaseAdapter | undefined) {
+  const sources = schema.models.filter(source => schema.models.some(target => mayReference(source.fields, target.id)))
+  return async () => {
+    if (!sources.length) return { status: 'disabled' } as const
+    const integrity = database?.documents.integrity
+    if (!integrity) return { status: 'unavailable' } as const
+    for (const model of sources) {
+      if (!await integrity.referenceIndexReady(model.id, referenceIndexFingerprint(model)))
+        return { status: 'degraded', model: model.id } as const
+    }
+    return { status: 'healthy' } as const
+  }
+}
+
 export function compileAppSchema(config: Omit<AppDefinition, 'database'>): CompiledSchema {
   return compileAppDefinition(config).schema
 }
 
-export async function createAppServices(config: AppDefinition, getApp?: () => import('./instance.js').App): Promise<AppServices> {
+export async function createAppServices(config: AppDefinition, getApp?: () => import('./instance.js').App, projectRoot?: string, developmentChecks: readonly DiagnosticCheck[] = []): Promise<AppServices> {
   const root = createServiceContainer()
   const telemetry = config.telemetry && createTelemetry(config.telemetry)
   const log = operationalLogger(telemetry ? entry => {
@@ -335,7 +357,7 @@ export async function createAppServices(config: AppDefinition, getApp?: () => im
       log(correlationId ? { ...entry, correlationId } : entry)
     })
     database = config.database ? await config.database.initialize(compiled.schema, compiled.encryption) : undefined
-    return await assembleAppServices(root, config, compiled, email, database, execution, log, telemetry, getApp)
+    return await assembleAppServices(root, config, compiled, email, database, execution, log, telemetry, getApp, projectRoot, developmentChecks)
   } catch (error) {
     const cleanup = await Promise.allSettled([
       root.dispose(),
@@ -377,7 +399,7 @@ async function closeConfiguredProviders(config: AppDefinition, logger?: Logger):
   if (results.some(result => result.status === 'rejected')) throw new Error('One or more providers failed to close.')
 }
 
-async function assembleAppServices(root: ReturnType<typeof createServiceContainer>, config: AppDefinition, compiled: ReturnType<typeof compileAppDefinition>, email: EmailService, database: DatabaseAdapter | undefined, execution: AppServices['execution'], log: Logger, telemetry: ReturnType<typeof createTelemetry> | undefined, getApp?: () => import('./instance.js').App): Promise<AppServices> {
+async function assembleAppServices(root: ReturnType<typeof createServiceContainer>, config: AppDefinition, compiled: ReturnType<typeof compileAppDefinition>, email: EmailService, database: DatabaseAdapter | undefined, execution: AppServices['execution'], log: Logger, telemetry: ReturnType<typeof createTelemetry> | undefined, getApp?: () => import('./instance.js').App, projectRoot?: string, developmentChecks: readonly DiagnosticCheck[] = []): Promise<AppServices> {
   const { orderedModules, permissions, fields, blocks, richText, models, schema, userFields, notifications } = compiled
   const project = await initializeProject(database, schema, config)
   const redirectsModule = orderedModules.find(module => module.name === 'redirects')
@@ -399,7 +421,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const runOwned = <T>(owner: string, work: () => T, signal?: AbortSignal) =>
     getApp ? withinApp(getApp(), work, moduleLifecycle.view(owner), signal && (() => !signal.aborted)) : work()
   const contentOptions = { ...config.contentAPI, pagination: paginationLimits(config.pagination) }
-  const content = createContentAPI(schema, database?.content, contentOptions, richText.definitions, database?.localization, database?.redirects, redirectsEnabled, cache)
+  const content = createContentAPI(schema, database?.content, contentOptions, richText.definitions, database?.localization, database?.redirects, redirectsEnabled, cache, telemetry ? logger : undefined)
   const redirects = database ? createRedirectAPI(database, redirectsEnabled, redirectsModule?.redirects, contentOptions) : undefined
 
   const fieldRuntime: AppServices['fieldRuntime'] = () => {
@@ -431,6 +453,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)
   }, fields, {
     options: contentOptions,
+    ...(telemetry && { trace: logger }),
     hookJobs: (store, after) => createJobTransactionAPI(hookJobs, store, executionId => {
       after.push(async () => logger({ level: 'info', component: 'jobs', event: 'enqueued', executionId }))
     }),
@@ -568,7 +591,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       input: args.input, ctx: args.ctx, get app() { return moduleLifecycle.view(module.name) },
     }), args.ctx.signal),
   })))
-  const contentReleases = createContentReleases({ contentOptions, api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: getDomainJobs })
+  const contentReleases = createContentReleases({ canonicalLocaleCode, contentOptions, api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: getDomainJobs })
   const workflowRuntime = createWorkflows({ runOwned, api, execution, accessManagement, permissions, modules: compiled.moduleRegistry,
     getApp: () => { if (!getApp) throw new OperationError('INVALID_CONFIG', 'Workflow needs an application host.'); return getApp() },
   },logger)
@@ -597,17 +620,11 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     return actor.id.replace(/^user:/, '')
   })
   let closing: Promise<void> | undefined
-  const referenceModels = schema.models.filter(source => schema.models.some(target => mayReference(source.fields, target.id)))
-  const health = { database, referenceIndexes: async () => {
-      if (referenceModels.length === 0) return 'disabled' as const
-      const integrity = database?.documents.integrity
-      if (!integrity) return 'incomplete' as const
-      for (const model of referenceModels) {
-        if (!await integrity.referenceIndexReady(model.id, referenceIndexFingerprint(model))) return 'incomplete' as const
-      }
-      return 'healthy' as const
-    }, storageConfigured: Object.keys(storage).length > 0, storagePurposes: Object.keys(storage), translationConfigured: config.providers?.translation !== undefined, emailDeliveryAvailable: email.deliveryAvailable,
+  const health = { database, searchRequested: searchRequested(config), referenceIndexes: referenceIndexProbe(schema, database),
+    storageConfigured: Object.keys(storage).length > 0, storagePurposes: Object.keys(storage), translationConfigured: config.providers?.translation !== undefined, emailDeliveryAvailable: email.deliveryAvailable,
     mediaProcessingConfigured: config.media?.serverProcessor !== undefined, uploadTransportConfigured: config.providers?.upload !== undefined, registeredModules: orderedModules.length,
+    registeredJobs: [...registeredJobs, ...importExportJobs, ...reservedJobs].map(job => job.name),
+    moduleChecks: moduleDependencyChecks(orderedModules),
     registeredWorkflows: orderedModules.flatMap(module => module.workflows ?? []).length,
     importExportConfigured: importExport !== undefined, backgroundImportExportConfigured: importExportBackground !== undefined }
   logger({ level: 'info', component: 'runtime', event: 'started', models: schema.models.length, database: database ? database.id : 'none' })
@@ -660,7 +677,17 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     logger,
     signal: lifecycle.signal,
     ready: () => checkReadiness(health),
-    diagnostics: async () => ({ ...await collectDiagnostics(health), ...(cache && { cache: cache.stats() }), ...(telemetry && { telemetry: telemetry.stats() }) }),
+    diagnostics: async () => {
+      const development = projectRoot && process.env.NODE_ENV !== 'production' && process.env.AONIDA_DEV_SUPERVISOR
+        ? await developmentStatus(projectRoot)
+        : undefined
+      const report = await collectDiagnostics(health)
+      return { ...report, ...(development ? { checks: [...report.checks, ...developmentChecks], development: {
+        status: development.status as DevelopmentDiagnosticStatus['status'],
+        ...('phase' in development ? { phase: development.phase } : {}),
+        ...('diagnostic' in development && development.diagnostic ? { diagnostic: development.diagnostic } : {}),
+      } } : {}), ...(cache && { cache: cache.stats() }), ...(telemetry && { telemetry: telemetry.stats() }) }
+    },
     close() {
       closing ??= (async () => {
         const started = Date.now()

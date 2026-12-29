@@ -58,7 +58,7 @@ The Playground, starter, examples and consumer fixtures use keyed declarations a
 
 Strict consumers cover nested writes, required keys, conditional services, independent extensions, typed reads and enabled lifecycle actions. A single inferred export containing 1,000 nested model declarations exceeded TypeScript's declaration serialization limit. Export models separately, keep the inferred configuration local and annotate the runtime default export with `AppConfig` if necessary. Only callers using the local configuration retain all literal types.
 
-The [scale probe](../../tooling/maintainers/model-scale.mjs) measures configuration construction and a synthetic TypeScript Language Service project. It checks all model name completions, a field completion, diagnostics and declaration emission. It opens no database. Local observations on TypeScript 5.9.3 with a typed runtime default export follow.
+The [scale probe](../../tooling/maintainers/model-scale.mjs) measures configuration construction and a synthetic TypeScript Language Service project. It checks all model name completions, a field completion, diagnostics and declaration emission. Compiler samples open no database. Local observations on TypeScript 5.9.3 with a typed runtime default export follow.
 
 | Models | Config | Diagnostics | Field completion | Model completion | Type instantiations | Declaration bytes | Process RSS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -70,6 +70,12 @@ Reproduce either case with `node tooling/maintainers/model-scale.mjs 1000 minima
 Run `node tooling/maintainers/model-scale.mjs --sizes 10,100 --kinds minimal,nested --runs 2` for a smaller paired matrix. The default sizes are 10, 100, 300, 500 and 1,000 models. Each JSON line records a fresh process sample. Compare bounded and inferred exports only when the input hash, toolchain and fixture match. Keep failed samples in the report. An expected TS7056 result still records a failed inferred declaration. A bounded failure or unexpected compiler error makes the matrix exit unsuccessfully after collecting the remaining cases.
 
 Declaration bytes and their gzip sizes cover emitted types only. Peak RSS covers the sample process including TypeScript. These measurements do not establish host readiness, application memory at idle, browser transfer size or a performance trend.
+
+### API host samples
+
+After building the packages, set `AONIDA_TEST_POSTGRES_ADMIN_URL` to an isolated loopback PostgreSQL cluster that allows disposable databases. Add `--runtime-sizes 10,100,300,500,1000 --runtime-kinds minimal,nested --runtime-runs 2` to the matrix command. Run one host sample with `node tooling/maintainers/model-scale.mjs --runtime 100 nested 1`. Each process provisions fresh tables before creating the host. Compare setup separately from imports, model construction, config resolution, readiness and the first locale response. The idle sample follows that response by 250 ms. This probe does not exercise authorized model reads or Dashboard navigation.
+
+At revision `c9a03ab0` on a shared host, two samples per shape reached readiness at 10, 100, 300 and 500 models. Both initial 1,000-model attempts failed during schema provisioning with PostgreSQL 18 error `53200` and a lock-table capacity hint. A separate disposable cluster with `max_locks_per_transaction=1024` allowed two successful samples of each 1,000-model shape. Preserve the failed rows and record cluster settings alongside comparisons. These runs establish fixture behavior only.
 
 ### Installed contracts
 
@@ -92,3 +98,9 @@ The original baseline recorded 13 build tasks, 207 focused checks and 17 Postgre
 | Dependency audit | The inherited React Email chain blocks release. See [DEP-1](outstanding-qualification.md#engineering-limitations) for the time-limited development decision. Both advisories remain visible. |
 
 These observations cover the development scope on isolated fixtures. They do not establish deployment readiness, throughput, complete browser behavior or the compatibility of arbitrary modules.
+
+### Packed consumer readiness
+
+Build the framework distribution through the package build, then run `node tooling/maintainers/packed-readiness.mjs`. The harness packs the staged `aonida` package into a temporary archive, installs it into a fresh isolated Bun consumer, and reports archive size, installed package size, full installed dependency footprint and install time separately. A fresh Node process measures host readiness and the first locale response. A second fresh process repeats that fixture with an ESM loader to record the actual resolved module graph; its instrumentation time is separate from the runtime wall time. When `AONIDA_TEST_POSTGRES_ADMIN_URL` points to a disposable loopback PostgreSQL cluster, each process creates and removes its own test database and provisions the generated model schema after baseline migrations. Without that URL it still verifies the packed install and module imports, but reports database readiness as unavailable. Failed packaging, installation and runtime samples remain explicit failed rows.
+
+This compares one packed API host, not the SDK-only, CLI, Jobs or browser profiles. It does not measure Dashboard initial/deferred transfer or parsing. The module graph shows package-to-package imports loaded in the measured runtime process; it is not an installation inventory. No package is published.

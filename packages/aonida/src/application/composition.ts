@@ -1,3 +1,5 @@
+import { declaredStorageChecks, storageInventory } from '../execution/storage-diagnostics.js'
+import { authenticationSecretCheck } from './auth-secret.js'
 import { atCacheRoot } from '../providers/cache/sqlite.js'
 import { OperationError } from '../errors.js'
 import { operationalLogger } from '../logging.js'
@@ -20,6 +22,9 @@ export function createAppServicesFromConfig(config: AppConfig, options: { readon
     ? localStorage({ id: 'local-default', directory: './data/storage' })
     : localStorage())
   const storage = { ...providers?.storage, default: primary, media: providers?.storage?.media ?? primary }
+  const developmentChecks = options.root && process.env.NODE_ENV !== 'production' && process.env.AONIDA_DEV_SUPERVISOR
+    ? [authenticationSecretCheck(config.authentication?.secret, false), ...declaredStorageChecks(storageInventory(providers?.storage))]
+    : []
   return createAppServices({
     ...native,
     providers: { ...providers, storage, ...(providers?.cache && options.root ? { cache: atCacheRoot(providers.cache, options.root) } : {}) },
@@ -29,5 +34,5 @@ export function createAppServicesFromConfig(config: AppConfig, options: { readon
       ...(config.database.maxConnections !== undefined && { maxConnections: config.database.maxConnections }),
       ...(outbox ? { outbox: { ...outbox, logger: operationalLogger(native.logger) } } : {}),
     }),
-  }, options.getApp)
+  }, options.getApp, options.root, developmentChecks)
 }

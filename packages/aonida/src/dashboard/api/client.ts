@@ -3,12 +3,11 @@ declare const __AONIDA_API_PATH__: string
 import type { FilterExpression } from 'aonida/contracts/dashboard'
 import type { TranslationSuggestion } from '@aonida/modules/browser'
 import { DashboardAuthRequiredError } from 'aonida/contracts/dashboard'
-import type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateInput, ManagementCredentialUpdateResponse } from '@aonida/modules/browser'
-import type { Permission } from '@aonida/modules/browser'
+import type { ManagementApplicationListResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateInput, ManagementCredentialUpdateResponse } from '@aonida/modules/browser'
 import type { DashboardJobExecution as JobExecution, DashboardJobSchedule as JobSchedule, DashboardJobScheduleInput as JobScheduleInput, DashboardJobStatus as JobStatus, AuthenticationState } from 'aonida/contracts/dashboard'
 import type { DashboardPublicationSchedule, DashboardPublicationScheduleInput } from 'aonida/contracts/dashboard'
 import type { DashboardCalendarEvent, DashboardContentRelease, DashboardContentReleaseEntry } from 'aonida/contracts/dashboard'
-import type { DiagnosticCheck } from 'aonida/contracts/dashboard'
+import type { DiagnosticCheck, DevelopmentDiagnosticStatus } from 'aonida/contracts/dashboard'
 import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from 'aonida/contracts/dashboard'
 import type { TablePerspectives } from 'aonida/contracts/dashboard'
 import type { StoredTablePerspectives } from 'aonida/contracts/dashboard'
@@ -37,21 +36,6 @@ import { fieldValidationReasons, operationErrorReasons } from 'aonida/errors'
 import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView, EditorPresence } from '@aonida/modules/browser'
 import type { NotificationPage, NotificationPreference, NotificationRecord, NotificationTypeInfo } from '@aonida/modules/browser'
 import type { Pagination } from '@aonida/sdk/contracts'
-
-/** The facts of a Remote MCP connection request, verified by the server from the signed authorization query. */
-export interface OAuthAuthorizationView {
-  readonly request: { readonly clientId: string; readonly clientName: string; readonly redirectHosts: readonly string[]; readonly requested: readonly Permission[]; readonly offlineAccess: boolean; readonly resourceMatches: boolean; readonly available: readonly Permission[] }
-  readonly models: readonly { readonly id: string }[]
-  readonly locales: readonly { readonly code: string }[]
-}
-export interface OAuthConsentDecision {
-  readonly oauthQuery: string
-  readonly accept: boolean
-  readonly permissions?: readonly Permission[]
-  readonly models?: '*' | readonly string[]
-  readonly locales?: '*' | readonly string[]
-  readonly offlineAccess?: boolean
-}
 
 export interface CommentCounts { total: number; fields: Record<string, number>; writable: boolean; actorId: string }
 export interface DashboardIdentityOption { id: string; name: string }
@@ -138,10 +122,11 @@ export class DashboardClient {
     return this.#request('/management/v1/scheduling-settings', signal,
       (value): value is { defaultTimeZone: string | null } => isRecord(value) && (value.defaultTimeZone === null || isString(value.defaultTimeZone)))
   }
-  getDiagnostics(signal?: AbortSignal): Promise<{ checks: readonly DiagnosticCheck[] }> {
-    return this.#request('/management/v1/diagnostics', signal, (value): value is { contractVersion: 1; components: { checks: DiagnosticCheck[] } } =>
-      isRecord(value) && value.contractVersion === 1 && isRecord(value.components) && Array.isArray(value.components.checks) && value.components.checks.every(isDiagnosticCheck))
-      .then(value => ({ checks: value.components.checks }))
+  getDiagnostics(signal?: AbortSignal): Promise<{ checks: readonly DiagnosticCheck[]; development?: DevelopmentDiagnosticStatus }> {
+    return this.#request('/management/v1/diagnostics', signal, (value): value is { contractVersion: 1; components: { checks: DiagnosticCheck[]; development?: DevelopmentDiagnosticStatus } } =>
+      isRecord(value) && value.contractVersion === 1 && isRecord(value.components) && Array.isArray(value.components.checks) && value.components.checks.every(isDiagnosticCheck) &&
+      (value.components.development === undefined || isDevelopmentDiagnosticStatus(value.components.development)))
+      .then(value => ({ checks: value.components.checks, ...(value.components.development ? { development: value.components.development } : {}) }))
   }
   listEditorialCalendar(input: { mine?: boolean; tags?: import('aonida/contracts/dashboard').TagFilter; from: string; to: string; model?: string; locale?: string; type?: DashboardCalendarEvent['type']; status?: DashboardCalendarEvent['status'] }, signal?: AbortSignal): Promise<{ events: readonly DashboardCalendarEvent[] }> {
     const query = new URLSearchParams({ from: input.from, to: input.to })
@@ -335,8 +320,7 @@ export class DashboardClient {
     return payload as T
   }
 
-  /** With `oauthQuery` (the signed query of a pending connection request) sign-in resumes that request; the result then carries the next URL. */
-  signIn(email: string, password: string, oauthQuery?: string, code?: string): Promise<unknown> { return this.#auth('/sign-in/email', 'POST', { email, password, ...(oauthQuery ? { oauth_query: oauthQuery } : {}) }, code) }
+  signIn(email: string, password: string, code?: string): Promise<unknown> { return this.#auth('/sign-in/email', 'POST', { email, password }, code) }
   sendSignInCode(email: string, combined = false): Promise<unknown> { return this.#auth('/email-otp/send-verification-otp', 'POST', { email, type: combined ? 'email-verification' : 'sign-in' }) }
   signInWithCode(email: string, otp: string): Promise<unknown> { return this.#auth('/sign-in/email-otp', 'POST', { email, otp }) }
   signInInteractive(method: string, email?: string, otp?: string): Promise<unknown> {
@@ -552,12 +536,6 @@ export class DashboardClient {
   listApplications(): Promise<ManagementApplicationListResponse> {
     return this.#request('/management/v1/applications', undefined, (value): value is ManagementApplicationListResponse => isRecord(value) && isRecord(value.remote) && Array.isArray(value.applications))
   }
-  registerApplication(input: ManagementApplicationRegisterInput): Promise<ManagementApplicationRegisterResponse> {
-    return this.#mutation('/management/v1/applications', 'POST', input, (value): value is ManagementApplicationRegisterResponse => isRecord(value) && isRecord(value.application))
-  }
-  removeApplication(id: string): Promise<unknown> {
-    return this.#mutation(`/management/v1/applications/${encodeURIComponent(id)}`, 'DELETE', {}, (value): value is { removed: true } => isRecord(value) && value.removed === true)
-  }
   listJobs(input: { pagination?: Pagination; status?: JobStatus } = {}, signal?: AbortSignal): Promise<{ readonly contractVersion: 1 } & import('@aonida/sdk/contracts').Paginated<JobExecution, import('@aonida/sdk/contracts').PaginationInput>> {
     const query = integrityQuery(input)
     return this.#request(`/management/v1/jobs${query.size ? `?${query}` : ''}`, signal,
@@ -623,9 +601,14 @@ export class DashboardClient {
     return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}`, 'PUT', input,
       (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release) && value.release.id === id).then(value => value.release)
   }
-  reviewContentRelease(id: string, expectedVersion: number): Promise<{ release: DashboardContentRelease; review: { ready: boolean; issues: readonly string[] } }> {
+  reviewContentRelease(id: string, expectedVersion: number): Promise<ReleaseReviewResponse> {
     return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/review`, 'POST', { expectedVersion },
-      (value): value is { release: DashboardContentRelease; review: { ready: boolean; issues: readonly string[] } } => isRecord(value) && isContentRelease(value.release) && value.release.id === id && isRecord(value.review) && typeof value.review.ready === 'boolean' && Array.isArray(value.review.issues) && value.review.issues.every(isString)).then(value => ({ release: value.release, review: { ready: value.review.ready, issues: value.review.issues as string[] } }))
+      (value): value is ReleaseReviewResponse => isRecord(value) && isContentRelease(value.release) && value.release.id === id &&
+        isRecord(value.review) && typeof value.review.ready === 'boolean' &&
+        Array.isArray(value.review.issues) && value.review.issues.every(isString) &&
+        (value.review.findings === undefined || Array.isArray(value.review.findings) && value.review.findings.every(isReleaseFinding)))
+      .then(({ release, review }) => ({ release, review: { ready: review.ready, issues: review.issues,
+        ...(review.findings ? { findings: review.findings } : {}) } }))
   }
   publishContentRelease(id: string, expectedVersion: number): Promise<DashboardContentRelease> {
     return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/publish`, 'POST', { expectedVersion },
@@ -693,14 +676,6 @@ export class DashboardClient {
       (value): value is { saved: StoredTablePerspectives } => isRecord(value) && isRecord(value.saved) && isRecord(value.saved.preference) &&
       value.saved.preference.version === 1 && Array.isArray(value.saved.preference.items) && Number.isSafeInteger(value.saved.revision) && Number(value.saved.revision) > 0).then(result => result.saved)
   }
-  /** The server verifies the signed query; nothing in it is trusted by the browser. */
-  getAuthorization(oauthQuery: string): Promise<OAuthAuthorizationView> {
-    return this.#request(`/oauth/authorization?oauth_query=${encodeURIComponent(oauthQuery)}`, undefined, (value): value is OAuthAuthorizationView => isRecord(value) && isRecord(value.request) && Array.isArray(value.models) && Array.isArray(value.locales))
-  }
-  decideAuthorization(decision: OAuthConsentDecision): Promise<{ readonly redirectUrl: string }> {
-    return this.#mutation('/oauth/consent', 'POST', decision, (value): value is { redirectUrl: string } => isRecord(value) && isString(value.redirectUrl))
-  }
-
   /** Fresh installation: project, first locale and first administrator under the server setup policy. */
   setupInstallation(input: { readonly projectName: string; readonly locale: ContentLocaleInput; readonly administrator: AdministratorInput }, token: string): Promise<unknown> {
     return this.#mutation('/setup', 'POST', input, (value): value is { provisioned: true } => isRecord(value) && value.provisioned === true, token ? { authorization: `Bearer ${token}` } : {})
@@ -1555,7 +1530,17 @@ function isDiagnosticCheck(value: unknown): value is DiagnosticCheck {
     (value.status === 'healthy' || value.status === 'disabled' || value.status === 'misconfigured' || value.status === 'unavailable' || value.status === 'degraded' || value.status === 'unknown') &&
     (value.remediation === undefined || isString(value.remediation)) &&
     (value.correlationId === undefined || isString(value.correlationId)) &&
-    (value.location === undefined || isRecord(value.location) && isString(value.location.file) && isNumber(value.location.line) && isNumber(value.location.column))
+    (value.location === undefined || isRecord(value.location) && isString(value.location.file) && isNumber(value.location.line) && isNumber(value.location.column)) &&
+    (value.evidence === undefined || value.evidence === 'declared' || value.evidence === 'probed' || value.evidence === 'not-probed') &&
+    (value.phase === undefined || typeof value.phase === 'string' && ['configuration', 'startup', 'dashboard', 'ready'].includes(value.phase)) &&
+    (value.owner === undefined || typeof value.owner === 'string' && /^(?:content-transfer|[a-z][A-Za-z0-9]{0,63})$/.test(value.owner)) &&
+    (value.declarationPath === undefined || typeof value.declarationPath === 'string' && /^modules\.(required|optional)$/.test(value.declarationPath)) &&
+    (value.dependencyChain === undefined || Array.isArray(value.dependencyChain) && value.dependencyChain.length <= 16 && value.dependencyChain.every(item => typeof item === 'string' && /^(?:content-transfer|[a-z][A-Za-z0-9]{0,63})$/.test(item)))
+}
+function isDevelopmentDiagnosticStatus(value: unknown): value is DevelopmentDiagnosticStatus {
+  return isRecord(value) && typeof value.status === 'string' && ['failed', 'starting', 'resolved', 'current', 'stale', 'unavailable'].includes(value.status) &&
+    (value.phase === undefined || typeof value.phase === 'string' && ['configuration', 'startup', 'dashboard', 'ready'].includes(value.phase)) &&
+    (value.diagnostic === undefined || isDiagnosticCheck(value.diagnostic))
 }
 function optionalNumber(value: Record<string, unknown>, keys: readonly string[]): boolean { return keys.every(key => value[key] === undefined || isNumber(value[key])) }
 function optionalString(value: Record<string, unknown>, keys: readonly string[]): boolean { return keys.every(key => value[key] === undefined || isString(value[key])) }
@@ -1852,7 +1837,7 @@ function isMediaCatalog(value: unknown): value is MediaCatalogPage {
 function isMediaUsage(value: unknown): value is MediaUsagePage {
   return isRecord(value) && typeof value.ready === 'boolean' &&
     ['total', 'documents', 'working', 'published', 'historical', 'posters'].every(key => isNumber(value[key])) &&
-    Array.isArray(value.docs) && value.docs.every(row => isRecord(row) && isString(row.model) && isString(row.id) &&
+    Array.isArray(value.docs) && value.docs.every(row => isRecord(row) && isString(row.occurrenceId) && isString(row.model) && isString(row.id) &&
       isString(row.recordId) && isString(row.path) && ['working', 'published', 'revision'].includes(String(row.scope)))
 }
 function isMediaDeletion(value: unknown): value is { results: readonly MediaDeleteResult[] } {
@@ -1867,6 +1852,29 @@ function isPublicationSchedule(value: unknown): value is DashboardPublicationSch
     ['scheduled', 'publishing', 'active', 'unpublishing', 'completed', 'failed', 'conflict', 'expired', 'cancelled', 'modifying'].includes(String(value.status)) &&
     isString(value.createdBy) && isString(value.createdAt) && isString(value.updatedAt) && isNumber(value.version) && isNumber(value.generation) &&
     (value.endsAt === undefined || isString(value.endsAt)) && (value.failure === undefined || isRecord(value.failure) && isString(value.failure.code) && isString(value.failure.message))
+}
+
+interface ReleaseFinding {
+  model: string
+  documentId: string
+  scope: 'shared' | 'localized'
+  locale?: string
+  field: string
+  code: string
+  severity: 'blocking' | 'warning' | 'info'
+  message: string
+}
+
+interface ReleaseReviewResponse {
+  release: DashboardContentRelease
+  review: { ready: boolean; issues: readonly string[]; findings?: readonly ReleaseFinding[] }
+}
+
+function isReleaseFinding(item: unknown): item is ReleaseFinding {
+  return isRecord(item) && isString(item.model) && isString(item.documentId) &&
+    (item.scope === 'shared' || item.scope === 'localized') && (item.locale === undefined || isString(item.locale)) &&
+    isString(item.field) && isString(item.code) && isString(item.message) &&
+    (item.severity === 'blocking' || item.severity === 'warning' || item.severity === 'info')
 }
 
 function isContentRelease(value: unknown): value is DashboardContentRelease {

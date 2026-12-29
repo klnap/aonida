@@ -172,6 +172,13 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
     publicationSchedules: postgresPublicationSchedules(query => db.execute(query), readWindow),
     contentReleases: postgresContentReleases(query => db.execute(query), readWindow),
     operations: {
+      async searchStatus(required) {
+        const { readSearchStatus } = await import('./search-provisioning.js')
+        return db.transaction(async tx => {
+          await tx.execute(sql`SET LOCAL statement_timeout = '2s'`)
+          return readSearchStatus(tx, physical, required)
+        }, { isolationLevel: 'repeatable read', readOnly: true })
+      },
       async ping() {
         await safeOperation('check database availability', () => db.transaction(async tx => {
           await tx.execute(sql`SET LOCAL statement_timeout = '2s'`)
@@ -212,18 +219,42 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
     },
     content: {
       version: versionReader(schema, orm, options.onQuery),
-      read: (context, execute) => db.transaction(async transaction => {
-        if (context.signal?.aborted || Date.now() >= context.deadline) {
-          throw new ContentError(504, 'DATABASE_TIMEOUT', 'The content query timed out.')
+      read: (context, execute) => {
+        const { observe } = context
+        const start = observe ? performance.now() : 0
+        let statements = 0, dispatchMs = 0
+        const pending = db.transaction(async transaction => {
+          observe?.('transaction.enter', 'acquired', performance.now() - start)
+          if (context.signal?.aborted || Date.now() >= context.deadline) {
+            throw new ContentError(504, 'DATABASE_TIMEOUT', 'The content query timed out.')
+          }
+          const executor = observeQueries(transaction, options.onQuery)
+          const tx: Executor = !observe ? executor : {
+            async execute(query) {
+              const dispatched = performance.now()
+              statements++
+              try { return await executor.execute(query) }
+              finally { dispatchMs += performance.now() - dispatched }
+            },
+          }
+          const setup = observe ? performance.now() : 0
+          await tx.execute(sql`SET LOCAL statement_timeout = '2s'`)
+          await tx.execute(sql`SET LOCAL lock_timeout = '500ms'`)
+          await tx.execute(sql`SET LOCAL pg_trgm.word_similarity_threshold = '0.42'`)
+          observe?.('transaction.setup', 'completed', performance.now() - setup)
+          const locale = observe ? performance.now() : 0
+          const state = await postgresLocalization(tx, models).read()
+          observe?.('locale', state.initialized ? 'initialized' : 'unavailable', performance.now() - locale)
+          if (!state.initialized) throw new ContentError(503, 'INTERNAL_ERROR', 'The application project has not been initialized.')
+          return execute(postgresContentSession(tx, schema, context, state))
+        }, { isolationLevel: 'repeatable read', readOnly: true })
+        if (!observe) return pending
+        const finish = (outcome: string) => {
+          observe('driver.dispatch', 'settled', dispatchMs, statements)
+          observe('transaction', outcome, performance.now() - start)
         }
-        const tx = observeQueries(transaction, options.onQuery)
-        await tx.execute(sql`SET LOCAL statement_timeout = '2s'`)
-        await tx.execute(sql`SET LOCAL lock_timeout = '500ms'`)
-        await tx.execute(sql`SET LOCAL pg_trgm.word_similarity_threshold = '0.42'`)
-        const state = await postgresLocalization(tx, models).read()
-        if (!state.initialized) throw new ContentError(503, 'INTERNAL_ERROR', 'The application project has not been initialized.')
-        return execute(postgresContentSession(tx, schema, context, state))
-      }, { isolationLevel: 'repeatable read', readOnly: true }),
+        return pending.then(value => { finish('committed'); return value }, error => { finish('failed'); throw error })
+      },
     },
     search: postgresSearch(schema, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery)),
       { isolationLevel: 'repeatable read', readOnly: true })),

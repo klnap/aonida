@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { authenticationSecret, authenticationSecretCheck } from './application/auth-secret.js'
 import { workerBatch } from './application/worker-batch.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { suggestion } from './declaration-checks.js'
@@ -12,17 +13,19 @@ import { developmentChangeRequiresWorkerRestart, invalidateDevelopmentHostAfterF
 import { describeParser, fieldCatalog, installedVersion } from './application/cli-discovery.js'
 import { discoverFeatures, featureDiagnostic, registeredModuleRoots, writeFeatureManifest, writeFeatureManifestTo } from './application/feature-discovery.js'
 import { catalogDiagnostic, mergeDashboardDefaults, writeTranslationCatalogs, type DashboardDefaults } from './application/translation-catalogs.js'
-import { ConfigurationError } from './errors.js'
+import { ConfigurationError, OperationError } from './errors.js'
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ReferenceProjectionError } from './database/postgres/reference-pairs.js'
 import { createRegisteredMigrations, migrateRegisteredOwners, registeredOwners } from './database/postgres/registered-owners.js'
 import { protection } from './encryption.js'
+import { declaredStorageChecks, storageInventory, inspectStorage } from './execution/storage-diagnostics.js'
+import { nativeModules } from './application/native-modules.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { agentRulesCurrent, InvalidAgentMarkers, UnsafeAgentFile, updateAgentRules } from './application/agent-rules.js'
 import * as p from '@clack/prompts'
-import { collectDiagnostics, diagnosticCheck, diagnosticFromError } from './execution/health.js'
+import { collectDiagnostics, diagnosticCheck, diagnosticFromError, moduleDependencyChecks } from './execution/health.js'
 
 const commands = [
   'encryption:key:generate <new-file>  Write a new random key to an exclusive private file.',
@@ -34,6 +37,10 @@ const commands = [
   'start               Start the built application behind an HTTPS reverse proxy.',
   'config:validate    Validate app.config.ts without connecting to PostgreSQL.',
   'auth:reset-password <email>  Recover a credential locally using password input on stdin.',
+  'capabilities        List installed capabilities and examples.',
+  'components list     List reusable controls.',
+  'docs search <term>  Search installed guidance.',
+  'examples search <term>  Search public examples.',
   'app:info            Inspect configured models, modules, and provider capabilities.',
   'model:create <name> [--apply revision]  Preview or create a model.',
   'module:create <name> [--move model] [--apply revision]  Preview or create a module.',
@@ -42,7 +49,8 @@ const commands = [
   'models:inspect <model> [--field path|--storage|--indexes|--relationships|--encryption|--database]  Inspect compiled storage.',
   'models:audit        Check all configured models against PostgreSQL.',
   'migration:adopt <module> [--dry-run|--baseline]  Transfer reviewed application storage.',
-  'migration:create [name] [--module id]  Generate a migration against the configured database.',
+  'migration:review [baseline.json] [--database]  Compare schema impact without applying migrations.',
+  'migration:create [name] [--module id | --baseline report.json]  Generate a migration against the configured database.',
   'migrate             Apply pending migrations.',
   'migration:status [--module id]  Report migration history and pending changes.',
   'migration:rollback <owner> <name>  Reverse the latest reviewed owner migration.',
@@ -68,12 +76,15 @@ if (argv[0] === 'models:list') argv[0] = 'models'
 if (argv[0] === 'search' && ['status', 'reindex'].includes(argv[1] ?? '')) argv.splice(0, 2, 'search:' + argv[1])
 const resultFile = process.env.AONIDA_CLI_RESULT
 delete process.env.AONIDA_CLI_RESULT
+const preflight = argv[0] === 'config:validate' && process.env.AONIDA_DEV_PREFLIGHT === '1'
+delete process.env.AONIDA_DEV_PREFLIGHT
 let phase: 'configuration' | 'startup' | 'dashboard' = 'configuration'
 const watchWorker = argv[0] === '__dev-worker'
 const reloadFacades = 76
 const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
-const jsonCommands = new Set(['model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
+const offlineCommands = ['capabilities', 'components', 'docs', 'examples']
+const jsonCommands = new Set([...offlineCommands, 'model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
 const jsonOutput = !watchWorker && argv[0] !== 'management' && (suggestedCommand || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
 const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
@@ -100,6 +111,14 @@ async function run(): Promise<number> {
     return 0
   }
   if (suggestedCommand) throw commandFailure(`Unknown command. Did you mean "${suggestedCommand}"?`)
+  if (offlineCommands.includes(command)) {
+    const { discoverOffline } = await import('./application/offline-search.js')
+    const report = await discoverOffline(command, argv.slice(1), await installedVersion())
+    if (jsonOutput) present(report, 'Catalogue')
+    else if (!report.results.length) console.log(report.status)
+    else for (const entry of report.results) console.log([entry.title, entry.guidance, entry.summary, entry.example].filter(Boolean).join('\n') + '\n')
+    return report.status === 'ok' || report.status === 'no_matches' ? 0 : 1
+  }
   if (jsonOutput && argv.filter(value => value === '--json').length > 1) throw commandFailure('Specify --json only once.')
   if (command === 'model:create' || command === 'module:create') {
     const flags = [...extra]
@@ -132,7 +151,8 @@ async function run(): Promise<number> {
   if (!commands.some(line => line.startsWith(`${command} `))) return (await import('@aonida/cli')).runManagementCLI(argv)
 
   const localPreview = command === 'dev' && argument === '--built'
-  if ((command === 'migration:create' || command === 'types:generate') && argument?.startsWith('-')) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
+  const unnamedReview = command === 'migration:create' && argument === '--baseline' && extra.length === 1 && !!extra[0]
+  if (!unnamedReview && (command === 'migration:create' || command === 'types:generate') && argument?.startsWith('-')) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
   const acceptsArgument = command === 'auth:reset-password' || command === 'references:reindex' || command === 'migration:create' || command === 'migration:recover' || command === 'types:generate' || command === 'jobs:process' || localPreview
   const searchModel = command === 'search:reindex' && extra.length === 1 && argument === '--model' ? extra[0] : undefined
   if ((command === 'search:status' && (argument || extra.length)) || (command === 'search:reindex' && ((argument !== undefined || extra.length) && !searchModel))) {
@@ -140,14 +160,16 @@ async function run(): Promise<number> {
   }
   const moduleName = command === 'migration:status' && argument === '--module' && extra.length === 1 ? extra[0]
     : command === 'migration:create' && extra.length === 2 && extra[0] === '--module' ? extra[1] : undefined
+  const impactFile = unnamedReview ? extra[0] : command === 'migration:create' && argument && extra.length === 2 && extra[0] === '--baseline' ? extra[1] : undefined
   const fieldPath = command === 'models:inspect' && extra.length === 2 && extra[0] === '--field' && !extra[1]?.startsWith('-') ? extra[1] : undefined
   const maintenance = command === 'encryption:rotate' || command === 'encryption:convert' || command === 'encryption:verify'
   if (maintenance ? !argument || (command === 'encryption:convert' ?
       !extra[0] || !['protect','disclose'].includes(extra[1] ?? '') || extra.length > 3 || extra.length === 3 && extra[2] !== '--apply' :
       extra.length > 0 && (command !== 'encryption:rotate' || extra.length !== 1 || extra[0] !== '--apply')) :
       command === 'models:inspect' ? !argument || !fieldPath && (extra.length > 1 || extra.length === 1 && !['--storage','--encryption','--indexes','--relationships','--database'].includes(extra[0]!)) :
+      command === 'migration:review' ? argument?.startsWith('-') || extra.length > 1 || extra.length === 1 && extra[0] !== '--database' :
       command === 'migration:adopt' ? !argument || extra.length > 1 || extra.length === 1 && !['--dry-run','--baseline'].includes(extra[0]!) :
-      moduleName ? false :
+      moduleName || impactFile ? false :
       command === 'migration:rollback' ? (!argument || extra.length !== 1) :
       command === 'search:reindex' ? false :
         (extra.length || argument && !acceptsArgument)) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
@@ -157,7 +179,7 @@ async function run(): Promise<number> {
   if (command === 'dev' && !localPreview && !watchWorker) return watchDevelopment()
   if (watchWorker) {
     const revision = Number(process.env.AONIDA_DEV_REVISION)
-    await recordDevelopment({ phase, ...(Number.isSafeInteger(revision) && revision > 0 ? { revision } : {}) })
+    await recordDevelopment({ phase, ...(Number.isSafeInteger(revision) && revision > 0 ? { revision } : {}) }, root)
   }
   const { Config, migrationOptions, requireProductionLogin } = await import('./application/config.js')
   const [{ compileAppSchema }, { generateContentTypes }, { migrate, postgres }] = await Promise.all([
@@ -196,12 +218,23 @@ async function run(): Promise<number> {
   // method was known. Re-link captured references before starting any services.
   if (watchWorker && changed && imports.length && !restore) return reloadFacades
   const activeModules = (config.modules ?? []).filter(module => module.enabled !== false)
+  const diagnosticModules = [...nativeModules, ...activeModules]
   const discoveryCommand = ['config:validate', 'app:info', 'types:generate', 'build'].includes(command) || watchWorker
   const features = discoveryCommand ? await discoverFeatures({ root, source, config }) : undefined
   if (command === 'build') compileAppSchema(config)
-  const defaults: DashboardDefaults = features ? await writeTranslationCatalogs(root, features) : {}
+  // The supervisor discards this directory even if a candidate is killed mid-write.
+  // Only a serving worker may publish a development manifest and catalogs.
+  const artifactRoot = preflight && resultFile ? dirname(resultFile) : root
+  const defaults: DashboardDefaults = features ? await writeTranslationCatalogs(artifactRoot, features) : {}
   if (features && command !== 'build') {
-    await writeFeatureManifest(root, features.manifest)
+    await writeFeatureManifest(artifactRoot, features.manifest)
+  }
+  const authChecks = ['config:validate', 'app:info', 'doctor'].includes(command ?? '')
+    ? [authenticationSecretCheck(config.authentication?.secret, process.env.NODE_ENV === 'production')] : []
+  const invalidSecret = authChecks.find(check => check.severity === 'error')
+  if (invalidSecret) {
+    present({ diagnostic: invalidSecret, phase: 'configuration', checks: authChecks }, 'Authentication configuration')
+    return 1
   }
   if (process.env.NODE_ENV === 'production' && (command === 'config:validate' || command === 'doctor' || command === 'auth:reset-password')) {
     requireProductionLogin(config)
@@ -209,7 +242,7 @@ async function run(): Promise<number> {
   phase = 'startup'
 
   if (command === 'auth:reset-password') {
-    if (!argument || process.stdin.isTTY || !(config.authentication?.secret ?? process.env.BETTER_AUTH_SECRET)) {
+    if (!argument || process.stdin.isTTY || !authenticationSecret(config.authentication?.secret, false)) {
       throw commandFailure('Operator recovery requires an account email, the configured server secret and password input on stdin.')
     }
     const chunks: Buffer[] = []
@@ -241,7 +274,27 @@ async function run(): Promise<number> {
   }
   if (command === 'config:validate') {
     const schema = compileAppSchema(config)
-    present({ development: await developmentStatus(), checks: [diagnosticCheck('configuration', 'healthy', `Configuration is valid; ${schema.models.length} models and ${activeModules.length} custom modules compiled.`)] }, 'Configuration')
+    // Only the supervisor's private candidate may consult the live schema.
+    if (preflight && (schema.models.length || schema.owners?.length)) {
+      const migration = migrationOptions(config, root)
+      if (schema.owners?.length) {
+        const database = await postgres({ url: migration.url, maintenance: true, migrations: { folder: migration.folder } })
+          .initialize(schema, config.encryption && protection(config.encryption))
+        try {
+          const status = await database.operations!.migrationStatus()
+          if (status.state !== 'up-to-date')
+            throw new OperationError('DATABASE_MIGRATION_ERROR', 'Review registered migration owners before reloading.')
+        } finally { await database.close() }
+      }
+      const { compilePostgresSchema } = await import('./database/postgres/schema.js')
+      const { modelOwner } = await import('./database/postgres/registered-owners.js')
+      const { planSchema } = await import('./database/postgres/migrations.js')
+      const physical = compilePostgresSchema(schema, { includeRetainedModels: true })
+      const models = physical.models.filter(entry => !modelOwner(schema, entry.model.id))
+      if (models.length && (await planSchema({ url: migration.url, schema: { models } }, 'public', physical)).length)
+        throw new OperationError('DATABASE_MIGRATION_ERROR', 'Review and apply the pending model migration before reloading.')
+    }
+    present({ development: await developmentStatus(root), checks: [...authChecks, ...moduleDependencyChecks(diagnosticModules), diagnosticCheck('configuration', 'healthy', `Configuration is valid; ${schema.models.length} models and ${activeModules.length} custom modules compiled.`)] }, 'Configuration')
     return 0
   }
 
@@ -263,6 +316,29 @@ async function run(): Promise<number> {
     return report.database && (report.database.migrations !== 'up-to-date' ||
       report.database.checks.some(item => item.storage !== 'compatible')) ? 1 : 0
   }
+  if (command === 'migration:review') {
+    const { migrationBaseline, migrationChanges, mergesLocales, impactReport } = await import('./database/postgres/impact-plan.js')
+    const schema = compileAppSchema(config)
+    const baseline = migrationBaseline(schema)
+    const previous = argument ? await priorSchema(argument) : undefined
+    if (!previous) {
+      present({ status: 'unresolved', reason: 'Supply a trusted prior migration:review JSON report to compare changes.', baseline }, 'Migration impact')
+      return 2
+    }
+    const plan = migrationChanges(previous, baseline)
+    const required = plan.changes.filter(change => change.risk === 'required')
+    const translations = plan.changes.filter(mergesLocales)
+    let counts, conflicts
+    if (extra[0] === '--database' && (required.length || translations.length)) {
+      const probes = await import('./database/postgres/impact-counts.js')
+      const { url } = migrationOptions(config, root)
+      counts = await probes.measureRequiredFields(url, schema, required)
+      conflicts = await probes.measureTranslationConflicts(url, schema, translations)
+    }
+    const report = impactReport(plan, counts, conflicts)
+    present(jsonOutput ? { ...report, baseline } : report, 'Migration impact')
+    return report.status === 'blocked' ? 1 : report.status === 'unresolved' ? 2 : 0
+  }
   if (command === 'migration:adopt') {
     const schema = compileAppSchema(config)
     const options = migrationOptions(config, root)
@@ -277,16 +353,17 @@ async function run(): Promise<number> {
     const schema = compileAppSchema(config)
     const email = config.providers?.email
     const emailAdapter = email ? ('send' in email ? email : email.adapter) : undefined
-    const storagePurposes = [...new Set(['default', 'media', ...Object.keys(config.providers?.storage ?? {})])].sort()
+    const storageProviders = storageInventory(config.providers?.storage)
     present({
       version: await installedVersion(),
       commands: commandNames,
-      development: await developmentStatus(),
+      development: await developmentStatus(root),
       models: schema.models.map(model => model.id).sort(),
       features: features?.manifest.entries ?? [],
       schema: schema.models.map(model => ({ id: model.id, singleton: model.singleton, localization: model.localization, fields: fieldCatalog(model.fields) })),
       nativeOwners: (await import('./database/postgres/native-owners.js')).nativeOwnerIds,
       dependencies: activeModules.map(module => ({ name: module.name, required: module.modules?.required ?? [], optional: module.modules?.optional ?? [] })),
+      checks: [...authChecks, ...moduleDependencyChecks(diagnosticModules), ...declaredStorageChecks(storageProviders)],
       owners: schema.owners?.map(entry => entry.owner) ?? [],
       modules: activeModules.map(module => module.name).sort(),
       eventSchemas: activeModules.flatMap(module => (module.events ?? []).map(event => ({
@@ -307,7 +384,8 @@ async function run(): Promise<number> {
         .sort((left, right) => left.name.localeCompare(right.name) || left.module.localeCompare(right.module)),
       providers: {
         database: 'postgres',
-        storage: storagePurposes,
+        storage: storageProviders.map(item => item.purpose),
+        storageDetails: storageProviders,
         email: emailAdapter ? (emailAdapter.delivers ? 'configured' : 'non-delivering') : 'console (non-delivering)',
         translation: config.providers?.translation ? 'configured' : 'disabled',
         uploadTransport: config.providers?.upload ? 'configured' : 'disabled',
@@ -359,16 +437,30 @@ async function run(): Promise<number> {
     }
   }
   if (command === 'doctor') {
+    const { referenceIndexProbe, searchRequested } = await import('./application/app-services.js')
     const schema = compileAppSchema(config)
     const migration = migrationOptions(config, root)
     const database = await postgres({ url: migration.url, maintenance: true, migrations: { folder: migration.folder },
-      ...(config.delivery?.outbox ? { outbox: { ...config.delivery.outbox, logger: () => undefined } } : {}) }).initialize(schema, config.encryption && protection(config.encryption))
+      ...(config.delivery?.outbox ? { outbox: { ...config.delivery.outbox, logger: () => undefined } } : {}) }).initialize(schema, config.encryption && protection(config.encryption)).catch(async error => {
+        const failure = diagnostic(error)
+        if (failure.status !== 'unavailable') throw error
+        const checks = [...authChecks, ...moduleDependencyChecks(diagnosticModules),
+          diagnosticCheck('authentication', 'unknown', 'Live account readiness is unverified.'),
+          diagnosticCheck('database', 'unavailable', 'Database initialization failed.', failure.remediation, failure.code),
+          ...await inspectStorage(config.providers?.storage)]
+        present({ database: 'unavailable', schema: 'unknown', project: 'unknown', diagnostic: failure, checks,
+          development: await developmentStatus(root) }, 'Diagnostics')
+        return undefined
+      })
+    if (!database) return 1
     try {
       const email = config.providers?.email
       const emailAdapter = email ? ('send' in email ? email : email.adapter) : undefined
       const storagePurposes = [...new Set(['default', 'media', ...Object.keys(config.providers?.storage ?? {})])].sort()
-      const diagnostics = await collectDiagnostics({
+      const report = await collectDiagnostics({
         database,
+        referenceIndexes: referenceIndexProbe(schema, database),
+        searchRequested: searchRequested(config),
         storageConfigured: true,
         storagePurposes,
         translationConfigured: config.providers?.translation !== undefined,
@@ -376,11 +468,16 @@ async function run(): Promise<number> {
         mediaProcessingConfigured: config.media?.serverProcessor !== undefined,
         uploadTransportConfigured: config.providers?.upload !== undefined,
         registeredModules: activeModules.length,
+        registeredJobs: [...diagnosticModules.flatMap(module => (module.jobs ?? []).map(job => job.name)),
+          'cms.publication.execute', 'cms.content-release.execute'],
+        moduleChecks: moduleDependencyChecks(diagnosticModules),
         registeredWorkflows: activeModules.flatMap(module => module.workflows ?? []).length ?? 0,
         importExportConfigured: activeModules.some(module => module.initializeImportExport !== undefined) ?? false,
         backgroundImportExportConfigured: Boolean(activeModules.some(module => module.initializeImportExport !== undefined) && config.providers?.storage?.private?.durable),
       })
-      const development = await developmentStatus()
+      const checks = [...authChecks, ...report.checks, ...await inspectStorage(config.providers?.storage)]
+      const diagnostics = { ...report, checks }
+      const development = await developmentStatus(root)
       const pending = development.status === 'failed' || development.status === 'starting'
       if (jsonOutput) present({ ...diagnostics, development }, 'Diagnostics')
       else {
@@ -414,6 +511,9 @@ async function run(): Promise<number> {
   if (command === 'migration:status' || command === 'migration:create') {
     const migration = migrationOptions(config, root)
     const schema = compileAppSchema(config)
+    const previous = impactFile ? await priorSchema(impactFile) : undefined
+    if (impactFile && !previous) throw commandFailure('Supply a trusted prior migration:review JSON report.')
+    const impactGuards = previous ? (await import('./database/postgres/impact-guards.js')).requiredFieldGuards(schema, previous) : undefined
     const database = await postgres({ url: migration.url, maintenance: true, migrations: { folder: migration.folder } }).initialize(command === 'migration:create' ? { ...schema, owners: [], retainedOwners: [...(schema.owners ?? []), ...(schema.retainedOwners ?? [])] } : schema, config.encryption && protection(config.encryption))
     let status
     try { status = await database.operations!.migrationStatus() }
@@ -431,7 +531,7 @@ async function run(): Promise<number> {
     if (status.state === 'incompatible' || status.state === 'unavailable' || status.state === 'pending' && (status.applied !== 0 || status.pending !== 1)) {
       throw commandFailure('Apply or resolve existing migrations before generating a new one. Run aonida migration:status.')
     }
-    const files = await createRegisteredMigrations(schema, { ...migration, ...(moduleName && { module: moduleName }), ...(argument ? { name: argument } : {}) })
+    const files = await createRegisteredMigrations(schema, { ...migration, ...(impactGuards && { impactGuards }), ...(moduleName && { module: moduleName }), ...(argument && !unnamedReview ? { name: argument } : {}) })
     for (const file of files) p.log.success(`Created ${file}. Review it before running aonida migrate.`)
     if (!files.length) p.log.info('The compiled schema matches the database. Nothing to generate.')
     return 0
@@ -587,7 +687,7 @@ async function run(): Promise<number> {
     if (watchWorker) {
       const revision = Number(process.env.AONIDA_DEV_REVISION)
       await recordDevelopment({ phase: 'ready', ...(Number.isSafeInteger(revision) && revision > 0
-        ? { revision, activeRevision: revision, workerPid: process.pid } : {}) })
+        ? { revision, activeRevision: revision, workerPid: process.pid } : {}) }, root)
     }
     p.log.info(`aonida. listening on http://127.0.0.1:${port}${config.dashboard.path}`)
     await new Promise<void>(done => {
@@ -598,6 +698,17 @@ async function run(): Promise<number> {
   return 0
 }
 
+async function priorSchema(argument: string) {
+  const { readBaseline } = await import('./database/postgres/impact-plan.js')
+  try {
+    const file = resolve(root, argument)
+    const info = await stat(file)
+    if (info.isFile() && info.size <= 16 * 1024 * 1024)
+      return readBaseline(JSON.parse(await readFile(file, 'utf8'))?.baseline)
+  } catch { /* Missing or malformed evidence cannot establish safety. */ }
+  return undefined
+}
+
 function present(value: unknown, title: string): void {
   if (jsonOutput && resultFile) writeFileSync(resultFile, JSON.stringify(value), { mode: 0o600, flag: 'wx' })
   else if (jsonOutput) console.log(JSON.stringify(value))
@@ -605,7 +716,11 @@ function present(value: unknown, title: string): void {
 }
 
 function diagnostic(error: unknown): ReturnType<typeof diagnosticFromError> {
-  const check = diagnosticFromError(error, root)
+  const check = diagnosticFromError(error, root, phase)
+  if (check.subject === 'remoteMcp') return {
+    ...check, message: 'Remote MCP is unsupported. Local MCP over stdio is independent.',
+    remediation: 'Remove remoteMcp from the configuration and use local stdio.',
+  }
   const catalog = catalogDiagnostic(error)
   if (catalog) return { ...check, code: 'INVALID_CONFIG', message: catalog, remediation: 'Compare the locale file with its English catalog.' }
   const feature = featureDiagnostic(error)
@@ -633,12 +748,12 @@ function diagnostic(error: unknown): ReturnType<typeof diagnosticFromError> {
 }
 
 async function watchDevelopment(): Promise<number> {
-  type Worker = { exited: Promise<number>; close(): Promise<void> }
+  type Worker = { exited: Promise<number>; pid: number; revision: number; close(): Promise<void> }
   let worker: Worker | undefined
   let revision = 0
   const host = new DevelopmentHost<Worker>(async () => {
     if (!revision) revision = 1
-    const process = Bun.spawn([globalThis.process.execPath, '--watch', import.meta.path, '__dev-worker'], {
+    const process = Bun.spawn([globalThis.process.execPath, import.meta.path, '__dev-worker'], {
       cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit',
       env: { ...globalThis.process.env, AONIDA_DEV_SUPERVISOR: String(globalThis.process.pid), AONIDA_DEV_REVISION: String(revision) },
     })
@@ -647,6 +762,7 @@ async function watchDevelopment(): Promise<number> {
     let closing: Promise<void> | undefined
     return {
       exited,
+      pid: process.pid, revision,
       close() {
         if (!closing) {
           if (running) process.kill('SIGTERM')
@@ -657,10 +773,81 @@ async function watchDevelopment(): Promise<number> {
     }
   })
   let changed = false
+  let candidate = 0
+  let candidateTimer: ReturnType<typeof setTimeout> | undefined
+  let cancelCandidate: (() => void) | undefined
   let resumeChange: (() => void) | undefined
   let watchers: ReturnType<typeof watch>[] = []
+  const candidateWork = new Set<Promise<void>>()
   const stop = new AbortController()
-  const shutdown = () => { stop.abort(); resumeChange?.(); void host.active?.resource.close() }
+  const shutdown = () => {
+    stop.abort()
+    if (candidateTimer) clearTimeout(candidateTimer)
+    cancelCandidate?.()
+    resumeChange?.()
+    void host.active?.resource.close()
+  }
+  const validateCandidate = async (requested: number, requestedRevision: number) => {
+    let directory: string | undefined
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    let timedOut = false
+    try {
+      directory = await mkdtemp(join(tmpdir(), 'aonida-dev-candidate-'))
+      const resultFile = join(directory, 'result.json')
+      if (stop.signal.aborted || requested !== candidate) return
+      const environment: NodeJS.ProcessEnv = { ...process.env, AONIDA_CLI_RESULT: resultFile, AONIDA_DEV_PREFLIGHT: '1' }
+      delete environment.AONIDA_DEV_SUPERVISOR
+      const validation = Bun.spawn([process.execPath, fileURLToPath(import.meta.url), 'config:validate', '--json'], {
+        cwd: root, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', env: environment,
+      })
+      cancelCandidate = () => validation.kill('SIGKILL')
+      timeout = setTimeout(() => {
+        timedOut = true
+        validation.kill('SIGKILL')
+      }, 45_000)
+      const exit = await validation.exited
+      clearTimeout(timeout)
+      if (stop.signal.aborted || requested !== candidate) return
+      cancelCandidate = undefined
+      let diagnostic: ReturnType<typeof diagnosticFromError> | undefined
+      let valid = false
+      try {
+        const result = JSON.parse(readFileSync(resultFile, 'utf8'))
+        diagnostic = result.diagnostic
+        valid = result.checks?.some((check: { capability: string; status: string }) =>
+          check.capability === 'configuration' && check.status === 'healthy') === true
+      } catch { /* Missing or malformed output cannot authorize a restart. */ }
+      if (exit !== 0 || !valid || timedOut) {
+        const previous = await developmentStatus(root)
+        if (stop.signal.aborted || requested !== candidate) return
+        const serving = worker && 'activeRevision' in previous &&
+          previous.activeRevision === worker.revision && previous.workerPid === worker.pid
+        await recordDevelopment({
+          phase: 'configuration',
+          code: timedOut ? 'CONFIGURATION_VALIDATION_TIMEOUT' : diagnostic?.code ?? 'CONFIGURATION_INVALID',
+          ...(!timedOut && diagnostic ? { diagnostic } : {}),
+          revision: requestedRevision,
+          ...(serving && worker ? { activeRevision: worker.revision, workerPid: worker.pid } : {}),
+        }, root)
+        return
+      }
+      if (changed) return
+      await recordDevelopment({ phase: 'configuration', revision: requestedRevision }, root)
+      if (stop.signal.aborted || requested !== candidate || changed) return
+      changed = true
+      host.invalidate()
+      resumeChange?.()
+      void host.active?.resource.close()
+    } catch {
+      if (!stop.signal.aborted && requested === candidate) {
+        void recordDevelopment({ phase: 'configuration', code: 'CONFIGURATION_VALIDATION_FAILED', revision: requestedRevision }, root)
+      }
+    } finally {
+      if (timeout) clearTimeout(timeout)
+      if (requested === candidate) cancelCandidate = undefined
+      if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined)
+    }
+  }
   const refreshWatchers = async () => {
     for (const watcher of watchers) watcher.close()
     const moduleRoots = await registeredModuleRoots(source)
@@ -669,16 +856,20 @@ async function watchDevelopment(): Promise<number> {
       const changedPath = file?.toString().replaceAll('\\', '/')
       if (changedPath && /(?:^|\/)(?:\.git|\.aonida|\.tbd|node_modules)(?:\/|$)/.test(changedPath)) return
       if (changedPath && !(/\.([cm]?[jt]sx?|json)$|(?:^|\/)\.env(?:\.|$)/.test(changedPath))) return
-      // Bun watches server imports and Vite handles browser HMR. Restart only for
-      // discovery inputs, or for any repair while a failed worker is waiting.
-      if (worker && changedPath && !developmentChangeRequiresWorkerRestart(changedPath)) return
       if (changed) return
-      changed = true
+      if (worker && changedPath && !developmentChangeRequiresWorkerRestart(changedPath)) return
+      candidate++
       revision++
-      void recordDevelopment({ phase: 'configuration', revision })
-      host.invalidate()
-      resumeChange?.()
-      void host.active?.resource.close()
+      cancelCandidate?.()
+      if (candidateTimer) clearTimeout(candidateTimer)
+      const requested = candidate
+      const requestedRevision = revision
+      candidateTimer = setTimeout(() => {
+        candidateTimer = undefined
+        const work = validateCandidate(requested, requestedRevision)
+        candidateWork.add(work)
+        void work.then(() => candidateWork.delete(work), () => candidateWork.delete(work))
+      }, 100)
     }))
   }
   process.once('SIGINT', shutdown)
@@ -702,7 +893,7 @@ async function watchDevelopment(): Promise<number> {
       if (changed) continue
       if (invalidateDevelopmentHostAfterFacadeReload(exit, reloadFacades, () => host.invalidate())) {
         revision++
-        void recordDevelopment({ phase: 'configuration', revision })
+        void recordDevelopment({ phase: 'configuration', revision }, root)
         continue
       }
       if (exit !== 75) return exit
@@ -713,8 +904,10 @@ async function watchDevelopment(): Promise<number> {
     }
     return 0
   } finally {
-    await host.close()
     for (const watcher of watchers) watcher.close()
+    shutdown()
+    await Promise.allSettled(candidateWork)
+    await host.close()
     process.off('SIGINT', shutdown)
     process.off('SIGTERM', shutdown)
   }
@@ -741,7 +934,7 @@ async function isolatedInspection() {
     const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...argv, ...(jsonOutput ? [] : ['--json'])], {
       env: { ...process.env, AONIDA_CLI_RESULT: file }, stdio: 'ignore', timeout: 45_000, killSignal: 'SIGKILL',
     })
-    if (child.status !== 0 && child.status !== 1) throw commandFailure('Inspection failed.')
+    if (child.status !== 0 && child.status !== 1 && !(command === 'migration:review' && child.status === 2)) throw commandFailure('Inspection failed.')
     const result = JSON.parse(readFileSync(file, 'utf8'))
     if (jsonOutput) console.log(JSON.stringify(result))
     else if (result.diagnostic) present(result.diagnostic, 'Diagnostics')
@@ -754,7 +947,7 @@ try {
   const modelInspection = command === 'models:inspect' || command === 'models' || command === 'models:audit'
   const help = argument === '--help' || argument === '-h'
   const isolated = modelInspection && (jsonOutput || !help) ||
-    jsonOutput && ['config:validate', 'app:info', 'doctor', 'migration:status', 'migration:adopt'].includes(command ?? '')
+    jsonOutput && ['config:validate', 'app:info', 'doctor', 'migration:status', 'migration:adopt', 'migration:review'].includes(command ?? '')
   const exitCode = isolated && !resultFile ? await isolatedInspection() : await run()
   // Bun's watch loop remains active after the application has closed its resources.
   if (watchWorker) process.exit(exitCode)
@@ -763,13 +956,16 @@ try {
   const result = diagnostic(error)
   if (watchWorker) {
     const revision = Number(process.env.AONIDA_DEV_REVISION)
-    await recordDevelopment({ phase, code: result.code,
-      ...(Number.isSafeInteger(revision) && revision > 0 ? { revision } : {}) })
+    await recordDevelopment({ phase, code: result.code, diagnostic: result,
+      ...(Number.isSafeInteger(revision) && revision > 0 ? { revision } : {}) }, root)
   }
-  if (jsonOutput) present({ diagnostic: result, phase, development: await developmentStatus() }, 'Diagnostics')
+  if (jsonOutput) present({ diagnostic: result, phase, development: await developmentStatus(root) }, 'Diagnostics')
   else {
     p.log.error(`${result.code}: ${result.message}`)
     if (result.subject) p.log.message(`Declaration: ${result.subject}`)
+    if (result.owner) p.log.message(`Owner: ${result.owner}`)
+    if (result.declarationPath) p.log.message(`Declaration: ${result.declarationPath}`)
+    if (result.dependencyChain) p.log.message(`Dependency: ${result.dependencyChain.join(' → ')}`)
     if (result.suggestion) p.log.message(`Did you mean "${result.suggestion}"?`)
     if (result.causeCode) p.log.message(`Cause: ${result.causeCode}`)
     if (result.location) {

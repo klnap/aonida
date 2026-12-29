@@ -1,3 +1,4 @@
+import { isMainThread, Worker } from 'node:worker_threads'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { relative, resolve, sep } from 'node:path'
@@ -42,7 +43,29 @@ export function mergeDashboardDefaults(defaults: Locales, explicit: Locales = {}
   return result
 }
 
+type CatalogResult = { defaults: DashboardDefaults } | { diagnostic?: string }
+
+// Bun --watch tracks dynamic imports even when Vite handles the edit. Keep the
+// validation graph out of the serving process, including dictionary helpers.
+async function developmentCatalogs(root: string, discovery: FeatureDiscovery) {
+  const script = import.meta.url.endsWith('.ts') ? './translation-worker.ts' : './translation-worker.js'
+  const worker = new Worker(new URL(script, import.meta.url), { workerData: { root, discovery } })
+  try {
+    const result = await new Promise<CatalogResult>((resolve, reject) => {
+      worker.once('message', resolve)
+      worker.once('error', reject)
+      worker.once('exit', () => reject(new Error('Catalog validation stopped before completion.')))
+    })
+    if ('defaults' in result) return result.defaults
+    throw invalidCatalog(result.diagnostic ?? 'Dashboard translations could not be loaded.')
+  } finally {
+    await worker.terminate()
+  }
+}
+
 export async function writeTranslationCatalogs(root: string, discovery: FeatureDiscovery): Promise<DashboardDefaults> {
+  if (isMainThread && process.env.AONIDA_DEV_SUPERVISOR && discovery.resolved.some(entry => entry.channel === 'dashboard'))
+    return developmentCatalogs(root, discovery)
   const defaults: DashboardDefaults = Object.create(null)
   const target = resolve(root, '.aonida')
   await mkdir(target, { recursive: true })

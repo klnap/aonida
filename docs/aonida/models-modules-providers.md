@@ -336,6 +336,8 @@ Browser processing, media storage, upload transport, and optional server process
 
 Assign `createServerMediaProcessor(...)` from `aonida/media/server-processing` to `media.serverProcessor` to enable explicit server conversion. Browser processing remains the default. Image processing uses the optional Sharp dependency. Audio, video and poster processing use administrator-provisioned FFmpeg and ffprobe executables. Cancellation observed before the processor returns prevents rendition creation. Once persistence begins, check the stored result before retrying. Processing policy belongs to `media`; storage and upload transport remain independent provider selections.
 
+Each server processor instance accepts one conversion or poster capture at a time. A busy instance rejects the next call immediately. Reuse the instance across requests. Two instances in each of three workers can run six operations at once. Budget for source and output buffers, native image allocations, FFmpeg or ffprobe memory and temporary files across all active instances.
+
 The server image processor accepts up to 25 MiB and limits both decoded input and resized output to 20 megapixels. It applies embedded orientation and requested rotation before cropping. Output uses sRGB without the original metadata. The original remains unchanged. Video output requires even dimensions. When only one dimension is specified, the other rounds to the nearest even pixel.
 
 Existing media and renditions retain their stored provider IDs and object keys. Keep the existing provider ID and backend when updating the configuration. If an installation has media on several providers, move those objects and update their references before switching to a single provider.
@@ -351,7 +353,8 @@ The built-in direct upload path remains the default. Configure a compatible adap
 Use Cases include resuming a large video after a laptop reconnects, retrying only missing archive parts after a network interruption, and cancelling a draft upload before its asset is visible.
 
 ```ts
-import { Config, s3Storage } from 'aonida'
+import { Config } from 'aonida'
+import { s3Storage } from 'aonida/storage/s3'
 
 const config = Config({
   models: [asset],

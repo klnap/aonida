@@ -1,8 +1,26 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { test } from 'vite-plus/test'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { consumerModuleName, directoryFootprint } from './packed-readiness.mjs'
 
 const script = new URL('./model-scale.mjs', import.meta.url).pathname
+const schemaScript = new URL('./model-scale-schema.mjs', import.meta.url).pathname
+
+test('packed consumer measurements report installed file bytes and hide local paths in module names', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'aonida-scale-footprint-'))
+  try {
+    mkdirSync(join(directory, 'node_modules', '@scope', 'package'), { recursive: true })
+    writeFileSync(join(directory, 'node_modules', '@scope', 'package', 'index.js'), 'export {}')
+    writeFileSync(join(directory, 'consumer.mjs'), 'import "@scope/package"')
+    assert.deepEqual(directoryFootprint(join(directory, 'node_modules')), { bytes: 9, files: 1 })
+    assert.equal(consumerModuleName(new URL('file://' + join(directory, 'node_modules/@scope/package/index.js')).href, directory), '@scope/package')
+    assert.equal(consumerModuleName(new URL('file://' + join(directory, 'consumer.mjs')).href, directory), 'consumer')
+    assert.equal(consumerModuleName('node:fs', directory), undefined)
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+})
 
 test('records an invalid compiler sample instead of losing the failed case', () => {
   const child = spawnSync(process.execPath, [script, '--sample', '10', 'minimal', 'unknown-export', '1'], {
@@ -21,6 +39,27 @@ test('records an invalid compiler sample instead of losing the failed case', () 
   assert.equal(result.artifactBytes, null)
   assert.equal(result.failedSamples[0].phase, 'harness')
   assert.match(result.failedSamples[0].diagnostics[0].message, /exportMode/)
+  assert.deepEqual(result.runtime, { status: 'not-requested' })
+})
+
+test('marks runtime measurements unavailable without a disposable PostgreSQL fixture', () => {
+  const env = { ...process.env }
+  delete env.AONIDA_TEST_POSTGRES_ADMIN_URL
+  const child = spawnSync(process.execPath, [script, '--runtime', '10', 'nested', '1'], { encoding: 'utf8', env })
+  assert.equal(child.status, 0, child.stderr)
+  const result = JSON.parse(child.stdout)
+  assert.equal(result.status, 'unavailable')
+  assert.equal(result.profile, 'api-host')
+  assert.equal(result.failedPhase, 'database-configuration')
+  assert.equal(result.code, 'RUNTIME_DATABASE_UNAVAILABLE')
+  assert.match(result.fixtureHash, /^[a-f0-9]{64}$/)
+  assert.equal(result.inputHash, result.fixtureHash)
+  assert.equal(result.sample, 1)
+  assert.equal(result.sampleCount, 1)
+  assert.deepEqual(result.processIdentity, { pid: result.pid, state: 'cold' })
+  const repeated = spawnSync(process.execPath, [script, '--runtime', '10', 'nested', '1'], { encoding: 'utf8', env })
+  assert.equal(repeated.status, 0, repeated.stderr)
+  assert.equal(JSON.parse(repeated.stdout).fixtureHash, result.fixtureHash)
 })
 
 test('rejects invalid matrix settings before starting child compilers', () => {
@@ -28,3 +67,25 @@ test('rejects invalid matrix settings before starting child compilers', () => {
   assert.notEqual(child.status, 0)
   assert.match(child.stderr, /sizes must be positive integers/)
 })
+
+test('rejects invalid runtime profile sizes before starting profile processes', () => {
+  const child = spawnSync(process.execPath, [script, '--runtime-sizes', '0'], { encoding: 'utf8' })
+  assert.notEqual(child.status, 0)
+  assert.match(child.stderr, /runtime-sizes must be positive integers/)
+})
+
+test('refuses non-generated, non-loopback, and option-bearing schema targets before connecting', () => {
+  const targets = [
+    'postgresql://bench:bench@127.0.0.1:1/not-generated',
+    'postgresql://bench:bench@0.0.0.0:1/aonida_test_0123456789abcdef0123456789abcdef',
+    'postgresql://bench:bench@127.0.0.1:1/aonida_test_0123456789abcdef0123456789abcdef?search_path=public',
+    'postgresql://bench:bench@127.0.0.1:1/aonida_test_0123456789abcdef0123456789abcdef#unsafe',
+  ]
+  for (const target of targets) {
+    const child = spawnSync('bun', [schemaScript, '10', 'minimal'], {
+      encoding: 'utf8', env: { ...process.env, AONIDA_SCALE_DATABASE_URL: target },
+    })
+    assert.equal(child.status, 2, child.stderr)
+    assert.match(child.stderr, /generated loopback test database without URL query or fragment/)
+  }
+}, 20_000)

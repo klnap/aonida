@@ -16,6 +16,8 @@ import assert from 'node:assert/strict'
 
 const run = promisify(execFile)
 const root = await mkdtemp(join(tmpdir(), 'aonida-consumers-'))
+const removedAuth = /["'`](?:better-auth(?:[/@"'`])|@better-auth\/)/
+assert.doesNotMatch(await readFile('bun.lock', 'utf8'), removedAuth, 'Removed Auth dependency in locked graph')
 const packages = new Map()
 const requests = new Set()
 const publicNames = new Set(['@t3-oss/env-core'])
@@ -166,7 +168,7 @@ try {
     if (manager === 'bun') await installedExports(options)
     if (manager === 'bun') await installedProjection(cwd)
     if (manager === 'bun') await installedFacades(cwd)
-    // Check nested and isolated layouts too. Optional OAuth must require an explicit install.
+    // The native runtime must stay free of provider packages in nested and isolated layouts.
     const tree = await readdir(join(cwd, 'node_modules'), { recursive: true })
     assert.deepEqual(tree.filter(path => /(?:^|[\\/])(?:better-auth|@better-auth[\\/][^\\/]+)[\\/]package\.json$/.test(path)), [])
     for (const [name, { manifest }] of packages) {
@@ -175,6 +177,12 @@ try {
       )
       assert.equal(installed.version, manifest.version)
       assert.equal(installed.name, name)
+      assert.doesNotMatch(JSON.stringify(installed), removedAuth, name + ' declares a removed Auth package')
+      const directory = join(cwd, 'node_modules', name)
+      for (const path of await readdir(directory, { recursive: true })) {
+        if (!/\.(?:d\.[cm]?ts|[cm]?js)$/.test(path) || path.split(sep).includes('node_modules')) continue
+        assert.doesNotMatch(await readFile(join(directory, path), 'utf8'), removedAuth, name + '/' + path)
+      }
     }
     await run(join(cwd, 'node_modules/.bin/create-aonida'), ['starter', '--no-install'], options)
     const starter = join(cwd, 'starter')
@@ -197,6 +205,19 @@ try {
     const check = () => run(cli, ['agents:update', '--check'], { ...options, cwd: starter })
     await check()
     const version = packages.get('aonida').manifest.version
+    const catalogueFiles = []
+    if (manager === 'bun') {
+      const catalogue = JSON.parse((await run(cli, ['capabilities', '--json'], options)).stdout)
+      assert.equal(catalogue.packageVersion, version)
+      assert.equal(catalogue.status, 'ok')
+      for (const id of ['media.upload', 'operations.protected-mutation', 'dashboard.data-table'])
+        assert.ok(catalogue.results.some(entry => entry.id === id), id)
+      for (const entry of catalogue.results) {
+        const file = 'catalogue-' + catalogueFiles.length + '.tsx'
+        await writeFile(join(cwd, file), entry.example)
+        catalogueFiles.push(file)
+      }
+    }
     assert.equal(
       JSON.parse(await readFile(join(starter, 'package.json'), 'utf8')).dependencies.aonida,
       version,
@@ -395,6 +416,8 @@ createClient({})
           mode,
           '--module',
           mode === 'Bundler' ? 'ESNext' : mode,
+          '--jsx', 'react-jsx',
+          ...catalogueFiles,
           'consumer.mts',
           'app.config.ts',
           'query.mts',

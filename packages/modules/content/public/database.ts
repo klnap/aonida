@@ -7,6 +7,7 @@ import type { ProjectLocalizationState } from "aonida/database"
 export type ContentQuery = ContentQueryPlan['queries'][number]
 
 export interface ContentReadContext {
+  readonly observe?: (event: string, outcome: string, durationMs: number, count?: number) => void
   readonly allowsLocale?: (model: string, code: string) => boolean
   readonly signal?: AbortSignal | undefined
   readonly deadline: number

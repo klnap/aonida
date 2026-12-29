@@ -4,7 +4,7 @@ import type {
   DashboardPlanEntry,
 } from './dashboard-actions.js'
 import { dashboardPlanTarget, isUnknownBuiltinTarget, targetKind } from './plan-targets.js'
-import { positionEntries } from './slots.js'
+import { positionPlanEntries } from './slots.js'
 
 export interface CompiledDashboardPlanEntry extends DashboardPlanEntry {
   readonly owner: string
@@ -129,7 +129,7 @@ export function compileDashboardPlan(
     visited.add(name)
   }
   for (const target of edges.keys()) visit(target)
-  const ordered = positionEntries(entries.map((entry) => ({ ...entry, id: entry.identity })))
+  const ordered = positionPlanEntries(entries.map((entry) => ({ ...entry, id: entry.identity })))
   const byTarget = new Map<string, CompiledDashboardPlanEntry[]>()
   for (const entry of ordered) {
     const source = byTarget.get(entry.target) ?? []

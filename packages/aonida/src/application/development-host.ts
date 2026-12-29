@@ -27,21 +27,26 @@ export class DevelopmentHost<T extends DevelopmentResource> {
     signal?.throwIfAborted()
     if (this.#closing) throw new Error('Development host is closed.')
     if (this.#active?.revision === this.#revision) return this.#active
-    if (!this.#pending) {
+    let pending = this.#pending
+    if (!pending) {
       if (!this.#revision) this.invalidate()
       const revision = this.#revision
-      const pending = this.#prepare(revision).finally(() => {
-        this.#work.delete(pending)
+      // Startup can synchronously re-enter acquire, invalidate or close.
+      const candidate = Promise.withResolvers<Generation<T> | undefined>()
+      pending = candidate.promise.finally(() => {
+        this.#work.delete(candidate.promise)
         if (this.#pending === pending) this.#pending = undefined
       })
       this.#pending = pending
-      this.#work.add(pending)
+      this.#work.add(candidate.promise)
+      candidate.resolve(this.#prepare(revision))
     }
-    if (!signal) return this.#pending
+    if (!signal) return pending
     const cancelled = Promise.withResolvers<never>()
     const abort = () => cancelled.reject(signal.reason)
-    signal.addEventListener('abort', abort, { once: true })
-    try { return await Promise.race([this.#pending, cancelled.promise]) }
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
+    try { return await Promise.race([pending, cancelled.promise]) }
     finally { signal.removeEventListener('abort', abort) }
   }
 
@@ -55,14 +60,14 @@ export class DevelopmentHost<T extends DevelopmentResource> {
     const generation = { revision, resource }
     this.#active = generation
     if (previous) await previous.resource.close()
-    return this.#active === generation ? generation : undefined
+    return this.#active === generation && revision === this.#revision ? generation : undefined
   }
 
   close() {
     if (!this.#closing) {
       const current = this.#active
       this.#active = undefined
-      this.#closing = Promise.allSettled([...this.#work, current?.resource.close()]).then(() => undefined)
+      this.#closing = Promise.allSettled([...this.#work, Promise.resolve().then(() => current?.resource.close())]).then(() => undefined)
     }
     return this.#closing
   }

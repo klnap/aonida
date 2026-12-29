@@ -47,15 +47,82 @@ export const EditorialFields = createContext<{
 } | null>(null)
 
 export function editorialField(root: HTMLElement, key: string): HTMLElement | undefined {
-  return [...root.querySelectorAll<HTMLElement>('[data-editorial-field]')].find(field => field.dataset.editorialField === key)
+  const fields = [...root.querySelectorAll<HTMLElement>('[data-editorial-field]')]
+  if (!key.includes('#media:')) return fields.find(field => field.dataset.editorialField === key)
+  let identity: unknown
+  try { identity = JSON.parse(key) } catch { return undefined }
+  if (!Array.isArray(identity)) return undefined
+  const marker = identity.at(-1)
+  if (typeof marker !== 'string' || !marker.startsWith('#media:'))
+    return fields.find(field => field.dataset.editorialField === key)
+  const id = marker.slice('#media:'.length)
+  if (!id) return undefined
+  const parent = JSON.stringify(identity.slice(0, -1))
+  const matches = fields.filter(field => field.dataset.editorialField === parent)
+    .flatMap(field => [...field.querySelectorAll<HTMLElement>('[data-editorial-node]')])
+    .filter(node => node.dataset.editorialNode === id)
+  return matches.length === 1 ? matches[0] : undefined
 }
 
-export function revealEditorialField(field: HTMLElement, block: ScrollLogicalPosition = 'center'): boolean {
+export interface MediaOccurrenceDestination {
+  readonly model: string
+  readonly id: string
+  readonly kind: 'asset' | 'poster'
+}
+
+export function mediaOccurrenceTargetMatches(field: HTMLElement, target: MediaOccurrenceDestination): boolean {
+  return target.kind === 'poster'
+    ? field.dataset.editorialPosterModel === target.model && field.dataset.editorialPosterId === target.id
+    : field.dataset.editorialMediaModel === target.model && field.dataset.editorialMediaId === target.id
+}
+
+export function nearestEditorialField(root: HTMLElement, key: string): HTMLElement | undefined {
+  let identity: unknown
+  try { identity = JSON.parse(key) } catch { return undefined }
+  if (!Array.isArray(identity) || identity.length < 3) return undefined
+  for (let length = identity.length - 1; length >= 2; length--) {
+    const candidate = editorialField(root, JSON.stringify(identity.slice(0, length)))
+    if (candidate) return candidate
+  }
+  return undefined
+}
+
+/** A lazy rich-text editor may mount after the initial navigation frame. */
+export function scheduleEditorialReveal(root: HTMLElement | null, key: string, reveal: () => void) {
+  let frame: number
+  let observer: MutationObserver | undefined
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  const parent = root && key.includes('#media:') && nearestEditorialField(root, key)
+  const schedule = () => {
+    observer?.disconnect()
+    clearTimeout(timeout)
+    frame = requestAnimationFrame(reveal)
+  }
+  if (parent && !parent.querySelector('[data-editorial-rich-text-ready]')) {
+    observer = new MutationObserver(() => {
+      if (parent.querySelector('[data-editorial-rich-text-ready]')) schedule()
+    })
+    observer.observe(parent, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-editorial-rich-text-ready'] })
+    timeout = setTimeout(schedule, 3000)
+  } else schedule()
+  return () => {
+    observer?.disconnect()
+    clearTimeout(timeout)
+    if (frame !== undefined) cancelAnimationFrame(frame)
+  }
+}
+
+export function revealEditorialField(field: HTMLElement, block: ScrollLogicalPosition = 'center', focus: 'control' | 'container' = 'control'): boolean {
   const hidden = field.closest<HTMLElement>('[hidden]')
   if (hidden && !hidden.matches('[role="tabpanel"][data-editorial-tab-panel]')) return false
   if (field instanceof HTMLDetailsElement) field.open = true
   for (let ancestor = field.parentElement; ancestor; ancestor = ancestor.parentElement) {
     if (ancestor instanceof HTMLDetailsElement) ancestor.open = true
+  }
+  if (focus === 'container') {
+    field.scrollIntoView({ block })
+    field.focus({ preventScroll: true })
+    return true
   }
   const itemSummary = field.hasAttribute('data-editorial-item')
     ? field.querySelector<HTMLElement>(':scope > details > summary')

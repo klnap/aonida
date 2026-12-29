@@ -602,8 +602,10 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
           const targets = ids as readonly string[]
           // A catalog decision already covers the entire requested model set.
           for (const id of operation === 'listMedia' ? targets.slice(0, 1) : new Set(targets)) {
-            const decision = authorizeMediaAccess(models, current, operation, id, targets)
-            if (!decision.allowed) throw new OperationError('RECORD_ACCESS_DENIED', decision.reason)
+            for (const grant of operation === 'downloadMediaHistory' ? ['downloadMediaFile', 'updateMediaMetadata'] : [operation]) {
+              const decision = authorizeMediaAccess(models, current, grant, id, targets)
+              if (!decision.allowed) throw new OperationError('RECORD_ACCESS_DENIED', decision.reason)
+            }
           }
         }
         return work(context)
@@ -768,7 +770,12 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       },
       listVisual: (input, options) => mediaCall(options, 'listMedia', [input.model], context => services.media.listVisual({ ...input, context })),
       signRead: (input, options) => mediaCall(options, 'downloadMediaFile', [input.model], context => services.media.signRead({ ...input, context })),
-      get: (input, options) => mediaCall(options, 'downloadMediaFile', [input.model], context => services.media.get({ ...input, context })),
+      replace: (input, options) => mediaCall(options, 'updateMediaMetadata', [input.model], context => services.media.replace({ ...input, context })),
+      get: (input, options) => {
+        const request = { ...input }
+        const operation = request.sourceVersion === undefined ? 'downloadMediaFile' : 'downloadMediaHistory'
+        return mediaCall(options, operation, [request.model], context => services.media.get({ ...request, context }))
+      },
       stat: (input, options) => mediaCall(options, 'getMediaMetadata', [input.model], context => services.media.stat({ ...input, context })),
       inspect: (input, options) => mediaCall(options, 'getMediaMetadata', [input.model], context => services.media.inspect({ ...input, context })),
       usage: (input, options) => mediaCall(options, 'getMediaUsage', [input.model], context => services.media.usage({ ...input, context })),

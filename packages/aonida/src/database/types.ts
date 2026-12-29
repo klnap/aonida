@@ -87,6 +87,8 @@ export interface DatabaseAdapter {
   readonly operations?: {
     /** Rejects when the database cannot answer a trivial query within its bound. */
     ping(): Promise<void>
+    /** Null when the projection is neither requested nor installed. */
+    searchStatus?(required: boolean): Promise<{ prepared: boolean; ready: boolean; pending: number; model?: string | undefined } | null>
     /** Compares the application's migration manifest with the recorded history. Unavailable when no manifest was supplied. */
     migrationStatus(): Promise<MigrationStatus>
   }

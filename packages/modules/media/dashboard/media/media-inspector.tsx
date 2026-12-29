@@ -19,6 +19,7 @@ import { MediaPlayer } from '@aonida/modules/media/ui'
 import { useDashboardLayout } from 'aonida/dashboard/layouts/use-dashboard-layout.js'
 import type { LayoutDefinition } from 'aonida/dashboard/layouts/types.js'
 import type { ReactNode } from 'react'
+import { mediaOccurrenceDestination } from './media-usage-path.js'
 
 const mediaInspectorLayout: LayoutDefinition = {
   id: 'dashboard.media.inspector', zones: [{ id: 'main' }], entries: [
@@ -202,17 +203,22 @@ function MediaReferences({ client, asset, bootstrap, suspended = false }: { clie
         <MediaGraph incoming label={asset.model} root={asset.model + '/' + asset.id} active={active} select={setActive}
           entries={data.docs.map(ref => ({ model: asset.model, id: asset.id, sourceModel: ref.model, sourceId: ref.id, sourceTitle: ref.title ?? ref.id, path: ref.path }))} />
       </Suspense>}
-      <ul>{data.docs.map((ref, index) => {
+      <ul>{data.docs.map(ref => {
         if (active && active !== ref.model + '/' + ref.id) return null
         const model = bootstrap.models.find(item => item.id === ref.model)
         const label = ref.title ?? ref.id
         const locale = ref.locale ?? (model?.localization === 'none' ? undefined : bootstrap.defaultLocale)
         const search = { ...(locale ? { locale } : {}), stage: ref.scope === 'published' ? 'published' as const : 'draft' as const }
-        return <li key={JSON.stringify([ref.model, ref.id, ref.recordId, ref.scope, ref.path, index])}>
+        const destination = model && mediaOccurrenceDestination(model, ref.path, ref.locale)
+        const parameters = new URLSearchParams()
+        if (destination) parameters.set('field', JSON.stringify(destination.field))
+        if (destination?.gallery || destination?.richText) parameters.set('media', JSON.stringify([asset.model, asset.id, ref.poster ? 'poster' : 'asset']))
+        const hash = parameters.toString()
+        return <li key={ref.occurrenceId}>
           <div>{model && ref.scope !== 'revision' ? model.upload ?
             <Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(ref.model, ref.id) }}>{label}</Link> : model.singleton ?
-            <Link to={dashboardRoutes.model} params={{ model: ref.model }} search={search}>{label}</Link> :
-            <Link to={dashboardRoutes.document} params={{ model: ref.model, id: ref.id }} search={search}>{label}</Link> : <strong className="font-normal">{label}</strong>}</div>
+            <Link to={dashboardRoutes.model} params={{ model: ref.model }} search={search} {...(hash ? { hash } : {})}>{label}</Link> :
+            <Link to={dashboardRoutes.document} params={{ model: ref.model, id: ref.id }} search={search} {...(hash ? { hash } : {})}>{label}</Link> : <strong className="font-normal">{label}</strong>}</div>
           <small>{model?.label ?? ref.model} · {ref.locale?.toUpperCase() ?? t('media.shared')} · {ref.poster ? `${t('media.poster')} · ` : ''}{t(`media.scopes.${ref.scope}`)}</small>
           <code>{ref.path}</code>
           {ref.scope === 'revision' && <small>{t('media.revision', { id: ref.recordId })}</small>}

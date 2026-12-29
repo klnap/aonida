@@ -6,7 +6,6 @@ import { AccessManagement } from './access/access-management.js'
 import { AccessTokens } from './account/access-tokens.js'
 import { TeamsManagement } from './access/teams-management.js'
 import { AuthenticationFlow } from './authentication/authentication-screens.js'
-import { OAuthConsent } from './authentication/oauth-consent.js'
 const pages = [
   { id: 'account-settings', path: '/account', label: 'Account', labelKey: 'account.title', icon: dashboardIcons.navigation.account, component: AccountSettings },
   { id: 'access-management', path: '/access-management', label: 'Access Management', icon: dashboardIcons.navigation.account, component: AccessManagement, settings: { group: 'access', order: 10 }, administratorOnly: true },
@@ -20,7 +19,7 @@ const extension: DashboardExtension = DashboardExtension({
   id: 'auth',
   slots: { 'sidebar.footer': { id: 'account', component: AccountMenu } },
   pages,
-  views: { AuthenticationFlow, OAuthConsent },
+  views: { AuthenticationFlow },
 })
 
 export default extension

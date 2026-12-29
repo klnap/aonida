@@ -79,6 +79,7 @@ type RunLocalTransaction = LocalAPI['transaction']
 
 type PublicSnapshot = ReadonlyMap<string | null, JsonValue>
 interface ModelOperationServices {
+  readonly trace?: import('../logging.js').Logger
   hookJobs(store: DatabaseTransaction['jobs'], after: AfterCommit[]): OperationHookContext['jobs']
   persistRedirects(db: DatabaseTransaction, model: string, transitions: readonly RedirectPathTransition[]): Promise<void>
   readonly options: import("../../../modules/content/public/types.js").ContentAPIOptions
@@ -521,7 +522,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       acceptSavepoint(queue!, localAfter)
       return result
     }
-    return runTransaction(requireDatabase(), work)
+    return runTransaction(requireDatabase(), work, services?.trace)
   }
 
   const runTrackedMutation = async <T, I extends { readonly model: string; readonly id?: string; readonly locale?: string; readonly context?: import('../../../modules/content/types.js').OperationContext }>(action: string, input: I, work: (connection: DatabaseTransaction, after: AfterCommit[], trackedInput: I) => Promise<T>, connection?: DatabaseTransaction, queue?: AfterCommit[], emitOutbox = true): Promise<T> => runMutation(async (db, after) => {
@@ -1400,7 +1401,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
   })
 
   const withTransaction: RunLocalTransaction = callback => runTransaction(requireDatabase(), (connection, after) =>
-    settleTransactionWork(makeAPI(connection, after), transaction => callback(transaction, connection)))
+    settleTransactionWork(makeAPI(connection, after), transaction => callback(transaction, connection)), services?.trace)
   const publicAPI: LocalAPI = Object.assign(makeAPI(), {
     transaction<T>(callback: (transaction: LocalTransactionAPI, database: DatabaseTransaction) => Promise<T>): Promise<T> {
       return withTransaction((transaction, database) => callback(transaction, database))
@@ -2361,18 +2362,59 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       if (!observedTrash) throw new OperationError('OPERATION_NOT_FOUND', 'The document is no longer in Trash.')
     }
     if (input.operation === 'publish' || input.operation === 'publish-all') {
+      let candidateSnapshot = snapshot
+      let candidateRevision: Awaited<ReturnType<typeof authorizedRevision>> | undefined
+      let candidateSharedRevision: Awaited<ReturnType<typeof authorizedRevision>> | undefined
+      if (input.revisionId !== undefined) {
+        if (input.operation !== 'publish' || !model.lifecycle.revisions || model.localization !== 'none' && !input.locale) {
+          throw new OperationError('INVALID_REVISION', 'A retained publication source requires a revision-enabled model and one selected locale.')
+        }
+        assertRevisionId(input.revisionId)
+        candidateRevision = await authorizedRevision(db, model, { model: model.id, id: input.id, revisionId: input.revisionId, ...(input.context ? { context: input.context } : {}) })
+        const revisionLocale = model.localization === 'none' ? undefined : input.locale
+        if (!candidateRevision?.snapshot || candidateRevision.locale !== revisionLocale || candidateRevision.operation === 'unpublish' || candidateRevision.version > (snapshot.working.version ?? 1)) {
+          throw new OperationError('INVALID_REVISION', 'The selected revision is unavailable for this document and locale.')
+        }
+      }
+      if (input.sharedRevisionId !== undefined) {
+        if (input.operation !== 'publish' || !model.lifecycle.revisions || model.localization === 'none') {
+          throw new OperationError('INVALID_REVISION', 'A shared historical source requires a revision-enabled localized model.')
+        }
+        assertRevisionId(input.sharedRevisionId)
+        candidateSharedRevision = await authorizedRevision(db, model, { model: model.id, id: input.id, revisionId: input.sharedRevisionId, ...(input.context ? { context: input.context } : {}) })
+        if (!candidateSharedRevision?.snapshot || candidateSharedRevision.operation === 'unpublish' || candidateSharedRevision.version > (snapshot.working.version ?? 1)) {
+          throw new OperationError('INVALID_REVISION', 'The selected shared revision is unavailable for this document.')
+        }
+      }
+      if (candidateRevision || candidateSharedRevision) {
+        const revisionLocale = input.locale
+        const localized = candidateRevision
+          ? model.localization === 'none' ? candidateRevision.snapshot : projectFieldScope(model.fields, candidateRevision.snapshot, 'localized')
+          : snapshot.locales.find(variant => variant.locale === revisionLocale)?.working?.data ?? {}
+        const sharedRevision = candidateSharedRevision ?? (input.includeShared ? candidateRevision : undefined)
+        const shared = sharedRevision ? projectFieldScope(model.fields, sharedRevision.snapshot!, 'document') : snapshot.working.data
+        const locales = candidateRevision ? snapshot.locales.map(variant => variant.locale === revisionLocale && variant.working
+          ? { ...variant, working: { ...variant.working, data: localized } } : variant) : snapshot.locales
+        candidateSnapshot = { ...snapshot, working: { ...snapshot.working, data: shared }, locales }
+      }
       const metadata = (await getLifecycleMetadata({ model: model.id, ids: [input.id], ...(input.locale ? { locale: input.locale } : {}),
-        publicationPreview: input.operation === 'publish-all' ? 'all' : 'selected', ...(input.includeShared !== undefined ? { includeShared: input.includeShared } : {}) }, tx))[0]!
+        ...(input.revisionId ? {} : { publicationPreview: input.operation === 'publish-all' ? 'all' : 'selected' }), ...(input.includeShared !== undefined ? { includeShared: input.includeShared } : {}) }, tx))[0]!
       if (!metadata || metadata.version !== snapshot.working.version) throw new OperationError('CONCURRENCY_CONFLICT', 'The document changed while evaluating publication readiness.')
+      const publicationIssues = candidateRevision || candidateSharedRevision
+        ? await previewPublication(db, model, candidateSnapshot, input.locale, 'selected',
+          !candidateSnapshot.published || !equalContent(candidateSnapshot.working?.data, candidateSnapshot.published.data), metadata.locales, input.includeShared)
+        : metadata.publicationIssues
       const selected = input.locale
       const targets = metadata.locales.filter(variant => variant.working && (input.operation === 'publish-all' ? !variant.published || variant.hasLocalizedChanges : variant.locale === selected))
       const published = metadata.locales.filter(variant => variant.published)
-      const changed = published.some(variant => variant.hasSharedChanges)
+      const changed = candidateRevision || candidateSharedRevision
+        ? !candidateSnapshot.published || !equalContent(candidateSnapshot.working?.data, candidateSnapshot.published.data)
+        : published.some(variant => variant.hasSharedChanges)
       const includeShared = input.operation === 'publish-all' ? changed : input.includeShared === true
       sharedImpact = includeShared && changed && published.length > 0 && (input.operation === 'publish-all' || targets.length > 0)
       locales = [...new Set([...targets, ...(sharedImpact ? published : [])].map(variant => variant.locale))]
       if (model.localization !== 'none' && !locales.length) add('REQUIRED_FIELD', input.operation === 'publish-all' ? 'There are no locale changes to publish.' : 'There is no draft in the selected locale.', input.operation === 'publish-all' ? 'NO_LOCALE_CHANGES' : 'NO_LOCALE_DRAFT')
-      issues.push(...(metadata.publicationIssues ?? []).map(issue => ({ ...issue, severity: 'blocking' as const })))
+      issues.push(...(publicationIssues ?? []).map(issue => ({ ...issue, severity: 'blocking' as const })))
       if (input.operation === 'publish-all') for (const variant of metadata.locales) {
         if (variant.working || variant.published || issues.some(issue => issue.locale === variant.locale && issue.severity === 'blocking')) continue
         issues.push({ documentId: input.id, scope: 'localized', locale: variant.locale, field: '', code: 'TRANSLATION_MISSING',

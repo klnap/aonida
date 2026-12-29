@@ -1,5 +1,13 @@
 import { expect, test } from 'vite-plus/test'
-import { autosaveInterval, scheduleAutosave } from './autosave.js'
+import { advanceOptionRequest, isCurrentOptionRequest, saveObservations, autosaveInterval, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
+
+test('dependent option results become stale when an array row moves at the same field path', () => {
+  const first = advanceOptionRequest({ key: '', fieldPath: '', generation: 0 }, '["en",["same"]]', 'items.0.choice', 'itm_00000000000000000000000000')
+  const moved = advanceOptionRequest(first, '["en",["same"]]', 'items.0.choice', 'itm_00000000000000000000000001')
+  expect(moved.generation).toBe(first.generation + 1)
+  expect(isCurrentOptionRequest(moved, first.generation, 'items.0.choice', 'itm_00000000000000000000000000')).toBe(false)
+  expect(isCurrentOptionRequest(moved, moved.generation, 'items.0.choice', 'itm_00000000000000000000000001')).toBe(true)
+})
 
 test('only the last scheduled edit runs and disabling autosave cancels a queued callback', () => {
   const timer = { current: undefined }
@@ -37,12 +45,55 @@ test('continuous typing respects maxWait and the next burst starts fresh', () =>
   }
   const saves = []
   for (const now of [0, 900, 1800, 2700, 3600, 4500]) {
-    scheduleAutosave(timer, 1200, () => saves.push(now), clock, 5000, now)
+    scheduleAutosave(timer, 1200, reason => saves.push([now, reason]), clock, 5000, now)
   }
   expect(callbacks.at(-1).delay).toBe(500)
   callbacks.at(-1).run()
   callbacks[0].run()
-  expect(saves).toEqual([4500])
+  expect(saves).toEqual([[4500, 'maxWait']])
   scheduleAutosave(timer, 1200, () => {}, clock, 5000, 5400)
   expect(callbacks.at(-1).delay).toBe(1200)
+})
+
+test('a failed locale refresh after a shared commit requires reconciliation, never mutation retry', async () => {
+  const submitted = { id: 'one', version: 8 }
+  const { promise, reject } = Promise.withResolvers()
+  const reload = refreshCommittedLocale(submitted, 'pl', () => promise)
+  reject(new Error('private response'))
+  await expect(reload).rejects.toMatchObject({ outcome: 'committed', code: 'DOCUMENT_REFRESH_FAILED' })
+  for (const document of [null, { ...submitted, id: 'other' }, { ...submitted, version: 9 }, { ...submitted, locale: 'en' }]) {
+    await expect(refreshCommittedLocale(submitted, 'pl', async () => ({ document })))
+      .rejects.toMatchObject({ outcome: 'committed' })
+  }
+  const document = { ...submitted, locale: 'pl', title: 'Saved' }
+  await expect(refreshCommittedLocale(submitted, 'pl', async () => ({ document }))).resolves.toBe(document)
+})
+
+test('save observations isolate editors, retain the submitted baseline and release history', () => {
+  let time = 10
+  const editor = saveObservations(() => time)
+  const other = saveObservations()
+  editor.record('debounce', 4)
+  expect(editor.snapshot()).toEqual([])
+  let notifications = 0
+  const release = editor.subscribe(() => notifications++)
+  editor.record('sending', 4)
+  time += 12
+  editor.record('pending', 4)
+  time += 5
+  editor.record('acknowledged', 5)
+  editor.record('sending', 5)
+  expect(editor.snapshot()).toEqual([
+    { phase: 'sending', baseline: 4, attempt: 1, elapsed: 0 },
+    { phase: 'pending', baseline: 4, attempt: 1, elapsed: 12 },
+    { phase: 'acknowledged', baseline: 4, attempt: 1, elapsed: 17 },
+    { phase: 'sending', baseline: 5, attempt: 2, elapsed: 0 },
+  ])
+  for (let i = 0; i < 40; i++) editor.record('pending', 5)
+  expect(editor.snapshot()).toHaveLength(32)
+  expect(other.snapshot()).toEqual([])
+  release()
+  editor.record('conflict', 5)
+  expect(editor.snapshot()).toEqual([])
+  expect(notifications).toBe(44)
 })

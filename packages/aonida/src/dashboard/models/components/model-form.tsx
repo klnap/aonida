@@ -1,10 +1,11 @@
+import { EditorTitle } from './editor-title.js'
 import { ViewRegion } from '../view-regions.js'
 import { Composer, FieldContent } from "../composer.js"
 import { EditorState as FormScope, FieldState } from "../view-state.js"
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { GlossaryHints } from './glossary-hints.js'
 import { FieldEditing, patchPaths } from './field-editing.js'
-import { autosaveInterval as intervalFor, scheduleAutosave } from './autosave.js'
+import { EditorRuleInspector, EditorRuleTrace, EditorSaveInspector, advanceOptionRequest, isCurrentOptionRequest, ruleObservations, saveObservations, autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
 import { useModelContributions } from '../../extensions/model-contributions.js'
 import { ExtensionPoint, InjectionZone, Slot } from '../../extensions/injection-zone.js'
@@ -21,7 +22,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { LinkFieldControl } from '../fields/link-picker.js'
 import { MarkdownPreview } from '../fields/markdown-preview.js'
-import { createContext, Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createContext, Fragment, lazy, Suspense, use, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ComponentProps, ContextType, ReactNode } from 'react'
 import { Controller, FormProvider, useController, useFieldArray, useForm, useFormContext, useFormState, useWatch } from 'react-hook-form'
 import type { Control, FieldValues, Path } from 'react-hook-form'
@@ -69,8 +70,8 @@ import { EditorialGrid, EditorialGridCell } from '../../components/editorial-gri
 import { TranslationCell } from './translation-cell.js'
 import { LocaleLabel, groupedLocales, localeName } from '../../components/locale-label.js'
 import { allLocaleOption } from '../../workspace/locale-scope.js'
-import { DocumentNavigation, EditorialFields, editorialField, revealEditorialField } from './editorial-navigation.js'
-import type { EditorialFilter } from './editorial-navigation.js'
+import { DocumentNavigation, EditorialFields, editorialField, mediaOccurrenceTargetMatches, nearestEditorialField, revealEditorialField, scheduleEditorialReveal } from './editorial-navigation.js'
+import type { EditorialFilter, MediaOccurrenceDestination } from './editorial-navigation.js'
 import type { RevisionChange, RevisionScope } from '@aonida/modules/content/dashboard/revision-review.js'
 import { discardRecovery, listRecovery, recoveryChanges, recoveryScope, storeRecovery } from './draft-recovery.js'
 import type { DraftRecovery } from './draft-recovery.js'
@@ -79,7 +80,7 @@ import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { EditorialClipboardError, copyEditorialValue, duplicateDocumentValues, duplicateEditorialItems, pasteEditorialValue, prepareEditorialValue } from './editorial-clipboard.js'
 import { useRichTextFeatureLoader, useRichTextFeatures } from '../../extensions/dashboard-views.js'
 import { FieldError, FieldOptionalText } from '../../components/ui/field.js'
-import { DocumentToolbar, DocumentStatus, PublicationAction, FieldActions, FieldLayout, editorialMenuDensity, getDocumentTitle, RequiredFieldText } from './editorial-components.js'
+import { DocumentToolbar, DocumentStatus, PublicationAction, FieldActions, FieldLayout, editorialMenuDensity, RequiredFieldText } from './editorial-components.js'
 import { visibleLanguages, useTranslationGridPreference, useWorkspacePreferences, workspacePreferenceScope } from '../../workspace/workspace-preferences.js'
 import { useDashboardLayout } from '../../layouts/use-dashboard-layout.js'
 import type { JsonEditorSession } from '../fields/json-field-editor.js'
@@ -435,7 +436,7 @@ export function DocumentEditor(props: {
   const [filters, setFilters] = useState<WorkspaceFilters>(defaultWorkspaceFilters)
   const editorialFilter = filters.fields ?? 'all'
   const setEditorialFilter = (fields: EditorialFilter) => setFilters(previous => ({ ...previous, fields }))
-  const [fieldDestination, setFieldDestination] = useState<{ key: string }>()
+  const [fieldDestination, setFieldDestination] = useState<{ key: string; mediaTarget?: MediaOccurrenceDestination }>()
   const [activeField, setActiveField] = useState<string>()
   const [activeTab, setActiveTab] = useState(props.model.admin?.tabs?.[0]?.id ?? '__general')
   const hash = useLocation({ select: ({ href }) => {
@@ -447,17 +448,27 @@ export function DocumentEditor(props: {
     if (props.onCloseGuard || !hash.startsWith('field=')) return
     try {
       setFilters(defaultWorkspaceFilters)
-      const identity: unknown = JSON.parse(decodeURIComponent(hash.slice(6)))
+      const parameters = new URLSearchParams(hash)
+      const identity: unknown = JSON.parse(parameters.get('field') ?? '')
       if (!Array.isArray(identity) || identity.length < 2 ||
           (identity[0] !== null && typeof identity[0] !== 'string') ||
           !identity.slice(1).every(part => typeof part === 'string' && part.length > 0)) {
         throw new Error('Invalid field identity')
       }
+      let mediaTarget: MediaOccurrenceDestination | undefined
+      const encodedMedia = parameters.get('media')
+      if (encodedMedia !== null) {
+        const target: unknown = JSON.parse(encodedMedia)
+        if (!Array.isArray(target) || target.length !== 3 ||
+            !target.every(part => typeof part === 'string' && part.length > 0 && part.length <= 160) ||
+            (target[2] !== 'asset' && target[2] !== 'poster')) throw new Error('Invalid media target')
+        mediaTarget = { model: target[0] as string, id: target[1] as string, kind: target[2] }
+      }
       const key = JSON.stringify(identity)
-      const target = formElement.current && editorialField(formElement.current, key)
+      const target = formElement.current && (editorialField(formElement.current, key) ?? nearestEditorialField(formElement.current, key))
       const tab = target?.closest<HTMLElement>('[data-editorial-tab-panel]')?.dataset.editorialTabPanel
       if (tab) setActiveTab(tab)
-      setFieldDestination({ key })
+      setFieldDestination({ key, ...(mediaTarget ? { mediaTarget } : {}) })
     } catch { dashboardToast.info(uiMessage('editor.document.invalidFieldLink')) }
   }, [hash, props.document.id, props.onCloseGuard])
   useEffect(() => {
@@ -466,13 +477,26 @@ export function DocumentEditor(props: {
       preferences.setOutlineOpen(false)
       return
     }
-    const frame = requestAnimationFrame(() => {
-      const field = formElement.current && editorialField(formElement.current, fieldDestination.key)
-      if (field && revealEditorialField(field)) setActiveField(fieldDestination.key)
-      else dashboardToast.info(uiMessage('editor.document.unavailableField'))
+    const reveal = () => {
+      const root = formElement.current
+      const field = root && editorialField(root, fieldDestination.key)
+      const mediaMatches = !fieldDestination.mediaTarget || field && mediaOccurrenceTargetMatches(field, fieldDestination.mediaTarget)
+      if (field && mediaMatches && revealEditorialField(field)) setActiveField(fieldDestination.key)
+      else {
+        const fallback = root && nearestEditorialField(root, fieldDestination.key)
+        const fallbackTab = fallback?.closest<HTMLElement>('[data-editorial-tab-panel]')?.dataset.editorialTabPanel
+        if (fallbackTab && fallbackTab !== activeTab) {
+          setActiveTab(fallbackTab)
+          return
+        }
+        if (fieldDestination.mediaTarget) dashboardToast.info(uiMessage('editor.document.unavailableField'))
+        if (fallback && revealEditorialField(fallback, 'center', 'container')) {
+          setActiveField(fallback.dataset.editorialField)
+        } else if (!fieldDestination.mediaTarget) dashboardToast.info(uiMessage('editor.document.unavailableField'))
+      }
       setFieldDestination(undefined)
-    })
-    return () => cancelAnimationFrame(frame)
+    }
+    return scheduleEditorialReveal(formElement.current, fieldDestination.key, reveal)
   }, [fieldDestination, navigationOpen, activeTab])
   const openField = (key: string, keepOutlineOpen = false) => {
     let targetLocale: string | undefined
@@ -583,6 +607,12 @@ export function DocumentEditor(props: {
   const acknowledged = useRef<EditorData>(structuredClone(initialValues))
   const existingLocales = useRef(new Set(props.workspace?.locales.filter(item => item.values !== null).map(item => item.locale)))
   const version = useRef(props.document.version ?? 1)
+  const trace = useMemo(() => import.meta.env?.DEV ? saveObservations() : undefined, [props.resetKey])
+  const registerTrace = EditorSaveInspector ? use(EditorSaveInspector) : null
+  useEffect(() => trace && registerTrace ? registerTrace(trace) : undefined, [registerTrace, trace])
+  const ruleTrace = useMemo(() => import.meta.env?.DEV ? ruleObservations() : undefined, [props.resetKey])
+  const registerRuleTrace = EditorRuleInspector ? use(EditorRuleInspector) : null
+  useEffect(() => ruleTrace && registerRuleTrace ? registerRuleTrace(ruleTrace) : undefined, [registerRuleTrace, ruleTrace])
   const conflictDetected = useRef(false)
   const unconfirmed = useRef(false)
   const applyingIdentity = useRef(false)
@@ -685,6 +715,7 @@ export function DocumentEditor(props: {
       unconfirmed.current = true
       if (timer.current) window.clearTimeout(timer.current)
       timer.current = undefined
+      trace?.record('newer', version.current)
       setState('conflict')
       setMessage({ kind: 'newer' })
       return
@@ -726,6 +757,7 @@ export function DocumentEditor(props: {
       throw error
     }
     if (activeSave.current) {
+      trace?.record('pending', version.current)
       pending.current = structuredClone(data)
       await activeSave.current
       return latestDocument.current
@@ -779,6 +811,7 @@ export function DocumentEditor(props: {
             failedScope = scope
             if (creating) await releaseEditing()
             const edit = creating ? undefined : await editProof(patch, scope.locale)
+            trace?.record('sending', version.current)
             const response = creating && scope.locale ? await currentProps.client.createLocale(currentProps.model.id, workspace.id, {
               locale: scope.locale, data, explicitOnly: true, ...expected,
             }) : await currentProps.client.updateDocument(currentProps.model.id, workspace.id, {
@@ -787,6 +820,7 @@ export function DocumentEditor(props: {
             })
             if (edit) editing.current.get(scope.locale ?? '')?.committed()
             if (!response.document?.version) throw new DashboardMessageError('editor.document.scopeReloadFailed')
+            trace?.record('acknowledged', version.current)
             if (creating && scope.locale) createdTranslationLocale = scope.locale
             if (scope.locale) existingLocales.current.add(scope.locale)
             const document = response.document
@@ -835,6 +869,7 @@ export function DocumentEditor(props: {
         }
         submitted = snapshot
         const edit = await editProof(patch, saveShared ? undefined : currentProps.locale)
+        trace?.record('sending', version.current)
         const response = await currentProps.client.updateDocument(currentProps.model.id, currentProps.document.id, {
           ...(saveShared ? { scope: 'shared' as const }
             : currentProps.locale ? { scope: 'localized' as const, locale: currentProps.locale } : {}),
@@ -843,16 +878,15 @@ export function DocumentEditor(props: {
           ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
         })
         if (edit) editing.current.get(saveShared ? '' : currentProps.locale ?? '')?.committed()
-        // Shared responses omit translations. Keep the active locale in the document cache.
-        const document = saveShared && currentProps.locale && response.document
-          ? (await currentProps.client.getDocument(currentProps.model.id, currentProps.document.id, currentProps.locale)).document
-          : response.document
-        if (!document?.version || document.version !== response.document?.version) throw new DashboardMessageError('editor.document.reloadAfterSaveFailed')
+        const committed = response.document
+        if (!committed?.version || committed.id !== currentProps.document.id)
+          throw new DashboardMessageError('editor.document.reloadAfterSaveFailed')
+        trace?.record('acknowledged', version.current)
         const assigned = new Map<string, string>()
         visitStructureRows(currentProps.model.fields, snapshot, (item, path) => {
           if (!isTemporaryRowId(item.id)) return
           const serverRow = path.split('.').reduce<unknown>((value, segment) =>
-            Array.isArray(value) ? value[Number(segment)] : isRecord(value) ? value[segment] : undefined, document)
+            Array.isArray(value) ? value[Number(segment)] : isRecord(value) ? value[segment] : undefined, committed)
           if (isRecord(serverRow) && typeof serverRow.id === 'string') assigned.set(item.id, serverRow.id)
         })
         if (assigned.size) {
@@ -872,11 +906,17 @@ export function DocumentEditor(props: {
             } finally { applyingIdentity.current = false }
           }
         }
-        latestDocument.current = document
-        version.current = document.version ?? version.current
+        version.current = committed.version
         acknowledged.current = snapshot
         saved.current = stable(snapshot)
         unconfirmed.current = false
+        // Acknowledge the submitted scope before any fallible follow-up read.
+        const locale = currentProps.locale
+        const document = saveShared && locale
+          ? await refreshCommittedLocale(committed, locale, () =>
+              currentProps.client.getDocument(currentProps.model.id, currentProps.document.id, locale))
+          : committed
+        latestDocument.current = document
         if (mounted.current) currentProps.onDocument(document)
       }
       unconfirmed.current = false
@@ -925,6 +965,8 @@ export function DocumentEditor(props: {
       retryAutosave.current = autosave
       const uncertain = error instanceof DashboardRequestError && (error.outcome === 'unknown' || error.outcome === 'committed')
       const conflict = uncertain || error instanceof DashboardRequestError && error.code === 'CONCURRENCY_CONFLICT'
+      trace?.record(uncertain ? error.outcome === 'committed' ? 'refreshFailed' : 'unknown'
+        : conflict ? 'conflict' : 'failed', version.current)
       setState(conflict ? 'conflict' : 'failed')
       unconfirmed.current = true
       conflictDetected.current = conflict
@@ -952,7 +994,7 @@ export function DocumentEditor(props: {
       recoveryRefresh.current()
       if (workspaceChanged && mounted.current) currentProps.onLocalizationSaved?.()
     }
-  }, [form, editProof, releaseEditing])
+  }, [form, editProof, releaseEditing, trace])
 
   useEffect(() => {
     if (editingDisabled) return
@@ -989,12 +1031,14 @@ export function DocumentEditor(props: {
       if (!props.model.publishing || autosaveInterval === undefined) return
       if (activeSave.current) {
         scheduleAutosave(timer, undefined, () => {})
+        trace?.record('pending', version.current)
         pending.current = structuredClone(current)
         return
       }
       const drafts = props.model.lifecycle?.drafts
       const maxWait = drafts && drafts.autosave ? drafts.autosave.maxWait : undefined
-      scheduleAutosave(timer, autosaveInterval, () => {
+      scheduleAutosave(timer, autosaveInterval, reason => {
+        trace?.record(reason, version.current)
         void save(form.getValues() as EditorData, true).catch(() => undefined)
       }, window, maxWait)
     } })
@@ -1003,7 +1047,7 @@ export function DocumentEditor(props: {
       if (timer.current !== undefined) window.clearTimeout(timer.current)
       timer.current = undefined
     }
-  }, [autosaveInterval, editingDisabled, form, props.model, props.workspace, props.locale, save, editProof, leaseFailure, releaseEditing])
+  }, [autosaveInterval, editingDisabled, form, props.model, props.workspace, props.locale, save, editProof, leaseFailure, releaseEditing, trace])
 
   useEffect(() => {
     if (!invalidJsonPending) return
@@ -1339,7 +1383,7 @@ export function DocumentEditor(props: {
       return [{ key, label: field.dataset.editorialLabel ?? path, description }]
     })
     : []
-  const title = getDocumentTitle(props.model, props.document) ?? props.model.label
+  const title = <EditorTitle model={props.model} workspace={props.workspace} locale={props.locale} />
   const publicationStatus = props.model.publishing
     ? <ToolbarPublicationStatus status={props.coverage?.status ?? props.document.status ?? 'draft'}
         locales={props.allLocales ? props.workspace?.locales : undefined} readOnly={props.readOnly} />
@@ -1448,7 +1492,7 @@ export function DocumentEditor(props: {
   const primaryAction = props.model.publishing ? publishAction : saveAction
 
   const zoneContext = { model: props.model.id, documentId: props.document.id, locale: props.locale, stage: commentStage, revision: props.document.version ?? 1, canWrite: !editingDisabled, view: props.singleton ? 'singleton' : 'document' }
-  return <EditorProvider store={editorStore}>
+  return <EditorRuleTrace.Provider value={ruleTrace}><EditorProvider store={editorStore}>
   <ExtensionScope {...zoneContext}>
   <TargetRendererContext.Provider value={target => {
     if (target === 'editor.publish') return reviewOpen ? null : publishAction
@@ -1476,7 +1520,10 @@ export function DocumentEditor(props: {
             className="text-ui-fg-subtle data-[state=conflict]:text-ui-fg-error data-[state=failed]:text-ui-fg-error data-[state=saving]:text-ui-fg-interactive">{statusText}</Text>
         </ExtensionPoint>
         {state === 'failed' && <Button type="button" size="sm" variant="ghost" disabled={unparsed || publishing}
-          onClick={() => void flush(retryAutosave.current).catch(() => undefined)}><Icon icon={icons.action.refresh} />{t('common.actions.retry')}</Button>}
+          onClick={() => {
+            trace?.record('retry', version.current)
+            void flush(retryAutosave.current).catch(() => undefined)
+          }}><Icon icon={icons.action.refresh} />{t('common.actions.retry')}</Button>}
         {state === 'conflict' && <Button type="button" size="sm" variant="ghost" onClick={openConflict}><Icon icon={icons.action.configure} />{t('editor.document.resolveConflict')}</Button>}
       </>}
       tools={<>
@@ -1761,7 +1808,7 @@ export function DocumentEditor(props: {
   </FieldFailures.Provider></ReferenceGalleries.Provider></GalleryFields.Provider></FormScope.Provider></FormProvider>
   </TargetRendererContext.Provider>
   </ExtensionScope>
-  </EditorProvider>
+  </EditorProvider></EditorRuleTrace.Provider>
 }
 
 function historyExcluded(field: DashboardField): boolean {
@@ -1769,7 +1816,7 @@ function historyExcluded(field: DashboardField): boolean {
 }
 
 function ReviewChanges({ model, title, control, baseline, savedValues, storedValues, scopes, published, pending, error, metadata, remember, onRetry, onClose, onNavigate, onCloseAutoFocus, onRevert, canRevert, actionError, footer, renderValue }: {
-  model: DashboardModel; title: string; control: Control<FieldValues>; baseline: EditorData; savedValues: EditorData; storedValues: EditorData; scopes: readonly RevisionScope[]
+  model: DashboardModel; title: ReactNode; control: Control<FieldValues>; baseline: EditorData; savedValues: EditorData; storedValues: EditorData; scopes: readonly RevisionScope[]
   published: DashboardDocumentResult | null | undefined; pending: boolean; error: Error | null; metadata: DashboardBootstrap['localeMetadata']
   remember(values: EditorData): void; onRetry(): void; onClose(): void; onNavigate(change: RevisionChange): void; onRevert(change: RevisionChange): void
   onCloseAutoFocus(event: Event): void
@@ -2530,6 +2577,9 @@ export function CreateDocumentForm(props: {
   onCreated(document: DashboardDocument): void | Promise<void>
 }) {
   const { t } = useTranslation('dashboard')
+  const ruleTrace = useMemo(() => import.meta.env?.DEV ? ruleObservations() : undefined, [props.model.id, props.locale])
+  const registerRuleTrace = EditorRuleInspector ? use(EditorRuleInspector) : null
+  useEffect(() => ruleTrace && registerRuleTrace ? registerRuleTrace(ruleTrace) : undefined, [registerRuleTrace, ruleTrace])
   const formId = useId()
   const formElement = useRef<HTMLFormElement>(null)
   const form = useForm<FieldValues>({ defaultValues: { ...initialModelValues(props.model), ...props.initialValues }, mode: 'onSubmit' })
@@ -2705,7 +2755,7 @@ export function CreateDocumentForm(props: {
       if (await prompt(t => ({ title: t('editor.document.discardValuesTitle'), description: modal.discardDescription ?? t('editor.document.noRelatedCreate'), confirmText: t('editor.document.discardValues'), confirmIcon: icons.action.discard, cancelText: t('editor.document.keepEditing'), variant: 'danger' }))) modal.dismiss()
     } finally { confirmingLeave.current = false }
   }
-  return <FormProvider {...form}><FormScope.Provider value={{ model: props.model, dirty: hasUnsavedValues(), readOnly: created !== undefined, locked: saving, submit: async () => { if (!saving && created === undefined && (!upload || file)) await submit() } }}><FieldFailures.Provider value={fieldFailures}>
+  return <EditorRuleTrace.Provider value={ruleTrace}><FormProvider {...form}><FormScope.Provider value={{ model: props.model, dirty: hasUnsavedValues(), readOnly: created !== undefined, locked: saving, submit: async () => { if (!saving && created === undefined && (!upload || file)) await submit() } }}><FieldFailures.Provider value={fieldFailures}>
     {modal ? <FocusModal open onOpenChange={open => { if (!open) void dismissModal() }}>
       <FocusModal.Content onCloseAutoFocus={modal.restoreFocus}>
         <FocusModal.Header>
@@ -2718,7 +2768,7 @@ export function CreateDocumentForm(props: {
         </FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal> : formContent}
-  </FieldFailures.Provider></FormScope.Provider></FormProvider>
+  </FieldFailures.Provider></FormScope.Provider></FormProvider></EditorRuleTrace.Provider>
 }
 
 // JSON fields retain invalid text locally until it can be parsed into form data.
@@ -2809,6 +2859,11 @@ function editorialPath(name: string, workspace: boolean, getValues: (path: strin
   })
 }
 
+export function editorialItemIdentity(localized: boolean, locale: string | undefined, path: readonly (string | null)[], child?: string): string | undefined {
+  if (path.includes(null)) return undefined
+  return JSON.stringify([localized ? locale ?? null : null, ...path, ...(child ? [child] : [])])
+}
+
 function EditorialField(props: FieldRendererProps & { editorial: NonNullable<ContextType<typeof EditorialFields>> }) {
   const { diffContent } = useModelContributions('content')
   const dashboardToast = useDashboardToast()
@@ -2848,15 +2903,35 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
 
 function ConditionalField(props: FieldRendererProps) {
   const { t } = useTranslation('dashboard')
+  const ruleTrace = use(EditorRuleTrace)
   const scope = /^(translations\.l\d+|shared)\./.exec(props.field.name)?.[1] ?? ''
   const path = scope ? props.field.name.slice(scope.length + 1) : props.field.name
   const { condition, readOnly } = props.field.admin ?? {}
+  const readOnlyCondition = useMemo(() => typeof readOnly === 'object' ? { not: readOnly } : undefined, [readOnly])
   const checks: WorkspaceCondition[] = []
   if (condition) checks.push({ path, condition })
-  if (typeof readOnly === 'object') checks.push({ path, condition: { not: readOnly } })
+  if (readOnlyCondition) checks.push({ path, condition: readOnlyCondition })
   const unavailable = useUnavailableCondition(checks, scope, scope ? 'shared' : undefined)
   const requirement = props.field.requiredWhen
   const optional = useUnavailableCondition(requirement ? [{ path, condition: requirement }] : [], scope, scope ? 'shared' : undefined)
+  const visibilityResult = condition ? unavailable?.condition === condition ? 'hidden' : 'visible' : undefined
+  const requiredResult = requirement ? optional ? 'not-required' : 'required' : undefined
+  const readOnlyResult = readOnlyCondition ? unavailable?.condition === readOnlyCondition ? 'read-only' : 'editable' : undefined
+  const readOnlyRule = typeof readOnly === 'object' ? readOnly : undefined
+  const dependencies = JSON.stringify([condition && comparisons(condition).map(item => item.field), requirement && comparisons(requirement).map(item => item.field), readOnlyRule && comparisons(readOnlyRule).map(item => item.field)])
+  useEffect(() => {
+    if (!ruleTrace) return
+    const observations = [
+      condition && { kind: 'visibility' as const, rule: 'condition', result: visibilityResult!, dependencies: comparisons(condition).map(item => item.field) },
+      requirement && { kind: 'required' as const, rule: 'requiredWhen', result: requiredResult!, dependencies: comparisons(requirement).map(item => item.field) },
+      readOnlyCondition && { kind: 'readOnly' as const, rule: 'readOnly', result: readOnlyResult!, dependencies: comparisons(readOnlyRule!).map(item => item.field) },
+    ].filter((item): item is NonNullable<typeof item> => Boolean(item))
+    for (const observation of observations) ruleTrace.record({
+      path: props.field.path.replace(/\.\d+(?=\.|$)/g, '.[]'), kind: observation.kind,
+      owner: props.modelId, rule: observation.rule, dependencies: observation.dependencies,
+      result: observation.result,
+    })
+  }, [ruleTrace, props.field.path, props.modelId, condition, requirement, readOnlyCondition, visibilityResult, requiredResult, readOnlyResult, dependencies])
   if (condition && unavailable?.condition === condition) return <Text size="xsmall" className="py-2 text-ui-fg-subtle">
     {props.field.label ?? humanize(props.field.name)} · {props.field.admin?.conditionDescription ?? conditionExplanation(condition, t)}
   </Text>
@@ -3370,13 +3445,39 @@ function ContextualSelect({ field, source, client, disabled, modelId, locale, co
   const paths = useMemo(() => source.dependsOn.map(key => key.startsWith('$root.') ? key.slice(6)
     : [...field.name.split('.').slice(0, -1), key].join('.')), [field.name, source])
   const values = useWatch({ control, name: paths })
+  const ruleTrace = use(EditorRuleTrace)
+  const formSegments = field.name.split('.')
+  const rowIdPaths = formSegments.flatMap((part, index) => /^\d+$/.test(part) ? [`${formSegments.slice(0, index + 1).join('.')}.id`] : [])
+  const rowIds = useWatch({ control, name: rowIdPaths, disabled: rowIdPaths.length === 0 })
+  const rowIdentity = rowIds.flatMap(id => {
+    if (typeof id !== 'string') return []
+    return /^(?:itm|blk)_[0-9a-hjkmnp-tv-z]{26}$/.test(id) ||
+      /^new:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id) ? [id] : []
+  }).join('/') || undefined
+  const requestKey = JSON.stringify([locale, values, field.path, rowIdentity])
+  const request = useRef({ key: requestKey, fieldPath: field.path, rowIdentity: rowIdentity as string | undefined, generation: 0 })
+  request.current = advanceOptionRequest(request.current, requestKey, field.path, rowIdentity)
+  const generation = request.current.generation
   const ready = values.every(value => typeof value === 'boolean' || typeof value === 'number' ||
     typeof value === 'string' && value.length > 0)
   const [active, activate] = useState(false)
   const session = useQueryClient().getQueryData<DashboardBootstrap>(bootstrapKey)
   const choices = useQuery({
-    queryKey: ['dashboard', 'field-options', session?.sessionRow, session?.accessScope, modelId, source.path, locale, values],
-    queryFn: ({ signal }) => client.fieldOptions(modelId, source.path, values, locale, signal),
+    queryKey: ['dashboard', 'field-options', session?.sessionRow, session?.accessScope, modelId, source.path, locale, values, rowIdentity],
+    queryFn: async ({ signal }) => {
+      const observation = { path: field.path.replace(/\.\d+(?=\.|$)/g, '.[]'), kind: 'options' as const, owner: modelId,
+        rule: source.path, dependencies: source.dependsOn, ...(rowIdentity ? { rowIdentity } : {}) }
+      ruleTrace?.record({ ...observation, result: 'pending' })
+      try {
+        const result = await client.fieldOptions(modelId, source.path, values, locale, signal)
+        const discarded = signal.aborted || !isCurrentOptionRequest(request.current, generation, field.path, rowIdentity)
+        ruleTrace?.record({ ...observation, result: discarded ? 'discarded:stale' : 'accepted' })
+        return result
+      } catch (error) {
+        ruleTrace?.record({ ...observation, result: signal.aborted || !isCurrentOptionRequest(request.current, generation, field.path, rowIdentity) ? 'discarded:stale' : 'failed' })
+        throw error
+      }
+    },
     enabled: active && ready && !disabled, retry: false, gcTime: 0, refetchOnWindowFocus: false,
   })
   const items = choices.data ?? []
@@ -3845,10 +3946,13 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
       const itemLabel = labelItem(current, index)
       const itemHasError = hasValidationError(valueAt(errors, `${field.name}.${fieldIndex}`))
       const path = editorial ? editorialPath(`${field.name}.${fieldIndex}`, editorial.workspace, getValues) : []
-      const key = editorial && !path.includes(null) ? JSON.stringify([field.localized ? locale ?? null : null, ...path]) : undefined
+      const key = editorial ? editorialItemIdentity(field.localized, locale, path, attachment?.name) : undefined
+      const mediaUsage = attachment?.relationTo ? asUsage(current[attachment.name]) : undefined
       if (attachment?.relationTo) return <div data-editorial-item data-editorial-field={key} data-editorial-label={itemLabel}
+        data-editorial-media-model={mediaUsage?.model} data-editorial-media-id={mediaUsage?.assetId}
+        data-editorial-poster-model={mediaUsage?.poster?.model} data-editorial-poster-id={mediaUsage?.poster?.assetId}
         tabIndex={key ? -1 : undefined}>
-        <GalleryItem client={client} collection={attachment.relationTo} visualOnly usage={asUsage(current[attachment.name])}
+        <GalleryItem client={client} collection={attachment.relationTo} visualOnly usage={mediaUsage}
           fallbackLabel={itemLabel} grip={grip} index={fieldIndex} total={ids.length} disabled={disabled} busy={busy}
           selected={selection.has(id)} canRemove={canRemove(1)} onSelect={checked => selectItem(id, checked)}
           onMove={position => reorder(moveListItem(ids, fieldIndex, position))}

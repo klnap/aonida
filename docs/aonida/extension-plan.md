@@ -19,7 +19,14 @@ Each declaration has one operation. `zone`, `replace`, `wrap`, `configure` and `
 
 When a built-in action moves without a custom component, its scoped wrappers and configuration follow it. If the editor withholds the action, the destination renders neither the action nor its wrappers.
 
-The original owner-scoped API remains available through `DashboardExtension({ id, plan })` and through `extensions` entries with `id` and `plan`. A plan entry uses `{ id, operation, target }`. IDs are stable within each extension owner and are namespaced as `owner.entry` in metadata. `before`, `after` and numeric `order` define deterministic placement; `?id` marks an optional positioning reference. Missing required references and cycles fail during registration. Single-target conflicts are rejected when their filters overlap.
+The original owner-scoped API remains available through `DashboardExtension({ id, plan })` and through `extensions` entries with `id` and `plan`. A plan entry uses `{ id, operation, target }`. IDs are stable within each extension owner and are namespaced as `owner.entry` in metadata. `before`, `after` and numeric `order` define deterministic placement within the same target. `?id` marks an optional positioning reference. Missing required references and cycles fail during registration. Single-target conflicts are rejected when filters overlap. Optional foreign anchors are ignored. Required anchors in another target are rejected because independent zones cannot order one another. Give the contribution a local anchor, or use `move` to place a supported contribution in the anchor's zone.
+
+```ts
+{ id: 'summary', operation: 'zone', target: 'page.aside', component: SummaryPanel },
+{ id: 'audit', operation: 'zone', target: 'page.aside', component: AuditPanel, after: 'app.summary' }
+```
+
+When a module owner is disabled, its widgets and their positioning influence are removed. Remaining visible contributions are ordered from their own numeric order, stable identity and active local anchors.
 
 ## Built-in target inventory
 
