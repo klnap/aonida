@@ -206,3 +206,33 @@ test('start cannot bypass the highest ranked eligible issue', () => {
     /not available/,
   )
 })
+
+test('dependent work waits for every Epic child regardless of inventory order', () => {
+  const [epic, first, second] = projectRows()
+  Object.assign(epic, { closed: true, closureVerified: true, completed: true, status: 'Done' })
+  const other = {
+    ...epic,
+    number: 20,
+    planningId: 'EPIC-02',
+    childCount: 1,
+    nodeId: 'node20',
+    itemId: 'card20',
+    closed: false,
+    completed: false,
+    status: 'In Progress',
+  }
+  const dependent = {
+    ...first,
+    number: 21,
+    planningId: 'DX-21',
+    parent: 20,
+    nodeId: 'node21',
+    itemId: 'card21',
+    dependencies: [{ repository: 'klnap/aonida', number: 10 }],
+  }
+  const rows = [dependent, other, epic, first, second]
+  for (const inventory of [rows, [...rows].reverse()]) {
+    const current = snapshot(inventory).find((t) => t.number === 21)
+    expect(current.dependenciesReady).toBe(false)
+  }
+})
