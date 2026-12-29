@@ -81,3 +81,6 @@ export function createClient<S extends ContentSchemaDefinition>(config: ContentC
     resolveRedirect(path, options) { return redirectTransport(path, options) },
   }
 }
+
+export { localizedStaticPaths, StaticPathCollisionError } from './static-paths.js'
+export type { LocalizedStaticPath, LocalizedStaticPathOptions, StaticPathRecord } from './static-paths.js'
