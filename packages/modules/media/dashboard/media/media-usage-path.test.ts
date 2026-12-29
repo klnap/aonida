@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { mediaOccurrenceFieldIdentity } from './media-usage-path.js'
+import { mediaOccurrenceDestination } from './media-usage-path.js'
 import type { DashboardBootstrap } from 'aonida/contracts/dashboard'
 
 const model = {
@@ -20,18 +20,17 @@ const model = {
 } as unknown as DashboardBootstrap['models'][number]
 
 test('usage paths focus the stable array item, block and rich text field in its locale', () => {
-  expect(mediaOccurrenceFieldIdentity(model, 'gallery[item-a].asset', 'pl')).toEqual([
-    'pl',
-    'gallery',
-    '@item-a',
-    'asset',
-  ])
-  expect(mediaOccurrenceFieldIdentity(model, 'content[block-b].image', 'en')).toEqual([
+  for (const path of ['gallery[item-a].asset', 'gallery[item-a].asset.poster']) {
+    expect(mediaOccurrenceDestination(model, path, 'pl')).toEqual({
+      field: ['pl', 'gallery', '@item-a', 'asset'], gallery: true,
+    })
+  }
+  expect(mediaOccurrenceDestination(model, 'content[block-b].image', 'en')?.field).toEqual([
     'en',
     'content',
     '@block-b',
     'image',
   ])
-  expect(mediaOccurrenceFieldIdentity(model, 'body{node-c}', 'en')).toEqual(['en', 'body'])
-  expect(mediaOccurrenceFieldIdentity(model, 'missing.asset', 'en')).toBeUndefined()
+  expect(mediaOccurrenceDestination(model, 'body{node-c}', 'en')?.field).toEqual(['en', 'body'])
+  expect(mediaOccurrenceDestination(model, 'missing.asset', 'en')).toBeUndefined()
 })
