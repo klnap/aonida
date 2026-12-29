@@ -88,15 +88,15 @@ test('root guidance keeps the framework principles, MVP queue and Nx workflow di
   const files = repositoryInstructions()
   const root = files.get('AGENTS.md')
   const framework = files.get('docs/maintainer-framework.md')
-  const quality = files.get('docs/quality-gates.md')
+  const maintenance = files.get('docs/maintenance.md')
   expect(root).toContain('Respond to the maintainer briefly in Polish.')
   expect(root).toContain('GitHub Project #3 as the sole MVP queue')
   expect(root).toContain('resume.mjs --github list')
   expect(root).toContain('`--github issues` only for recovery')
   expect(framework).toContain('Core provides composable primitives for application domains')
   expect(framework).toContain('Security, authorization, data integrity and transaction guarantees')
-  expect(quality).toContain('Start with Nx project and dependency discovery')
-  expect(quality).toContain('Remote caching and distributed execution are not enabled.')
+  expect(maintenance).toContain('Start with Nx project and dependency discovery')
+  expect(maintenance).toContain('Remote caching and distributed execution are not enabled.')
 })
 
 test('skill metadata must identify its directory with an unambiguous trigger', async () => {

@@ -12,6 +12,12 @@ Keep secrets, customer data, confidential documents, personal session records an
 
 Include a concise English “Use Cases” section for each significant feature. Give two to four realistic examples that explain the context, the user's problem, how the feature helps and the expected outcome. For public functionality explain the purpose, API, configuration, behavior, limitations and relevant security considerations. Provide a copyable “Example Usage” section. For example, show how a Christmas 2027 campaign tag groups products, landing pages and editorial material.
 
+## Local Nx verification
+
+Start with Nx project and dependency discovery, then preview affected verification before execution. Use `bun run check:fast` for quick local feedback and the repository's affected workflow for project targets. If history, ownership or graph inputs make the affected set uncertain, use the workflow's full fallback. Do not treat an empty or incomplete Nx result as proof that no checks are needed.
+
+Cache only deterministic tasks whose declared inputs fully cover their behavior and whose outputs can be restored safely. Build outputs must have one clear owner. Keep tasks with external effects and mutable service state uncached, and retain every mandatory fresh check. Reuse local results only while their source, dependency, toolchain, generated-input and environment evidence remains valid. Remote caching and distributed execution are not enabled.
+
 ## Parallel development
 
 Deliver one coherent feature per PR, including types, tests, documentation and examples. Stack only real implementation dependencies. Keep the primary checkout on main. Give independent tasks separate branches, worktrees and runtime state. One task checkpoint can track a single PR with several contributing worktrees.
