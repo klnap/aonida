@@ -14,7 +14,8 @@ export interface EditorialStepDefinition {
   readonly approvalThreshold: number
   readonly editPolicy: EditorialEditPolicy
   readonly authorMayApprove: boolean
-  readonly returnTo: 'draft' | string
+  /** The draft boundary or the stable ID of an earlier step. */
+  readonly returnTo: string
   readonly rejectionReason: 'required' | 'optional'
   readonly deadlineHours?: number
   readonly tasks: { readonly enabled: boolean; readonly notifications: boolean }
