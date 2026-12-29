@@ -27,7 +27,7 @@ test('notification routes apply current document, locale, comment and team grant
       })] }],
       database: postgres({ url, maxConnections: 2 }),
     })
-    const authentication = {
+    const authentication: Pick<AdminAuthentication, 'actor' | 'sessionIdentity'> = {
       actor: async (request: Request) => request.headers.get('x-fixture-user') === 'inbox-owner'
         ? { status: 'ok', actor: { type: 'user', id: 'user:inbox-owner', name: 'Owner', email: 'inbox-owner@example.test', superAdmin: true, permissions: [] }, setCookies: [] }
         : { status: 'forbidden' },
@@ -35,8 +35,8 @@ test('notification routes apply current document, locale, comment and team grant
         const id = request.headers.get('x-fixture-user') ?? 'inbox-user'
         return { status: 'ok', user: { id, name: id, email: `${id}@example.test` }, setCookies: [] }
       },
-    } as AdminAuthentication
-    const app = createAdminAPI(runtime, { authentication, allowLocalMutations: true,
+    }
+    const app = createAdminAPI(runtime, { authentication: authentication as AdminAuthentication, allowLocalMutations: true,
       runRequest: (actor, source, work) => actor
         ? runtime.execution.run({ actor, context: actorOperationContext(actor, source) }, () => work(actor))
         : Promise.reject(new Error('Fixture request has no authenticated actor.')),
@@ -64,6 +64,7 @@ test('notification routes apply current document, locale, comment and team grant
       await runtime.accessManagement.changeTeamMembers({ teamId: team.id, addUserIds: ['inbox-user'], removeUserIds: [], actorId })
       const shown = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Shown', identifier: 'shown' } })
       const hidden = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Hidden', identifier: 'hidden' } })
+      if (shown.version === undefined) throw Error('Expected a versioned category.')
       await runtime.api.createLocale({ model: 'categories', id: shown.id, locale: 'pl', data: { name: 'Polish' }, expectedVersion: shown.version, context: ownerContext })
       const doc = { kind: 'document', model: 'categories', id: shown.id, locale: 'en', stage: 'draft' } as const
       const anchor = { scope: 'localized', locale: 'en', path: ['name'] } as const

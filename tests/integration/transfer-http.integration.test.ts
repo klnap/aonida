@@ -44,14 +44,14 @@ test('Management transfer jobs use durable private files and current authorizati
       }
       const runtime = await createAppServices(config)
       const worker = await createAppServices(config)
-      const authentication = {
+      const authentication: Pick<AdminAuthentication, 'actor' | 'sessionIdentity'> = {
         actor: async () => ({ status: 'forbidden' }),
         sessionIdentity: async (request: Request) => {
           const id = request.headers.get('x-fixture-user') ?? 'transfer-editor'
           return { status: 'ok', user: { id, name: id, email: `${id}@example.test` }, setCookies: [] }
         },
-      } as AdminAuthentication
-      const app = createAdminAPI(runtime, { authentication, allowLocalMutations: true,
+      }
+      const app = createAdminAPI(runtime, { authentication: authentication as AdminAuthentication, allowLocalMutations: true,
         runRequest: (actor, source, work) => actor
           ? runtime.execution.run({ actor, context: actorOperationContext(actor, source) }, () => work(actor))
           : Promise.reject(new Error('Fixture request has no authenticated actor.')) })
@@ -93,7 +93,8 @@ test('Management transfer jobs use durable private files and current authorizati
         expect(await download.json()).toMatchObject({ documents: [{ id: source.id, data: { identifier: 'ordinary-export' } }] })
         expect((await request(`${jobPath(exported.id)}/artifact`, undefined, 'transfer-peer')).status).toBe(404)
         const [artifact] = await sql`SELECT id, storage_key FROM public.cms_transfer_artifact WHERE job_id = ${exported.id}::uuid AND purpose = 'output'`
-        expect(await storage.stat(artifact!.storage_key)).not.toBeNull()
+        if (typeof artifact?.storage_key !== 'string') throw Error('Expected a private artifact key.')
+        expect(await storage.stat(artifact.storage_key)).not.toBeNull()
 
         const partlyVisible = await runtime.api.create({ model: 'categories', data: {
           identifier: 'partly-visible', details: { note: 'Visible', restricted: 'Restricted fixture value' },
@@ -105,6 +106,7 @@ test('Management transfer jobs use durable private files and current authorizati
         expect(await readJob(groupJob.id)).toMatchObject({ status: 'failed' })
         expect((await request(`${jobPath(groupJob.id)}/artifact`)).status).toBe(404)
 
+        if (source.version === undefined) throw Error('Expected a versioned transfer source.')
         await runtime.api.update({ model: 'categories', id: source.id, expectedVersion: source.version, data: { identifier: 'private-after-export' } })
         const staleDownload = await request(`${jobPath(exported.id)}/artifact`)
         const staleBody = await staleDownload.text()
@@ -180,7 +182,7 @@ test('Management transfer jobs use durable private files and current authorizati
           .toEqual(expect.arrayContaining(['job.succeeded', 'job.failed']))
         await sql`UPDATE public.cms_transfer_artifact SET expires_at = clock_timestamp() - interval '1 minute' WHERE id = ${artifact!.id}::uuid`
         await worker.jobs.processBatch({ limit: 1 })
-        expect(await storage.stat(artifact!.storage_key)).toBeNull()
+        expect(await storage.stat(artifact.storage_key)).toBeNull()
         expect(await sql`SELECT id FROM public.cms_transfer_artifact WHERE id = ${artifact!.id}::uuid`).toEqual([])
       } finally {
         await worker.close()
