@@ -45,7 +45,14 @@ export interface ImportExportAuthorization {
 export type ImportExportFormat = 'json' | 'csv' | 'xlsx'
 export interface ImportFieldMapping { readonly column: string; readonly field: string | null }
 export interface ImportExportInspection { readonly format: ImportExportFormat; readonly headers?: readonly string[]; readonly worksheets?: readonly string[]; readonly items: number; readonly preview: readonly Readonly<Record<string, JsonValue>>[] }
+/** Server-side preconditions. Never accept this structure from a browser. */
+export interface ImportReview {
+  readonly binding: string
+  readonly targets: readonly string[]
+  readonly items?: readonly number[] | undefined
+}
 export interface ImportValidationResult {
+  readonly reviewId?: string
   readonly total: number
   readonly valid: number
   readonly invalid: number
@@ -65,14 +72,14 @@ export interface ImportOptions {
   readonly signal?: AbortSignal
   readonly onProgress?: (progress: { readonly processed: number; readonly total: number; readonly created: number; readonly updated: number; readonly failed: number; readonly unknown: number }) => void | Promise<void>
 }
-export interface ImportItemResult { readonly index: number; readonly id?: string; readonly outcome: 'created' | 'updated' | 'failed' | 'unknown' | 'not-processed'; readonly issues: readonly ImportExportIssue[] }
+export interface ImportItemResult { readonly index: number; readonly sourceRows?: readonly number[]; readonly id?: string; readonly outcome: 'created' | 'updated' | 'failed' | 'unknown' | 'not-processed'; readonly issues: readonly ImportExportIssue[] }
 export interface ImportResult { readonly total: number; readonly processed: number; readonly created: number; readonly updated: number; readonly failed: number; readonly unknown: number; readonly cancelled: boolean; readonly items: readonly ImportItemResult[] }
 export interface ImportExportAPI {
   importJson(input: { readonly text: string; readonly options: ImportOptions; readonly limits?: ImportExportLimits }): Promise<ImportResult>
   exportJson(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly ids?: readonly string[]; readonly fields?: readonly string[]; readonly authorization: ImportExportAuthorization; readonly maxDocuments?: number }): Promise<ImportExportFile>
   inspect(input: { readonly bytes: Uint8Array; readonly filename: string; readonly worksheet?: string; readonly limits?: ImportExportLimits }): Promise<ImportExportInspection>
-  validate(input: { readonly bytes: Uint8Array; readonly filename: string; readonly model: string; readonly worksheet?: string; readonly mapping?: readonly ImportFieldMapping[]; readonly idColumn?: string; readonly localeColumn?: string; readonly locale?: string; readonly mode: ImportMode; readonly matchField?: string; readonly emptyCell?: 'omit' | 'empty-string' | 'null'; readonly authorization: ImportExportAuthorization; readonly limits?: ImportExportLimits }): Promise<ImportValidationResult>
-  importFile(input: { readonly bytes: Uint8Array; readonly filename: string; readonly model: string; readonly worksheet?: string; readonly mapping?: readonly ImportFieldMapping[]; readonly idColumn?: string; readonly localeColumn?: string; readonly locale?: string; readonly mode: ImportMode; readonly matchField?: string; readonly emptyCell?: 'omit' | 'empty-string' | 'null'; readonly authorization: ImportExportAuthorization; readonly context?: OperationContext; readonly signal?: AbortSignal; readonly limits?: ImportExportLimits; readonly onProgress?: ImportOptions['onProgress'] }): Promise<ImportResult>
+  validate(input: { readonly items?: readonly number[]; readonly captureReview?: (review: ImportReview) => void; readonly bytes: Uint8Array; readonly filename: string; readonly model: string; readonly worksheet?: string; readonly mapping?: readonly ImportFieldMapping[]; readonly idColumn?: string; readonly localeColumn?: string; readonly locale?: string; readonly mode: ImportMode; readonly matchField?: string; readonly emptyCell?: 'omit' | 'empty-string' | 'null'; readonly authorization: ImportExportAuthorization; readonly limits?: ImportExportLimits }): Promise<ImportValidationResult>
+  importFile(input: { readonly review?: ImportReview; readonly bytes: Uint8Array; readonly filename: string; readonly model: string; readonly worksheet?: string; readonly mapping?: readonly ImportFieldMapping[]; readonly idColumn?: string; readonly localeColumn?: string; readonly locale?: string; readonly mode: ImportMode; readonly matchField?: string; readonly emptyCell?: 'omit' | 'empty-string' | 'null'; readonly authorization: ImportExportAuthorization; readonly context?: OperationContext; readonly signal?: AbortSignal; readonly limits?: ImportExportLimits; readonly onProgress?: ImportOptions['onProgress'] }): Promise<ImportResult>
   exportFile(input: ExportInput & { readonly authorization: ImportExportAuthorization }): Promise<{ readonly bytes: Uint8Array; readonly contentType: string; readonly filename: string; readonly count: number }>
 }
 
@@ -102,6 +109,7 @@ export interface TransferJobOptions {
 
 export interface ImportExportBackgroundAPI {
   enqueueImport(input: {
+    readonly review?: ImportReview
     readonly ownerId: string
     readonly bytes: Uint8Array
     readonly filename: string

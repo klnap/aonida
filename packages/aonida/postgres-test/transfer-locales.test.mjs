@@ -49,6 +49,10 @@ test(
         expect(result, JSON.stringify(result)).toMatchObject({ created: 1, failed: 0, unknown: 0 })
         for (const [locale, name] of rows)
           expect(await read(locale)).toMatchObject({ id, name, identifier: 'travel' })
+        const pending = file([['en', 'Stale', 'replacement'], ['pl', 'Old', 'replacement']])
+        const settings = { ...config, mode: 'update' }
+        const baseline = await client.validateContentTransfer(model, pending, settings)
+        expect(baseline).toMatchObject({ updates: 1, invalid: 0, reviewId: expect.any(String) })
         await client.registerLocale({ code: 'sv', label: 'Swedish' })
         const update = await client.importContentTransfer(
           model,
@@ -59,6 +63,11 @@ test(
           { ...config, mode: 'update' },
         )
         expect(update, JSON.stringify(update)).toMatchObject({ updated: 1, failed: 0, unknown: 0 })
+        const saved = await read('en')
+        const stale = await client.importContentTransfer(model, pending, settings, undefined, undefined, baseline.reviewId)
+        expect(stale).toMatchObject({ updated: 0, failed: 1, items: [{ sourceRows: [2, 3], issues: [{ code: 'IMPORT_REVIEW_CONFLICT' }] }] })
+        expect(await read('en')).toEqual(saved)
+        expect(await read('pl')).toMatchObject({ identifier: 'travel' })
         expect(await read('sv')).toMatchObject({ name: 'Resor' })
         expect(await read('en')).toMatchObject({ name: 'Trips' })
         expect(await read('pl')).toMatchObject({ name: 'Podroze' })
