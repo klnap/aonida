@@ -31,6 +31,11 @@ test('usage paths focus the stable array item, block and rich text field in its 
     '@block-b',
     'image',
   ])
-  expect(mediaOccurrenceDestination(model, 'body{node-c}', 'en')?.field).toEqual(['en', 'body'])
+  for (const path of ['body{node-c}', 'body{node-c}.poster']) {
+    expect(mediaOccurrenceDestination(model, path, 'en')).toEqual({
+      field: ['en', 'body', '#media:node-c'], gallery: false, richText: true,
+    })
+  }
+  expect(mediaOccurrenceDestination(model, 'body', 'en')?.field).toEqual(['en', 'body', '#media:'])
   expect(mediaOccurrenceDestination(model, 'missing.asset', 'en')).toBeUndefined()
 })

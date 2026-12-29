@@ -8784,6 +8784,9 @@
                     "type": "string",
                     "format": "binary"
                   },
+                  "reviewItems": {
+                    "type": "string"
+                  },
                   "config": {
                     "$ref": "#/components/schemas/ImportContentInput"
                   }
@@ -8880,6 +8883,9 @@
                   "file": {
                     "type": "string",
                     "format": "binary"
+                  },
+                  "reviewId": {
+                    "type": "string"
                   },
                   "config": {
                     "$ref": "#/components/schemas/ImportContentInput"
@@ -9058,6 +9064,9 @@
                   "file": {
                     "type": "string",
                     "format": "binary"
+                  },
+                  "reviewId": {
+                    "type": "string"
                   },
                   "config": {
                     "$ref": "#/components/schemas/ImportContentInput"
@@ -14566,6 +14575,9 @@
             }
           },
           "schemaFingerprint": {
+            "type": "string"
+          },
+          "reviewId": {
             "type": "string"
           }
         },

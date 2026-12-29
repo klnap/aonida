@@ -14,10 +14,15 @@
     "apps/web"
   ],
   "scripts": {
+    "dev": "bun run --filter @aonida/playground dev",
+    "lint": "nx run-many -t lint --parallel=2",
+    "graph": "nx graph",
+    "bench:nx": "node tooling/maintainers/nx-benchmark.mjs",
+    "nx:mcp": "nx-mcp . --disableTelemetry --minimal=false --tools nx_workspace nx_project_details nx_workspace_path",
     "management:openapi": "bun scripts/management-openapi.ts",
     "i18n:check": "bun scripts/check-dashboard-i18n.ts",
-    "build": "vp run build:workspace",
-    "build:packages": "vp run build:distributions",
+    "build": "node tooling/maintainers/workspace-build.mjs run-many -t build -p create-aonida @aonida/playground",
+    "build:packages": "node tooling/maintainers/workspace-build.mjs run-many -t build -p create-aonida aonida",
     "typecheck": "bun run typecheck:prepare && bun run typecheck:built",
     "typecheck:prepare": "bun run build && bun run --filter @aonida/playground content:typegen",
     "typecheck:built": "bun run --filter @aonida/sdk typecheck && tsc -p apps/playground/tsconfig.json --noEmit && bun run --filter @aonida/modules typecheck && tsc -p packages/aonida/tsconfig.consumer.json && tsc -p packages/aonida/tsconfig.registered.json && bun run --filter @aonida/web typecheck",
@@ -48,6 +53,7 @@
     "test:architecture": "bun run check:architecture",
     "test:coverage": "bun run test --coverage --coverage.reporter=text-summary --coverage.reporter=html --coverage.reporter=json",
     "test:coverage:source": "vp test --config coverage.config.ts --maxWorkers=1 --testTimeout=30000 --coverage --coverage.reporter=json --coverage.reporter=text-summary --coverage.reportsDirectory=coverage/source packages/aonida/src packages/modules packages/providers/storage/local/src packages/providers/storage/sanity/src packages/providers/storage/s3/src packages/providers/email/smtp/src packages/providers/translation/deepl/test packages/providers/media/processing/test packages/providers/upload/cloudflare/test/transport.test.mjs packages/sdk/test packages/cli/src packages/mcp/test packages/aonida/postgres-test packages/providers/jobs/bullmq/test tests/integration tests/migrations",
+    "check:affected": "node tooling/maintainers/affected.mjs",
     "check:fast": "node tooling/maintainers/check-fast.mjs",
     "check:agents": "vp test tooling/maintainers/instructions.test.mjs",
     "check:exports": "bun scripts/check-package-exports.ts",
@@ -55,11 +61,11 @@
     "check:integration-audit": "node tooling/maintainers/dependency-policy.ts integration",
     "check:release": "bun run check:dependencies && bun run check:ci && bun run test:migrations && AONIDA_REQUIRE_MAILPIT=1 bun run test:integration && bun run test:consumer",
     "check:ci": "bun run check:tooling && bun run typecheck && bun run check:architecture && bun run i18n:check && bun run check:exports && bun run test:coverage",
-    "check:tooling": "vp run check:build-tooling"
+    "check:tooling": "vp check vite.config.ts packages/sdk/vite.config.ts scripts/stage-framework.ts scripts/stage-bullmq.ts scripts/check-package-exports.ts"
   },
   "devDependencies": {
-    "@aws-sdk/client-s3": "^3.1197.0",
     "@apidevtools/openapi-schemas": "2.1.0",
+    "@aws-sdk/client-s3": "^3.1197.0",
     "@types/node": "^26.6.11",
     "@types/pg": "8.23.1",
     "@vitest/coverage-v8": "5.1.2",
@@ -69,6 +75,8 @@
     "fast-check": "4.3.0",
     "i18next-cli": "1.97.0",
     "jsdom": "31.3.0",
+    "nx": "24.2.1",
+    "nx-mcp": "0.25.5",
     "pg": "8.23.1",
     "typescript": "^5.8.3",
     "vite-plus": "1.10.0"
