@@ -120,3 +120,33 @@ test('dry-run inventories retained versions and derivatives at their recorded pr
   expect(calls.b).toContain('preview')
   expect(calls.writes).toBe(0)
 })
+
+test('reports unavailable providers and stat failures for retained sources and derivatives', async () => {
+  const inventory = {
+    listObjects: async () => [],
+    listAssets: async () => [],
+    retainedSources: async () => [
+      { model: 'image', id: 'asset', storage: 'missing-provider', objectKey: 'retained-missing', version: 'v1' },
+      { model: 'image', id: 'asset', storage: 'failing-provider', objectKey: 'retained-failing', version: 'v1' },
+    ],
+    listAllRenditions: async () => [
+      { model: 'image', id: 'asset', renditionId: 'missing', storage: 'missing-provider', objectKey: 'derivative-missing', state: 'ready' },
+      { model: 'image', id: 'asset', renditionId: 'failing', storage: 'failing-provider', objectKey: 'derivative-failing', state: 'ready' },
+    ],
+  }
+  const failingProvider = {
+    id: 'failing-provider',
+    async stat() { throw new Error('private storage detail') },
+  }
+
+  const report = await inspectMediaInventory(inventory, [failingProvider], () => 'unused', new Set(), Date.now(), false)
+
+  expect(report.retainedSources).toEqual([
+    { model: 'image', id: 'asset', storage: 'missing-provider', objectKey: 'retained-missing', version: 'v1', status: 'storage-unavailable' },
+    { model: 'image', id: 'asset', storage: 'failing-provider', objectKey: 'retained-failing', version: 'v1', status: 'storage-unavailable' },
+  ])
+  expect(report.derivatives).toEqual([
+    { model: 'image', id: 'asset', renditionId: 'missing', storage: 'missing-provider', objectKey: 'derivative-missing', state: 'ready', status: 'storage-unavailable' },
+    { model: 'image', id: 'asset', renditionId: 'failing', storage: 'failing-provider', objectKey: 'derivative-failing', state: 'ready', status: 'storage-unavailable' },
+  ])
+})
