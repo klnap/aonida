@@ -533,6 +533,7 @@ export const en = {
       declaration: 'Declaration: {{value}}',
       dependency: 'Dependency: {{value}}',
       refresh: 'Refreshes every 30 seconds',
+      lastSuccessfulRefresh: 'Last successful refresh:',
       empty: 'No diagnostic checks are available.',
       next: 'Next: {{action}}',
       correlation: 'Reference: {{id}}',
