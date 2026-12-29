@@ -99,6 +99,8 @@ test('media reads keep the recorded provider after the default changes across re
     let key: string
     let unmigratedId: string
     let unmigratedKey: string
+    let replacedSourceVersion: string
+    let replacedSourceKey: string
     let sharedId: string
     try {
       await first.authentication.provisionSuperAdmin({ name: 'Storage Owner', ...credentials })
@@ -126,7 +128,8 @@ test('media reads keep the recorded provider after the default changes across re
       unmigratedId = unmigrated.document.id
       const [unmigratedRecord] =
         await sql`SELECT object_key FROM public.media WHERE model = 'asset' AND id = ${unmigratedId}`
-      unmigratedKey = unmigratedRecord!.object_key
+      if (typeof unmigratedRecord?.object_key !== 'string') throw new Error('Missing original object key.')
+      unmigratedKey = unmigratedRecord.object_key
       const shared = await first.app.media.upload(
         { file: new File([bytes], 'original.txt', { type: 'text/plain' }) },
         { actor },
@@ -262,6 +265,16 @@ test('media reads keep the recorded provider after the default changes across re
       const [afterConflict] = await sql`SELECT storage, object_key FROM public.media WHERE model = 'asset' AND id = ${unmigratedId}`
       expect(afterConflict?.storage).toBe('storage-original')
       expect(afterConflict?.object_key).not.toBe(conflictSource.sourceKey)
+      replacedSourceVersion = conflictSource.sourceVersion!
+      replacedSourceKey = conflictSource.sourceKey
+      const retained = await restarted.app.media.get(
+        { model: 'asset', id: unmigratedId!, sourceVersion: replacedSourceVersion },
+        { actor },
+      )
+      expect(retained).not.toBeNull()
+      expect(Buffer.from(await new Response(retained!.body).arrayBuffer())).toEqual(
+        Buffer.from('unmigrated original bytes'),
+      )
 
       const uploaded = await restarted.app.media.upload(
         { file: new File([Buffer.from('new provider bytes')], 'new.txt', { type: 'text/plain' }) },
@@ -287,7 +300,8 @@ test('media reads keep the recorded provider after the default changes across re
       const inventory = await policyHost.app.media.planStorageMigration({ destination: 'storage-next' }, { actor })
       expect(inventory.find(item => item.id === unmigratedId)?.status).toBe('policy-unverifiable')
       const [currentSourceRecord] = await sql`SELECT object_key FROM public.media WHERE model = 'asset' AND id = ${unmigratedId}`
-      const currentSourceKey = currentSourceRecord!.object_key
+      if (typeof currentSourceRecord?.object_key !== 'string') throw new Error('Missing replacement object key.')
+      const currentSourceKey = currentSourceRecord.object_key
       const inaccessibleSource = await original.stat(currentSourceKey)
       await expect(policyHost.app.media.migrateStorage({
         model: 'asset', id: unmigratedId!, destination: 'storage-next', sourceStorage: 'storage-original',
@@ -324,6 +338,28 @@ test('media reads keep the recorded provider after the default changes across re
         ),
       ).toBeNull()
       expect(nextBacking.calls.all).toHaveLength(before)
+      nextBacking.calls.clear()
+      expect(await unavailable.app.media.get(
+        { model: 'asset', id: unmigratedId!, sourceVersion: replacedSourceVersion! },
+        { actor },
+      )).toBeNull()
+      expect(nextBacking.calls.all.filter(call => call.method === 'get')).toEqual([])
+      await next.put({
+        key: replacedSourceKey!,
+        body: new Blob(['unrelated destination bytes']).stream(),
+        contentType: 'text/plain',
+        filename: 'collision.txt',
+        maxBytes: 1024,
+      })
+      nextBacking.calls.clear()
+      expect(await unavailable.app.media.get(
+        { model: 'asset', id: unmigratedId!, sourceVersion: replacedSourceVersion! },
+        { actor },
+      )).toBeNull()
+      expect(nextBacking.calls.all.filter(call => call.method === 'get')).toEqual([])
+      expect(Buffer.from(await new Response((await next.get({ key: replacedSourceKey! }))!.body).arrayBuffer())).toEqual(
+        Buffer.from('unrelated destination bytes'),
+      )
     } finally {
       await unavailable.close()
     }
