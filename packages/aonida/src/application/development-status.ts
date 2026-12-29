@@ -1,5 +1,6 @@
 import { readdir, rmdir, mkdir, readFile, rename, rm, lstat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { secretFailure } from './auth-secret.js'
 import { randomUUID } from 'node:crypto'
 import type { DiagnosticCheck } from '../contracts/dashboard/diagnostics.js'
 
@@ -123,6 +124,8 @@ function dependencyPath(code: string | undefined, value: unknown): string[] | un
 // Rebuild display text from bounded identifiers. Never trust persisted exception text.
 function startupDiagnostic(code: string | undefined, phase: Phase, path: unknown): DiagnosticCheck | undefined {
   if (!code) return
+  const secret = secretFailure(code)
+  if (secret) return secret
   const dependencyChain = dependencyPath(code, path)
   const cycle = code === 'MODULE_CYCLE'
   return {
