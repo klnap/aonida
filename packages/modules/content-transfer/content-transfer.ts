@@ -684,6 +684,28 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
       return { artifactId: executionId, count: exported.count, filename: exported.filename, contentType: exported.contentType }
     },
   })
+  const verifiedOutput = async ({ jobId, ownerId }: { jobId: string; ownerId: string }) => {
+    const storedJob = await options.databaseJobs.get(jobId)
+    if (!storedJob || storedJob.status !== 'succeeded' || storedJob.actorType !== 'user' || storedJob.actorId !== ownerId || storedJob.name !== 'content-transfer.export') return null
+    const parsed = inputSchema.parse(storedJob.input)
+    if (parsed.operation !== 'export' || parsed.ownerId !== ownerId || parsed.jobId !== jobId ||
+        parsed.model !== parsed.request.model || protectedModels.has(parsed.request.model)) return null
+    const artifact = await options.artifacts.get({ jobId, ownerId, purpose: 'output' })
+    if (!artifact || artifact.expiresAt <= new Date().toISOString()) return null
+    const authorization = await options.authorize(ownerId, parsed.model, parsed.request.locale, parsed.request.stage ?? 'draft', 'export', transferQueryFields(parsed.request))
+    const storage = storageFor(artifact.storageId)
+    if (!storage || storage.durable !== true || storage.capabilities.publiclyReadable !== false) return null
+    const stored = await storage.get({ key: artifact.storageKey })
+    if (!stored) return null
+    if (stored.key !== artifact.storageKey || stored.size !== artifact.size || stored.size > maxOutputBytes) {
+      await stored.body.cancel().catch(() => undefined)
+      return null
+    }
+    const oldBytes = await readStoredBytes(stored.body, stored.size, maxOutputBytes)
+    const current = await transfer.exportFile({ ...parsed.request, authorization })
+    if (!equalBytes(oldBytes, current.bytes) || current.filename !== artifact.filename || current.contentType !== artifact.contentType) return null
+    return { artifact, bytes: oldBytes, count: current.count }
+  }
   const api: ImportExportBackgroundAPI = {
     async enqueueImport(input) {
       requireArtifactSupport(input.model)
@@ -761,26 +783,11 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
         parsed.operation === 'export' ? transferQueryFields(parsed.request) : undefined)
       return options.jobs().cancel(jobId)
     },
-    async download({ jobId, ownerId }) {
-      const storedJob = await options.databaseJobs.get(jobId)
-      if (!storedJob || storedJob.status !== 'succeeded' || storedJob.actorType !== 'user' || storedJob.actorId !== ownerId || storedJob.name !== 'content-transfer.export') return null
-      const parsed = inputSchema.parse(storedJob.input)
-      if (parsed.operation !== 'export' || protectedModels.has(parsed.request.model)) return null
-      const artifact = await options.artifacts.get({ jobId, ownerId, purpose: 'output' })
-      if (!artifact || artifact.expiresAt <= new Date().toISOString()) return null
-      const storage = storageFor(artifact.storageId)
-      if (!storage || storage.durable !== true || storage.capabilities.publiclyReadable !== false) return null
-      const stored = await storage.get({ key: artifact.storageKey })
-      if (!stored) return null
-      if (stored.key !== artifact.storageKey || stored.size !== artifact.size || stored.size > maxOutputBytes) {
-        await stored.body.cancel().catch(() => undefined)
-        return null
-      }
-      const oldBytes = await readStoredBytes(stored.body, stored.size, maxOutputBytes)
-      const authorization = await options.authorize(ownerId, parsed.model, parsed.request.locale, parsed.request.stage ?? 'draft', 'export', transferQueryFields(parsed.request))
-      const current = await transfer.exportFile({ ...parsed.request, authorization })
-      if (!equalBytes(oldBytes, current.bytes) || current.filename !== artifact.filename || current.contentType !== artifact.contentType) return null
-      return { body: streamBytes(oldBytes), count: current.count, size: oldBytes.byteLength, filename: artifact.filename, contentType: artifact.contentType }
+    async download(input) {
+      const output = await verifiedOutput(input)
+      if (!output) return null
+      const { artifact, bytes, count } = output
+      return { body: streamBytes(bytes), count, size: bytes.byteLength, filename: artifact.filename, contentType: artifact.contentType }
     },
     async enqueueExport(input) {
       requireArtifactSupport(input.request.model)
@@ -790,7 +797,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
         operation: 'export', jobId, ownerId: input.ownerId, model: input.request.model, request: input.request,
       }, { executionId: jobId, actor: { type: 'user', id: input.ownerId } })
     },
-    getOutput: input => options.artifacts.get({ ...input, purpose: 'output' }),
+    getOutput: async input => (await verifiedOutput(input))?.artifact ?? null,
     async cleanupExpired(now = new Date(), limit = 100) {
       let removed = 0
       for (const artifact of await options.artifacts.listExpired(now.toISOString(), limit)) {

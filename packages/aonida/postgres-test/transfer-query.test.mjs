@@ -132,3 +132,27 @@ test(
     }),
   30000,
 )
+
+test(
+  'a completed export cannot disclose metadata or bytes after its filter grant is revoked',
+  () =>
+    withExporter(async ({ client, services, owner, role }) => {
+      const job = await client.queueContentExport(model, selection)
+      await services.jobs.processBatch({ limit: 1 })
+      const { actor } = await services.jobs.get(job.id)
+      const metadata = () =>
+        services.importExportBackground.getOutput({ jobId: job.id, ownerId: actor.id })
+      expect(await metadata()).toMatchObject({ jobId: job.id })
+      await expect(owner.downloadContentTransferJob(job.id)).rejects.toMatchObject({ status: 404 })
+      await owner.updateAccessRole(role.id, {
+        name: role.name,
+        description: '',
+        expectedVersion: role.version,
+        permissions: permissions.filter((permission) => permission !== 'field.categories.name:read'),
+      })
+      await expect(metadata()).rejects.toMatchObject({ code: 'TRANSFER_ACCESS_DENIED' })
+      await expect(client.contentTransferJob(job.id)).rejects.toMatchObject({ status: 403 })
+      await expect(client.downloadContentTransferJob(job.id)).rejects.toMatchObject({ status: 403 })
+    }),
+  30000,
+)

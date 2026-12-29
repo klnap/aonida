@@ -55,6 +55,37 @@ function transfers(run, read = (object) => object, put = (adapter, input) => ada
 }
 
 test(
+  'disabling a transfer owner blocks queued reads and writes without replay on reactivation',
+  () =>
+    transfers(async ({ client, services, sql, execute, all, artifacts }) => {
+      const queued = await client.queueContentImport(model, file(['travel,Travel,travel']), config, locale)
+      const exported = await client.queueContentExport(model, {
+        format: 'csv', scope: 'all', fields: ['name'], locale,
+      })
+      const ownerId = (await services.jobs.get(queued.id)).actor.id
+      await sql`UPDATE public.cms_users SET status='inactive' WHERE user_id=${ownerId}`
+      for (const job of [queued, exported]) {
+        await expect(services.importExportBackground.get({ jobId: job.id, ownerId })).rejects.toMatchObject({ code: 'TRANSFER_ACCESS_DENIED' })
+      }
+      for (let attempt = 0; attempt < 2; attempt++)
+        expect(await execute()).toMatchObject({ claimed: 1, failed: 1, completed: 0 })
+      await sql`UPDATE public.cms_users SET status='active' WHERE user_id=${ownerId}`
+      for (const job of [queued, exported]) {
+        expect(await services.jobs.get(job.id)).toMatchObject({
+          status: 'failed', attempts: 1, retryAvailable: false,
+        })
+      }
+      expect(await execute()).toMatchObject({ claimed: 0 })
+      expect(await all()).toEqual([])
+      expect((await artifacts()).some(({ purpose }) => purpose === 'output')).toBe(false)
+      await client.queueContentImport(model, file(['travel,Travel,travel']), config, locale)
+      expect(await execute()).toMatchObject({ completed: 1 })
+      expect(await all()).toHaveLength(1)
+    }),
+  30000,
+)
+
+test(
   'queued import isolates failed records and removes its private input after reporting committed progress',
   () =>
     transfers(async ({ client, services, execute, artifacts, all, storage }) => {
@@ -114,7 +145,7 @@ test(
 test(
   'background export matches an immediate download and becomes unavailable after the selected data changes',
   () =>
-    transfers(async ({ client, services, execute }) => {
+    transfers(async ({ client, services, execute, sql }) => {
       const { document } = await client.createDocument(model, {
         locale,
         data: { identifier: 'travel', name: 'Travel', slug: 'travel' },
@@ -142,6 +173,15 @@ test(
           ownerId: crypto.randomUUID(),
         }),
       ).toBeNull()
+      const ownerId = (await services.jobs.get(job.id)).actor.id
+      const metadata = (id = ownerId) =>
+        services.importExportBackground.getOutput({ jobId: job.id, ownerId: id })
+      expect(await metadata(crypto.randomUUID())).toBeNull()
+      expect(await metadata()).toMatchObject({ jobId: job.id, ownerId })
+      await sql`UPDATE public.cms_users SET status='inactive' WHERE user_id=${ownerId}`
+      await expect(metadata()).rejects.toMatchObject({ code: 'TRANSFER_ACCESS_DENIED' })
+      await expect(services.importExportBackground.download({ jobId: job.id, ownerId })).rejects.toMatchObject({ code: 'TRANSFER_ACCESS_DENIED' })
+      await sql`UPDATE public.cms_users SET status='active' WHERE user_id=${ownerId}`
       const output = await download()
       expect(await output.blob.text()).toBe(await direct.blob.text())
       expect(output.filename).toBe(direct.filename)
@@ -154,6 +194,7 @@ test(
         expectedVersion: document.version,
         data: { name: 'Updated' },
       })
+      expect(await metadata()).toBeNull()
       await expect(download()).rejects.toMatchObject({ status: 404 })
     }),
   30000,
