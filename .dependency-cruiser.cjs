@@ -124,8 +124,18 @@ module.exports = {
       name: 'product-not-apps',
       comment: 'Reusable product code never imports an application or consumer example.',
       severity: 'error',
-      from: { path: '^(packages/(aonida|modules|mcp|cli|providers)/|modules/)' },
+      from: {
+        path: '^(packages/(aonida|modules|mcp|cli|providers)/|modules/)',
+        pathNot: '^packages/aonida/postgres-test/testing/management\\.mjs$',
+      },
       to: { path: '^(apps|examples)/' },
+    },
+    {
+      name: 'test-fixtures-do-not-import-applications',
+      comment: 'The PostgreSQL management fixture may import only the category model it exercises.',
+      severity: 'error',
+      from: { path: '^packages/aonida/postgres-test/testing/management\\.mjs$' },
+      to: { path: '^(apps|examples)/', pathNot: '^apps/playground/models/categories\\.ts$' },
     },
     {
       name: 'providers-independent-of-dashboard-and-domain-storage',
@@ -162,7 +172,10 @@ module.exports = {
     ...packages.map(directory => ({
       name: `no-private-imports-from-${directory.replace(/\W+/g, '-')}`,
       comment: 'Cross compilation boundaries through declared package entries.',
-      from: { path: directory === 'packages/modules' ? '^packages/modules/(?!.*\\.(?:test|integration)\\.)' : `^${directory}/` },
+      from: {
+        path: directory === 'packages/modules' ? '^packages/modules/(?!.*\\.(?:test|integration)\\.)' : `^${directory}/`,
+        ...(directory === 'packages/aonida' ? { pathNot: '^packages/aonida/postgres-test/' } : {}),
+      },
       to: {
         pathNot: directory === 'packages/aonida'
           ? '^packages/(aonida/|modules/|providers/media/processing/)'
@@ -174,6 +187,17 @@ module.exports = {
       },
       severity: 'error',
     })),
+    {
+      name: 'postgres-test-private-imports',
+      comment: 'Only PostgreSQL tests may use the shared harness. The application rule separately limits the category model to its management fixture.',
+      severity: 'error',
+      from: { path: '^packages/aonida/postgres-test/' },
+      to: {
+        pathNot: '^(packages/(aonida/|modules/|providers/media/processing/)|apps/playground/models/categories\\.ts$|tooling/testing/postgres/support\\.ts$)',
+        dependencyTypes: ['local'],
+        dependencyTypesNot: ['aliased'],
+      },
+    },
     {
       name: 'no-undeclared-packages',
       comment: 'Every imported package must be declared by the importing workspace package.',

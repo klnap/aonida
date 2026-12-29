@@ -17,8 +17,8 @@ export const importExportModule: Module = {
     }
     const jobs = createImportExportBackgroundAPI(transfer, {
       ...background, storage,
-      authorize: (ownerId, model, locale, stage, operation, queryFields) =>
-        currentImportExportAuthorization(accessManagement, api, schema, ownerId, model, locale, stage, operation, queryFields),
+      authorize: (ownerId, model, locale, stage, operation, grant, queryFields) =>
+        currentImportExportAuthorization(accessManagement, api, schema, ownerId, model, locale, stage, operation, grant, queryFields),
     }, new Set(schema.models.filter(model => model.encryptedPaths).map(model => model.id)))
     return { api: transfer, background: { api: jobs.api, jobs: jobs.jobs as readonly JobDefinition[] } }
   },

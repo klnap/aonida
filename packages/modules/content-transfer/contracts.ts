@@ -98,12 +98,14 @@ export interface ExportInput {
   readonly maxDocuments?: number
 }
 
+export type TransferGrant = Pick<NonNullable<OperationContext['authorization']>, 'roles' | 'permissions' | 'superAdmin'>
+
 export interface TransferJobOptions {
   readonly storage: StorageAdapter
   readonly artifacts: ImportExportArtifactDatabaseOperations
   readonly databaseJobs: NonNullable<import("aonida/database").DatabaseAdapter['jobs']>
   readonly jobs: () => JobsAPI
-  readonly authorize: (ownerId: string, model: string, locale: string | undefined, stage: 'draft' | 'published', operation: 'import' | 'export', queryFields?: readonly string[]) => Promise<ImportExportAuthorization>
+  readonly authorize: (ownerId: string, model: string, locale: string | undefined, stage: 'draft' | 'published', operation: 'import' | 'export', grant: TransferGrant, queryFields?: readonly string[]) => Promise<ImportExportAuthorization>
   readonly onCleanupError?: (error: unknown) => void
 }
 
