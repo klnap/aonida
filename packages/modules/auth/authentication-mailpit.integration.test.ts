@@ -1,3 +1,4 @@
+import { mailpitSettings } from '../../../tooling/testing/mailpit.js'
 import { describe, expect, test } from 'vite-plus/test'
 import { Pool } from 'pg'
 import { createEmailService } from 'aonida/email'
@@ -7,14 +8,12 @@ import { migrate } from 'aonida/database/postgres'
 import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
 import { smtpAdapter } from '../../providers/email/smtp/src/index.js'
 
-const smtpHost = process.env.MAILPIT_SMTP_HOST
 const smtpPort = Number(process.env.MAILPIT_SMTP_PORT ?? 1025)
-const mailpitApi = process.env.MAILPIT_API_URL
 const origin = 'http://127.0.0.1:4178'
 
 describe('Authentication delivery against Mailpit', () => {
-  test('signs in with delivered OTP and completes delivered password recovery', async () => {
-    if (!smtpHost || !mailpitApi) return
+  test('signs in with delivered OTP and completes delivered password recovery', async ({ skip }) => {
+    const { host: smtpHost, api: mailpitApi } = mailpitSettings(skip)
     const migrations = await migrationFolder(undefined, true)
     try {
       await withDatabase(async url => {
@@ -32,13 +31,13 @@ describe('Authentication delivery against Mailpit', () => {
           await auth.provisionSuperAdmin({ name: 'Mailpit Acceptance', email, password: originalPassword })
           const invitationToken = crypto.randomUUID()
           await auth.sendInvitationEmail({ to: email, token: invitationToken, expiresAt: new Date(Date.now() + 60_000).toISOString() })
-          const invitation = await waitForMessage(email, 'You are invited to aonida.')
+          const invitation = await waitForMessage(mailpitApi, email, 'You are invited to aonida.')
           expect(invitation.HTML?.includes(origin + '/control/#invitation=' + invitationToken)).toBe(true)
           const sent = await auth.handle(new Request(`${origin}/api/auth/email-otp/send-verification-otp`, {
             method: 'POST', headers, body: JSON.stringify({ email, type: 'sign-in' }),
           }), '127.0.0.1')
           expect(sent.status).toBe(200)
-          const otpMessage = await waitForMessage(email, 'Your sign-in code')
+          const otpMessage = await waitForMessage(mailpitApi, email, 'Your sign-in code')
           const otp = /\b\d{8}\b/.exec(otpMessage.Text ?? '')?.[0]
           expect(otp).toBeTruthy()
           expect(otpMessage.HTML).toContain(otp!)
@@ -51,7 +50,7 @@ describe('Authentication delivery against Mailpit', () => {
             method: 'POST', headers, body: JSON.stringify({ email }),
           }), '127.0.0.1')
           expect(resetRequested.status).toBe(200)
-          const recoveryMessage = await waitForMessage(email, 'Set your password')
+          const recoveryMessage = await waitForMessage(mailpitApi, email, 'Set your password')
           const href = /href="([^\"]*\/control\/reset-password[^\"]*)"/.exec(recoveryMessage.HTML ?? '')?.[1]?.replaceAll('&amp;', '&')
           expect(href).toBeTruthy()
           const token = new URLSearchParams(new URL(href!).hash.slice(1)).get('token')
@@ -82,8 +81,8 @@ describe('Authentication delivery against Mailpit', () => {
   }, 60_000)
 })
 
-async function waitForMessage(to: string, subject: string): Promise<{ HTML?: string; Text?: string }> {
-  const api = new URL(mailpitApi!)
+async function waitForMessage(mailpitApi: string, to: string, subject: string): Promise<{ HTML?: string; Text?: string }> {
+  const api = new URL(mailpitApi)
   const messagesUrl = new URL('/api/v1/messages', api)
   messagesUrl.searchParams.set('limit', '100')
   for (let attempt = 0; attempt < 100; attempt++) {
