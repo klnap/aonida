@@ -1,3 +1,4 @@
+import { requiredFieldGuards } from './impact-guards.js'
 import { expect, test } from 'vite-plus/test'
 import { compileAppSchema } from '../../application/app-services.js'
 import { Model, text } from '../../models/declarations.js'
@@ -61,4 +62,14 @@ test('merging translations cannot select a winning locale or assume zero on a fa
   expect(impactReport(plan, undefined, new Map([['story.headline', 2]]))).toMatchObject({
     status: 'blocked', changes: [{ risk: 'loss', measurement: { evidence: 'exact', conflictingRecords: 2 } }],
   })
+})
+
+test('new required fields on existing models need a staged backfill before generation', () => {
+  const prior = snapshot(false)
+  const next = compileAppSchema({ models: [Model({ name: 'story', schema: {
+    headline: text({ required: false }), summary: text({ required: true }),
+  } })] })
+  expect(() => requiredFieldGuards(next, prior)).toThrow('backfill')
+  const empty = migrationBaseline(compileAppSchema({ models: [] }))
+  expect(requiredFieldGuards(next, empty).size).toBe(0)
 })

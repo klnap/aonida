@@ -29,6 +29,8 @@ The first review compares compiled field declarations, storage tables and migrat
 
 For supported scalar fields becoming required, review counts missing published values by logical record and locale variant. Current draft gaps are reported separately and historical revisions are excluded. Timeouts and unsupported storage leave counts unknown. Backfill missing live values and repeat the review. Type changes, removals, uniqueness changes and localization changes require separate analysis. When changing a supported localized scalar to shared storage, connected review counts logical records with conflicting published translations. Resolve conflicts explicitly. A zero count leaves the conversion unresolved until you review the rewrite.
 
+For a new required field on an existing model, add the field as optional first. Apply that migration, backfill published data, then capture the optional baseline and review the required constraint separately. Use the same sequence when converting a field and making it required. Generation with a baseline rejects a combined change that cannot safely check the old storage.
+
 Pass the same trusted baseline to generation. The generated owner migration locks each affected table and checks live gaps again inside the apply transaction. A new gap aborts that migration and its history entry. A clean preview cannot authorize a later write. Generation without a baseline cannot infer earlier application-level required flags. Keep writers stopped through migration and application cutover.
 
 ## Native installations and upgrades

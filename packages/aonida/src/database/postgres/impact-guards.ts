@@ -10,6 +10,8 @@ export function requiredFieldGuards(schema: CompiledSchema, previous: ReturnType
   const physical = compilePostgresSchema(schema)
   const guards = new Map<string, string[]>()
   for (const change of plan.changes) {
+    if (change.after?.required && !change.before?.required && (change.risk === 'rewrite' || change.risk === 'loss'))
+      throw new Error('Introduce or convert the field as optional, backfill it, then review the required constraint separately.')
     if (change.risk !== 'required') continue
     const target = requiredFieldTarget(schema, change.model, change.path, physical)
     if (!target) throw new Error('Review unsupported required-field storage before migration generation.')
