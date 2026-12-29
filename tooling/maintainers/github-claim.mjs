@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { api, repo } from './github-api.mjs'
@@ -11,7 +11,7 @@ const refFor = (key) => {
   }
   return `refs/heads/coordination/${key}`
 }
-const tokenHash = (key, token) => {
+export const tokenHash = (key, token) => {
   if (typeof token !== 'string' || Buffer.byteLength(token) < 32) {
     throw new Error('A random local token of at least 32 bytes is required')
   }
@@ -60,19 +60,13 @@ export function createClaims({ cwd, remote } = {}) {
     if (!listing) return null
     const match = /^([0-9a-f]{40,64})\s+(.+)$/.exec(listing)
     if (!match || match[2] !== ref) throw new Error('Invalid coordination ref response')
-    const localRef = `refs/aonida/coordination/fetch/${randomUUID()}`
+    const oid = match[1]
     try {
-      git(tree, ['fetch', '--no-tags', target, `${ref}:${localRef}`])
-      const fetched = git(tree, ['rev-parse', localRef])
-      if (fetched !== match[1]) throw new Error('Coordination ref changed during fetch')
-      return fetched
-    } finally {
-      try {
-        git(tree, ['update-ref', '-d', localRef])
-      } catch {
-        // A failed cleanup only leaves a private local fetch ref.
-      }
+      git(tree, ['cat-file', '-e', oid])
+    } catch {
+      git(tree, ['fetch', '--no-tags', '--no-write-fetch-head', target, oid])
     }
+    return oid
   }
 
   function readState(oid) {
@@ -134,45 +128,22 @@ export function createClaims({ cwd, remote } = {}) {
   }
 
   return {
-    inspect(key) {
-      const { oid, state } = snapshot(key)
-      return state ? { state: state.state, oid } : null
-    },
-    acquire(key, token) {
+    work(key, action, local, approval) {
+      if (!['start', 'release', 'handoff'].includes(action)) throw Error('Invalid action')
       const { ref, oid, state } = snapshot(key)
-      if (state && state.state !== 'released') throw new Error('Coordination key is already held')
-      return publish(ref, oid, { version: 1, state: 'held', ownerHash: tokenHash(key, token) })
-    },
-    assertOwner(key, token) {
-      const { state } = snapshot(key)
-      if (!state || state.state === 'released' || state.ownerHash !== tokenHash(key, token)) {
-        throw new Error('Coordination ownership could not be confirmed')
-      }
-      return true
-    },
-    release(key, token) {
-      const { ref, oid, state } = snapshot(key)
-      if (!state || state.state !== 'held' || state.ownerHash !== tokenHash(key, token)) {
-        throw new Error('Only the current holder can release this coordination key')
-      }
-      return publish(ref, oid, { version: 1, state: 'released', ownerHash: state.ownerHash })
-    },
-    recover(key, token, expectedOid, reason, { previousToken, commentId } = {}) {
-      const { ref, oid, state } = snapshot(key)
-      if (
-        !oid ||
-        oid !== expectedOid ||
-        !state ||
-        state.state !== 'held' ||
-        typeof reason !== 'string' ||
-        !/^reviewed:\s+.{12,}$/s.test(reason.trim())
-      ) {
-        throw new Error('Recovery requires the current held oid and an explicit reviewed reason')
-      }
-      const holder = previousToken && state.ownerHash === tokenHash(key, previousToken)
-      if (!holder && (remote || !recoveryApproved(key, oid, commentId)))
-        throw Error('Recovery requires the previous ticket or explicit repository owner approval')
-      return publish(ref, oid, { version: 1, state: 'held', ownerHash: tokenHash(key, token) })
+      const held = state?.state === 'held'
+      if (action === 'release' && !held) throw Error('No active reservation')
+      if (held) {
+        if (approval) {
+          if (action !== 'handoff' || remote || !recoveryApproved(key, oid, approval))
+            throw Error('Owner approval must match the current revision')
+        } else {
+          const previous = local(state.ownerHash)
+          if (tokenHash(key, previous) !== state.ownerHash) throw Error('Ownership mismatch')
+        }
+        if (action === 'release') return publish(ref, oid, { ...state, state: 'released' })
+      } else if (action !== 'start') throw Error('No current owner to hand off')
+      return publish(ref, oid, { version: 1, state: 'held', ownerHash: tokenHash(key, local()) })
     },
   }
 }
