@@ -202,7 +202,9 @@ function run({ args, reason }) {
 export function main(argv = process.argv.slice(2)) {
   const planOnly = argv.includes('--plan')
   const json = argv.includes('--json')
-  const explicitPaths = argv.filter((arg) => arg !== '--plan' && arg !== '--json')
+  const compare = argv.includes('--compare-checkpoint')
+  if (compare && !json) throw Error('--compare-checkpoint requires --json')
+  const explicitPaths = argv.filter((arg) => !['--plan', '--json', '--compare-checkpoint'].includes(arg))
   const base = (() => {
     try {
       return git(['rev-parse', '--verify', 'origin/main'])
@@ -232,7 +234,8 @@ export function main(argv = process.argv.slice(2)) {
     importers,
   })
   if (json) {
-    const report = evidence({ paths, base, explicit: explicitPaths.length > 0, planOnly, checks })
+    const previous = compare ? JSON.parse(readFileSync(0, 'utf8')) : undefined
+    const report = evidence({ paths, base, explicit: explicitPaths.length > 0, planOnly, checks, previous })
     console.log(JSON.stringify(report))
     if (!['passed', 'selected', 'no-changes'].includes(report.status)) process.exitCode = 1
     return

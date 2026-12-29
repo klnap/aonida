@@ -21,7 +21,7 @@ bun run aonida docs search upload --json
 bun run aonida examples search approval --json
 ```
 
-Search uses a case-insensitive substring of up to 128 characters. Quote multiword queries. Results include up to 20 matches in catalogue order. Documentation search includes headings in shipped guides. Example entries identify their public import, owner, environment, required modules and setup.
+Search uses a case-insensitive substring of up to 128 characters. Quote multiword queries. Results include up to 20 matches. Documentation search ranks exact named imports and their local aliases before heading and catalogue matches. For example, `bun run aonida docs search ListView --json` returns the public import and a `source` object with the entry, original symbol, local name, type-only flag and one-based import line in the shipped guide. Example entries identify their public import, owner, environment, required modules and setup.
 
 JSON has `formatVersion` (1), `packageVersion`, `status` and `results`. Each result includes `id`, `title`, `guidance` and `summary`. Examples also include `example` and `availability`. A successful lookup returns `ok` or `no_matches` with exit 0. Invalid syntax (`invalid_arguments`), malformed input (`invalid_app_info`) and incompatible versions (`version_mismatch`) return exit 1.
 
