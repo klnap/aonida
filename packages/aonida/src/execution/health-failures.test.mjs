@@ -82,3 +82,17 @@ test('reference readiness distinguishes an unused index, missing adapter and mod
   expect(referenceIndexReady).toHaveBeenCalledTimes(2)
   expect(referenceIndexReady).toHaveBeenCalledWith('exhibit', expect.any(String))
 })
+
+test('search requires a ready marker even with zero pending sources and isolates failed probes', async () => {
+  const inspect = async (searchStatus, searchRequested = true) => {
+    const database = { operations: { ping: async () => {}, searchStatus } }
+    const report = await collectDiagnostics({ database, searchRequested })
+    expect(report.database).toBe('available')
+    return report.checks.find(check => check.capability === 'search')
+  }
+  expect(await inspect(async () => null, false)).toMatchObject({ status: 'disabled' })
+  expect(await inspect(async () => ({ prepared: true, ready: false, pending: 0 }))).toMatchObject({ status: 'degraded' })
+  const failed = await inspect(unavailable)
+  expect(failed.status).toBe('unavailable')
+  expect(JSON.stringify(failed)).not.toContain('private provider details')
+})

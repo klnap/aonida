@@ -314,6 +314,12 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   return { encryption, orderedModules, moduleRegistry, permissions, fields, blocks, richText, models, schema, userFields, notifications }
 }
 
+export function searchRequested(config: Pick<AppDefinition, 'models' | 'modules'>) {
+  return config.models.some(model => Boolean(model.search)) ||
+    Boolean(config.modules?.some(module => module.enabled !== false &&
+      (module.searchableFields?.length || module.models?.some(model => Boolean(model.search)))))
+}
+
 export function referenceIndexProbe(schema: CompiledSchema, database: DatabaseAdapter | undefined) {
   const sources = schema.models.filter(source => schema.models.some(target => mayReference(source.fields, target.id)))
   return async () => {
@@ -614,7 +620,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     return actor.id.replace(/^user:/, '')
   })
   let closing: Promise<void> | undefined
-  const health = { database, referenceIndexes: referenceIndexProbe(schema, database),
+  const health = { database, searchRequested: searchRequested(config), referenceIndexes: referenceIndexProbe(schema, database),
     storageConfigured: Object.keys(storage).length > 0, storagePurposes: Object.keys(storage), translationConfigured: config.providers?.translation !== undefined, emailDeliveryAvailable: email.deliveryAvailable,
     mediaProcessingConfigured: config.media?.serverProcessor !== undefined, uploadTransportConfigured: config.providers?.upload !== undefined, registeredModules: orderedModules.length,
     registeredJobs: [...registeredJobs, ...importExportJobs, ...reservedJobs].map(job => job.name),

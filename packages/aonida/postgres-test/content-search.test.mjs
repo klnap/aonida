@@ -19,7 +19,7 @@ const guides = Model({
   },
 })
 function indexed(exercise) {
-  return customScenario([guides], async ({ services: { api, content, search }, sql, url }) => {
+  return customScenario([guides], async ({ services: { api, content, search, diagnostics }, sql, url }) => {
     const locale = 'en'
     const schema = compileAppSchema({ models: [guides] })
     const add = async (title, description, publish = true) => {
@@ -73,6 +73,7 @@ function indexed(exercise) {
       expect(await advance()).toEqual({ ready: true, rows: 0 })
     }
     await exercise({
+      searchCheck: async () => (await diagnostics()).checks.find(check => check.capability === 'search'),
       api,
       sql,
       url,
@@ -168,15 +169,17 @@ test(
 test(
   'model rebuild resumes bounded batches and preserves a newer title',
   () =>
-    indexed(async ({ url, schema, prepare, backfill, query, api, second, locale }) => {
+    indexed(async ({ url, schema, prepare, backfill, query, api, second, locale, searchCheck }) => {
       const { postgresSearchStatus } =
         await import('../src/database/postgres/search-provisioning.js')
       expect(await postgresSearchStatus({ url, schema })).toMatchObject({ prepared: false })
+      expect(await searchCheck()).toMatchObject({ status: 'degraded', remediation: expect.stringContaining('search:status') })
       await prepare()
       await backfill()
       await preparePostgresSearch({ url, schema }, { model })
       await backfillPostgresSearch({ url, schema }, 1)
       expect(await postgresSearchStatus({ url, schema })).toMatchObject({ ready: false, model })
+      expect(await searchCheck()).toMatchObject({ status: 'degraded', message: expect.stringContaining(model) })
       const changed = await api.update({
         model,
         locale,
@@ -194,6 +197,7 @@ test(
       await preparePostgresSearch({ url, schema }, { model })
       for (let i = 0; i < 10; i++)
         if ((await backfillPostgresSearch({ url, schema }, 2)).ready) break
+      expect(await searchCheck()).toMatchObject({ status: 'healthy', message: expect.stringContaining('Pending sources: 0') })
       expect((await query('krakow')).results).toEqual([{ id: second.id }])
       expect((await query('Bakery')).results).toEqual([])
     }),

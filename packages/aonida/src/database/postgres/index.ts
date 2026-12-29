@@ -172,6 +172,13 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
     publicationSchedules: postgresPublicationSchedules(query => db.execute(query), readWindow),
     contentReleases: postgresContentReleases(query => db.execute(query), readWindow),
     operations: {
+      async searchStatus(required) {
+        const { readSearchStatus } = await import('./search-provisioning.js')
+        return db.transaction(async tx => {
+          await tx.execute(sql`SET LOCAL statement_timeout = '2s'`)
+          return readSearchStatus(tx, physical, required)
+        }, { isolationLevel: 'repeatable read', readOnly: true })
+      },
       async ping() {
         await safeOperation('check database availability', () => db.transaction(async tx => {
           await tx.execute(sql`SET LOCAL statement_timeout = '2s'`)

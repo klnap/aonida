@@ -424,7 +424,7 @@ async function run(): Promise<number> {
     }
   }
   if (command === 'doctor') {
-    const { referenceIndexProbe } = await import('./application/app-services.js')
+    const { referenceIndexProbe, searchRequested } = await import('./application/app-services.js')
     const schema = compileAppSchema(config)
     const migration = migrationOptions(config, root)
     const database = await postgres({ url: migration.url, maintenance: true, migrations: { folder: migration.folder },
@@ -447,6 +447,7 @@ async function run(): Promise<number> {
       const report = await collectDiagnostics({
         database,
         referenceIndexes: referenceIndexProbe(schema, database),
+        searchRequested: searchRequested(config),
         storageConfigured: true,
         storagePurposes,
         translationConfigured: config.providers?.translation !== undefined,
