@@ -54,3 +54,20 @@ const batch = authors.buildMany(20)
 ```
 
 Each result contains a logical key such as `author:1`, the model name and typed data. Recipes receive the key, a per-model sequence, the fixed UTC timestamp and a repeatable `random()` function. Use these inputs instead of reading the system clock or global random state. Overrides replace whole top-level fields, including ordered arrays. A batch builds at most 10,000 records.
+
+### Persist fixtures in a disposable database
+
+Pass the original, live `createTestDatabase` result as `fixtures` and use the same URL in the application configuration. The helper checks the target before opening the application. It rejects copies, disposed handles, production mode and provider overrides. Use a request with an authenticated session for that database.
+
+```ts
+const app = await createTestApp(config, { fixtures: database })
+try {
+  const saved = await app.createFixture(request, sample)
+  const articles = run.define(article, ({ key }) => ({ title: key, author: saved.id }))
+  for (const row of articles.buildMany(20)) await app.createFixture(request, row)
+} finally {
+  await app.cleanup()
+}
+```
+
+Each call uses ordinary document creation with the authenticated actor. Pass `{ locale: 'en', mode: 'draft' }` as the third argument for a localized draft. Each successful call commits independently. The logical key is not a database ID or a deduplication token. Repeating a create can insert another record. Dispose the database after the test. Application hooks still run, so keep custom code free of external side effects.

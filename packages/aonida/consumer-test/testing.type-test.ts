@@ -33,11 +33,21 @@ if (call) {
   verify(call.text)
 }
 
+const author = Model({ name: 'author', schema: { name: text() } })
+const run = factories({ seed: 42, now: '2026-01-01T00:00:00Z' })
+const authors = run.define(author, ({ sequence }) => ({ name: 'Author ' + sequence }))
+verify<string>(authors.build({ name: 'Example' }).data.name)
+// @ts-expect-error a text field cannot receive a numeric override
+authors.build({ name: 123 })
+// @ts-expect-error undeclared fields are not fixture overrides
+authors.build({ title: 'Unknown' })
+
 const migrations = './migrations'
 const database = await createTestDatabase({ adminUrl, migrations })
 try {
-  const app = await createTestApp({ models: [], modules: [owner], database: { url: database.url, migrations } })
+  const app = await createTestApp({ models: [author], modules: [owner], database: { url: database.url, migrations } }, { fixtures: database })
   try {
+    verify<string>((await app.createFixture(request, authors.build())).id)
     const result = await app.as(request, operation, { value: 'sample' }, { idempotencyKey: 'fixture-record-1' })
     verify<string>(result.actor)
     // @ts-expect-error execution results remain inferred
@@ -49,12 +59,3 @@ try {
 
 // @ts-expect-error PostgreSQL setup requires an explicit migration directory
 await createTestDatabase({ adminUrl })
-
-const author = Model({ name: 'author', schema: { name: text() } })
-const run = factories({ seed: 42, now: '2026-01-01T00:00:00Z' })
-const authors = run.define(author, ({ sequence }) => ({ name: 'Author ' + sequence }))
-verify<string>(authors.build({ name: 'Example' }).data.name)
-// @ts-expect-error a text field cannot receive a numeric override
-authors.build({ name: 123 })
-// @ts-expect-error undeclared fields are not fixture overrides
-authors.build({ title: 'Unknown' })

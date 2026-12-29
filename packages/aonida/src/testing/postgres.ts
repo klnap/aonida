@@ -18,6 +18,13 @@ export interface TestDatabase {
   dispose(): Promise<void>
 }
 
+const active = new WeakSet<TestDatabase>()
+
+export function assertFixtureTarget(database: TestDatabase | undefined, url: string) {
+  if (process.env.NODE_ENV === 'production' || !database || !active.has(database) || database.url !== url)
+    throw new Error('Fixture writes require a live matching disposable test database outside production.')
+}
+
 /**
  * Creates a real, uniquely named PostgreSQL database and applies the supplied application migrations.
  * The helper never accepts an existing database name for deletion and cleans up if migration fails.
@@ -45,18 +52,21 @@ export async function createTestDatabase(options: CreateTestDatabaseOptions): Pr
     await admin.query(`CREATE DATABASE ${identifier}`)
     created = true
     const migrations = await migrate({ url: url.href, folder: options.migrations })
-    return Object.freeze({
+    const database = Object.freeze({
       name,
       url: url.href,
       migrations,
       async dispose() {
         if (disposed) return
+        active.delete(database)
         // Mark only after a successful drop so callers can retry transient cleanup failures.
         await admin.query(`DROP DATABASE IF EXISTS ${identifier} WITH (FORCE)`)
         await admin.end()
         disposed = true
       },
     })
+    active.add(database)
+    return database
   } catch (error) {
     let cleanupError: unknown
     if (created) {
