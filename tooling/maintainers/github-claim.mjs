@@ -6,7 +6,7 @@ import { api, repo } from './github-api.mjs'
 const productionRemote = 'https://github.com/klnap/aonida.git'
 const tokenPrefix = 'aonida-coordination-v1\0'
 const refFor = (key) => {
-  if (!/^issue-[1-9][0-9]*$/.test(key) && !/^planning-[A-Z0-9][A-Z0-9._-]{0,62}$/.test(key)) {
+  if (!/^issue-[1-9][0-9]*$/.test(key)) {
     throw new Error('Invalid coordination key')
   }
   return `refs/heads/coordination/${key}`
@@ -89,11 +89,9 @@ export function createClaims({ cwd, remote } = {}) {
     }
     if (
       state?.version !== 1 ||
-      !['held', 'released', 'bound'].includes(state.state) ||
+      !['held', 'released'].includes(state.state) ||
       !/^[0-9a-f]{64}$/.test(state.ownerHash ?? '') ||
-      (state.state === 'bound'
-        ? !Number.isSafeInteger(state.number) || state.number < 1
-        : Object.hasOwn(state, 'number'))
+      Object.hasOwn(state, 'number')
     ) {
       throw new Error('Invalid coordination state')
     }
@@ -138,9 +136,7 @@ export function createClaims({ cwd, remote } = {}) {
   return {
     inspect(key) {
       const { oid, state } = snapshot(key)
-      return state
-        ? { state: state.state, oid, ...(state.state === 'bound' ? { number: state.number } : {}) }
-        : null
+      return state ? { state: state.state, oid } : null
     },
     acquire(key, token) {
       const { ref, oid, state } = snapshot(key)
@@ -177,16 +173,6 @@ export function createClaims({ cwd, remote } = {}) {
       if (!holder && (remote || !recoveryApproved(key, oid, commentId)))
         throw Error('Recovery requires the previous ticket or explicit repository owner approval')
       return publish(ref, oid, { version: 1, state: 'held', ownerHash: tokenHash(key, token) })
-    },
-    bind(key, token, number) {
-      if (!key.startsWith('planning-'))
-        throw new Error('Only planning keys can bind an issue number')
-      if (!Number.isSafeInteger(number) || number < 1) throw new Error('Invalid issue number')
-      const { ref, oid, state } = snapshot(key)
-      if (!state || state.state !== 'held' || state.ownerHash !== tokenHash(key, token)) {
-        throw new Error('Only the current holder can bind an issue number')
-      }
-      return publish(ref, oid, { version: 1, state: 'bound', ownerHash: state.ownerHash, number })
     },
   }
 }
