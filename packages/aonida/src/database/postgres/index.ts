@@ -1,3 +1,4 @@
+import { bindOwnerStores } from './owner-stores.js'
 import { postgresReceipts } from './receipts.js'
 import { bindPool } from './owned-pool.js'
 import { readSnapshot } from './snapshot.js'
@@ -144,7 +145,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
       : Promise.resolve())), outbox?.source)
   const redirectNamespace = 'public'
   const redirects = postgresRedirects(observeQueries(db, options.onQuery), redirectNamespace, readWindow)
-  return {
+  const adapter: DatabaseAdapter = {
     id: 'postgres',
     capabilities,
     accessControl: postgresAccessControl(db),
@@ -271,7 +272,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
         return await db.transaction(async transaction => {
           const build = (tx: Database): DatabaseTransaction => {
             const executor = observeQueries(tx, options.onQuery)
-            return {
+            const scoped: DatabaseTransaction = {
               ...makeOperations(executor, models, operation => operation(executor), events => outbox
                 ? outbox.append(query => executor.execute(query), events)
                 : Promise.resolve()),
@@ -310,6 +311,8 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
               } } : {}),
               savepoint: operation => tx.transaction(savepoint => operation(build(savepoint))),
             }
+            bindOwnerStores(logical, scoped, tx)
+            return scoped
           }
           return callback(build(transaction))
         }, { isolationLevel: 'read committed' })
@@ -323,6 +326,8 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
       catch (error) { throw databaseError(error, 'close connection') }
     },
   }
+  bindOwnerStores(logical, adapter, db)
+  return adapter
 }
 
 function observeQueries(executor: Executor, onQuery?: () => void): Executor {

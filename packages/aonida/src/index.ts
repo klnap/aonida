@@ -15,6 +15,12 @@ export { deeplTranslationProvider } from '@aonida/translation-deepl'
 export type { DeepLTranslationOptions } from '@aonida/translation-deepl'
 export { importExportModule, executeImport, exportContent, parseImportExportJson, parseImportExportCsv, serializeImportExportJson, serializeImportExportCsv } from '@aonida/modules/content-transfer'
 export { redirectsModule } from '@aonida/modules/redirects'
+import { editorialModule as editorialDescriptor } from '../../modules/editorial/module.js'
+import { bindEditorialStore } from '../../modules/editorial/postgres/definitions.js'
+import { nativeModule } from './database/postgres/owner-stores.js'
+
+export const editorialModule = nativeModule(editorialDescriptor, bindEditorialStore)
+
 export { Config, prepareContentCache } from './application/config.js'
 export { translationGlossary } from './models/translation-glossary.js'
 export type { AppConfig } from './application/config.js'
