@@ -95,18 +95,40 @@ test('localized preview keeps shared data, rejects stale, cancelled, revoked and
 test('historical locale uses the reviewed shared fields and optional fallback participates in SQL selection', () => {
   const model = 'story'
   const story = Model({ name: model, localization: 'field', lifecycle, schema: { title: text({ required: false, localized: true }), sku: text({ required: false }) } })
-  return customScenario([story], async ({ services: { project, api, contentReleases }, owner }) => {
+  return customScenario([story], async ({ services: { project, api, contentReleases }, owner, sql }) => {
     await project.registerLocale({ code: 'en-GB', fallback: 'en' })
     const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }
     const original = await api.create({ model, locale: 'en', data: { title: 'Selected', sku: 'A' } })
     const id = original.id
     const selected = (await api.findRevisions({ model, id, locale: 'en' })).results[0]
     const edited = await api.update({ model, id, locale: 'en', expectedVersion: original.version, data: { title: 'Unselected', sku: 'B' } })
+    await expect(contentReleases.create({ name: 'Empty', entries: [] }, owner.id)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
     const release = await contentReleases.create({ name: 'New collection', entries: [
       { ...member(edited, 'publish', model), includeShared: false, locales: ['en'], revisionIds: [selected.id] },
     ] }, owner.id)
     const perspective = { release: release.id }
+    const effects = async () => ({
+      release: await contentReleases.get(release.id),
+      published: await api.findById({ model, id, locale: 'en', stage: 'published' }),
+      revisions: await api.findRevisions({ model, id, locale: 'en' }),
+      counts: await sql`SELECT (SELECT count(*) FROM cms_job_execution) AS jobs,
+        (SELECT count(*) FROM content_outbox_event) AS events,
+        (SELECT count(*) FROM content_outbox_delivery) AS deliveries`,
+    })
+    const before = await effects()
     expect(await contentReleases.review(release.id, release.version, owner.id)).toMatchObject({ ready: true, issues: [], findings: [] })
+    expect(await effects()).toEqual(before)
+    await expect(project.setModelLocalePolicy(model, { mode: 'selected', locales: ['pl'] }, { mode: 'all' }))
+      .rejects.toMatchObject({ code: 'LOCALE_IN_USE' })
+    await project.registerLocale({ code: 'fr' })
+    const obsolete = await contentReleases.create({ name: 'Removed locale', entries: [
+      { ...member(edited, 'unpublish', model), includeShared: false, locales: ['fr'] },
+    ] }, owner.id)
+    await project.deleteLocale('fr')
+    expect(await contentReleases.review(obsolete.id, obsolete.version, owner.id)).toMatchObject({
+      ready: false, findings: [expect.objectContaining({ code: 'INVALID_LOCALIZATION', locale: 'fr', severity: 'blocking' })],
+    })
+    await expect(contentReleases.schedule(obsolete.id, obsolete.version, new Date(Date.now() + 60000), 'UTC', owner.id)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
     expect(await api.findById({ model, id, locale: 'en-GB', perspective, context })).toBeNull()
     const preview = await api.find({ model, locale: 'en-GB', context, perspective: { ...perspective, fallback: true },
       where: { title: { eq: 'Selected' } }, pagination: { mode: 'page', total: true, limit: 1 } })

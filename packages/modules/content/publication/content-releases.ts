@@ -152,8 +152,17 @@ export function createContentReleases(options: {
         throw error
       }
     }
-    const addImpact = (entry: StoredContentReleaseEntry, locale: string | undefined, impact: Awaited<ReturnType<LocalAPI['previewImpact']>>) => {
+    const reviewImpact = async (entry: StoredContentReleaseEntry, input: Parameters<LocalAPI['previewImpact']>[0]) => {
+      const { locale } = input
+      let impact: Awaited<ReturnType<LocalAPI['previewImpact']>>
+      try { impact = await options.api.previewImpact(input) }
+      catch (error) {
+        if (!(error instanceof OperationError) || error.code !== 'INVALID_LOCALIZATION' || !locale) throw error
+        addIssue(entry, 'The selected locale is no longer available for this model.', { locale, code: 'INVALID_LOCALIZATION' })
+        return
+      }
       if (impact.status !== 'blocked' && impact.status !== 'unavailable') return
+      if (!impact.issues.length) addIssue(entry, 'Publication impact could not be verified.', locale ? { locale } : {})
       for (const issue of impact.issues) addIssue(entry, `${entry.model}/${entry.documentId}${locale ? ` (${locale})` : ''}: ${issue.message}`,
         { scope: issue.scope, ...(issue.locale ? { locale: issue.locale } : locale ? { locale } : {}), field: issue.field, code: issue.code, severity: issue.severity })
     }
@@ -179,10 +188,9 @@ export function createContentReleases(options: {
             if (revisionValid) {
               const includeShared = entry.includeShared && entry.locales[0] === locale
               const sharedRevisionId = sharedRevisionByDocument.get(`${entry.model}\0${entry.documentId}`)
-              const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, locale, operation: 'publish', includeShared,
+              await reviewImpact(entry, { model: entry.model, id: entry.documentId, locale, operation: 'publish', includeShared,
                 ...(revisionId ? { revisionId } : {}),
                 ...(sharedRevisionId && !includeShared ? { sharedRevisionId } : {}), context })
-              addImpact(entry, locale, impact)
             }
           }
         }
@@ -197,16 +205,14 @@ export function createContentReleases(options: {
             }
           }
           if (revisionValid) {
-            const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, operation: 'publish', includeShared: true,
+            await reviewImpact(entry, { model: entry.model, id: entry.documentId, operation: 'publish', includeShared: true,
               ...(revisionId ? { revisionId } : {}), context })
-            addImpact(entry, undefined, impact)
           }
         }
       } else {
         const locales = entry.locales.length ? entry.locales : [undefined]
         for (const locale of locales) {
-          const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, ...(locale ? { locale } : {}), operation: 'unpublish', context })
-          addImpact(entry, locale, impact)
+          await reviewImpact(entry, { model: entry.model, id: entry.documentId, ...(locale ? { locale } : {}), operation: 'unpublish', context })
         }
       }
     }
