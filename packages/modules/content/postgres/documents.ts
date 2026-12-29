@@ -1134,6 +1134,73 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   }
   if (input.publication) predicates.push(statuses('$publication', input.publication))
   const whereClause = predicates.length ? sql` WHERE ${sql.join(predicates, sql` AND `)}` : sql``
+  if (input.measure) return readMeasure(input.measure)
+
+  async function readMeasure(request: NonNullable<typeof input.measure>): ReturnType<DatabaseOperations['findDocuments']> {
+    const dimensionColumn = request.dimension ? queryColumn(model, [request.dimension.name], request.dimension.localized) : undefined
+    const dimension = dimensionColumn && request.dimension?.exact ? sql`${dimensionColumn}::text` : dimensionColumn
+    const field = request.field ? queryColumn(model, [request.field.name], request.field.localized) : undefined
+    if (request.aggregate !== 'count' && !field)
+      throw new OperationError('QUERY_VALIDATION_ERROR', `Aggregate "${request.aggregate}" requires a field.`)
+    const value = field ?? sql`NULL`
+    const measureValue = sql`measure_value`
+    const operation = request.aggregate === 'count' ? sql`count(*)::text`
+      : request.aggregate === 'countDistinct' ? sql`count(DISTINCT ${measureValue})::text`
+        : request.aggregate === 'sum' ? sql`sum(${measureValue})::text`
+          : request.aggregate === 'avg' ? sql`avg(${measureValue})::text`
+            : request.aggregate === 'min' ? sql`min(${measureValue})::text`
+              : sql`max(${measureValue})::text`
+    let prefix: SQL
+    if (input.search) {
+      const matches = await postgresAdministrativeMatches(executor, models, {
+          model: input.model, stage: input.stage ?? 'draft', query: input.search.query, fields: input.search.fields,
+          ...(locale ? { locale } : {}), ...(input.allLocales ? { allLocales: true, locales } : {}),
+          candidates: sql`eligible_documents`, matchIdentity: true,
+        })
+      prefix = sql`WITH eligible_documents AS NOT MATERIALIZED (SELECT p.id AS logical_id ${from}${whereClause}),
+        matched AS MATERIALIZED (${matches}), matching AS (
+          SELECT ${dimension ?? sql`NULL`} AS dimension_value, ${value} AS measure_value
+          ${from} JOIN matched ON matched.document_id COLLATE "default" = p.id WHERE true
+        )`
+    } else {
+      prefix = sql`WITH matching AS (
+        SELECT ${dimension ?? sql`NULL`} AS dimension_value, ${value} AS measure_value
+        ${from}${whereClause}
+      )`
+    }
+    const query = dimension
+      ? sql`${prefix}
+          SELECT dimension_value, ${operation} AS value, count(*)::text AS total_docs
+          FROM matching GROUP BY dimension_value ORDER BY dimension_value ASC NULLS FIRST LIMIT 101`
+      : sql`${prefix}
+          SELECT ${operation} AS value, count(*)::text AS total_docs FROM matching`
+    const previous = firstRow(await executor.execute(sql`SELECT current_setting('statement_timeout') AS value`))?.value
+    if (typeof previous !== 'string') throw new OperationError('DATABASE_OPERATION_ERROR', 'Statement timeout is unavailable.')
+    await executor.execute(sql`SELECT set_config('statement_timeout', CASE
+      WHEN ${previous} = '0' THEN '2s' ELSE LEAST(2000, CEIL(EXTRACT(EPOCH FROM ${previous}::interval) * 1000)::integer)::text || 'ms'
+    END, true)`)
+    const rows = rowsOf(await executor.execute(query))
+    await executor.execute(sql`SELECT set_config('statement_timeout', ${previous}, true)`)
+    if (dimension && rows.length > 100)
+      throw new OperationError('QUERY_VALIDATION_ERROR', 'Aggregate dimensions are limited to 100 groups.')
+    const parseValue = (raw: unknown): number | string | null => {
+      if (raw === null || raw === undefined) return null
+      const string = String(raw)
+      if (request.field?.exact && request.aggregate !== 'count' && request.aggregate !== 'countDistinct') return string
+      const number = Number(string)
+      if (!Number.isFinite(number) || Math.abs(number) > Number.MAX_SAFE_INTEGER ||
+          ((request.aggregate === 'count' || request.aggregate === 'countDistinct') && !Number.isSafeInteger(number)))
+        throw new OperationError('QUERY_VALIDATION_ERROR', 'Aggregate result exceeds the safe numeric range.')
+      return number
+    }
+    const totalDocs = rows.reduce((sum, row) => sum + Number(row.total_docs), 0)
+    if (!Number.isSafeInteger(totalDocs))
+      throw new OperationError('QUERY_VALIDATION_ERROR', 'Aggregate root count exceeds the safe numeric range.')
+    const measure = dimension
+      ? rows.map(row => ({ key: row.dimension_value === undefined ? null : row.dimension_value as string | number | boolean | null, value: parseValue(row.value) }))
+      : parseValue(rows[0]?.value)
+    return { records: [], totalDocs, measure }
+  }
   const readWindow = async (prefix: SQL, matching: SQL, count: SQL) => {
     const { rows, pagination } = await databaseWindow(executor, {
       ...input.window!, prefix, count, from: matching,

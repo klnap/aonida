@@ -69,7 +69,8 @@ import { evaluateComputedFields, expressionFieldPaths } from '../../../modules/c
 import { fieldPermissionId } from "../../../modules/auth/permissions.js"
 import { assertInputScope, splitAndValidateDocument } from '../../../modules/content/validation.js'
 import { validateCandidate, type ValidationRuntime } from 'aonida/models/validation'
-import type { ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LocalizationWorkspace, TranslationReviewInput, TranslationReviewState, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, TranslationCounts, TranslationDetails, SingletonUpdateInput, UpdateInput } from '../../../modules/content/types.js'
+import { compileMeasure } from '../../../modules/content/aggregate.js'
+import type { AggregateInput, AggregateResult, ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LocalizationWorkspace, TranslationReviewInput, TranslationReviewState, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, TranslationCounts, TranslationDetails, SingletonUpdateInput, UpdateInput } from '../../../modules/content/types.js'
 
 const purgeAction = 'content.purge'
 
@@ -1378,6 +1379,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     delete: input => runTrackedMutation('content.delete', input, (db, queue, tracked) => deleteInternal(db, queue, tracked), connection, after),
     deleteLocale: input => runTrackedMutation('content.deleteLocale', input, (db, queue, tracked) => deleteLocaleInternal(db, queue, tracked), connection, after),
     count: input => count(input, connection),
+    aggregate: input => aggregate(input, connection),
     get: input => getSingleton(input, connection),
     getSingletonIdentity: input => getSingletonIdentity(input, connection),
     getTranslationCounts: input => getTranslationCounts(input, connection),
@@ -1572,18 +1574,40 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       const fields = predicateFields(input.where, resolveModel(input.model).fields.some(field => field.name === 'not'))
       if (adapter.readDocumentSnapshot && [...fields].some(([key, value]) => key === '$translation' && coverageCondition(fieldRecord(value).eq))) return adapter.readDocumentSnapshot(db => count(input, db))
     }
-    const connection = transaction ?? requireDatabase().documents
+    return measureDocuments(input, transaction ?? requireDatabase().documents)
+  }
+
+  async function aggregate(input: AggregateInput, transaction?: DatabaseTransaction): Promise<AggregateResult> {
+    const adapter = requireDatabase()
+    const measure = compileMeasure(resolveModel(input.model), input)
+    if (!transaction && adapter.readDocumentSnapshot)
+      return adapter.readDocumentSnapshot(db => measureDocuments(input, db, measure))
+    return measureDocuments(input, transaction ?? adapter.documents, measure)
+  }
+
+  function measureDocuments(input: FindInput, connection: DatabaseOperations): Promise<number>
+  function measureDocuments(input: FindInput, connection: DatabaseOperations, measure: ReturnType<typeof compileMeasure>): Promise<AggregateResult>
+  async function measureDocuments(input: FindInput, connection: DatabaseOperations, measure?: ReturnType<typeof compileMeasure>): Promise<AggregateResult> {
     const model = resolveModel(input.model)
     validateFindInput(model, input)
     validateTagFilter(input.tags, input.context)
+    const manifest = input.perspective === undefined ? undefined : await previewPlan(connection, schema.models, input, model)
+    if (manifest) input = { ...input, stage: 'published' }
     const locale = await resolveLocale(model, input.locale, connection)
     const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale, stage: input.stage }))
-    if (access === false) return 0
+    if (access === false) {
+      if (measure?.dimension) return []
+      return !measure || measure.aggregate === 'count' || measure.aggregate === 'countDistinct' ? 0 : null
+    }
     const callerWhere = compileReadWhere(model, input.where, input.stage)
     const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, input.stage)
     const where = combinePredicates(callerWhere, accessWhere)
     const stage = resolveStage(model, input.stage)
-    return (await connection.findDocuments({ model: model.id, ...await coveragePlan(model, where, connection), ...searchOptions(model, input), ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort: [], limit: 0, offset: 0 })).totalDocs
+    const result = await connection.findDocuments({ model: model.id, ...(measure && { measure }),
+      ...(manifest && { preview: manifest.byModel.get(model.id) ?? [], previewChain: manifest.chain(model, locale) }), ...await coveragePlan(model, where, connection), ...searchOptions(model, input), ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort: [], limit: 0, offset: 0 })
+    if (!measure) return result.totalDocs
+    if (result.measure === undefined) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Document aggregation is unavailable.')
+    return result.measure
   }
 
   async function getSingleton(input: Pick<FindInput, 'perspective'> & { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<LocalDocument | null> {
