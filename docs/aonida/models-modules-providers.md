@@ -353,7 +353,8 @@ The built-in direct upload path remains the default. Configure a compatible adap
 Use Cases include resuming a large video after a laptop reconnects, retrying only missing archive parts after a network interruption, and cancelling a draft upload before its asset is visible.
 
 ```ts
-import { Config, s3Storage } from 'aonida'
+import { Config } from 'aonida'
+import { s3Storage } from 'aonida/storage/s3'
 
 const config = Config({
   models: [asset],
