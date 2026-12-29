@@ -49,6 +49,7 @@ export interface ContentReleaseAPI {
 }
 
 export function createContentReleases(options: {
+  readonly canonicalLocaleCode: (input: unknown) => string
   readonly contentOptions?: { readonly pagination?: PaginationConfig; readonly cursorSecret?: string }
   readonly api: LocalAPI
   readonly database: ContentReleaseDatabaseOperations | undefined
@@ -89,8 +90,9 @@ export function createContentReleases(options: {
     const execution = record.executionId ? await options.getJobs().get(record.executionId) : undefined
     return { ...record, ...(execution ? { execution } : {}) }
   }
-  const validateEntries = (entries: readonly StoredContentReleaseEntry[]) => {
+  const resolveEntries = (entries: readonly StoredContentReleaseEntry[]) => {
     if (!Array.isArray(entries) || entries.length < 1 || entries.length > 100) throw new OperationError('INVALID_OPERATION', 'A release must contain between 1 and 100 content operations.')
+    const resolved: StoredContentReleaseEntry[] = []
     const intents = new Map<string, StoredContentReleaseEntry['operation']>()
     const documentVersions = new Map<string, number>()
     const sharedSources = new Set<string>()
@@ -114,8 +116,10 @@ export function createContentReleases(options: {
       }
       if (model.localization === 'none' && (entry.locales.length !== 0 || entry.includeShared !== true)) throw new OperationError('INVALID_LOCALIZATION', `Model "${entry.model}" is not localized and must publish its document scope.`)
       if (model.localization !== 'none' && !entry.locales.length) throw new OperationError('INVALID_LOCALIZATION', 'Select one or more explicit locales for localized content. Shared fields can be included alongside those locales.')
-      for (const locale of entry.locales) {
-        if (!/^[A-Za-z0-9-]{2,35}$/.test(locale)) throw new OperationError('INVALID_LOCALIZATION', `Invalid locale "${locale}".`)
+      // Preserve the positional association with revisionIds while resolving aliases.
+      const locales = entry.locales.map(options.canonicalLocaleCode)
+      resolved.push({ ...entry, locales })
+      for (const locale of locales) {
         const key = `${entry.model}\0${entry.documentId}\0${locale}`
         const existing = intents.get(key)
         if (existing) throw new OperationError('INVALID_OPERATION', existing === entry.operation ? 'A release cannot contain duplicate operations for the same document and locale.' : 'A release cannot publish and unpublish the same document locale.')
@@ -129,13 +133,14 @@ export function createContentReleases(options: {
         throw new OperationError('INVALID_OPERATION', 'A release cannot combine document-wide and locale-specific operations for the same document.')
       }
     }
+    return resolved
   }
   const review = async (record: StoredContentRelease, actor: string) => {
-    validateEntries(record.entries)
+    const entries = resolveEntries(record.entries)
     const context = await options.accessManagement.operationContext(actor, `content-release:${record.id}`)
     const issues: string[] = []
     const findings: ContentReleaseFinding[] = []
-    const sharedRevisionByDocument = new Map(record.entries.flatMap(entry => {
+    const sharedRevisionByDocument = new Map(entries.flatMap(entry => {
       const revisionId = entry.includeShared ? entry.revisionIds?.[0] : undefined
       return revisionId ? [[`${entry.model}\0${entry.documentId}`, revisionId] as const] : []
     }))
@@ -166,7 +171,7 @@ export function createContentReleases(options: {
       for (const issue of impact.issues) addIssue(entry, `${entry.model}/${entry.documentId}${locale ? ` (${locale})` : ''}: ${issue.message}`,
         { scope: issue.scope, ...(issue.locale ? { locale: issue.locale } : locale ? { locale } : {}), field: issue.field, code: issue.code, severity: issue.severity })
     }
-    for (const entry of record.entries) {
+    for (const entry of entries) {
       await authorize(actor, entry)
       requireEntry(entry)
       const state = (await options.api.getLifecycleMetadata({ model: entry.model, ids: [entry.documentId] }))[0]
@@ -255,14 +260,15 @@ export function createContentReleases(options: {
     try {
       const context = await options.accessManagement.operationContext(actorId, `content-release:${id}`)
       const completed = await options.api.transaction(async (tx, database) => {
+        const entries = resolveEntries(claimed.entries)
         const versions = new Map<string, number>()
         // Each lifecycle operation uses the authoritative publisher inside this one transaction.
-        for (const entry of claimed.entries) {
+        for (const entry of entries) {
           const state = (await tx.getLifecycleMetadata({ model: entry.model, ids: [entry.documentId] }))[0]
           if (!state || state.version !== entry.expectedVersion) throw new JobError(`Content ${entry.model}/${entry.documentId} changed after review.`, { code: 'RELEASE_CONTENT_STALE', retryable: false })
           versions.set(`${entry.model}\0${entry.documentId}`, state.version)
         }
-        for (const entry of claimed.entries) {
+        for (const entry of entries) {
           signal?.throwIfAborted()
           const locales = entry.locales.length ? entry.locales : [undefined]
           for (let index = 0; index < locales.length; index++) {
@@ -334,11 +340,11 @@ export function createContentReleases(options: {
   })
   const api: ContentReleaseAPI = {
     async create(inputData, actorId) {
-      validateEntries(inputData.entries)
+      const entries = resolveEntries(inputData.entries)
       if (!inputData.name.trim() || inputData.name.trim().length > 160 || (inputData.description?.length ?? 0) > 2000) throw new OperationError('INVALID_OPERATION', 'Release name and description exceed their allowed lengths.')
-      for (const entry of inputData.entries) await authorize(actorId, entry)
-      inputData.entries.forEach(requireEntry)
-      return executions(await store().create({ id: randomUUID(), name: inputData.name.trim(), ...(inputData.description ? { description: inputData.description.trim() } : {}), status: 'draft', entries: inputData.entries, createdBy: actorId }))
+      for (const entry of entries) await authorize(actorId, entry)
+      entries.forEach(requireEntry)
+      return executions(await store().create({ id: randomUUID(), name: inputData.name.trim(), ...(inputData.description ? { description: inputData.description.trim() } : {}), status: 'draft', entries, createdBy: actorId }))
     },
     async get(id) { const result = await store().get(id); return result ? executions(result) : null },
     async list({ pagination, actorId, ...filters } = {}) {
@@ -348,13 +354,13 @@ export function createContentReleases(options: {
       return { results: await Promise.all(page.results.map(executions)), pagination: page.pagination }
     },
     async update(id, inputData, actorId) {
-      validateEntries(inputData.entries)
-      for (const entry of inputData.entries) await authorize(actorId, entry)
-      inputData.entries.forEach(requireEntry)
+      const entries = resolveEntries(inputData.entries)
+      for (const entry of entries) await authorize(actorId, entry)
+      entries.forEach(requireEntry)
       const current = await store().get(id)
       if (!current || !['draft','failed','conflict'].includes(current.status)) throw new OperationError('INVALID_OPERATION', 'Only draft releases or releases requiring review can be edited.')
       await assertManager(current, actorId)
-      const updated = await store().update({ id, expectedVersion: inputData.expectedVersion, name: inputData.name.trim(), description: inputData.description ?? null, entries: inputData.entries, status: 'draft', failure: null })
+      const updated = await store().update({ id, expectedVersion: inputData.expectedVersion, name: inputData.name.trim(), description: inputData.description ?? null, entries, status: 'draft', failure: null })
       if (!updated) throw new OperationError('CONCURRENCY_CONFLICT', 'The release changed. Reload it before saving.')
       return executions(updated)
     },

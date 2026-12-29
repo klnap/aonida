@@ -49,7 +49,7 @@ import { cacheSettings } from '../providers/cache/coordinator.js'
 import { createContentCache } from '../../../modules/content/public/cache.js'
 import { createContentAPI } from "../../../modules/content/public/index.js"
 import type { ContentAPI } from "../../../modules/content/public/index.js"
-import { effectiveModelLocales } from "../../../modules/localization/localization.js"
+import { canonicalLocaleCode, effectiveModelLocales } from "../../../modules/localization/localization.js"
 import { initializeProject } from "../../../modules/localization/project.js"
 import { createTranslationAPI, validateTranslationConfig } from "../../../modules/localization/translation.js"
 import { checkReadiness, collectDiagnostics, moduleDependencyChecks } from '../execution/health.js'
@@ -571,7 +571,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       input: args.input, ctx: args.ctx, get app() { return moduleLifecycle.view(module.name) },
     }), args.ctx.signal),
   })))
-  const contentReleases = createContentReleases({ contentOptions, api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: getDomainJobs })
+  const contentReleases = createContentReleases({ canonicalLocaleCode, contentOptions, api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: getDomainJobs })
   const workflowRuntime = createWorkflows({ runOwned, api, execution, accessManagement, permissions, modules: compiled.moduleRegistry,
     getApp: () => { if (!getApp) throw new OperationError('INVALID_CONFIG', 'Workflow needs an application host.'); return getApp() },
   },logger)
