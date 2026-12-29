@@ -142,6 +142,23 @@ test('offline discovery distinguishes missing results, bad flags and incompatibl
     expect(lookup(['components', 'list', '--private'])).toMatchObject({ exit: 1, status: 'invalid_arguments' })
     expect(lookup(['capabilities', '--app-info'], '{"modules":["private-snapshot"],"version":"0.0.0-invalid"}'))
       .toMatchObject({ exit: 1, status: 'version_mismatch' })
+    const components = lookup(['components', 'list'])
+    for (const symbol of ['ListView', 'DetailView']) {
+      const match = lookup(['examples', 'search', symbol.toLowerCase()])
+      expect(match.results).toHaveLength(1)
+      expect(match.results[0]).toMatchObject({
+        importPath: 'aonida/dashboard', environment: 'browser', guidance: 'dist/docs/views.md',
+        example: expect.stringContaining('import { ' + symbol + " } from 'aonida/dashboard'"),
+      })
+      expect(components.results).toContainEqual(match.results[0])
+    }
+    for (const registered of [false, true]) {
+      const snapshot = JSON.stringify({ version: components.packageVersion, modules: registered ? ['review'] : [] })
+      const match = lookup(['examples', 'search', 'review.notice', '--app-info'], snapshot)
+      expect(match.results).toMatchObject([{ id: 'review.notice', availability: {
+        installed: true, registration: registered ? 'registered' : 'disabled', readiness: 'unknown',
+      } }])
+    }
     expect(lookup(['examples', 'search', 'approval'])).toMatchObject({ exit: 0, status: 'ok', formatVersion: 1 })
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 15000)
