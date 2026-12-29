@@ -2,12 +2,23 @@ import type { Field, JsonValue, Model } from '../models/types.js'
 
 type Data = Readonly<Record<string, JsonValue>>
 export interface FixtureRecord {
+  readonly stage?: 'draft' | 'published'
+  readonly file?: FixtureFile
+  readonly locale?: string
   readonly key: string
   readonly model: string
   readonly data: Data
 }
 
+/** Local bytes for an upload-model fixture. The normal media boundary validates and stores them. */
+export interface FixtureFile {
+  readonly filename: string
+  readonly contentType: string
+  readonly bytes: Uint8Array
+}
+
 export interface FixtureStep {
+  readonly locale?: string
   readonly key: string
   readonly model: string
   readonly dependencies: readonly string[]
@@ -84,7 +95,22 @@ export function planFixtures(definitions: ReadonlyMap<string, Model>, records: r
   const steps = new Map<string, FixtureStep>()
   const pending = new Map<string, Set<string>>()
   const dependents = new Map<string, string[]>()
-  for (const { key, model, data } of rows.values()) {
+  for (const { key, model, data, locale, stage, file } of rows.values()) {
+    if (file !== undefined) {
+      const definition = definitions.get(model)!
+      if (file === null || typeof file !== 'object' || !('upload' in definition) || !definition.upload || !(file.bytes instanceof Uint8Array) ||
+          typeof file.filename !== 'string' || !file.filename.trim() || typeof file.contentType !== 'string' || !file.contentType.trim() ||
+          locale !== undefined || stage !== undefined)
+        throw new TypeError('Invalid fixture file at ' + key + '.file')
+    }
+    if (stage !== undefined) {
+      const lifecycle = definitions.get(model)!.lifecycle
+      if ((stage !== 'draft' && stage !== 'published') || !lifecycle?.drafts ||
+          (stage === 'published' && lifecycle.actions?.publish === false))
+        throw new TypeError('Unavailable fixture stage at ' + key + '.stage')
+    }
+    if (locale !== undefined && (typeof locale !== 'string' || !locale.trim()))
+      throw new TypeError('Expected a locale at ' + key)
     const fields = definitions.get(model)!.fields
     const dependencies = new Set<string>()
     mapData(fields, data, key, (target, expected, path) => {
@@ -99,9 +125,9 @@ export function planFixtures(definitions: ReadonlyMap<string, Model>, records: r
     }
     pending.set(key, dependencies)
     steps.set(key, {
-      key, model, dependencies: [...dependencies],
+      key, model, ...(locale !== undefined && { locale }), dependencies: [...dependencies],
       resolve(ids) {
-        return { key, model, data: mapData(fields, data, key, (target, _expected, path) => {
+        return { key, model, ...(stage !== undefined && { stage }), ...(locale !== undefined && { locale }), ...(file !== undefined && { file: structuredClone(file) }), data: mapData(fields, data, key, (target, _expected, path) => {
           const id = ids.get(target)
           if (!id) throw new TypeError('Missing saved ID at ' + path + ': ' + target)
           return id
