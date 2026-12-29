@@ -48,6 +48,7 @@
     "test:architecture": "bun run check:architecture",
     "test:coverage": "bun run test --coverage --coverage.reporter=text-summary --coverage.reporter=html --coverage.reporter=json",
     "test:coverage:source": "vp test --config coverage.config.ts --maxWorkers=1 --testTimeout=30000 --coverage --coverage.reporter=json --coverage.reporter=text-summary --coverage.reportsDirectory=coverage/source packages/aonida/src packages/modules packages/providers/storage/local/src packages/providers/storage/sanity/src packages/providers/storage/s3/src packages/providers/email/smtp/src packages/providers/translation/deepl/test packages/providers/media/processing/test packages/providers/upload/cloudflare/test/transport.test.mjs packages/sdk/test packages/cli/src packages/mcp/test packages/aonida/postgres-test packages/providers/jobs/bullmq/test tests/integration tests/migrations",
+    "check:affected": "node tooling/maintainers/affected.mjs",
     "check:fast": "node tooling/maintainers/check-fast.mjs",
     "check:agents": "vp test tooling/maintainers/instructions.test.mjs",
     "check:exports": "bun scripts/check-package-exports.ts",

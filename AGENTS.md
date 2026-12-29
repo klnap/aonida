@@ -9,7 +9,7 @@ Feature freeze. Public release blocked. No publishing packages, deploying, produ
 
 Run `node tooling/maintainers/resume.mjs --github` and `--all`. See [GitHub coordination](docs/maintenance.md#github-coordination) and [parallel development](docs/maintenance.md#parallel-development). Reserve approved work before editing. Run `bun run check:fast`. Continue independent work through CI. Serialize merges through green main.
 
-Use [Nx](docs/quality-gates.md#build-once-and-reuse-evidence) first. Export `bunx nx graph --file=.nx/graph.json`, run `bunx nx run @aonida/sdk:test`, verify affected projects. Reuse cache. Avoid repeat runs.
+Use [Nx](docs/quality-gates.md#build-once-and-reuse-evidence) first. Preview `bun run check:affected --plan --json`, then run `bun run check:affected` in your worktree.
 
 Read scoped AGENTS.md, guides, installed docs and source first. Keep Dashboard UI/UX last. Exclude maintainer guidance from docs/aonida and starter.
 

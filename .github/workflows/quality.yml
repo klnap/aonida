@@ -89,17 +89,31 @@ jobs:
       - uses: ./.github/actions/workspace
         with:
           build: 'false'
-      - name: Report affected workspace projects
+      - name: Preview affected checks before full verification
+        id: impact
         env:
           BASE_SHA: ${{ steps.range.outputs.base }}
         run: |
-          if [[ -z "$BASE_SHA" ]]; then
-            bunx nx show projects --json
-          else
-            bunx nx show projects --affected --base="$BASE_SHA" --head=HEAD --json
-          fi
+          set -euo pipefail
+          range=(--full)
+          if [[ -n "$BASE_SHA" ]]; then range=(--base="$BASE_SHA" --head=HEAD); fi
+          plan="$RUNNER_TEMP/affected.json"
+          bun run check:affected --plan --json "${range[@]}" > "$plan"
+          jq -e 'select(.status == "selected" or .status == "no-changes") |
+            {range, status, fallback, services, tasks: [.tasks[].id], checks: [.checks[].reason]}' "$plan"
+          echo "full=$(jq 'has("fallback")' "$plan")" >> "$GITHUB_OUTPUT"
       - name: Build the workspace and prepare generated Playground types
         run: bun run typecheck:prepare
+      - name: Lint affected projects or the full workspace on uncertain ranges
+        env:
+          BASE_SHA: ${{ steps.range.outputs.base }}
+          FULL: ${{ steps.impact.outputs.full }}
+        run: |
+          if [[ "$FULL" == false && -n "$BASE_SHA" ]]; then
+            bunx nx affected -t lint --base="$BASE_SHA" --head=HEAD --parallel=2
+          else
+            bunx nx run-many -t lint --parallel=2
+          fi
       - name: Preserve distribution modes and generated Playground inputs
         run: |
           tar -cf "$RUNNER_TEMP/workspace.tar" packages/*/dist packages/providers/*/*/dist \

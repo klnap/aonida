@@ -192,6 +192,17 @@ function dependencyManifestChanged(path) {
   }
 }
 
+export function checksForPaths(paths, dependencyChange = paths.some(dependencyManifestChanged)) {
+  const existingFiles = new Set(paths.filter((path) => existsSync(resolve(rootPath, path))))
+  const sourcePaths = paths.filter((path) => sourcePath(path) && existingFiles.has(path))
+  const importers = sourcePaths.length ? directImporters(sourcePaths) : []
+  return planChecks(paths, {
+    dependencyChange,
+    existingFiles,
+    importers,
+  })
+}
+
 function run({ args, reason }) {
   const result = spawnSync(args[0], args.slice(1), { cwd: rootPath, stdio: 'inherit' })
   if (result.error) throw result.error
@@ -224,15 +235,7 @@ export function main(argv = process.argv.slice(2)) {
     console.log('check:fast: no changed paths against origin/main')
     return
   }
-  const dependencyChange = paths.some(dependencyManifestChanged)
-  const existingFiles = new Set(paths.filter((path) => existsSync(resolve(rootPath, path))))
-  const sourcePaths = paths.filter((path) => sourcePath(path) && existingFiles.has(path))
-  const importers = sourcePaths.length ? directImporters(sourcePaths) : []
-  const checks = planChecks(paths, {
-    dependencyChange,
-    existingFiles,
-    importers,
-  })
+  const checks = checksForPaths(paths)
   if (json) {
     const previous = compare ? JSON.parse(readFileSync(0, 'utf8')) : undefined
     const report = evidence({ paths, base, explicit: explicitPaths.length > 0, planOnly, checks, previous })

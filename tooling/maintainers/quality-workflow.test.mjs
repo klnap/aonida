@@ -136,7 +136,12 @@ test('the isolated audit uses an external approval and cannot ignore failures', 
 
 test('range discovery widens unknown bases and includes Nx controls in consumer scope', () => {
   const range = jobs.build.steps.find((step) => step.id === 'range').run.split('scan_dir=')[0]
-  const preview = jobs.build.steps.find((step) => step.run?.includes('nx show projects'))
+  const preview = jobs.build.steps.find((step) => step.run?.includes('check:affected --plan'))
+  expect(preview.run).toContain('range=(--full)')
+  expect(preview.run).toContain('range=(--base="$BASE_SHA" --head=HEAD)')
+  const lint = jobs.build.steps.find((step) => step.run?.includes('nx affected -t lint'))
+  expect(lint.run).toContain('nx run-many -t lint')
+  expect(lint.env.FULL).toBe('${{ steps.impact.outputs.full }}')
   expect(preview.env.BASE_SHA).toBe('${{ steps.range.outputs.base }}')
   const run = (base, file) =>
     execFileSync(
