@@ -80,3 +80,18 @@ test('ambiguous creation recovers only one bound upload and never exposes upload
   matches.push(upload, ...Array(1000).fill({}))
   expect(await provider.recover(operation)).toBeNull()
 })
+
+test('pinned asset and playback identities cannot regress or silently rotate on duplicate notifications', async () => {
+  const { provider, asset, upload, uploads } = fixture()
+  const accepted = { ...operation, assetId: 'asset', playbackId: 'playback' }
+  const notify = () => provider.webhook(accepted, JSON.stringify(event), headers)
+  await expect(provider.reconcile({ ...operation, playbackId: 'playback' })).resolves.toMatchObject({ reason: 'ownership' })
+  expect(uploads.retrieve).not.toHaveBeenCalled()
+  await expect(notify()).resolves.toMatchObject({ state: 'ready', playbackId: 'playback' })
+  asset.playback_ids[0]!.id = 'replacement'
+  await expect(notify()).resolves.toEqual({ state: 'unavailable', reason: 'ownership' })
+  asset.status = 'errored'
+  await expect(provider.reconcile(accepted)).resolves.toEqual({ state: 'unavailable', reason: 'provider' })
+  upload.status = 'cancelled'
+  await expect(notify()).resolves.toEqual({ state: 'unavailable', reason: 'provider' })
+})
