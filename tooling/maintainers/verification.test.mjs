@@ -93,7 +93,7 @@ test('only reproducible SDK outputs cache and native modules retain focused sour
   const inputs = JSON.parse(
     execFileSync(
       join(root, 'node_modules/.bin/nx'),
-      ['show', 'target', '@aonida/sdk:build', 'inputs'],
+      ['show', 'target', '@aonida/sdk:build', 'inputs', '--json'],
       { cwd: root, encoding: 'utf8' },
     ),
   )
