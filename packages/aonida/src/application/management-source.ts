@@ -63,8 +63,10 @@ function editorHints(input: Wire) {
   return Object.entries(input.properties ?? {}).flatMap(([name, schema]) => {
     const type = schema.type === 'integer' ? 'number' : schema.type
     if (!/^[a-zA-Z][a-zA-Z0-9_]{0,127}$/.test(name) || name === 'constructor' || name === 'prototype' ||
-        schema.enum || Object.hasOwn(schema, 'const') || !type || !['string', 'number', 'boolean'].includes(type)) return []
-    return [{ name, type, required: input.required?.includes(name) ?? false }]
+        Object.hasOwn(schema, 'const') || !type || !['string', 'number', 'boolean'].includes(type)) return []
+    const choices = schema.enum
+    if (choices && (type !== 'string' || !choices.length || choices.some(value => typeof value !== 'string' || !value))) return []
+    return [{ name, type, required: input.required?.includes(name) ?? false, ...(choices && { choices }) }]
   })
 }
 
