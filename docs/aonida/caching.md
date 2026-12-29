@@ -240,6 +240,18 @@ await prepareContentCache(config)
 
 3. Grant the runtime role usage on `aonida_cache`, SELECT on `history` and `sources` and SELECT, INSERT and UPDATE on `versions` there. The trigger runs with writer privileges. Test a write and two identical eligible reads, then inspect protected diagnostics. Resume traffic only with a matching layout.
 
+### Changing public read access
+
+A content version describes stored data. It cannot tell you that another deployment removed a field from public responses. Before tightening or reopening access to a model, field or related projection, stop routing requests to the old policy. Drain its workers and in-flight requests. In a rolling deployment, isolate the replacement pool with a new cache namespace and keep it out of service until the previous pool has drained. A namespace alone cannot prevent an old instance from authorizing a request.
+
+Use the preparation procedure above against the new configuration, even when the data has not changed. Preparation rotates the database epoch. A delayed write under the previous epoch cannot supply a new response. A layout mismatch can temporarily force unrelated reads to bypass the cache, so confirm a miss and then a hit on an unchanged public query after preparation. Compare anonymous list and detail results with caching disabled, including related fields. Do not rely on expiration to revoke access.
+
+Resolve the current principal and grants on every request. Revoked credentials and changed memberships must take effect at authorization time. Never reuse an earlier authorization decision. Protected queries, transactions, uploads and unsupported query shapes keep their existing bypass rules.
+
+These steps cover application response caching. Purge any separately cached CDN responses, review browser cache directives and revoke independent storage access or signed links as appropriate. A server cannot recall copies already downloaded by a client.
+
+### Restores and maintenance
+
 Repeat preparation after physical, model or owner changes, restores, bulk imports that bypass triggers or any trigger repair. Preparation replaces the registered triggers and rotates the database epoch and resets the version counters inside one transaction. Keep trigger execution enabled on all writers. Never edit version rows, switch to lagged replicas or use a restored database with old shared keys. Rotate the deployment namespace before a restore, fork or incompatible rollout. Replace obsolete cache registrations with the matching configuration before removing tables. Omitting the provider stops caching immediately. Installed triggers still run so other readers remain safe.
 
 For point-in-time recovery, a reset, a clone or failover with possible data loss, fence the former primary and drain all clients before reopening traffic. Run preparation on the new writable primary and verify that `SELECT epoch FROM public.aonida_cache_history WHERE singleton` returns a fresh UUID. If preparation fails, keep caching disabled until recovery succeeds. For epoch rotation alone, the maintenance role can run `UPDATE public.aonida_cache_history SET epoch = gen_random_uuid() WHERE singleton RETURNING epoch` under the same barrier on an intact installation. Never reset counters independently. Standbys bypass cache validation.
