@@ -87,7 +87,29 @@ function failureDetail(result, id) {
   return 'nonzero-exit'
 }
 
-export function evidence({ paths, base, explicit, planOnly, checks }) {
+// Only compare local evidence. Never skip checks or import statuses into a new run.
+export function checkpointName(report, checks) {
+  const { version, source, base, checkout, head, fingerprint } = report
+  const selection = checks.map(({ args }) => args)
+  return 'check:fast/' + digest(JSON.stringify([version, source, base, checkout, head, fingerprint, selection]))
+}
+
+export function compareCheckpoint(name, head, input) {
+  const previous = input?.verification ?? input
+  if (
+    typeof previous?.name !== 'string' ||
+    !/^check:fast\/[a-f0-9]{64}$/.test(previous.name) ||
+    typeof previous.head !== 'string' ||
+    !/^[a-f0-9]{40}$/.test(previous.head) ||
+    !Number.isSafeInteger(previous.at) ||
+    previous.at < 0 ||
+    !['passed', 'failed', 'blocked'].includes(previous.result)
+  )
+    throw Error('Invalid focused verification record')
+  return previous.name === name && previous.head === head ? previous.result : 'stale'
+}
+
+export function evidence({ paths, base, explicit, planOnly, checks, previous }) {
   const initial = snapshot(paths)
   const records = checks.map(describe)
   const unverified = ['transitive-effects', 'hosted-pr', 'integrated-main']
@@ -117,6 +139,8 @@ export function evidence({ paths, base, explicit, planOnly, checks }) {
     checks: records,
     unverified,
   }
+  const name = checkpointName(report, checks)
+  if (previous !== undefined) report.previous = compareCheckpoint(name, report.head, previous)
   if (planOnly || !checks.length) return report
   report.status = 'passed'
   for (const [index, { args }] of checks.entries()) {
@@ -163,5 +187,11 @@ export function evidence({ paths, base, explicit, planOnly, checks }) {
   const after = snapshot(paths)
   if (initial.head !== after.head || initial.fingerprint !== after.fingerprint)
     report.status = 'stale'
+  report.verification = {
+    name,
+    head: report.head,
+    result: report.status === 'passed' ? 'passed' : report.status === 'failed' ? 'failed' : 'blocked',
+    at: Date.now(),
+  }
   return report
 }
