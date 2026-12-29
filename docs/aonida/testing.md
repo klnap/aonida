@@ -71,3 +71,19 @@ try {
 ```
 
 Each call uses ordinary document creation with the authenticated actor. Pass `{ locale: 'en', mode: 'draft' }` as the third argument for a localized draft. Each successful call commits independently. The logical key is not a database ID or a deduplication token. Repeating a create can insert another record. Dispose the database after the test. Application hooks still run, so keep custom code free of external side effects.
+
+### Retry a linked batch
+
+Use logical keys for references in a batch. Register the models in the test application's model list. Planning checks required inputs and dependency order without authenticating, creating records or running field initializers.
+
+```ts
+const writer = authors.build({ name: 'Editor' })
+const posts = run.define(article, ({ key }) => ({ title: key, author: writer.key })).buildMany(20)
+const records = [...posts, writer]
+const preview = run.plan(records)
+const report = await app.applyFixtures(request, { scenario: 'blog', records })
+```
+
+Each create commits independently. Retry with the same scenario, actor, logical keys and original live database handle. The runner remembers committed IDs and versions across test app restarts on that handle. It reports unchanged rows without writing. Changed inputs, missing records, manual edits and dependent rows whose references cannot be resolved produce conflicts. A failed operation reports its key without returning private error details. Independent rows can still succeed. A committed or uncertain write that returns no ID is marked `unresolved`. The runner blocks automatic retries of that key to avoid duplicates. Inspect the database before continuing or start a fresh disposable run.
+
+The journal lives only in the test process and belongs to the disposable database handle. It does not survive process loss or support attaching to an existing database by URL. Use a fresh handle for an independent run. The batch API handles document creates. File uploads and publication are separate operations.
