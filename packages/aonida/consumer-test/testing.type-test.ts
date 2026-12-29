@@ -1,5 +1,6 @@
-import { Module, Operation } from 'aonida'
-import { createTestApp, createTestDatabase, fakeEmail } from 'aonida/testing'
+import { text } from 'aonida/fields'
+import { Model, Module, Operation } from 'aonida'
+import { createTestApp, createTestDatabase, factories, fakeEmail } from 'aonida/testing'
 import { z } from 'zod'
 
 declare function verify<T>(value: T): void
@@ -48,3 +49,12 @@ try {
 
 // @ts-expect-error PostgreSQL setup requires an explicit migration directory
 await createTestDatabase({ adminUrl })
+
+const author = Model({ name: 'author', schema: { name: text() } })
+const run = factories({ seed: 42, now: '2026-01-01T00:00:00Z' })
+const authors = run.define(author, ({ sequence }) => ({ name: 'Author ' + sequence }))
+verify<string>(authors.build({ name: 'Example' }).data.name)
+// @ts-expect-error a text field cannot receive a numeric override
+authors.build({ name: 123 })
+// @ts-expect-error undeclared fields are not fixture overrides
+authors.build({ title: 'Unknown' })

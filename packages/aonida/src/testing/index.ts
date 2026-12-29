@@ -11,6 +11,8 @@ import type { FakeEmail, FakeEvents, FakeNotifications, FakeQueue, FakeStorage, 
 import type { JobsAPI } from '../../../modules/jobs/jobs.js'
 
 export { fakeEmail, fakeEvents, fakeNotifications, fakeQueue, fakeStorage, fakeTranslation } from './fakes.js'
+export { factories } from './factories.js'
+export type { FactoryContext, FactoryOptions, FactoryRun } from './factories.js'
 export { createTestDatabase } from './postgres.js'
 export type { CreateTestDatabaseOptions, TestDatabase } from './postgres.js'
 export type { Calls, FakeDispatch, FakeEmail, FakeEmailCall, FakeEvents, FakeNotifications, FakeQueue, FakeStorage, FakeStorageCall, FakeTranslation } from './fakes.js'

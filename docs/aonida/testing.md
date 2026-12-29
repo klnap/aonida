@@ -36,3 +36,21 @@ The fakes expose captured calls through `.calls.all` and can be reset with `.cal
 Use the fakes for isolated operation and module tests. Use provider-contract tests for adapter behavior, PostgreSQL integration tests for schema, transaction, authorization, persistence, and concurrency semantics, real BullMQ integration tests for queue guarantees, and end-to-end tests for complete authenticated workflows.
 
 The entrypoint uses only ordinary TypeScript and async cleanup; it does not import a test runner. It can be used from Bun's test runner, Vitest, Node's test runner, or another runner that supports ESM and Web APIs. Fakes capture interactions at provider boundaries and do not replace PostgreSQL, authentication, operation authorization, or real queue/provider contract tests.
+
+## Build deterministic fixture data
+
+Use a fresh factory run for each scenario. Building a record only returns data. It does not open a database, run hooks or assign a database ID.
+
+```ts
+import { Model } from 'aonida'
+import { text } from 'aonida/fields'
+import { factories } from 'aonida/testing'
+
+const author = Model({ name: 'author', schema: { name: text() } })
+const run = factories({ seed: 42, now: '2026-01-01T00:00:00Z' })
+const authors = run.define(author, ({ sequence }) => ({ name: 'Author ' + sequence }))
+const sample = authors.build({ name: 'Editor' })
+const batch = authors.buildMany(20)
+```
+
+Each result contains a logical key such as `author:1`, the model name and typed data. Recipes receive the key, a per-model sequence, the fixed UTC timestamp and a repeatable `random()` function. Use these inputs instead of reading the system clock or global random state. Overrides replace whole top-level fields, including ordered arrays. A batch builds at most 10,000 records.
