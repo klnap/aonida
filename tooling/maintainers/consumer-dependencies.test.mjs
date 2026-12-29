@@ -148,3 +148,14 @@ test('resolves pnpm sibling links from the physical package directory', () => {
     expect(graph.targets.domutils[0].paths).toEqual([store + '/domutils'])
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+test('a clean hoisted version outside the required range cannot stand in for the installed dependency', () => {
+  const { root } = fixture(false)
+  try {
+    packageAt(root, 'node_modules/aonida', 'aonida', candidate.version, { domutils: '^3.2.2' })
+    const graph = inspectInstalledDependencies({ consumerRoot: root, packageManager: 'bun',
+      artifacts: [candidate], roots: [{ name: 'aonida', role: 'runtime' }] })
+    expect(graph.reasons).toContain('DEPENDENCY_VERSION_MISMATCH')
+    expect(npmAudit(graph, {}).decision).toBe('unverified')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -69,6 +70,18 @@ function normalizeManifestDependencies(manifest) {
     }
   }
   return dependencies
+}
+
+// Use the pinned workspace runtime for npm ranges. Keep all package data on stdin.
+function satisfiesRanges(pairs) {
+  if (!pairs.length) return []
+  const output = execFileSync('bun', ['-e',
+    'const pairs = JSON.parse(await Bun.stdin.text()); console.log(JSON.stringify(pairs.map(([version, range]) => Bun.semver.satisfies(version, range))))',
+  ], { input: JSON.stringify(pairs), encoding: 'utf8', timeout: 10000, stdio: ['pipe', 'pipe', 'ignore'] })
+  const results = JSON.parse(output)
+  if (!Array.isArray(results) || results.length !== pairs.length || results.some(value => typeof value !== 'boolean'))
+    throw new Error('RANGE_CHECK_UNAVAILABLE')
+  return results
 }
 
 /** Read the generated consumer lock and the exact installed dependency paths. */
@@ -151,6 +164,10 @@ export function inspectInstalledDependencies({ consumerRoot, packageManager, pac
   const packageRows = [...packages.values()].map(item => ({ ...item, roles: [...item.roles].sort() }))
     .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version) || a.path.localeCompare(b.path))
   const edgeRows = [...edges.values()].sort((a, b) => a.fromPath.localeCompare(b.fromPath) || a.toPath.localeCompare(b.toPath) || a.role.localeCompare(b.role))
+  try {
+    const pairs = edgeRows.map(edge => [packages.get(edge.toPath).version, edge.range])
+    if (satisfiesRanges(pairs).includes(false)) reasons.add('DEPENDENCY_VERSION_MISMATCH')
+  } catch { reasons.add('RANGE_CHECK_UNAVAILABLE') }
   const targets = {}
   for (const item of packageRows) {
     if (item.name !== 'domutils') continue
