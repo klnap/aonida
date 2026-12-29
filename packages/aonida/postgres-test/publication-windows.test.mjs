@@ -1,3 +1,4 @@
+import { createContentHTTPAPI } from '../src/api/content-api.js'
 import { expect, test } from 'vite-plus/test'
 import { scenario } from './testing/management.mjs'
 
@@ -9,7 +10,7 @@ function publication(name, exercise) {
   test(
     name,
     () =>
-      scenario(async ({ services, owner, sql, dashboard }) => {
+      scenario(async ({ services, owner, sql, dashboard, authentication }) => {
         const { api, publicationSchedules: schedules, jobs } = services
         const draft = await api.create({ model, locale, data: { name: 'Reviewed' } })
         const key = { model, locale, id: draft.id }
@@ -46,6 +47,8 @@ function publication(name, exercise) {
           return schedules.get(record.id)
         }
         await exercise({
+          authentication,
+          services,
           api,
           schedules,
           owner: owner.id,
@@ -376,5 +379,45 @@ publication(
     expect((await jobs.get(active.endExecutionId)).status).toBe('cancelled')
     expect((await schedules.list({ documentId: active.documentId, status: 'active' })).results).toEqual([])
     expect(await live()).toEqual(before)
+  },
+)
+
+publication(
+  'progress follows publication deadlines through retry backoff and verified public recovery',
+  async ({ schedules, owner, review, jobs, services, authentication, key, sql }) => {
+    const pending = await schedules.create({ ...(await review()), endsAt: future(10) }, owner)
+    const http = createContentHTTPAPI(services, authentication, (actor, source, work) =>
+      services.execution.run({ context: { source } }, () => work(actor)))
+    const read = async () => {
+      const response = await http.request('/api/content/v1/query', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ operation: 'findById', ...key, select: { name: true } }),
+      })
+      expect(response.status).toBe(200)
+      return response.json()
+    }
+    const progress = async () => (await services.diagnostics()).checks.find(check => check.capability === 'publication.progress')
+    expect(await read()).toBeNull()
+    await sql`UPDATE public.cms_publication_schedule SET starts_at=now()-interval '1 hour' WHERE id=${pending.id}::uuid`
+    const process = async execution => {
+      await sql`UPDATE public.cms_job_execution SET scheduled_at=now()+interval '10 minutes' WHERE id=${execution}::uuid`
+      const before = await jobs.get(execution)
+      for (let probe = 0; probe < 2; probe++) {
+        expect(await progress()).toMatchObject({ status: 'degraded', code: 'PUBLICATION_OVERDUE' })
+      }
+      expect(await jobs.get(execution)).toEqual(before)
+      await sql`UPDATE public.cms_job_execution SET scheduled_at=now()-interval '1 minute' WHERE id=${execution}::uuid`
+      await jobs.processBatch({ limit: 10 })
+      expect(await progress()).toMatchObject({ status: 'healthy', code: 'PUBLICATION_ON_TIME' })
+    }
+    await process(pending.startExecutionId)
+    expect(await read()).toEqual({ name: 'Reviewed' })
+    const active = await schedules.get(pending.id)
+    expect(active.status).toBe('active')
+    await sql`UPDATE public.cms_publication_schedule SET ends_at=now()-interval '20 minutes' WHERE id=${pending.id}::uuid`
+    await process(active.endExecutionId)
+    expect((await schedules.get(pending.id)).status).toBe('completed')
+    expect(await read()).toBeNull()
   },
 )

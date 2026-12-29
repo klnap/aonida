@@ -1,3 +1,4 @@
+import { progressChecks } from './progress.js'
 import { declarationHint } from '../declaration-checks.js'
 import { OperationError, errorCategory, isOperationError } from "../errors.js"
 import type { DatabaseAdapter, MigrationStatus, OutboxStatus } from '../database/types.js'
@@ -170,6 +171,7 @@ export interface HealthDependencies {
   readonly registeredModules?: number
   readonly moduleChecks?: readonly DiagnosticCheck[]
   readonly registeredWorkflows?: number
+  readonly registeredJobs?: readonly string[]
   readonly importExportConfigured?: boolean
   readonly backgroundImportExportConfigured?: boolean
 }
@@ -256,7 +258,10 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
     } catch { outbox = { state: 'unavailable' } }
   }
   let queueState: DiagnosticStatus = database.jobs ? 'unknown' : 'disabled'
-  if (database.jobs && typeof database.jobs.list === 'function') {
+  if (database.jobs?.probeQueue) {
+    try { await bounded(database.jobs.probeQueue()); queueState = 'healthy' }
+    catch { queueState = 'unavailable' }
+  } else if (database.jobs && typeof database.jobs.list === 'function') {
     try { await bounded(database.jobs.list({ pagination: { mode: 'page', page: 1, limit: 1, offset: 0, total: false } })); queueState = 'healthy' }
     catch { queueState = 'unavailable' }
   }
@@ -286,6 +291,7 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
   }
   const checks = [
     ...workflowChecks,
+    ...await progressChecks(database, dependencies.registeredJobs, overdueSeconds, bounded, diagnosticCheck),
     ...(dependencies.moduleChecks ?? []),
     check('modules', 'healthy', `${dependencies.registeredModules ?? 0} application modules were registered and validated.`),
     check('database', reachable === true ? 'healthy' : 'unknown', reachable === true ? 'PostgreSQL accepted a bounded readiness query.' : 'The database adapter does not provide a bounded connectivity probe.'),

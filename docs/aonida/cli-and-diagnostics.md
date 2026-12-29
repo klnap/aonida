@@ -33,6 +33,12 @@ Use the protected Management API diagnostics operation when authentication and p
 
 ## Queue and worker operations
 
+Doctor checks declared module jobs and the built-in publication and release handlers. Protected runtime diagnostics use the full active worker registry. A current heartbeat proves presence only. For bounded invocations, verify the invocation frequency separately.
+
+Jobs progress reports the oldest eligible wait in whole seconds, the overdue count (at most 1,000, marked as a lower bound when exceeded), and the latest retained completion of a successful task in scope. Waiting starts at the due time or lease expiry, whichever is later. Retry backoff, inactive chain steps and cancelled tasks do not count. A successful task does not clear another task's delay.
+
+A wait **strictly greater than 600 seconds** degrades progress. Equality is on time. Publication progress uses the intended start or end of the current schedule, even after retry. Check failures and conflicts separately from pending delays. Confirm published content through an authorized read. An unavailable probe cannot establish an empty queue.
+
 The PostgreSQL application job store remains the current execution authority. The optional `aonida/jobs/bullmq` entrypoint is pinned to BullMQ 6.7.13 and currently supplies Redis or BullMQ PostgreSQL wakeups to the existing runner; it has not yet replaced that native queue state machine. PostgreSQL BullMQ schema migrations are separate, explicit, library-owned deployment migrations. Do not treat successful BullMQ schema migration as proof a worker is running, or as an application transaction participant.
 
 With `NODE_ENV=production`, configuration validation, Doctor and operator recovery require the [production login policy](installation.md). The built-in `start` command always enforces the policy. Local development with `dev` does not provide production assurance.

@@ -110,6 +110,22 @@ for (const entry of await readdir(dist, { recursive: true, withFileTypes: true }
     result = result.slice(0, start) + value + result.slice(end)
   if (result !== source) await writeFile(path, result)
 }
+const { version } = JSON.parse(await readFile(join(root, 'packages/aonida/package.json'), 'utf8'))
+const documents = []
+for (const name of (await readdir(join(root, 'docs/aonida'))).sort()) {
+  if (!name.endsWith('.md')) continue
+  const body = await readFile(join(root, 'docs/aonida', name), 'utf8')
+  const headings = body
+    .split(/^```/m)
+    .filter((_, index) => index % 2 === 0)
+    .flatMap((section) => Array.from(section.matchAll(/^#{1,3} (.+)$/gm), (match) => match[1]))
+  documents.push({ name, headings })
+}
+await writeFile(
+  join(dist, 'packages/aonida/src/application/guidance.json'),
+  JSON.stringify({ version, documents }),
+)
+
 await Promise.all([
   cp(join(root, 'docs/aonida'), join(dist, 'docs'), { recursive: true }),
   cp(

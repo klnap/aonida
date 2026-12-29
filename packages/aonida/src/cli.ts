@@ -37,6 +37,10 @@ const commands = [
   'start               Start the built application behind an HTTPS reverse proxy.',
   'config:validate    Validate app.config.ts without connecting to PostgreSQL.',
   'auth:reset-password <email>  Recover a credential locally using password input on stdin.',
+  'capabilities        List installed capabilities and examples.',
+  'components list     List reusable controls.',
+  'docs search <term>  Search installed guidance.',
+  'examples search <term>  Search public examples.',
   'app:info            Inspect configured models, modules, and provider capabilities.',
   'model:create <name> [--apply revision]  Preview or create a model.',
   'module:create <name> [--move model] [--apply revision]  Preview or create a module.',
@@ -79,7 +83,8 @@ const watchWorker = argv[0] === '__dev-worker'
 const reloadFacades = 76
 const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
-const jsonCommands = new Set(['model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
+const offlineCommands = ['capabilities', 'components', 'docs', 'examples']
+const jsonCommands = new Set([...offlineCommands, 'model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
 const jsonOutput = !watchWorker && argv[0] !== 'management' && (suggestedCommand || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
 const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
@@ -106,6 +111,14 @@ async function run(): Promise<number> {
     return 0
   }
   if (suggestedCommand) throw commandFailure(`Unknown command. Did you mean "${suggestedCommand}"?`)
+  if (offlineCommands.includes(command)) {
+    const { discoverOffline } = await import('./application/offline-search.js')
+    const report = await discoverOffline(command, argv.slice(1), await installedVersion())
+    if (jsonOutput) present(report, 'Catalogue')
+    else if (!report.results.length) console.log(report.status)
+    else for (const entry of report.results) console.log([entry.title, entry.guidance, entry.summary, entry.example].filter(Boolean).join('\n') + '\n')
+    return report.status === 'ok' || report.status === 'no_matches' ? 0 : 1
+  }
   if (jsonOutput && argv.filter(value => value === '--json').length > 1) throw commandFailure('Specify --json only once.')
   if (command === 'model:create' || command === 'module:create') {
     const flags = [...extra]
@@ -452,6 +465,8 @@ async function run(): Promise<number> {
         mediaProcessingConfigured: config.media?.serverProcessor !== undefined,
         uploadTransportConfigured: config.providers?.upload !== undefined,
         registeredModules: activeModules.length,
+        registeredJobs: [...diagnosticModules.flatMap(module => (module.jobs ?? []).map(job => job.name)),
+          'cms.publication.execute', 'cms.content-release.execute'],
         moduleChecks: moduleDependencyChecks(diagnosticModules),
         registeredWorkflows: activeModules.flatMap(module => module.workflows ?? []).length ?? 0,
         importExportConfigured: activeModules.some(module => module.initializeImportExport !== undefined) ?? false,
