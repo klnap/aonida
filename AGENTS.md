@@ -4,22 +4,19 @@
 
 Use GitHub Project #3 as the only MVP queue. Update [the board](https://github.com/users/klnap/projects/3) at each transition. No claims or custom coordination branches, commits, registers, schedulers or daemons.
 
-### Continuous Delivery Loop
+### Continuous Integration & Merge Management
 
-Every agent repeats at session start and end, after each subagent completion or CI result, before new batches and every five minutes when feasible.
+Assign one [integration coordinator](docs/maintenance.md#private-integration) per active session. Others implement in parallel. At session start and end, after each merge, subagent completion or CI result, before new batches and every five minutes when feasible, fetch origin and reconcile all PRs, reviews, worktrees, GitHub Actions and Project #3.
 
-1. Fetch origin. Reconcile Project #3, worktrees, branches and open PRs. Preserve edits. Resume active work.
-2. Check GitHub Actions, reviews and conflicts. Fix causes, retest, push and rerun failed checks. Merge every ready PR after independent review and required gates. Use native auto-merge if available with only checks pending. Assess Merge Queue for repeated CI or conflicts.
-3. After acceptance, close issues, update statuses, clean merged branches and unblock dependents.
-4. Work in parallel during CI and review. Revisit pending PRs. Prioritize completion. Avoid overlapping edits and routine approvals.
+Prioritize dependency unlocks and complete PRs. Handle Required to update one candidate at a time. Refresh against main, resolve conflicts and reviews, retest, monitor and fix failures. Merge promptly after independent review and required gates. Use native auto-merge for reviewed heads awaiting only enforced checks. Assess Merge Queue support.
 
 Own every started issue through Done.
-- **Backlog** until Epic and child are approved and specified.
-- **Ready** when unblocked. Follow Epic priority, favor dependency unlocks, keep Dashboard UI/UX last.
-- **In Progress** for active implementation. Check and assign on GitHub first. Return idle work to Ready with notes.
-- **In Review** for PRs, CI and integration. Resume partial work in In Progress.
-- **Blocked** only for real obstacles. Record privately and recheck.
-- **Done** immediately after full scope, passing tests and CI, resolved review, merge, acceptance verification on main and issue closure.
+- **Backlog** until Epic and child approval and specification.
+- **Ready** when unblocked. Follow Epic priority, Dashboard UI/UX last.
+- **In Progress** for implementation. Check assignments and assign first. Return idle work to Ready with notes.
+- **In Review** during PRs, CI and integration.
+- **Blocked** for real obstacles. Record privately and recheck.
+- **Done** after full acceptance, tests, review, merge, verification on main and issue closure. Resume incomplete work and reassess dependents.
 
 Use one isolated worktree per issue and `<type>/<number>-<description>` branches (feat, fix, refactor, test, docs, ci, chore). Group edits. Use Conventional Commits and descriptive PR titles.
 
