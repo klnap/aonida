@@ -42,13 +42,16 @@ export function inspect(cwd) {
   const path = join(git('rev-parse', '--absolute-git-dir'), 'aonida-resume.json')
   const head = git('rev-parse', 'HEAD')
   const branch = git('branch', '--show-current')
-  const dirty = Boolean(git('status', '--porcelain=v1', '--untracked-files=normal'))
+  const status = git('status', '--porcelain=v1', '-z', '--untracked-files=all')
+  const changes = statusCounts(status)
+  const dirty = Boolean(changes.staged || changes.unstaged || changes.untracked)
   const main = git('for-each-ref', '--format=%(objectname)', 'refs/remotes/origin/main')
   const state = {
     path,
     head,
     branch,
     dirty,
+    ...changes,
     main: main || null,
     localCommits: main ? git('rev-list', '--count', 'origin/main..HEAD') : null,
   }
@@ -70,6 +73,25 @@ export function inspect(cwd) {
   if (note.base !== main) conflicts.push('base')
   if (dirty) conflicts.push('working tree')
   return { ...state, checkpoint: conflicts.length ? 'reconcile' : 'matched', conflicts }
+}
+
+function statusCounts(status) {
+  const counts = { staged: 0, unstaged: 0, untracked: 0 }
+  const records = status.split('\0')
+  for (let index = 0; index < records.length; index++) {
+    const record = records[index]
+    if (!record) continue
+    const staged = record[0]
+    const unstaged = record[1]
+    if (staged === '?' && unstaged === '?') counts.untracked++
+    else {
+      if (staged !== ' ') counts.staged++
+      if (unstaged !== ' ') counts.unstaged++
+    }
+    // Porcelain -z emits a second NUL-delimited path for renames and copies.
+    if (staged === 'R' || staged === 'C' || unstaged === 'R' || unstaged === 'C') index++
+  }
+  return counts
 }
 
 function readNote(path) {
@@ -128,6 +150,11 @@ function validate(id, n) {
       (!Number.isSafeInteger(n.issue) ||
         n.issue < 1 ||
         !/^[A-Z][A-Z0-9]*-[0-9]{2,}$/.test(n.planningId))) ||
+    (n.itemId !== undefined &&
+      (n.issue === undefined || !text(n.itemId) || n.itemId.length > 128)) ||
+    (n.parent !== undefined &&
+      (n.issue === undefined ||
+        !(n.parent === null || (Number.isSafeInteger(n.parent) && n.parent > 0)))) ||
     !Array.isArray(n.areas) ||
     !n.areas.every(text) ||
     (n.contracts !== undefined && !stringList(n.contracts)) ||
@@ -186,6 +213,9 @@ function saveUnlocked(cwd, id, version, patch) {
         (patch.planningId ?? old.planningId) !== old.planningId)
     )
       throw Error('Preserve GitHub issue identity')
+    for (const key of ['itemId', 'parent'])
+      if (old && old[key] !== undefined && Object.hasOwn(patch, key) && patch[key] !== old[key])
+        throw Error('Preserve GitHub project identity')
     if (
       old &&
       (['completed', 'cancelled'].includes(old.status) || (unbound && !waiting(old.status)))
@@ -307,12 +337,16 @@ function inventory(cwd) {
           local('rev-parse', '--show-toplevel') !== worktree
         )
           throw Error()
-        const { branch, head, dirty, checkpoint, conflicts } = inspect(worktree)
+        const { branch, head, dirty, staged, unstaged, untracked, checkpoint, conflicts } =
+          inspect(worktree)
         return {
           worktree,
           branch,
           head,
           dirty,
+          staged,
+          unstaged,
+          untracked,
           legacy: checkpoint,
           conflicts,
           locked: record.split('\0').some((field) => /^locked( |$)/.test(field)),
@@ -414,6 +448,8 @@ export function overview(cwd, capacity, constrained = pressure(cwd), prCapacity,
       level,
       pr,
       ...(n.issue ? { issue: n.issue, planningId: n.planningId } : {}),
+      ...(n.itemId !== undefined ? { itemId: n.itemId } : {}),
+      ...(n.parent !== undefined ? { parent: n.parent } : {}),
       areas: n.areas,
       contracts: n.contracts ?? [],
       criteriaCount: n.criteria?.length ?? 0,
@@ -608,12 +644,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       process.exitCode = 1
     }
   } else if (command === '--all' && extra.length === 0) {
-    result = overview(
+    const state = overview(
       cwd,
       id === undefined ? undefined : Number(id),
       pressure(cwd),
       version === undefined ? undefined : Number(version),
     )
+    const { next: _next, ...selection } = state.selection
+    result = { ...state, selection }
   } else if (command === '--outputs' && validId(id) && version === undefined) {
     const { worktrees, notes } = inventory(cwd)
     const n = notes.get(id)

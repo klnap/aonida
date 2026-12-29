@@ -1,6 +1,7 @@
 const OWNER = 'klnap'
 const REPOSITORY = 'aonida'
-const TITLE = 'Aonida Development'
+const PROJECT_NUMBER = 3
+const TITLE = 'GitHub Project #' + PROJECT_NUMBER
 const STATUS_OPTIONS = ['Backlog', 'Ready', 'In Progress', 'In Review', 'Blocked', 'Done']
 const PRIORITY_OPTIONS = ['Critical', 'High', 'Medium', 'Low']
 const SELECT_COLORS = {
@@ -20,7 +21,6 @@ const REQUIRED_FIELDS = [
   { name: 'Priority', dataType: 'SINGLE_SELECT', options: PRIORITY_OPTIONS },
   { name: 'Planning ID', dataType: 'TEXT' },
 ]
-const GRAPHQL_LAYOUT = { board: 'BOARD_LAYOUT', table: 'TABLE_LAYOUT', roadmap: 'ROADMAP_LAYOUT' }
 
 function graph(api, query, variables = {}) {
   const result = api('graphql', { method: 'POST', body: { query, variables } })
@@ -94,8 +94,8 @@ export function createProject({ api }) {
         return owner.projectsV2
       }),
     ]
-    const matches = projects.filter((project) => project.title === TITLE)
-    if (matches.length > 1) throw new Error(`Multiple GitHub projects are named ${TITLE}`)
+    const matches = projects.filter((project) => project.number === PROJECT_NUMBER)
+    if (matches.length > 1) throw new Error(`Multiple GitHub projects match ${TITLE}`)
     return { owner, project: matches[0] }
   }
 
@@ -166,7 +166,7 @@ export function createProject({ api }) {
     ]
   }
 
-  function ensureFields(projectId, { repair = true, exactSelectOptions = false } = {}) {
+  function ensureFields(projectId, { repair = true } = {}) {
     let fields = getFields(projectId)
     const result = {}
     for (const required of REQUIRED_FIELDS) {
@@ -216,38 +216,18 @@ export function createProject({ api }) {
         const existing = field.options ?? []
         const existingNames = new Set(existing.map((option) => option.name))
         const missing = required.options.filter((name) => !existingNames.has(name))
-        const extras = exactSelectOptions
-          ? existing.filter((option) => !required.options.includes(option.name))
-          : []
-        if (missing.length || extras.length) {
-          if (!repair) {
+        if (missing.length) {
+          if (!repair)
             throw new Error(`GitHub project field ${required.name} is missing required options`)
-          }
-          const retained = existing.filter(
-            (option) => !extras.some((extra) => extra.id === option.id),
-          )
-          const options = exactSelectOptions
-            ? required.options.map((name) => {
-                const current = retained.find((option) => option.name === name)
-                return current
-                  ? {
-                      id: current.id,
-                      name: current.name,
-                      color: current.color,
-                      description: current.description,
-                    }
-                  : optionsFor([name])[0]
-              })
-            : [
-                ...existing.map((option) => ({
-                  id: option.id,
-                  name: option.name,
-                  color: option.color,
-                  description: option.description,
-                })),
-                ...optionsFor(missing),
-              ]
-          const singleSelectOptions = options
+          const singleSelectOptions = [
+            ...existing.map(({ id, name, color, description }) => ({
+              id,
+              name,
+              color,
+              description,
+            })),
+            ...optionsFor(missing),
+          ]
           const updated = graph(
             api,
             `mutation UpdateProjectFieldOptions($input: UpdateProjectV2FieldInput!) {
@@ -287,7 +267,7 @@ export function createProject({ api }) {
           node(id: $projectId) {
             ... on ProjectV2 {
               views(first: 100, after: $after) {
-                nodes { id name number layout }
+                nodes { id name number layout filter }
                 pageInfo { hasNextPage endCursor }
               }
             }
@@ -301,85 +281,58 @@ export function createProject({ api }) {
     ]
   }
 
-  function ensureViews(owner, project, projectId, fields) {
+  function ensureViews(projectId, fields) {
     const views = getViews(projectId)
-    for (const name of ['Status', 'Priority', 'Planning ID']) {
-      if (!Number.isSafeInteger(fields[name]?.databaseId)) {
-        throw new Error(`GitHub project field ${name} has no REST database ID for view setup`)
-      }
+    const required = {
+      'Epic overview': 'is:issue no:parent-issue',
+      'Ready queue': 'is:open status:Ready has:parent-issue',
+      'Active implementations': 'is:open status:"In Progress" has:parent-issue',
+      'Review and integration': 'status:"In Review"',
+      'Blocked work': 'status:Blocked',
+      Backlog: 'status:Backlog',
+      Completed: 'is:closed status:Done',
     }
-    const projectViews = [
-      {
-        name: 'Board',
-        layout: 'board',
-        filter: 'is:issue',
-        visible_fields: [
-          fields.Status.databaseId,
-          fields.Priority.databaseId,
-          fields['Planning ID'].databaseId,
-        ],
-        vertical_group_by: [fields.Status.databaseId],
-      },
-      {
-        name: 'Backlog',
-        layout: 'table',
-        filter: 'is:issue is:open',
-        visible_fields: ['Title', 'Status', 'Priority', 'Labels', 'Milestone']
-          .map((name) => fields[name]?.databaseId)
-          .filter(Number.isInteger),
-        sort_by: [
-          [fields.Priority.databaseId, 'asc'],
-          ...(Number.isInteger(fields.Milestone?.databaseId)
-            ? [[fields.Milestone.databaseId, 'asc']]
-            : []),
-        ],
-      },
-      {
-        name: 'Active Development',
-        layout: 'table',
-        filter: 'is:issue status:"In Progress","In Review",Blocked',
-        visible_fields: [
-          fields.Status.databaseId,
-          fields.Priority.databaseId,
-          fields['Planning ID'].databaseId,
-        ],
-      },
-      {
-        name: 'Roadmap',
-        layout: 'roadmap',
-        filter: 'is:issue',
-        ...(Number.isInteger(fields.Milestone?.databaseId)
-          ? { group_by: [fields.Milestone.databaseId] }
-          : {}),
-      },
-    ]
-    const userId = owner.databaseId
-    if (!Number.isSafeInteger(userId)) {
-      throw new Error('GitHub user database ID is unavailable for Project view setup')
-    }
-    for (const required of projectViews) {
-      const matches = views.filter((view) => view.name === required.name)
-      if (matches.length > 1) throw new Error(`GitHub project has duplicate ${required.name} views`)
+    const visibleFieldIds = [
+      'Title',
+      'Status',
+      'Priority',
+      'Parent issue',
+      'Sub-issues progress',
+      'Linked pull requests',
+      'Planning ID',
+      'Next',
+    ].flatMap((name) => (fields[name] ? [fields[name].id] : []))
+    for (const [name, filter] of Object.entries(required)) {
+      const matches = views.filter((view) => view.name === name)
+      if (matches.length > 1) throw Error('Duplicate execution view')
       if (matches.length) {
-        if (matches[0].layout !== GRAPHQL_LAYOUT[required.layout]) {
-          throw new Error(`GitHub project view ${required.name} has an unexpected layout`)
-        }
+        if (matches[0].filter !== filter || matches[0].layout !== 'TABLE_LAYOUT')
+          throw Error('Reconcile existing execution view before setup')
         continue
       }
-      api(`/users/${userId}/projectsV2/${project.number}/views`, {
-        method: 'POST',
-        body: required,
-      })
+      const { id } = graph(
+        api,
+        `mutation CreateView($input: CreateProjectV2ViewInput!) {
+          createProjectV2View(input:$input) { projectV2View { id } }
+        }`,
+        { input: { projectId, name, layout: 'TABLE_LAYOUT', configuration: { visibleFieldIds } } },
+      ).createProjectV2View.projectV2View
+      graph(
+        api,
+        `mutation FilterView($input: UpdateProjectV2ViewInput!) {
+        updateProjectV2View(input:$input) { projectV2View { id filter } }
+      }`,
+        { input: { viewId: requireNodeId(id, 'view ID'), filter } },
+      )
     }
     const after = getViews(projectId)
-    for (const required of projectViews) {
+    for (const [name, filter] of Object.entries(required)) {
       if (
         !after.some(
-          (view) => view.name === required.name && view.layout === GRAPHQL_LAYOUT[required.layout],
+          (view) => view.name === name && view.filter === filter && view.layout === 'TABLE_LAYOUT',
         )
-      ) {
-        throw new Error(`GitHub did not create the ${required.name} view`)
-      }
+      )
+        throw Error('Incomplete execution view readback')
     }
     return after
   }
@@ -388,21 +341,8 @@ export function createProject({ api }) {
     if (cachedConfig && !refresh) return cachedConfig
     const { owner, project: foundProject } = getOwnerAndProject()
     const repository = getRepository()
-    let project = foundProject
-    const isNewProject = !project
-    if (!project) {
-      if (!repair) throw new Error(`GitHub project ${TITLE} does not exist`)
-      project = graph(
-        api,
-        `mutation CreateProject($input: CreateProjectV2Input!) {
-          createProjectV2(input: $input) {
-            projectV2 { id title number public resourcePath }
-          }
-        }`,
-        { input: { ownerId: owner.id, title: TITLE } },
-      ).createProjectV2?.projectV2
-      if (!project || project.title !== TITLE) throw new Error(`GitHub did not create ${TITLE}`)
-    }
+    const project = foundProject
+    if (!project) throw new Error(`${TITLE} is inaccessible. Refusing to provision a replacement.`)
     if (project.public !== false) {
       throw new Error(
         `GitHub project ${TITLE} is public or its visibility is unknown. Its visibility was left unchanged.`,
@@ -421,24 +361,8 @@ export function createProject({ api }) {
         { input: { projectId, repositoryId: repository.id } },
       )
     }
-    if (repair && isNewProject) {
-      const hasItems = graph(
-        api,
-        `query NewProjectItems($projectId: ID!) {
-          node(id: $projectId) {
-            ... on ProjectV2 { items(first: 1) { nodes { id } } }
-          }
-        }`,
-        { projectId },
-      ).node?.items?.nodes?.length
-      if (hasItems !== 0) {
-        throw new Error(
-          'New GitHub project already has items; refusing to replace default Status options',
-        )
-      }
-    }
-    const fields = ensureFields(projectId, { repair, exactSelectOptions: repair && isNewProject })
-    const views = repair ? ensureViews(owner, project, projectId, fields) : undefined
+    const fields = ensureFields(projectId, { repair })
+    const views = repair ? ensureViews(projectId, fields) : undefined
     cachedConfig = { owner, project, projectId, repository, fields, views }
     return cachedConfig
   }
@@ -453,7 +377,7 @@ export function createProject({ api }) {
             ... on ProjectV2 {
               items(first: 100, after: $after) {
                 nodes {
-                  id
+                  id isArchived
                   content { __typename ... on Issue { id number repository { nameWithOwner } } }
                   fieldValues(first: 100) {
                     nodes {
@@ -479,8 +403,11 @@ export function createProject({ api }) {
         return project.items
       }),
     ]
+    if (items.some((item) => !item?.content || item.content.__typename === 'REDACTED'))
+      throw Error('Incomplete project item visibility')
     const issues = items.filter(
       (item) =>
+        !item.isArchived &&
         item.content?.__typename === 'Issue' &&
         item.content.repository?.nameWithOwner.toLowerCase() === repositoryName.toLowerCase(),
     )
@@ -510,6 +437,8 @@ export function createProject({ api }) {
       priority: values.get('Priority')?.name ?? null,
       nodeId: item.content.id,
       itemId: item.id,
+      approvedAfterDependencies:
+        values.get('Next')?.text?.startsWith('Approved after native blockers.') === true,
     }
   }
 
@@ -520,7 +449,15 @@ export function createProject({ api }) {
       .sort((left, right) => left.number - right.number)
   }
 
-  function set({ number, nodeId, status, expectedStatus, planningId, priority } = {}) {
+  function set({
+    number,
+    nodeId,
+    status,
+    expectedStatus,
+    expectedItem,
+    planningId,
+    priority,
+  } = {}) {
     if (!Number.isInteger(number) || number < 1)
       throw new TypeError('number must be a positive issue number')
     requireNodeId(nodeId, 'issue node ID')
@@ -563,6 +500,14 @@ export function createProject({ api }) {
     if (item.content.id !== nodeId) {
       throw new Error(`GitHub project item for issue #${number} has a different node ID`)
     }
+    const current = publicItem(item)
+    if (
+      expectedItem &&
+      ['itemId', 'planningId', 'priority', 'approvedAfterDependencies'].some(
+        (key) => expectedItem[key] !== current[key],
+      )
+    )
+      throw Error('Project approval or card identity changed')
     const currentValues = new Map(item.values.map((value) => [value.field?.name, value]))
     const currentStatus = currentValues.get('Status')?.name ?? null
     if (expectedStatus !== undefined && currentStatus !== expectedStatus) {
@@ -591,7 +536,7 @@ export function createProject({ api }) {
     }
     const readback = list().find((entry) => entry.number === number)
     if (!readback) throw new Error(`GitHub readback did not find issue #${number}`)
-    if (readback.status !== status) {
+    if (readback.itemId !== item.id || readback.status !== status) {
       throw new Error(`GitHub readback mismatch for issue #${number} Status`)
     }
     if (
@@ -609,7 +554,7 @@ export function createProject({ api }) {
       config.project.resourcePath ?? `/users/${OWNER}/projects/${config.project.number}`
     return {
       id: config.projectId,
-      title: TITLE,
+      title: config.project.title,
       number: config.project.number,
       url: new URL(projectPath, 'https://github.com').href,
       repository: config.repository.nameWithOwner,

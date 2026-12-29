@@ -1,5 +1,12 @@
 import { expect, test } from 'vite-plus/test'
-import { checkStart, lifecycleUpdate, reviewedScope, verifiedIntegration } from './github-work.mjs'
+import {
+  inspectQueue,
+  projectInventory,
+  checkStart,
+  lifecycleUpdate,
+  reviewedScope,
+  verifiedIntegration,
+} from './github-work.mjs'
 
 const task = {
   number: 42,
@@ -80,4 +87,122 @@ test('verified completion requires independent PR and main runs for the exact re
   expect(
     verifiedIntegration(merged, (branch, _sha, event) => lookup(branch, 'another', event)),
   ).toBe(false)
+})
+
+const projectRows = () =>
+  [
+    {
+      ...task,
+      number: 10,
+      planningId: 'EPIC-01',
+      epic: true,
+      parent: null,
+      childCount: 2,
+      status: 'In Progress',
+    },
+    { ...task, number: 11, planningId: 'DX-11', parent: 10 },
+    { ...task, number: 12, planningId: 'DX-12', parent: 10 },
+  ].map((t) => ({
+    ...t,
+    nodeId: 'node' + t.number,
+    itemId: 'card' + t.number,
+    owner: true,
+    complete: true,
+    childrenReady: true,
+    dependencies: [],
+  }))
+const snapshot = (rows, refs = new Map(), state = local) =>
+  projectInventory({ list: () => rows }, refs, state, (items) => items)
+
+test('only project cards enter discovery and unavailable data cannot trigger issue search', () => {
+  const rows = projectRows()
+  const outside = { ...rows[1], number: 90, priority: 'Critical' }
+  const tasks = projectInventory({ list: () => rows }, new Map(), local, (items) =>
+    [...rows, outside].filter((t) => items.some((item) => item.number === t.number)),
+  )
+  expect(inspectQueue(tasks, local).next).toBe(11)
+  const unavailable = () => {
+    throw Error('project offline')
+  }
+  expect(() =>
+    projectInventory({ list: unavailable }, new Map(), local, () => {
+      throw Error('fallback')
+    }),
+  ).toThrow('project offline')
+  expect(() => snapshot(rows.slice(0, 2))).toThrow('hierarchy')
+  expect(() => snapshot(rows.map((r) => ({ ...r, priority: null })))).toThrow('metadata')
+  rows[1].deferred = true
+  rows[2].status = 'Backlog'
+  expect(inspectQueue(snapshot(rows), local).next).toBeNull()
+})
+
+test('recovery requires a bound claim and matching checkpoint before returning owned work', () => {
+  const rows = projectRows()
+  const refs = new Map([
+    ['planning-DX-11', { state: 'bound', number: 11 }],
+    ['issue-11', { state: 'held' }],
+  ])
+  const state = {
+    ...local,
+    tasks: [{ issue: 11, itemId: 'card11', parent: 10, status: 'pr_pending', action: 'Verify PR' }],
+  }
+  const interrupted = snapshot(rows, refs, local)
+  expect(inspectQueue(interrupted, local).recovery).toMatchObject([
+    { number: 11, local: [], nextAction: expect.stringContaining('No local checkpoint') },
+  ])
+  expect(() => inspectQueue(interrupted, local, 11)).toThrow('owned')
+  const tasks = snapshot(rows, refs, state)
+  expect(inspectQueue(tasks, state).next).toBe(12)
+  expect(inspectQueue(tasks, state, 11).selected).toMatchObject({
+    number: 11,
+    parent: 10,
+    nextAction: 'Verify PR',
+  })
+  expect(() => inspectQueue(tasks, state, 12)).toThrow('owned')
+  state.tasks[0].itemId = 'replaced'
+  expect(() => inspectQueue(snapshot(rows, refs, state), state, 11)).toThrow('owned')
+})
+
+test('only approved dependency blocks can advance after released integration, never via closure alone', () => {
+  const rows = projectRows()
+  Object.assign(rows[1], { status: 'Done', closed: true, closureVerified: true, completed: true })
+  Object.assign(rows[2], {
+    status: 'Blocked',
+    approvedAfterDependencies: true,
+    dependencies: [{ repository: 'klnap/aonida', number: 11 }],
+  })
+  const refs = new Map([
+    ['planning-DX-11', { state: 'bound', number: 11 }],
+    ['issue-11', { state: 'held' }],
+  ])
+  const advance = () => inspectQueue(snapshot(rows, refs), local).advance
+  expect(advance()).toEqual([])
+  refs.set('issue-11', { state: 'released' })
+  expect(advance()).toEqual([12])
+  rows[2].approvedAfterDependencies = false
+  expect(advance()).toEqual([])
+  rows[1].dependencies = [{ repository: 'klnap/aonida', number: 12 }]
+  expect(() => snapshot(rows, refs)).toThrow('Cyclic')
+})
+
+test('completed children alone do not qualify the Epic integration', () => {
+  const rows = projectRows()
+  const refs = new Map()
+  for (const t of rows.slice(1)) {
+    Object.assign(t, { closed: true, closureVerified: true, status: 'Done', completed: true })
+    refs.set('planning-' + t.planningId, { state: 'bound', number: t.number })
+    refs.set('issue-' + t.number, { state: 'released' })
+  }
+  expect(verifiedIntegration(snapshot(rows, refs)[0])).toBe(false)
+  rows[0].completed = true
+  expect(verifiedIntegration(snapshot(rows, refs)[0])).toBe(false)
+  rows[1].status = 'In Review'
+  expect(snapshot(rows, refs)[0].completed).toBe(false)
+})
+
+test('start cannot bypass the highest ranked eligible issue', () => {
+  const critical = { ...task, number: 43, planningId: 'DX-03', priority: 'Critical' }
+  expect(() => checkStart(task, local, 'feat/example', false, [task, critical])).toThrow(
+    /not available/,
+  )
 })
