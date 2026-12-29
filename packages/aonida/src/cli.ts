@@ -13,7 +13,7 @@ import { developmentChangeRequiresWorkerRestart, invalidateDevelopmentHostAfterF
 import { describeParser, fieldCatalog, installedVersion } from './application/cli-discovery.js'
 import { discoverFeatures, featureDiagnostic, registeredModuleRoots, writeFeatureManifest, writeFeatureManifestTo } from './application/feature-discovery.js'
 import { catalogDiagnostic, mergeDashboardDefaults, writeTranslationCatalogs, type DashboardDefaults } from './application/translation-catalogs.js'
-import { ConfigurationError } from './errors.js'
+import { ConfigurationError, OperationError } from './errors.js'
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -250,6 +250,16 @@ async function run(): Promise<number> {
   }
   if (command === 'config:validate') {
     const schema = compileAppSchema(config)
+    // Only the supervisor's private candidate may consult the live schema.
+    if (preflight && schema.models.length) {
+      const { compilePostgresSchema } = await import('./database/postgres/schema.js')
+      const { modelOwner } = await import('./database/postgres/registered-owners.js')
+      const { planSchema } = await import('./database/postgres/migrations.js')
+      const physical = compilePostgresSchema(schema, { includeRetainedModels: true })
+      const models = physical.models.filter(entry => !modelOwner(schema, entry.model.id))
+      if (models.length && (await planSchema({ url: migrationOptions(config, root).url, schema: { models } }, 'public', physical)).length)
+        throw new OperationError('DATABASE_MIGRATION_ERROR', 'Review and apply the pending model migration before reloading.')
+    }
     present({ development: await developmentStatus(root), checks: [...moduleDependencyChecks(diagnosticModules), diagnosticCheck('configuration', 'healthy', `Configuration is valid; ${schema.models.length} models and ${activeModules.length} custom modules compiled.`)] }, 'Configuration')
     return 0
   }

@@ -103,8 +103,50 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
       expect(activeArtifacts()).toEqual(before)
       expect(missing).toMatchObject({ activeRevision: 1, workerPid: previousWorkerPid, dependencyChain: ['orders', 'inventory'] })
       expect((await fetch('http://127.0.0.1:' + port + '/health/live')).status).toBe(200)
+
+      const preflightStarted = join(cwd, 'slow-preflight-started')
+      const preflightRelease = join(cwd, 'slow-preflight-release')
+      writeFileSync(config, [
+        "import { existsSync, writeFileSync } from 'node:fs'",
+        `writeFileSync(${JSON.stringify(preflightStarted)}, 'started')`,
+        `while (!existsSync(${JSON.stringify(preflightRelease)})) await new Promise(resolve => setTimeout(resolve, 10))`,
+        "export default { modules: [{ name: 'orders', modules: { required: ['inventory'] } }] }",
+      ].join('\n'))
+      const preflightDeadline = Date.now() + 15000
+      while (Date.now() < preflightDeadline) {
+        try { readFileSync(preflightStarted, 'utf8'); break }
+        catch { await new Promise(resolve => setTimeout(resolve, 10)) }
+      }
+      expect(() => readFileSync(preflightStarted, 'utf8')).not.toThrow()
       writeFileSync(config, valid)
-      const recovered = await waitForStatus(value => Number(value.revision) > Number(missing.revision) && value.phase === 'ready')
+      const afterSlowPreflight = await waitForStatus(value => Number(value.revision) > Number(missing.revision) && value.phase === 'ready')
+      expect(afterSlowPreflight).toMatchObject({ activeRevision: afterSlowPreflight.revision, workerPid: expect.any(Number) })
+      expect(afterSlowPreflight.workerPid).not.toBe(previousWorkerPid)
+      writeFileSync(preflightRelease, 'release')
+      await new Promise(resolve => setTimeout(resolve, 200))
+      expect(JSON.parse(readFileSync(status, 'utf8'))).toMatchObject({
+        phase: 'ready', revision: afterSlowPreflight.revision,
+        activeRevision: afterSlowPreflight.revision, workerPid: afterSlowPreflight.workerPid,
+      })
+
+      const historyBeforeModelEdit = await sql`SELECT name FROM public.mikro_orm_migrations ORDER BY id`
+      const modelConfig = [
+        "import { Config, Model } from 'aonida'",
+        "import { text } from 'aonida/fields'",
+        "import Orders from './modules/orders/index.ts'",
+        "const Probe = Model({ name: 'reloadProbe', schema: { title: text({ required: true }) } })",
+        'export default Config({ models: [Probe], modules: [Orders] })',
+      ].join('\n')
+      writeFileSync(config, modelConfig)
+      const migrationRequired = await waitForStatus(value => Number(value.revision) > Number(afterSlowPreflight.revision) && value.code === 'DATABASE_MIGRATION_ERROR')
+      expect(migrationRequired).toMatchObject({
+        phase: 'configuration', activeRevision: afterSlowPreflight.revision, workerPid: afterSlowPreflight.workerPid,
+      })
+      expect(await sql`SELECT to_regclass('public.reload_probe') AS table`).toEqual([{ table: null }])
+      expect(await sql`SELECT name FROM public.mikro_orm_migrations ORDER BY id`).toEqual(historyBeforeModelEdit)
+
+      writeFileSync(config, valid)
+      const recovered = await waitForStatus(value => Number(value.revision) > Number(migrationRequired.revision) && value.phase === 'ready')
       expect(recovered).toMatchObject({ activeRevision: recovered.revision, workerPid: expect.any(Number) })
       expect(recovered.workerPid).not.toBe(previousWorkerPid)
       expect(() => process.kill(previousWorkerPid, 0)).toThrow()

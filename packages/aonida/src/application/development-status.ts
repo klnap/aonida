@@ -123,6 +123,11 @@ function dependencyPath(code: string | undefined, value: unknown): string[] | un
 // Rebuild display text from bounded identifiers. Never trust persisted exception text.
 function startupDiagnostic(code: string | undefined, phase: Phase, path: unknown): DiagnosticCheck | undefined {
   if (!code) return
+  if (code === 'DATABASE_MIGRATION_ERROR') return {
+    code, phase, severity: 'error', capability: 'schema', status: 'misconfigured',
+    message: 'The database schema requires migration review.',
+    remediation: 'Run aonida migration:status and review model changes before applying a migration.',
+  }
   const dependencyChain = dependencyPath(code, path)
   const cycle = code === 'MODULE_CYCLE'
   return {
