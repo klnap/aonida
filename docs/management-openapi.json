@@ -14342,6 +14342,52 @@
         ],
         "additionalProperties": false
       },
+      "ContentReleaseFinding": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "documentId": {
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "shared",
+              "localized"
+            ]
+          },
+          "locale": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "blocking",
+              "warning",
+              "info"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "documentId",
+          "scope",
+          "field",
+          "code",
+          "severity",
+          "message"
+        ],
+        "additionalProperties": false
+      },
       "ContentReleaseResponse": {
         "type": "object",
         "properties": {
@@ -14361,6 +14407,12 @@
                 "type": "array",
                 "items": {
                   "type": "string"
+                }
+              },
+              "findings": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ContentReleaseFinding"
                 }
               }
             },

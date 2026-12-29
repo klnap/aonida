@@ -174,7 +174,7 @@ export interface ManagementSchedulesResponse { readonly contractVersion: 1; read
 export type ManagementPublicationSchedulesResponse = { readonly contractVersion: 1 } & import('@aonida/sdk/contracts').Paginated<import("../../../modules/content/publication/publication-scheduling.js").PublicationSchedule, import('@aonida/sdk/contracts').PaginationInput>
 export interface ManagementPublicationScheduleResponse { readonly contractVersion: 1; readonly schedule: import("../../../modules/content/publication/publication-scheduling.js").PublicationSchedule }
 export type ManagementContentReleasesResponse = { readonly contractVersion: 1 } & import('@aonida/sdk/contracts').Paginated<import("../../../modules/content/publication/content-releases.js").ContentRelease, import('@aonida/sdk/contracts').PaginationInput>
-export interface ManagementContentReleaseResponse { readonly contractVersion: 1; readonly release: import("../../../modules/content/publication/content-releases.js").ContentRelease; readonly review?: { readonly ready: boolean; readonly issues: readonly string[] } }
+export interface ManagementContentReleaseResponse { readonly contractVersion: 1; readonly release: import("../../../modules/content/publication/content-releases.js").ContentRelease; readonly review?: { readonly ready: boolean; readonly issues: readonly string[]; readonly findings?: readonly import("../../../modules/content/publication/content-releases.js").ContentReleaseFinding[] } }
 
 export interface ManagementLocalesResponse {
   readonly contractVersion: 1

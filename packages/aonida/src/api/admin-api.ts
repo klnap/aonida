@@ -1297,7 +1297,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const { expectedVersion } = await managementBody(context.req.raw, 'contentReleaseAction')
       const result = await runtime.contentReleases.review(await checkedReleaseId(context.req.param('id'), expectedVersion), expectedVersion, humanIssuer())
-      return context.json({ contractVersion: 1, release: result.release, review: { ready: result.ready, issues: result.issues } } satisfies ManagementContentReleaseResponse)
+      return context.json({ contractVersion: 1, release: result.release, review: { ready: result.ready, issues: result.issues, findings: result.findings } } satisfies ManagementContentReleaseResponse)
     } catch (error) { return handleError(context, error) }
   })
   app.post('/api/admin/management/v1/content-releases/:id/publish', async context => {
