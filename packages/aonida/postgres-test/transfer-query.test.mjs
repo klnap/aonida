@@ -24,21 +24,23 @@ function withExporter(run, extraModules = []) {
   const storage = fakeStorage('archive')
   return scenario(
     async ({ request, anonymous, password, deliveries, login, dashboard, services, sql }) => {
-      const email = 'exporter@example.test'
       const { role } = await request('access/roles', 'POST', { name: 'Exporter', permissions }, 201)
-      await request(
-        'access/invitations',
-        'POST',
-        { email, roleIds: [role.id], expiresInDays: 1 },
-        201,
-      )
-      await anonymous(
-        '/api/invitations/accept',
-        'POST',
-        { token: deliveries[0].token, password, firstName: 'Desk', lastName: 'Staff' },
-        201,
-      )
-      const client = await login(email, true)
+      const invite = async (email) => {
+        await request(
+          'access/invitations',
+          'POST',
+          { email, roleIds: [role.id], expiresInDays: 1 },
+          201,
+        )
+        await anonymous(
+          '/api/invitations/accept',
+          'POST',
+          { token: deliveries.at(-1).token, password, firstName: 'Desk', lastName: 'Staff' },
+          201,
+        )
+        return login(email, true)
+      }
+      const client = await invite('exporter@example.test')
       const owner = await dashboard()
       for (const name of ['Visible', 'Other']) {
         await owner.createDocument(model, {
@@ -46,7 +48,7 @@ function withExporter(run, extraModules = []) {
           data: { name, identifier: 'secret-' + name, slug: name.toLowerCase() },
         })
       }
-      await run({ client, services, sql, owner, role })
+      await run({ client, services, sql, owner, role, invite })
     },
     [importExportModule, ...extraModules],
     undefined,
@@ -257,7 +259,8 @@ test(
 test(
   'restoring a projected field permits a fresh export without replaying the denied job',
   () =>
-    withExporter(async ({ client, services, owner, role, sql }) => {
+    withExporter(async ({ client, services, owner, role, sql, invite }) => {
+      const peer = await invite('peer@example.test')
       const request = { ...selection, fields: ['name', 'identifier'] }
       const setPermissions = (expectedVersion, granted) =>
         owner.updateAccessRole(role.id, {
@@ -275,6 +278,10 @@ test(
         return JSON.parse(await output.blob.text()).documents[0].shared.identifier
       }
       expect(await read(completed.id)).toBe('secret-visible')
+      for (const other of [peer, owner]) {
+        await expect(other.contentTransferJob(completed.id)).rejects.toMatchObject({ status: 404 })
+        await expect(other.downloadContentTransferJob(completed.id)).rejects.toMatchObject({ status: 404 })
+      }
       const pending = await client.queueContentExport(model, request)
       const narrowed = await setPermissions(granted.version, permissions)
       const status = await client.contentTransferJob(completed.id)
@@ -287,6 +294,7 @@ test(
         status: 403,
       })
       expect(await services.jobs.processBatch({ limit: 1 })).toMatchObject({ failed: 1 })
+      await expect(owner.retryJob(pending.id)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       await setPermissions(narrowed.version, expanded)
       await expect(services.jobs.retry(pending.id)).rejects.toThrow()
       expect(await services.jobs.processBatch({ limit: 1 })).toMatchObject({ claimed: 0 })
@@ -299,6 +307,36 @@ test(
       const fresh = await client.queueContentExport(model, request)
       await services.jobs.processBatch({ limit: 1 })
       expect(await read(fresh.id)).toBe('secret-visible')
+    }),
+  30000,
+)
+
+test(
+  'a privileged operator cannot replay an export denied while its owner was inactive',
+  () =>
+    withExporter(async ({ client, services, sql, owner }) => {
+      const queued = await client.queueContentExport(model, selection)
+      const { actor } = await services.jobs.get(queued.id)
+      await sql`UPDATE public.cms_users SET status='inactive' WHERE user_id=${actor.id}`
+      const process = () => services.jobs.processBatch({ limit: 1 })
+      expect(await process()).toMatchObject({ failed: 1, completed: 0 })
+      const assertDenied = async () => {
+        await expect(owner.retryJob(queued.id)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+        expect(await process()).toMatchObject({ claimed: 0 })
+        expect(await services.jobs.get(queued.id)).toMatchObject({
+          status: 'failed',
+          attempts: 1,
+          retryAvailable: false,
+        })
+        expect(await sql`SELECT storage_key FROM public.cms_transfer_artifact`).toHaveLength(0)
+      }
+      await assertDenied()
+      await sql`UPDATE public.cms_users SET status='active' WHERE user_id=${actor.id}`
+      await assertDenied()
+      const fresh = await client.queueContentExport(model, selection)
+      expect(await process()).toMatchObject({ completed: 1 })
+      const output = await client.downloadContentTransferJob(fresh.id)
+      expect(JSON.parse(await output.blob.text()).documents).toHaveLength(1)
     }),
   30000,
 )
