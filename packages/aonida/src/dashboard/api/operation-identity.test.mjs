@@ -76,3 +76,14 @@ test('release review does not expose structured values as plain text issues', as
     outcome: 'unknown',
   })
 })
+
+test('release review preserves typed findings and rejects malformed severity', async () => {
+  const finding = { model: 'article', documentId: 'target', scope: 'localized', locale: 'pl',
+    field: 'author', code: 'INVALID_REFERENCE', severity: 'blocking', message: 'Unavailable author' }
+  const client = new DashboardClient('/api/admin', async () =>
+    Response.json({ ...receipt('target'), review: { ready: false, issues: [finding.message], findings: [finding] } }),
+  )
+  expect((await client.reviewContentRelease('target', 2)).review.findings).toEqual([finding])
+  finding.severity = 'unexpected'
+  await expect(client.reviewContentRelease('target', 2)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+})
