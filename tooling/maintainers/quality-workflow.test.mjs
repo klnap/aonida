@@ -25,7 +25,7 @@ test('the monitored check requires every job and retains the offline gates on PR
     ...scripts['check:ci'].split(' && ').filter((command) => command !== 'bun run typecheck'),
     'bun run typecheck:prepare',
     'bun run typecheck:built',
-    'bun run check:integration-audit',
+    'node tooling/maintainers/dependency-policy.ts integration',
   ])
     expect(commands.filter((run) => run === gate)).toHaveLength(1)
   expect(scripts.typecheck).toBe('bun run typecheck:prepare && bun run typecheck:built')
@@ -126,10 +126,17 @@ test('required delivery runs exercise both Auth and queued notifications against
   expect(scripts['check:release']).toContain('AONIDA_REQUIRE_MAILPIT=1 bun run test:integration')
 })
 
-test('the isolated audit uses an external approval and cannot ignore failures', () => {
+test('the isolated audit runs directly with read-only permissions and cannot ignore failures', () => {
+  const trusted = jobs.audit.steps.at(-2)
+  expect(trusted.if).toBe("github.event_name == 'pull_request'")
+  expect(trusted.env.BASE_SHA).toBe('${{ github.event.pull_request.base.sha }}')
+  expect(trusted.run).toContain('git show "$BASE_SHA:tooling/maintainers/dependency-policy.ts"')
+  expect(trusted.run).toContain('node "$RUNNER_TEMP/base-policy.mts" release')
+  expect(workflow.permissions).toEqual({ contents: 'read' })
   const gate = jobs.audit.steps.at(-1)
-  expect(gate.env.APPROVED_POLICY_SHA256).toBe('${{ vars.APPROVED_POLICY_SHA256 }}')
-  expect(gate.run).toBe('bun run check:integration-audit')
+  expect(gate.env).toBeUndefined()
+  expect(jobs.audit.permissions).toBeUndefined()
+  expect(gate.run).toBe('node tooling/maintainers/dependency-policy.ts integration')
   expect(gate.if).toBeUndefined()
   expect(JSON.stringify(jobs.audit)).not.toContain('continue-on-error')
 })

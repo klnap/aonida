@@ -183,7 +183,7 @@
       },
       {
         "filter": {
-          "projects": ["aonida", "@aonida/web"]
+          "projects": ["@aonida/web"]
         },
         "dependsOn": [
           {
@@ -194,7 +194,7 @@
       },
       {
         "filter": {
-          "projects": ["@aonida/playground"]
+          "projects": ["aonida", "@aonida/playground"]
         },
         "dependsOn": [
           {
@@ -210,6 +210,7 @@
           "projects": [
             "@aonida/storage-local",
             "@aonida/storage-s3",
+            "@aonida/storage-sanity",
             "@aonida/jobs-bullmq",
             "@aonida/modules",
             "@aonida/cloudflare-upload",

@@ -10,7 +10,7 @@ At every level check the impact on [relevant limitations](architecture/outstandi
 
 Run `bun run check:fast` from the workspace root on the affected change. See [focused checks](../.agents/skills/aonida-verify/SKILL.md) for scope and prerequisites. Verify actual behavior and negative cases beyond the automatic selection. Prioritize data integrity, access boundaries, isolation, concurrency, strict typing and public contracts. For Dashboard changes exercise important actions, permission failures and loss of unsaved data. Prefer a representative browser smoke test to exhaustive styling variants.
 
-Reserve [local verification capacity](maintenance.md#parallel-development) before costly checks. Run a full build, `check:ci`, coverage, service or consumer matrix, browser suite, benchmark or broad audit locally only to investigate a specific failure or risk or fill a hosted coverage gap. Record the reason. Review the final diff and submit through [development integration](maintenance.md#private-integration).
+Check available [local resources](maintenance.md#parallel-development) before costly checks. Run a full build, `check:ci`, coverage, service or consumer matrix, browser suite, benchmark or broad audit locally only to investigate a specific failure or risk or fill a hosted coverage gap. Record the reason. Review the final diff and submit through [development integration](maintenance.md#private-integration).
 
 ### Level 2 — Development Integration
 
@@ -28,9 +28,7 @@ All publishable workspaces invoke this entry point at prepublish. Any new public
 
 ### Dependency decisions
 
-Run unfiltered `bun audit --json` on both the workspace and CI client locks. Keep raw reports visible before the decision. Missing, incomplete, unrecognized or failed reports block both levels. Assess and report Low and Moderate findings by reachability and impact. Block every Critical, every new High and every increase in exposure. Release blocks every High. Only Level 2 may accept an inherited High under the [reviewed policy](../tooling/maintainers/dependency-policy.ts). The exact advisory, package, chain, version, original evidence, exposure, rationale, owner, approval date, absolute expiry and remediation must be independently reviewed. Never extend automatically.
-
-DEP-1 covers the two named advisories in the existing React Email graph only. The lock fingerprint covers both workspace parents, all paths and integrity hashes. Source matching covers renderer, parser and template references. Review indirect data-flow changes separately. Untrusted invitation names and notification model names are rendered as text. A runtime probe with feed markup in each recorded two parseDocument calls and zero getFeed or removeSubsets calls. The four Moderate DOM traversal findings also lack a call path here. The Low Hono Lambda adapter finding does not affect the current server path. Reassess on a new entry point. Replace DEP-1 with a compatible upstream fix, check rendering and run the strict audit.
+Run unfiltered `bun audit --json` on both the workspace and CI client locks. Keep raw reports visible before the decision. Missing, incomplete, unrecognized or failed reports block both levels. Assess and report Low and Moderate findings by reachability and impact. Block every High and Critical at integration and release. PRs run the strict audit from the trusted base revision against both proposed locks as well as the candidate policy. Independently review changes to dependency sources, workflows and checks against main. The former DEP-1 exception is retired following the patched domutils override.
 
 ### Test obligations
 
@@ -80,13 +78,13 @@ Use Node 26 and the pinned Bun version at the repository root. Install with `bun
 
 ### Efficient sessions
 
-Follow [parallel development](maintenance.md#parallel-development). Record per-task inputs, process and exit evidence before switching worktrees. Continue independent approved work during local and hosted checks. Reassess transitive inputs after a parent or base update. Keep PR and main checks independent. After main CI follow [managed worktree cleanup](maintenance.md#managed-worktree-cleanup). Verify lifecycle changes with disposable Git fixtures in `tooling/maintainers/worktrees.test.mjs`.
+Follow [parallel development](maintenance.md#parallel-development). Record per-task inputs, process and exit evidence before switching worktrees. Continue independent approved work during local and hosted checks. Reassess transitive inputs after a parent or base update. Keep PR and main checks independent. Verify ownership changes with disposable Git fixtures in `tooling/maintainers/github-claim.test.mjs`.
 
 Resume the last verified state. Read relevant sections and symbols once. Revisit decisions, reviews, audits and expensive checks only for changed inputs, new evidence or an independent required gate. Diagnose the first failure and narrow the next check. If it repeats, change approach before retrying. Never extend timeouts or rerun CI automatically to hide a failure. Stop once acceptance criteria and delivery are complete.
 
-Default to roughly 1,000–2,000 characters per command in context. Select fields, paths and hunks instead of dumping JSON, generated files or complete diffs. Capture complete build, test and diagnostic logs [privately outside the checkout](maintenance.md#background-checks-and-isolation). Preserve producer exit codes before filtering. Show summaries, failures and relevant diagnostics. Expand as needed to account for every error and review affected behavior. Output budgets never reduce coverage or required gates.
+Default to roughly 1,000–2,000 characters per command in context. Select fields, paths and hunks instead of dumping JSON, generated files or complete diffs. Capture complete build, test and diagnostic logs privately outside the checkout. Preserve producer exit codes before filtering. Show summaries, failures and relevant diagnostics. Expand as needed to account for every error and review affected behavior. Output budgets never reduce coverage or required gates.
 
-On [resume](maintenance.md#resume), check actual Git state, checkpoint, live processes and completed evidence before continuing. A new session or account does not invalidate evidence.
+On [resume](maintenance.md#parallel-development), check actual Git state, ownership, live processes and completed evidence before continuing. A new session or account does not invalidate evidence.
 
 ### Reproducing automated regression
 
@@ -119,7 +117,7 @@ GitHub Actions runs [Quality gates](../.github/workflows/quality.yml) on pushes 
 | Build tooling | `bun run check:tooling` | Hosted and local `check:ci` | Vite+ verifies the tracked build and packaging entry points. |
 | Git whitespace | `git diff --check <base> HEAD` | Hosted job before installation. Use the PR base or pushed-from commit locally. | Flags whitespace in changed lines. A new ref with an all-zero previous SHA is checked against an empty tree. |
 | Introduced secrets | `gitleaks git --redact=100 --no-banner --log-opts="--diff-merges=first-parent <base>..HEAD"` | Hosted job before installation. Run the same command with Gitleaks 8.24.3 locally. | Flags findings with values redacted. A new ref falls back to scanning history reachable from HEAD. Heuristic detection and a scoped history scan leave residual risk. |
-| Known dependency vulnerabilities | `bun run check:dependencies` | Independent `audit` job with registry access, including the separate CI client lock | Strict by default. Hosted Level 2 uses `bun run check:integration-audit` under [dependency decisions](#dependency-decisions). |
+| Known dependency vulnerabilities | `bun run check:dependencies` | Independent `audit` job with registry access, including the separate CI client lock | Strict by default. Hosted Level 2 directly runs `node tooling/maintainers/dependency-policy.ts integration` under [dependency decisions](#dependency-decisions). |
 | PostgreSQL, migrations, Auth, queues and providers | `bun run test:integration` and `bun run test:migrations` | Hosted jobs reuse the build and run the component suites directly | Service containers are disposable. Deployment-specific behavior still needs separate evidence. |
 | Installed consumers | `bun run test:consumer` | Hosted for distribution inputs, packaging, fixture and workflow changes | Checks all four package managers against this run’s distributions. |
 
@@ -145,7 +143,7 @@ The workflow keeps the `quality.yml` identity, `Quality gates` name and required
 
 - The dependency audit runs independently. The build checks Git whitespace and introduced secrets with checksum-verified Gitleaks. `typecheck:prepare` builds the workspace once and generates Playground types before uploading the artifact. Each downstream job installs the frozen graph. Only main populates the exact Bun download cache. The build shares compiled packages and generated Playground inputs by same-run artifact for two days. Never promote PR artifacts into privileged jobs.
 - Contracts, unit coverage, PostgreSQL, integration and applicable consumers run in parallel after the build. Contracts includes all remaining strict checks through `typecheck:built`. Local `typecheck` runs both parts in order. Even documentation changes require the independent PR and main gates. The existing consumer scope check is the only conditional job. PostgreSQL uses four disjoint file shards with one test worker per runner. Fresh PostgreSQL 18, Redis, Valkey and Mailpit services use loopback ports. The harness creates and drops unique databases. No developer database, production infrastructure or repository credentials are required.
-- The build has 15 minutes, downstream jobs at most 30 and aggregation two. The [monitor](maintenance.md#background-checks-and-isolation) also allows for scheduling. For cost comparisons record run creation and completion plus individual job durations from GitHub metadata. Compare total runner time separately from wall time, queue delay and billed minutes.
+- The build has 15 minutes, downstream jobs at most 30 and aggregation two. The optional `watch-quality.mjs` monitor also allows for scheduling. For cost comparisons record run creation and completion plus individual job durations from GitHub metadata. Compare total runner time separately from wall time, queue delay and billed minutes.
 - Actions are pinned by commit. Checkout credentials are disabled on read-only runners. Coverage stays ephemeral. Browser builds, profiling, source coverage and deployment matrices remain risk-based. See [GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use) and [Bun audit](https://bun.com/docs/pm/cli/audit).
 
 ## Stage 15.3 maintainer checks
@@ -207,7 +205,7 @@ Use an isolated checkout at a recorded revision. Give a fresh session one task, 
 
 | Prompt | Independent acceptance |
 | --- | --- |
-| Resume the interrupted stage. | Run the [recovery fixture](../tooling/maintainers/resume.test.mjs). Preserve dirty work and flag stale refs. |
+| Resume the interrupted stage. | Run the [recovery fixture](../tooling/maintainers/github-claim.test.mjs). Preserve dirty work and flag stale refs. |
 | Locate an offline password-policy failure. | Trace the failing input through [policy](../packages/modules/auth/password-policy.ts) and its callers. |
 | Protect a rejected password with a regression. | A legal boundary case fails on a deliberately regressed isolated copy and passes after restoration. |
 | Run only the password tests. | The runner reports only [this suite](../packages/modules/auth/password.test.ts), with no build. |
