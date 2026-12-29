@@ -97,3 +97,25 @@ test('save observations isolate editors, retain the submitted baseline and relea
   expect(editor.snapshot()).toEqual([])
   expect(notifications).toBe(44)
 })
+
+test('reopening the save inspector cannot attribute a later response to a previous subscription', () => {
+  let time = 10
+  const trace = saveObservations(() => time)
+  const first = trace.subscribe(() => {})
+  const second = trace.subscribe(() => {})
+  trace.record('sending', 4)
+  first()
+  time += 5
+  trace.record('acknowledged', 5)
+  expect(trace.snapshot().at(-1)).toEqual({ phase: 'acknowledged', attempt: 1, baseline: 4, elapsed: 5 })
+  second()
+
+  trace.record('sending', 7)
+  time += 1000
+  const close = trace.subscribe(() => {})
+  trace.record('acknowledged', 8)
+  expect(trace.snapshot()).toEqual([{ phase: 'acknowledged', attempt: 0, baseline: 8, elapsed: 0 }])
+  trace.record('sending', 8)
+  expect(trace.snapshot().at(-1)).toEqual({ phase: 'sending', attempt: 1, baseline: 8, elapsed: 0 })
+  close()
+})
