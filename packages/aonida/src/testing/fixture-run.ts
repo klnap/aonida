@@ -16,6 +16,7 @@ export type FixtureOutcome =
   | { readonly key: string; readonly status: 'conflict' | 'failed' | 'unresolved' }
 
 interface Saved {
+  readonly pendingPublication: boolean
   readonly input: FixtureRecord
   readonly id: string
   readonly version: number | undefined
@@ -37,6 +38,7 @@ export async function applyFixtures(
   target: TestDatabase, url: string, models: readonly Model[], api: AppAPI, actor: TrustedActor,
   { scenario, records }: FixtureBatch,
   locales?: (model: string) => Promise<readonly string[]>,
+  media?: import('../application/instance.js').Media,
 ): Promise<readonly FixtureOutcome[]> {
   assertFixtureTarget(target, url)
   if (typeof scenario !== 'string' || !scenario.trim()) throw new TypeError('Expected a fixture scenario name.')
@@ -75,26 +77,47 @@ export async function applyFixtures(
         results.push({ key, status: 'unresolved' })
         continue
       }
+      let writing = false
       try {
-        if (previous) {
-          const current = isDeepStrictEqual(input, previous.input)
-            ? await api.findById({ ...scope, id: previous.id }, { actor }) : null
-          if (!current || current.version !== previous.version || current.updatedAt !== previous.updatedAt) {
+        let entry = previous
+        if (entry) {
+          const current = isDeepStrictEqual(input, entry.input)
+            ? await api.findById({ ...scope, id: entry.id }, { actor }) : null
+          if (!current || current.version !== entry.version || current.updatedAt !== entry.updatedAt) {
             results.push({ key, status: 'conflict' })
             continue
           }
-          ids.set(key, current.id)
-          results.push({ key, id: current.id, status: 'unchanged' })
         } else {
-          const { id, version, updatedAt } = await api.create({ ...scope, data: input.data }, { actor })
-          saved.set(key, { input, id, version, updatedAt })
-          ids.set(key, id)
-          results.push({ key, id, status: 'created' })
+          writing = true
+          if (input.file && !media) throw new Error('File fixtures require the application media API.')
+          let created
+          if (input.file) {
+            const { bytes, filename, contentType } = input.file
+            const file = new File([new Uint8Array(bytes).buffer], filename, { type: contentType })
+            created = await media!.upload({ model, file, data: input.data }, { actor })
+          } else {
+            created = { document: await api.create({
+              ...scope, data: input.data, ...(input.stage === 'draft' && { mode: 'draft' }),
+            }, { actor }) }
+          }
+          const { id, version, updatedAt } = created.document
+          entry = { input, id, version, updatedAt, pendingPublication: input.stage === 'published' }
+          saved.set(key, entry)
         }
+        const { id, pendingPublication } = entry
+        if (pendingPublication) {
+          assertFixtureTarget(target, url)
+          if (entry.version === undefined) throw new Error('Missing fixture publication version.')
+          writing = true
+          const published = await api.publish({ ...scope, id, expectedVersion: entry.version }, { actor })
+          saved.set(key, { input, id, version: published.version, updatedAt: published.updatedAt, pendingPublication: false })
+        }
+        ids.set(key, id)
+        results.push({ key, id, status: previous && !pendingPublication ? 'unchanged' : 'created' })
       } catch (error) {
         // An observer can fail after commit, before create returns the new ID.
         // Never repeat an uncertain write automatically.
-        if (!previous && error instanceof OperationError &&
+        if (writing && error instanceof OperationError &&
           (error.outcome === 'committed' || error.outcome === 'unknown' ||
             error.code === 'AFTER_COMMIT_FAILED' || error.code === 'OUTCOME_UNKNOWN')) {
           saved.set(key, 'unresolved')

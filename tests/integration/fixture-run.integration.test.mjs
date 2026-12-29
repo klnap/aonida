@@ -23,9 +23,13 @@ async function runScenario(seed, reconcile = false) {
     schema: { title: text({ required: true }), author: reference('fixtureRunAuthor') },
   })
   const notice = Model({ name: 'fixtureRunNotice', localization: 'field', schema: { title: text({ localized: true }) } })
+  const release = Model({ name: 'fixtureRelease', localization: 'none', lifecycle: { drafts: true, revisions: true },
+    schema: { title: text({ required: true }) } })
+  const asset = Model({ name: 'fixtureAsset', localization: 'none', upload: { mimeTypes: ['application/pdf'] },
+    schema: { title: text({ required: true }) } })
   const baseURL = 'http://127.0.0.1:4178'
   const config = {
-    models: [author, article, notice],
+    models: [author, article, notice, release, asset],
     database: { url: database.url, migrations: playgroundMigrations },
     authentication: { baseURL, secret: randomBytes(32).toString('hex') },
   }
@@ -99,6 +103,30 @@ async function runScenario(seed, reconcile = false) {
     expect(await app.applyFixtures(request, { ...localized, records: [{ ...translated, locale: 'en' }] }))
       .toEqual([{ key: translated.key, status: 'conflict' }])
 
+    const fileFixture = { ...run.define(asset, ({ key }) => ({ title: key })).build(),
+      file: { filename: 'fixture.pdf', contentType: 'application/pdf', bytes: new Uint8Array(Buffer.from('%PDF-1.4\nfixture')) } }
+    const files = { scenario: 'files', records: [fileFixture] }
+    const [uploaded] = await app.applyFixtures(request, files)
+    expect(uploaded).toMatchObject({ key: fileFixture.key, status: 'created' })
+    expect(await app.media.stat({ model: asset.id, id: uploaded.id }, { actor: authenticated.actor }))
+      .toMatchObject({ filename: fileFixture.file.filename, contentType: fileFixture.file.contentType })
+    const storedFileCalls = app.fake.storage.media.calls.all.filter(call => call.method === 'put').length
+    expect(storedFileCalls).toBeGreaterThan(0)
+    expect(await app.applyFixtures(request, files)).toEqual([{ ...uploaded, status: 'unchanged' }])
+    expect(app.fake.storage.media.calls.all.filter(call => call.method === 'put')).toHaveLength(storedFileCalls)
+    const changedFile = { ...fileFixture, file: { ...fileFixture.file, bytes: new Uint8Array(Buffer.from('%PDF-1.4\nchanged')) } }
+    expect(await app.applyFixtures(request, { scenario: 'files', records: [changedFile] }))
+      .toEqual([{ key: fileFixture.key, status: 'conflict' }])
+    expect(app.fake.storage.media.calls.all.filter(call => call.method === 'put')).toHaveLength(storedFileCalls)
+    await expect(app.applyFixtures(request, { scenario: 'null-file', records: [{ ...fileFixture, file: null }] }))
+      .rejects.toThrow(fileFixture.key + '.file')
+    await expect(app.applyFixtures(request, { scenario: 'invalid-file', records: [{ ...authorFixture, file: fileFixture.file }] }))
+      .rejects.toThrow(authorFixture.key + '.file')
+    await expect(app.applyFixtures(request, { scenario: 'file-locale', records: [{ ...fileFixture, locale: 'en' }] }))
+      .rejects.toThrow(fileFixture.key + '.file')
+    await expect(app.applyFixtures(request, { scenario: 'file-stage', records: [{ ...fileFixture, stage: 'published' }] }))
+      .rejects.toThrow(fileFixture.key + '.file')
+
     const snapshot = { articles, notice: { key: translated.key, locale: translated.locale, title: localizedNotice.title } }
     if (!reconcile) return snapshot
 
@@ -149,6 +177,25 @@ async function runScenario(seed, reconcile = false) {
       expect(await app.applyFixtures(request, input)).toEqual(result)
       expect(writes).toBe(1)
     }
+    const story = run.define(release, ({ key }) => ({ title: key }))
+    const draft = { ...story.build(), stage: 'draft' }
+    const live = { ...story.build(), stage: 'published' }
+    const publishing = { scenario: 'publication', records: [draft, live] }
+    const interruptedPublication = await applyFixtures(database, database.url, config.models, {
+      create: (...args) => app.api.create(...args),
+      publish: async () => { throw new Error('Interrupted before publication') },
+    }, refreshed.actor, publishing)
+    expect(interruptedPublication.map(row => row.status)).toEqual(['created', 'failed'])
+    const publishedCount = () => app.api.count({ model: release.id, stage: 'published' }, { actor: refreshed.actor })
+    expect(await publishedCount()).toBe(0)
+    const retried = await app.applyFixtures(request, publishing)
+    expect(retried.map(row => row.status)).toEqual(['unchanged', 'created'])
+    expect(await publishedCount()).toBe(1)
+    expect(await app.api.count({ model: release.id }, { actor: refreshed.actor })).toBe(2)
+    expect(await app.applyFixtures(request, publishing)).toEqual(retried.map(row => ({ ...row, status: 'unchanged' })))
+    await expect(app.applyFixtures(request, { scenario: 'invalid-stage', records: [{ ...authorFixture, stage: 'published' }] }))
+      .rejects.toThrow(authorFixture.key + '.stage')
+
     const editedFixture = articleFixtures[0]
     const editedResult = createdByKey.get(editedFixture.key)
     const edited = await app.api.findById({ model: article.id, id: editedResult.id }, { actor: refreshed.actor })

@@ -15,7 +15,7 @@ import type { JobsAPI } from '../../../modules/jobs/jobs.js'
 
 export { fakeEmail, fakeEvents, fakeNotifications, fakeQueue, fakeStorage, fakeTranslation } from './fakes.js'
 export type { FixtureBatch, FixtureOutcome } from './fixture-run.js'
-export type { FixtureRecord, FixtureStep } from './fixture-plan.js'
+export type { FixtureFile, FixtureRecord, FixtureStep } from './fixture-plan.js'
 export { factories } from './factories.js'
 export type { FactoryContext, FactoryOptions, FactoryRun } from './factories.js'
 export { createTestDatabase } from './postgres.js'
@@ -127,7 +127,7 @@ export async function createTestApp(config: AppConfig, options: CreateTestAppOpt
       const result = await host.app.auth.authenticate(request)
       if (result.status !== 'ok') throw new Error('Fixture writes require an authenticated request.')
       return applyFixtures(target, database.url, config.models, host.app.api, result.actor, batch,
-        async model => (await host.app.locale.getModelLocalePolicy(model)).effectiveLocales)
+        async model => (await host.app.locale.getModelLocalePolicy(model)).effectiveLocales, host.app.media)
     },
     async createFixture(request: Request, fixture: Pick<CreateInput, 'model' | 'data'>, input?: Pick<CreateInput, 'locale' | 'mode'>) {
       assertFixtureTarget(target, database.url)
