@@ -93,3 +93,28 @@ For an upload model, add `file: { filename: 'cover.png', contentType: 'image/png
 Each create commits independently. Retry with the same scenario, actor, logical keys and original live database handle. The runner remembers committed IDs and versions across test app restarts on that handle. It reports unchanged rows without writing. Changed inputs, missing records, manual edits and dependent rows whose references cannot be resolved produce conflicts. A failed operation reports its key without returning private error details. Independent rows can still succeed. A committed or uncertain write that returns no ID is marked `unresolved`. The runner blocks automatic retries of that key to avoid duplicates. Inspect the database before continuing or start a fresh disposable run.
 
 The journal lives only in the test process and belongs to the disposable database handle. It does not survive process loss or support attaching to an existing database by URL. Use a fresh handle for an independent run.
+
+### Preview a named scenario
+
+Place trusted fixture recipes in `seeds/` at the project root. For example, save this recipe as `seeds/blog.ts` in a project that exports the two model declarations from `models.ts`.
+
+```ts
+import type { SeedScenario } from 'aonida/testing'
+import { author, article } from '../models.js'
+
+const blog: SeedScenario = run => {
+  const writer = run.define(author, () => ({ name: 'Editor' })).build()
+  const posts = run.define(article, ({ sequence }) => ({
+    title: 'Post ' + sequence,
+    author: writer.key,
+  })).buildMany(20)
+  return [writer, ...posts]
+}
+export default blog
+```
+
+Run `bun run aonida seed --list` or `bun run aonida seed` to list regular TypeScript files without importing them. Names start with a lowercase ASCII letter and contain up to 64 lowercase letters, digits and hyphens. The command ignores symlinks.
+
+Run `bun run aonida seed blog --plan --seed 42 --json` to preview dependency order. The CLI imports only the selected recipe and its dependencies. Use pure recipes and model declarations because project code runs with your permissions. The planner uses seed zero by default and a fixed clock at `2000-01-01T00:00:00.000Z`. The report includes logical keys, model names, explicit locales and dependencies. Keep keys free of private data.
+
+Planning checks the declared records without opening an application or verifying the installed database. It does not write records. Pass the same recipe's records to `app.applyFixtures` on a disposable test handle to exercise authenticated writes and locale policy. Seed commands refuse production mode.

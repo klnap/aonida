@@ -14,6 +14,7 @@ import type { FakeEmail, FakeEvents, FakeNotifications, FakeQueue, FakeStorage, 
 import type { JobsAPI } from '../../../modules/jobs/jobs.js'
 
 export { fakeEmail, fakeEvents, fakeNotifications, fakeQueue, fakeStorage, fakeTranslation } from './fakes.js'
+export type { SeedScenario } from './seed-plan.js'
 export type { FixtureBatch, FixtureOutcome } from './fixture-run.js'
 export type { FixtureFile, FixtureRecord, FixtureStep } from './fixture-plan.js'
 export { factories } from './factories.js'
