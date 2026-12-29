@@ -60,6 +60,7 @@ export async function applyFixtures(
         continue
       }
       const input = step.resolve(ids)
+      const scope = input.locale === undefined ? { model } : { model, locale: input.locale }
       const previous = saved.get(key)
       if (previous === 'unresolved') {
         results.push({ key, status: 'unresolved' })
@@ -68,7 +69,7 @@ export async function applyFixtures(
       try {
         if (previous) {
           const current = isDeepStrictEqual(input, previous.input)
-            ? await api.findById({ model, id: previous.id }, { actor }) : null
+            ? await api.findById({ ...scope, id: previous.id }, { actor }) : null
           if (!current || current.version !== previous.version || current.updatedAt !== previous.updatedAt) {
             results.push({ key, status: 'conflict' })
             continue
@@ -76,7 +77,7 @@ export async function applyFixtures(
           ids.set(key, current.id)
           results.push({ key, id: current.id, status: 'unchanged' })
         } else {
-          const { id, version, updatedAt } = await api.create({ model, data: input.data }, { actor })
+          const { id, version, updatedAt } = await api.create({ ...scope, data: input.data }, { actor })
           saved.set(key, { input, id, version, updatedAt })
           ids.set(key, id)
           results.push({ key, id, status: 'created' })

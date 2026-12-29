@@ -22,9 +22,10 @@ test('fixture scenarios create linked records, detect edits, and preserve unrela
     name: 'fixtureRunArticle',
     schema: { title: text({ required: true }), author: reference('fixtureRunAuthor') },
   })
+  const notice = Model({ name: 'fixtureRunNotice', localization: 'field', schema: { title: text({ localized: true }) } })
   const baseURL = 'http://127.0.0.1:4178'
   const config = {
-    models: [author, article],
+    models: [author, article, notice],
     database: { url: database.url, migrations: playgroundMigrations },
     authentication: { baseURL, secret: randomBytes(32).toString('hex') },
   }
@@ -128,6 +129,16 @@ test('fixture scenarios create linked records, detect edits, and preserve unrela
       expect(await app.applyFixtures(request, input)).toEqual(result)
       expect(writes).toBe(1)
     }
+    const translated = { ...run.define(notice, () => ({ title: 'Ogłoszenie' })).build(), locale: 'pl' }
+    const localized = { scenario: 'localized', records: [translated] }
+    const [polish] = await app.applyFixtures(request, localized)
+    expect(polish.status).toBe('created')
+    expect(await app.api.findById({ model: notice.id, locale: 'pl', id: polish.id }, { actor: refreshed.actor }))
+      .toMatchObject({ title: 'Ogłoszenie' })
+    expect(await app.applyFixtures(request, localized)).toEqual([{ ...polish, status: 'unchanged' }])
+    expect(await app.applyFixtures(request, { ...localized, records: [{ ...translated, locale: 'en' }] }))
+      .toEqual([{ key: translated.key, status: 'conflict' }])
+
     const editedFixture = articleFixtures[0]
     const editedResult = createdByKey.get(editedFixture.key)
     const edited = await app.api.findById({ model: article.id, id: editedResult.id }, { actor: refreshed.actor })

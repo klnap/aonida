@@ -2,6 +2,7 @@ import type { Field, JsonValue, Model } from '../models/types.js'
 
 type Data = Readonly<Record<string, JsonValue>>
 export interface FixtureRecord {
+  readonly locale?: string
   readonly key: string
   readonly model: string
   readonly data: Data
@@ -84,7 +85,9 @@ export function planFixtures(definitions: ReadonlyMap<string, Model>, records: r
   const steps = new Map<string, FixtureStep>()
   const pending = new Map<string, Set<string>>()
   const dependents = new Map<string, string[]>()
-  for (const { key, model, data } of rows.values()) {
+  for (const { key, model, data, locale } of rows.values()) {
+    if (locale !== undefined && (typeof locale !== 'string' || !locale.trim()))
+      throw new TypeError('Expected a locale at ' + key)
     const fields = definitions.get(model)!.fields
     const dependencies = new Set<string>()
     mapData(fields, data, key, (target, expected, path) => {
@@ -101,7 +104,7 @@ export function planFixtures(definitions: ReadonlyMap<string, Model>, records: r
     steps.set(key, {
       key, model, dependencies: [...dependencies],
       resolve(ids) {
-        return { key, model, data: mapData(fields, data, key, (target, _expected, path) => {
+        return { key, model, ...(locale !== undefined && { locale }), data: mapData(fields, data, key, (target, _expected, path) => {
           const id = ids.get(target)
           if (!id) throw new TypeError('Missing saved ID at ' + path + ': ' + target)
           return id

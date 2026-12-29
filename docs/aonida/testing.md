@@ -84,6 +84,8 @@ const preview = run.plan(records)
 const report = await app.applyFixtures(request, { scenario: 'blog', records })
 ```
 
+To create a localized record, include its locale alongside the generated fields, for example `{ ...authors.build(), locale: 'pl' }`. The runner reads the same locale on retry. Changing the locale for a saved key reports a conflict. Use a separate key for a separate document.
+
 Each create commits independently. Retry with the same scenario, actor, logical keys and original live database handle. The runner remembers committed IDs and versions across test app restarts on that handle. It reports unchanged rows without writing. Changed inputs, missing records, manual edits and dependent rows whose references cannot be resolved produce conflicts. A failed operation reports its key without returning private error details. Independent rows can still succeed. A committed or uncertain write that returns no ID is marked `unresolved`. The runner blocks automatic retries of that key to avoid duplicates. Inspect the database before continuing or start a fresh disposable run.
 
 The journal lives only in the test process and belongs to the disposable database handle. It does not survive process loss or support attaching to an existing database by URL. Use a fresh handle for an independent run. The batch API handles document creates. File uploads and publication are separate operations.
