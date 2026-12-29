@@ -119,6 +119,8 @@ The denominator includes production sources without test imports. The [coverage 
 
 ## Hosted execution
 
+Follow the [integration coordinator procedure](maintenance.md#private-integration) for stale branches, failures and acceptance. Compare queue delay, duration, distinct head SHAs and run attempts separately. Preserve Nx affected selection and local caching.
+
 The workflow keeps the `quality.yml` identity, `Quality gates` name and required `quality` job. Only a newer revision of the same PR cancels obsolete work. Every push to main runs independently. The final job requires success from all dependencies and accepts a skipped consumer job only after an explicit negative scope decision.
 
 - The dependency audit runs independently. The build checks Git whitespace and introduced secrets with checksum-verified Gitleaks. `typecheck:prepare` builds the workspace once and generates Playground types before uploading the artifact. Each downstream job installs the frozen graph. Only the main build saves Bun downloads. Prefer the exact lock key and reuse downloads across lock revisions only for the same OS, architecture, root manifest and Bun configuration. Never cache installed workspaces. The build shares compiled packages and generated Playground inputs by same-run artifact for two days. Never promote PR artifacts into privileged jobs.
