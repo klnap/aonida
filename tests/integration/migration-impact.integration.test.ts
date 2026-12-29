@@ -7,7 +7,6 @@ import { Model, text } from '../../packages/aonida/src/models/declarations.js'
 import { migrate } from '../../packages/aonida/src/database/postgres/index.js'
 import { createRegisteredMigrations } from '../../packages/aonida/src/database/postgres/registered-owners.js'
 import { measureRequiredFields } from '../../packages/aonida/src/database/postgres/impact-counts.js'
-import { requiredFieldGuards } from '../../packages/aonida/src/database/postgres/impact-guards.js'
 import { impactReport, migrationBaseline, migrationChanges } from '../../packages/aonida/src/database/postgres/impact-plan.js'
 import { migrationFolder, withDatabase } from '../../tooling/testing/postgres/support.js'
 
@@ -41,22 +40,22 @@ test('a late published gap blocks the generated migration without changing data 
       await writeFile(join(fixture.folder, 'app.config.ts'), `
         import { Model, text } from ${JSON.stringify(declaration)}
         process.stdout.write('consumer startup log')
-        export default { database: { url: process.env.DATABASE_URL }, models: [Model({
+        export default { database: { url: process.env.DATABASE_URL, migrations: ${JSON.stringify(fixture.folder)} }, models: [Model({
           name: 'story', localization: 'none', lifecycle: { drafts: true, revisions: true },
           schema: { headline: text({ required: true }) },
         })] }
       `)
       await writeFile(join(fixture.folder, 'prior.json'), JSON.stringify({ baseline }))
-      const invoke = (...args: string[]) => spawnSync('bun', [cli, 'migration:review', 'prior.json', ...args], {
+      const invoke = (command: string, ...args: string[]) => spawnSync('bun', [cli, command, ...args], {
         cwd: fixture.folder, encoding: 'utf8', env: { ...process.env, DATABASE_URL: url },
       })
-      const offline = invoke('--json')
+      const offline = invoke('migration:review', 'prior.json', '--json')
       expect(offline.status).toBe(2)
       expect(JSON.parse(offline.stdout)).toMatchObject({ status: 'unresolved' })
-      const connected = invoke('--database', '--json')
+      const connected = invoke('migration:review', 'prior.json', '--database', '--json')
       expect(connected.status).toBe(1)
       expect(JSON.parse(connected.stdout)).toMatchObject({ status: 'blocked', changes: [{ measurement: { missingRecords: 3 } }] })
-      const human = invoke('--database')
+      const human = invoke('migration:review', 'prior.json', '--database')
       expect(human.status).toBe(1)
       expect(human.stdout + human.stderr).toMatch(/missingRecords.{1,12}3/)
       await sql.begin(async tx => {
@@ -67,8 +66,9 @@ test('a late published gap blocks the generated migration without changing data 
       })
       await sql`UPDATE story SET headline='backfill' WHERE headline IS NULL`
       expect((await review()).status).toBe('safe')
-      const impactGuards = requiredFieldGuards(after, baseline)
-      expect(await createRegisteredMigrations(after, { ...options, name: 'Required', impactGuards })).toHaveLength(1)
+      const generated = invoke('migration:create', 'Required', '--baseline', 'prior.json')
+      expect(generated.status, generated.stdout + generated.stderr).toBe(0)
+      expect(generated.stdout + generated.stderr).toMatch(/Created .*Required/)
       const history = () => sql`SELECT name FROM public.mikro_orm_migrations ORDER BY id`
       const recorded = await history()
       await sql`UPDATE story SET headline=NULL WHERE id='row5'`
