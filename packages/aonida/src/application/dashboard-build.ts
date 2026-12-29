@@ -1,4 +1,5 @@
 import { createServer as createHttpServer } from 'node:http'
+import { unwatchFile, watchFile, type Stats } from 'node:fs'
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,6 +41,8 @@ function developmentOverlay(): PluginOption {
 
 export function dashboardTranslationHmr(project: AppConfig, root: string, features?: FeatureDiscovery): Plugin {
   let pending = Promise.resolve()
+  const replacements = new Map<string, (current: Stats, previous: Stats) => void>()
+  const published = new Map<string, number>()
   const owns = (graph: FeatureDiscovery, file: string) =>
     graph.resolved.some(entry => entry.channel === 'dashboard' && resolve(entry.file) === resolve(file))
   return {
@@ -48,6 +51,25 @@ export function dashboardTranslationHmr(project: AppConfig, root: string, featur
       if (!features) return
       const roots = await registeredModuleRoots(resolve(root, 'app.config.ts'))
       server.watcher.add(roots.map(owner => resolve(owner, 'dashboard/i18n')))
+      // A rapid rename can be coalesced with the preceding edit. Only reconcile
+      // replacements of registered browser dictionaries, never temporary files.
+      for (const { file, channel } of features.resolved) {
+        if (channel !== 'dashboard' || replacements.has(file)) continue
+        const replaced = (current: Stats, previous: Stats) => {
+          if (!current.nlink || current.ino === previous.ino) return
+          void pending.then(() => {
+            if (replacements.has(file) && published.get(file) !== current.ino)
+              server.watcher.emit('change', file)
+          })
+        }
+        replacements.set(file, replaced)
+        watchFile(file, { persistent: false, interval: 500 }, replaced)
+      }
+    },
+    closeBundle() {
+      for (const [file, listener] of replacements) unwatchFile(file, listener)
+      replacements.clear()
+      published.clear()
     },
     async hotUpdate({ file, server, type }) {
       const sourceFile = file.replaceAll('\\', '/').replace(/(?:\.tmp|\.bak)$/, '')
@@ -68,7 +90,9 @@ export function dashboardTranslationHmr(project: AppConfig, root: string, featur
         const next = known && type === 'update' ? previous
           : await discoverFeatures({ root, source: resolve(root, 'app.config.ts'), config: project })
         if (!known && !owns(next, sourceFile)) return
+        const inode = replacements.has(sourceFile) && owns(next, sourceFile) ? (await stat(sourceFile)).ino : undefined
         const defaults = await writeTranslationCatalogs(root, next)
+        if (inode !== undefined && replacements.has(sourceFile)) published.set(sourceFile, inode)
         if (next !== previous) {
           await writeFeatureManifest(root, next.manifest)
           features = next

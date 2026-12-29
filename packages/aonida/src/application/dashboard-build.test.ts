@@ -84,6 +84,20 @@ test('Dashboard catalog edits refresh browser resources through HMR', async () =
         moduleTranslations: { en: { modules: { orders: { save: 'Custom', cancel: 'Done' } } } },
       }),
     }))
+
+    // No Vite event for this replacement. The registered file still needs a refresh.
+    const emit = vi.fn()
+    const configure = plugin.configureServer!
+    const close = plugin.closeBundle!
+    try {
+      await (typeof configure === 'function' ? configure : configure.handler).call(
+        {} as never, { watcher: { add: vi.fn(), emit } } as never)
+      await writeFile(temporary, "export default { save: 'Replaced' }")
+      await rename(temporary, file)
+      await expect.poll(() => emit.mock.calls, { timeout: 5000 }).toEqual([['change', file]])
+    } finally {
+      await (typeof close === 'function' ? close : close.handler).call({} as never)
+    }
   } finally { await rm(root, { force: true, recursive: true }) }
 })
 
