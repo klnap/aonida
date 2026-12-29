@@ -1,3 +1,4 @@
+import { referenceIndexProbe } from '../application/app-services.js'
 import { expect, test, vi } from 'vite-plus/test'
 import { OperationError } from '../errors.js'
 import { checkReadiness, collectDiagnostics, createHealthHandler } from './health.js'
@@ -62,4 +63,22 @@ test('independent storage probe failures preserve successful connectivity withou
       expect.objectContaining({ capability, status: 'unavailable', severity: 'error' }),
     )
   expect(JSON.stringify(report)).not.toContain('private provider details')
+})
+
+test('reference readiness distinguishes an unused index, missing adapter and model requiring repair', async () => {
+  const creator = { id: 'creator', fields: [] }
+  const exhibit = { id: 'exhibit', fields: [{ type: 'relationship', name: 'artist', relationTo: 'creator' }] }
+  const schema = { models: [creator, exhibit] }
+  const referenceIndexReady = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  const database = { documents: { integrity: { referenceIndexReady } } }
+  const inspect = async referenceIndexes => (await collectDiagnostics({ database, referenceIndexes }))
+    .checks.find(check => check.capability === 'references')
+  expect(await inspect(undefined)).toMatchObject({ status: 'unknown' })
+  expect(await inspect(referenceIndexProbe({ models: [creator] }, database))).toMatchObject({ status: 'disabled' })
+  expect(await inspect(referenceIndexProbe(schema, { documents: {} }))).toMatchObject({ status: 'unavailable' })
+  const probe = referenceIndexProbe(schema, database)
+  expect(await inspect(probe)).toMatchObject({ status: 'degraded', remediation: expect.stringContaining('references:reindex exhibit') })
+  expect(await inspect(probe)).toMatchObject({ status: 'healthy' })
+  expect(referenceIndexReady).toHaveBeenCalledTimes(2)
+  expect(referenceIndexReady).toHaveBeenCalledWith('exhibit', expect.any(String))
 })

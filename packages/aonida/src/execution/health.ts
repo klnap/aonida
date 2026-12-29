@@ -161,7 +161,7 @@ export interface Readiness { readonly ready: boolean; readonly reason?: 'databas
 
 export interface HealthDependencies {
   readonly database: DatabaseAdapter | undefined
-  readonly referenceIndexes?: () => Promise<'healthy' | 'incomplete' | 'disabled'>
+  readonly referenceIndexes?: ReturnType<typeof import('../application/app-services.js').referenceIndexProbe>
   readonly storageConfigured: boolean
   readonly storagePurposes?: readonly string[]
   readonly translationConfigured: boolean
@@ -273,9 +273,11 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
     } catch { worker = { state: 'unavailable' } }
   }
   let referenceState: DiagnosticStatus = 'unknown'
-  try {
-    const state = dependencies.referenceIndexes ? await bounded(dependencies.referenceIndexes()) : 'disabled'
-    referenceState = state === 'healthy' ? 'healthy' : state === 'incomplete' ? 'degraded' : 'disabled'
+  let incompleteModel: string | undefined
+  if (dependencies.referenceIndexes) try {
+    const result = await bounded(dependencies.referenceIndexes())
+    referenceState = result.status
+    if (result.status === 'degraded') incompleteModel = result.model
   } catch { referenceState = 'unavailable' }
   const workflowChecks: DiagnosticCheck[] = []
   if (dependencies.registeredWorkflows) {
@@ -309,7 +311,7 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
       ? 'Persistent background import/export is configured; worker execution is reported separately.' : 'Background import/export requires persistent Jobs and private, durable storage.'),
     check('authentication', 'unknown', 'Authentication and administrator provisioning are checked by the protected Management diagnostics endpoint.'),
     check('queue', queueState, queueState === 'healthy' ? 'A bounded read against persistent job state succeeded; worker availability is reported separately.' : queueState === 'unavailable' ? 'The configured persistent job store could not be queried.' : queueState === 'disabled' ? 'No persistent job queue capability is configured.' : 'The queue is configured, but this adapter does not provide a bounded queue readiness probe.', queueState === 'unavailable' ? 'Check the Jobs schema and database connectivity, then rerun Doctor.' : undefined),
-    check('references', referenceState, referenceState === 'healthy' ? 'Reference indexes for models that declare references are marked current.' : referenceState === 'degraded' ? 'One or more reference indexes are not marked current; integrity checks use the bounded authoritative scan fallback.' : referenceState === 'disabled' ? 'No model declares reference fields.' : referenceState === 'unavailable' ? 'Reference-index readiness could not be read.' : 'Reference-index readiness is not available from this database adapter.', referenceState === 'degraded' ? 'Run the explicit, model-scoped content reference reindex operation, then rerun Doctor.' : undefined),
+    check('references', referenceState, referenceState === 'healthy' ? 'Reference indexes for models that declare references are marked current.' : referenceState === 'degraded' ? `The reference index for ${incompleteModel} is incomplete. Integrity checks fall back to a bounded scan of authoritative records.` : referenceState === 'disabled' ? 'No model declares reference fields.' : referenceState === 'unavailable' ? 'Reference-index readiness could not be read.' : 'Reference-index readiness was not checked.', referenceState === 'degraded' ? `Run bun run aonida references:reindex ${incompleteModel}, then rerun Doctor.` : undefined),
     check('scheduling', database.jobs ? 'unknown' : 'disabled', database.jobs ? 'Persistent schedules are configured; actual worker execution is not proven.' : 'Scheduling is not configured.'),
     check('outbox', outbox.state === 'available' ? 'healthy' : outbox.state === 'degraded' ? 'degraded' : outbox.state === 'unavailable' ? 'unavailable' : 'disabled', outbox.state === 'available' ? 'Transactional Outbox has no overdue or terminal deliveries.' : outbox.state === 'degraded' ? 'Transactional Outbox has overdue or terminal deliveries.' : outbox.state === 'unavailable' ? 'Transactional Outbox state could not be read.' : 'Transactional Outbox is not configured.', outbox.state === 'degraded' ? 'Inspect Outbox failures and retry or resolve the affected deliveries.' : undefined),
     check('worker', worker.state === 'active' ? 'healthy' : worker.state === 'stale' ? 'degraded' : worker.state === 'none' ? 'unknown' : worker.state === 'disabled' ? 'disabled' : worker.state === 'unavailable' ? 'unavailable' : 'unknown',

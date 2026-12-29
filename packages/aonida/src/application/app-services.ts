@@ -314,6 +314,20 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   return { encryption, orderedModules, moduleRegistry, permissions, fields, blocks, richText, models, schema, userFields, notifications }
 }
 
+export function referenceIndexProbe(schema: CompiledSchema, database: DatabaseAdapter | undefined) {
+  const sources = schema.models.filter(source => schema.models.some(target => mayReference(source.fields, target.id)))
+  return async () => {
+    if (!sources.length) return { status: 'disabled' } as const
+    const integrity = database?.documents.integrity
+    if (!integrity) return { status: 'unavailable' } as const
+    for (const model of sources) {
+      if (!await integrity.referenceIndexReady(model.id, referenceIndexFingerprint(model)))
+        return { status: 'degraded', model: model.id } as const
+    }
+    return { status: 'healthy' } as const
+  }
+}
+
 export function compileAppSchema(config: Omit<AppDefinition, 'database'>): CompiledSchema {
   return compileAppDefinition(config).schema
 }
@@ -600,16 +614,8 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     return actor.id.replace(/^user:/, '')
   })
   let closing: Promise<void> | undefined
-  const referenceModels = schema.models.filter(source => schema.models.some(target => mayReference(source.fields, target.id)))
-  const health = { database, referenceIndexes: async () => {
-      if (referenceModels.length === 0) return 'disabled' as const
-      const integrity = database?.documents.integrity
-      if (!integrity) return 'incomplete' as const
-      for (const model of referenceModels) {
-        if (!await integrity.referenceIndexReady(model.id, referenceIndexFingerprint(model))) return 'incomplete' as const
-      }
-      return 'healthy' as const
-    }, storageConfigured: Object.keys(storage).length > 0, storagePurposes: Object.keys(storage), translationConfigured: config.providers?.translation !== undefined, emailDeliveryAvailable: email.deliveryAvailable,
+  const health = { database, referenceIndexes: referenceIndexProbe(schema, database),
+    storageConfigured: Object.keys(storage).length > 0, storagePurposes: Object.keys(storage), translationConfigured: config.providers?.translation !== undefined, emailDeliveryAvailable: email.deliveryAvailable,
     mediaProcessingConfigured: config.media?.serverProcessor !== undefined, uploadTransportConfigured: config.providers?.upload !== undefined, registeredModules: orderedModules.length,
     registeredJobs: [...registeredJobs, ...importExportJobs, ...reservedJobs].map(job => job.name),
     moduleChecks: moduleDependencyChecks(orderedModules),
