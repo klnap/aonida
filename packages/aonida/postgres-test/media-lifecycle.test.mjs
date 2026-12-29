@@ -1586,8 +1586,17 @@ test('asset replacement retains prior bytes, hides stale renditions, and protect
 
     const archived = (await sql`SELECT storage, object_key FROM public.media_source_versions WHERE model=${asset.model} AND asset_id=${asset.id}`)[0]
     listing.keys = storage.calls.all.filter(call => call.method === 'put').map(call => call.key)
+    const writesBeforeInventory = storage.calls.all.filter(call => call.method === 'put' || call.method === 'delete').length
     const report = await media.reconcile({ dryRun: true }, options)
     expect(report.issues.filter(issue => issue.status === 'orphan')).toEqual([])
+    expect(report.retainedSources).toEqual(expect.arrayContaining([{
+      model: asset.model, id: asset.id, storage: archived.storage, objectKey: archived.object_key,
+      version: oldSourceVersion, status: 'verified',
+    }]))
+    expect(report.derivatives).toEqual(expect.arrayContaining([expect.objectContaining({
+      model: asset.model, id: asset.id, renditionId: oldRendition.renditionId, state: 'pending', status: 'pending',
+    })]))
+    expect(storage.calls.all.filter(call => call.method === 'put' || call.method === 'delete')).toHaveLength(writesBeforeInventory)
     await media.reconcile({}, options)
     const other = await upload('other.png', 'Other')
     await sql`UPDATE public.media SET storage=${archived.storage}, object_key=${archived.object_key} WHERE model=${other.model} AND id=${other.id}`
