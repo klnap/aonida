@@ -20,7 +20,7 @@ export interface TestDatabase {
 
 const active = new WeakSet<TestDatabase>()
 
-export function assertFixtureTarget(database: TestDatabase | undefined, url: string) {
+export function assertFixtureTarget(database: TestDatabase | undefined, url: string): asserts database is TestDatabase {
   if (process.env.NODE_ENV === 'production' || !database || !active.has(database) || database.url !== url)
     throw new Error('Fixture writes require a live matching disposable test database outside production.')
 }

@@ -1,19 +1,21 @@
 import { describe, expect, test, vi } from 'vite-plus/test'
-import { z } from 'zod'
-import { createTestApp, createTestDatabase, factories, fakeEvents } from '../src/testing/index.js'
+import { createRequire } from 'node:module'
+import { createTestApp, createTestDatabase, factories, fakeEvents } from '../../packages/aonida/src/testing/index.js'
 import { Client } from 'pg'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { Event, Operation, createAppHost } from '../src/application/instance.js'
-import { migrate } from '../src/database/postgres/migrations.js'
-import { compileAppSchema } from '../src/application/app-services.js'
-import { compilePostgresSchema } from '../src/database/postgres/schema.js'
-import { diffSchema } from '../src/database/postgres/migrations.js'
-import { Model, reference, text } from '../src/models/declarations.js'
-import { Module } from '../src/models/types.js'
+import { Event, Operation, createAppHost } from '../../packages/aonida/src/application/instance.js'
+import { migrate } from '../../packages/aonida/src/database/postgres/migrations.js'
+import { compileAppSchema } from '../../packages/aonida/src/application/app-services.js'
+import { compilePostgresSchema } from '../../packages/aonida/src/database/postgres/schema.js'
+import { diffSchema } from '../../packages/aonida/src/database/postgres/migrations.js'
+import { Model, reference, text } from '../../packages/aonida/src/models/declarations.js'
+import { Module } from '../../packages/aonida/src/models/types.js'
 import { randomBytes } from 'node:crypto'
-import { aonidaRepositoryRoot, playgroundAdminUrl, playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
+import { aonidaRepositoryRoot, playgroundAdminUrl, playgroundMigrations, withDatabase } from '../../tooling/testing/postgres/support.js'
+
+const { z } = createRequire(new URL('../../packages/aonida/package.json', import.meta.url))('zod')
 
 function assertEffects(records: number, notifications: readonly unknown[]) {
   expect(notifications).toHaveLength(records)
