@@ -52,7 +52,7 @@ test('field rule traces are opt-in and released when the Inspector closes', asyn
     useEffect(() => register?.(trace), [register])
     return null
   }
-  const event = { path: 'body.title', kind: 'required' as const, owner: 'article', rule: 'requiredWhen', dependencies: ['enabled'], result: 'required' }
+  const event = { path: 'body.title', kind: 'required' as const, owner: 'article', rule: 'requiredWhen', dependencies: ['enabled'], result: 'required', rowIdentity: 'itm_00000000000000000000000000' }
   const render = (open: boolean, mounted = true) => act(async () => root.render(
     <SaveInspectorScope>{mounted && <Editor />}{open && <InspectorRules />}</SaveInspectorScope>,
   ))
@@ -61,7 +61,7 @@ test('field rule traces are opt-in and released when the Inspector closes', asyn
     expect(trace.snapshot()).toEqual([])
     await render(true)
     await act(async () => trace.record(event))
-    expect(element.querySelector('li')?.textContent).toContain('body.title · required · article · requiredWhen · enabled · required')
+    expect(element.querySelector('li')?.textContent).toContain('body.title · required · article · requiredWhen · enabled · required · itm_00000000000000000000000000')
     await render(false)
     expect(trace.snapshot()).toEqual([])
     trace.record(event)

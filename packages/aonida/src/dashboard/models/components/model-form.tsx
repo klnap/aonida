@@ -5,7 +5,7 @@ import { EditorState as FormScope, FieldState } from "../view-state.js"
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { GlossaryHints } from './glossary-hints.js'
 import { FieldEditing, patchPaths } from './field-editing.js'
-import { EditorRuleInspector, EditorRuleTrace, EditorSaveInspector, ruleObservations, saveObservations, autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
+import { EditorRuleInspector, EditorRuleTrace, EditorSaveInspector, advanceOptionRequest, isCurrentOptionRequest, ruleObservations, saveObservations, autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
 import { useModelContributions } from '../../extensions/model-contributions.js'
 import { ExtensionPoint, InjectionZone, Slot } from '../../extensions/injection-zone.js'
@@ -3446,27 +3446,35 @@ function ContextualSelect({ field, source, client, disabled, modelId, locale, co
     : [...field.name.split('.').slice(0, -1), key].join('.')), [field.name, source])
   const values = useWatch({ control, name: paths })
   const ruleTrace = use(EditorRuleTrace)
-  const requestKey = JSON.stringify([locale, values])
-  const request = useRef({ key: requestKey, generation: 0 })
-  if (request.current.key !== requestKey) request.current = { key: requestKey, generation: request.current.generation + 1 }
+  const formSegments = field.name.split('.')
+  const rowIdPaths = formSegments.flatMap((part, index) => /^\d+$/.test(part) ? [`${formSegments.slice(0, index + 1).join('.')}.id`] : [])
+  const rowIds = useWatch({ control, name: rowIdPaths, disabled: rowIdPaths.length === 0 })
+  const rowIdentity = rowIds.flatMap(id => {
+    if (typeof id !== 'string') return []
+    return /^(?:itm|blk)_[0-9a-hjkmnp-tv-z]{26}$/.test(id) ||
+      /^new:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id) ? [id] : []
+  }).join('/') || undefined
+  const requestKey = JSON.stringify([locale, values, field.path, rowIdentity])
+  const request = useRef({ key: requestKey, fieldPath: field.path, rowIdentity: rowIdentity as string | undefined, generation: 0 })
+  request.current = advanceOptionRequest(request.current, requestKey, field.path, rowIdentity)
+  const generation = request.current.generation
   const ready = values.every(value => typeof value === 'boolean' || typeof value === 'number' ||
     typeof value === 'string' && value.length > 0)
   const [active, activate] = useState(false)
   const session = useQueryClient().getQueryData<DashboardBootstrap>(bootstrapKey)
   const choices = useQuery({
-    queryKey: ['dashboard', 'field-options', session?.sessionRow, session?.accessScope, modelId, source.path, locale, values],
+    queryKey: ['dashboard', 'field-options', session?.sessionRow, session?.accessScope, modelId, source.path, locale, values, rowIdentity],
     queryFn: async ({ signal }) => {
-      const generation = request.current.generation
       const observation = { path: field.path.replace(/\.\d+(?=\.|$)/g, '.[]'), kind: 'options' as const, owner: modelId,
-        rule: source.path, dependencies: source.dependsOn }
+        rule: source.path, dependencies: source.dependsOn, ...(rowIdentity ? { rowIdentity } : {}) }
       ruleTrace?.record({ ...observation, result: 'pending' })
       try {
         const result = await client.fieldOptions(modelId, source.path, values, locale, signal)
-        const discarded = signal.aborted || request.current.generation !== generation
+        const discarded = signal.aborted || !isCurrentOptionRequest(request.current, generation, field.path, rowIdentity)
         ruleTrace?.record({ ...observation, result: discarded ? 'discarded:stale' : 'accepted' })
         return result
       } catch (error) {
-        ruleTrace?.record({ ...observation, result: signal.aborted || request.current.generation !== generation ? 'discarded:stale' : 'failed' })
+        ruleTrace?.record({ ...observation, result: signal.aborted || !isCurrentOptionRequest(request.current, generation, field.path, rowIdentity) ? 'discarded:stale' : 'failed' })
         throw error
       }
     },

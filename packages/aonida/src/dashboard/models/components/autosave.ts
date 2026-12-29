@@ -113,3 +113,12 @@ export const EditorRuleTrace = createContext<RuleTrace | undefined>(undefined)
 export const EditorRuleInspector = import.meta.env?.DEV
   ? createContext<((trace: RuleTrace) => () => void) | null>(null)
   : null
+
+export type OptionRequest = { readonly key: string; readonly fieldPath: string; readonly rowIdentity: string | undefined; readonly generation: number }
+export function advanceOptionRequest(previous: OptionRequest, key: string, fieldPath: string, rowIdentity?: string): OptionRequest {
+  if (previous.key === key && previous.fieldPath === fieldPath && previous.rowIdentity === rowIdentity) return previous
+  return { key, fieldPath, rowIdentity, generation: previous.generation + 1 }
+}
+export function isCurrentOptionRequest(request: OptionRequest, generation: number, fieldPath: string, rowIdentity?: string): boolean {
+  return request.generation === generation && request.fieldPath === fieldPath && request.rowIdentity === rowIdentity
+}

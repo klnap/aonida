@@ -45,7 +45,7 @@ function RuleHistory({ id, trace }: RuleRegistration) {
   const history = useSyncExternalStore(trace.subscribe, trace.snapshot, trace.snapshot)
   return <details>
     <summary>{t('extensionInspector.fieldRules', { id })}</summary>
-    <ol>{history.map((event, index) => <li key={index}>{event.path} · {event.kind} · {event.owner} · {event.rule} · {event.dependencies.join(', ') || t('extensionInspector.noDependencies')} · {event.result}</li>)}</ol>
+    <ol>{history.map((event, index) => <li key={index}>{event.path} · {event.kind} · {event.owner} · {event.rule} · {event.dependencies.join(', ') || t('extensionInspector.noDependencies')} · {event.result}{event.rowIdentity ? ` · ${event.rowIdentity}` : ''}</li>)}</ol>
   </details>
 }
 
