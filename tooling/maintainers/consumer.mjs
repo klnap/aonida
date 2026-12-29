@@ -169,9 +169,9 @@ try {
     if (release) {
       const { auditConsumer } = await import('./consumer-audit.mjs')
       const { installedEmail } = await import('./consumer-email.mjs')
-      const audit = await auditConsumer(manager, options, packages, publicNames)
-      const email = await installedEmail(cwd)
       const version = (await run(manager, ['--version'], options)).stdout.trim()
+      const audit = await auditConsumer(manager, options, packages, publicNames, version)
+      const email = await installedEmail(cwd)
       const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
       console.log(JSON.stringify({ revision, manager, version, ...audit, email }))
       results.set(manager, audit.passed)

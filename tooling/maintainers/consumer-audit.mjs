@@ -32,7 +32,7 @@ async function bunReport({ cwd, env }) {
   return { source: 'bun', outcome: 'answered', exitCode: result.code, stdout: result.stdout, stderr: result.stderr }
 }
 
-export async function auditConsumer(manager, options, packages, publicNames) {
+export async function auditConsumer(manager, options, packages, publicNames, packageManagerVersion) {
   const { cwd } = options
   const lockfilePath = join(cwd, lockNames[manager])
   const artifacts = [...packages].map(([name, { manifest, archive }]) => ({
@@ -43,7 +43,7 @@ export async function auditConsumer(manager, options, packages, publicNames) {
     name, role: name === 'aonida' || name === '@aonida/sdk' ? 'runtime'
       : name === 'create-aonida' || name === '@t3-oss/env-core' ? 'starter' : 'test-only',
   }))
-  const input = { consumerRoot: cwd, packageManager: manager, lockfilePath, artifacts, roots }
+  const input = { consumerRoot: cwd, packageManager: manager, packageManagerVersion, lockfilePath, artifacts, roots }
   const graph = inspectInstalledDependencies(input)
   const decisions = []
   if (graph.status === 'complete') {
