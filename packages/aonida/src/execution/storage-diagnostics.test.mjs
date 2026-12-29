@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vite-plus/test'
-import { inspectStorage, storageInventory } from './storage-diagnostics.js'
+import { declaredStorageChecks, inspectStorage, storageInventory } from './storage-diagnostics.js'
 
 test('offline storage inventory distinguishes implicit purposes without provider calls', () => {
   const probe = vi.fn()
@@ -8,6 +8,11 @@ test('offline storage inventory distinguishes implicit purposes without provider
     { purpose: 'media', provider: 'assets', source: 'explicit', probe: 'not-run' },
   ])
   expect(storageInventory({ default: { id: 'bucket', probe } })[1]).toMatchObject({ provider: 'bucket', source: 'inferred' })
+  const checks = declaredStorageChecks(storageInventory({ default: { id: 'bucket', probe } }))
+  expect(checks).toMatchObject([
+    { capability: 'storage.default', status: 'unknown', evidence: 'not-probed', message: expect.stringContaining('bucket (explicit)') },
+    { capability: 'storage.media', status: 'unknown', evidence: 'not-probed', message: expect.stringContaining('bucket (inferred)') },
+  ])
   expect(probe).not.toHaveBeenCalled()
 })
 

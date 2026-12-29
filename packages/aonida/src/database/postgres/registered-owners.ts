@@ -18,7 +18,7 @@ export function registeredOwners(schema: CompiledSchema, options: { url: string;
 
 // Plan every namespace before writing any file. An owner may be missing new model columns,
 // but its immutable manifest and existing ledger must already agree.
-export async function createRegisteredMigrations(schema: CompiledSchema, options: { url: string; folder: string; name?: string; module?: string }) {
+export async function createRegisteredMigrations(schema: CompiledSchema, options: { url: string; folder: string; name?: string; module?: string; impactGuards?: ReadonlyMap<string, readonly string[]> }) {
   const owners = registeredOwners(schema, options)
   const physical = compilePostgresSchema(schema, { includeRetainedModels: true })
   const selected = options.module && 'module:' + options.module
@@ -51,7 +51,9 @@ export async function createRegisteredMigrations(schema: CompiledSchema, options
     if (entry.owner && !models.length && !redirects) continue
     const input = { ...options, folder: entry.folder, publicEntrypoint: true, portable: !!entry.owner,
       schema: { models, ...(redirects && { redirects: true as const }) } }
-    plans.push({ input, statements: await planSchema(input, 'public', physical, undefined, !!entry.owner) })
+    const guards = options.impactGuards?.get(entry.owner || 'application') ?? []
+    const statements = await planSchema(input, 'public', physical, undefined, !!entry.owner)
+    plans.push({ input, statements: [...guards, ...statements] })
   }
   const files: string[] = []
   for (const plan of plans) {
