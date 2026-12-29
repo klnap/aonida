@@ -1,3 +1,4 @@
+import { registerOwnerStores } from '../database/postgres/owner-stores.js'
 import { resolveEncryption } from './encryption.js'
 import { imageMapConfig, type ImageMapConfig } from './image-map-config.js'
 import { mediaPolicy, type MediaPolicy } from './media-presets.js'
@@ -442,7 +443,7 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     register('module:' + module.name, module.migrations, module.models?.filter(model => !model.migrations).map(model => model.id))
   }
   const retainedOwners = owners.splice(activeOwners)
-  return {
+  const schema: CompiledSchema = {
     ...(owners.length ? { owners } : {}),
     ...(retainedOwners.length ? { retainedOwners } : {}),
     ...(retainedModels.length ? { retainedModels } : {}),
@@ -451,6 +452,8 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     ...(translationDrift ? { translationDrift: { sourceLocale: canonicalLocaleCode(translationDrift.sourceLocale) } } : {}),
     models: compiledModels,
   }
+  registerOwnerStores(schema, config.modules ?? [])
+  return schema
 }
 
 function validateStorageAdapter(value: unknown, path: string): asserts value is import('../providers/storage/types.js').StorageAdapter {
