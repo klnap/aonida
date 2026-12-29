@@ -168,30 +168,34 @@ describe('PostgreSQL content releases', () => {
         expect(missingRevisionReview.ready).toBe(false)
         expect(missingRevisionReview.findings).toContainEqual(expect.objectContaining({ code: 'INVALID_REVISION', severity: 'blocking' }))
 
-        for (const reverse of [false, true]) {
+        for (const reverse of [false, true]) for (const sharedFirst of [true, false]) {
           const english = await runtime.api.create({ model: 'categories', locale: 'en', data: {
-            name: 'English historical source', identifier: 'english-shared-source',
+            name: 'English historical source', identifier: `english-shared-source-${reverse}-${sharedFirst}`,
           } })
           const englishRevision = (await runtime.api.findRevisions({ model: 'categories', id: english.id, locale: 'en', includeSummaries: true })).results.find(item => item.operation === 'create')!
-          const changedShared = await runtime.api.update({ model: 'categories', id: english.id, locale: 'en', expectedVersion: english.version!, data: { identifier: 'polish-shared-source' } })
+          const changedShared = await runtime.api.update({ model: 'categories', id: english.id, locale: 'en', expectedVersion: english.version!, data: { identifier: `polish-shared-source-${reverse}-${sharedFirst}` } })
           await runtime.api.createLocale({ model: 'categories', id: english.id, locale: 'pl', expectedVersion: changedShared.version!, data: { name: 'Polish historical source' } })
           const polishRevision = (await runtime.api.findRevisions({ model: 'categories', id: english.id, locale: 'pl', includeSummaries: true })).results.find(item => item.locale === 'pl')!
-          expect((await runtime.api.findRevision({ model: 'categories', id: english.id, revisionId: polishRevision.id }))?.snapshot?.identifier).toBe('polish-shared-source')
+          expect((await runtime.api.findRevision({ model: 'categories', id: english.id, revisionId: polishRevision.id }))?.snapshot?.identifier).toBe(`polish-shared-source-${reverse}-${sharedFirst}`)
           const current = await runtime.api.getLifecycleMetadata({ model: 'categories', ids: [english.id] }).then(result => result[0]!)
-          const englishWorking = await runtime.api.update({ model: 'categories', id: english.id, locale: 'en', expectedVersion: current.version, data: { name: 'English working source', identifier: 'current-shared-source' } })
+          const englishWorking = await runtime.api.update({ model: 'categories', id: english.id, locale: 'en', expectedVersion: current.version, data: { name: 'English working source', identifier: `current-shared-source-${reverse}-${sharedFirst}` } })
           await runtime.api.update({ model: 'categories', id: english.id, locale: 'pl', expectedVersion: englishWorking.version!, data: { name: 'Polish working source' } })
           const latest = await runtime.api.getLifecycleMetadata({ model: 'categories', ids: [english.id] }).then(result => result[0]!)
           await sql`UPDATE categories SET identifier = '' WHERE id = ${english.id}`
           const englishEntry = { model: 'categories', documentId: english.id, operation: 'publish' as const, locales: ['en'], expectedVersion: latest.version, includeShared: reverse, revisionIds: [englishRevision.id] }
           const polishEntry = { model: 'categories', documentId: english.id, operation: 'publish' as const, locales: ['pl'], expectedVersion: latest.version, includeShared: !reverse, revisionIds: [polishRevision.id] }
-          const orderedEntries = reverse ? [englishEntry, polishEntry] : [polishEntry, englishEntry]
-          const release = await runtime.contentReleases.create({ name: `Localized source order ${reverse}`, entries: orderedEntries }, ownerId)
+          const orderedEntries = reverse === sharedFirst ? [englishEntry, polishEntry] : [polishEntry, englishEntry]
+          const release = await runtime.contentReleases.create({ name: `Localized source order ${reverse} ${sharedFirst}`, entries: orderedEntries }, ownerId)
           expect((await runtime.contentReleases.review(release.id, release.version, ownerId)).ready).toBe(true)
+          // Custom access callbacks cannot be reproduced by the SQL perspective.
+          const context = await runtime.accessManagement.operationContext(ownerId, 'review-preview')
+          await expect(runtime.api.findById({ model: 'categories', id: english.id, locale: 'en', context,
+            perspective: { release: release.id, version: release.version } })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
           await runtime.contentReleases.publish(release.id, release.version, ownerId)
           expect((await runtime.api.findById({ model: 'categories', id: english.id, locale: 'en', stage: 'published' }))?.name).toBe('English historical source')
           expect((await runtime.api.findById({ model: 'categories', id: english.id, locale: 'pl', stage: 'published' }))?.name).toBe('Polish historical source')
           expect((await runtime.api.findById({ model: 'categories', id: english.id, locale: 'en', stage: 'published' }))?.identifier)
-            .toBe(reverse ? 'english-shared-source' : 'polish-shared-source')
+            .toBe(reverse ? `english-shared-source-${reverse}-${sharedFirst}` : `polish-shared-source-${reverse}-${sharedFirst}`)
         }
 
         const limitsDocument = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Release limits', identifier: 'release-limits' } })
