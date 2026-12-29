@@ -1,3 +1,4 @@
+import { checkPredicateInput } from 'aonida/models/predicate-input'
 import { coverageCondition } from 'aonida/contracts/dashboard'
 import { measurementKey } from 'aonida/models/measurement'
 import { convertWithFactors } from 'aonida/models/unit-conversion'
@@ -14,22 +15,41 @@ const ordered = new Set<QueryOperator>(['gt', 'gte', 'lt', 'lte'])
 type QueryableField = Pick<CompiledField, 'encrypted' | 'exact' | 'resolveOptions' | 'measurement' | 'path' | 'type' | 'dataType' | 'localized' | 'options' | 'min' | 'max' | 'precision' | 'scale' | 'roundingMode' | 'minValue' | 'maxValue'> | { path: undefined; type: 'system'; dataType: 'string' | 'datetime'; localized: false }
 
 export function compileWhere(model: CompiledModel, where?: Where, stage?: FindInput['stage']): DatabasePredicate | undefined {
+  return compileGroup(model, where, stage, 'grant', 'where')
+}
+
+// Negation is a document query operator. Record grants also have in-memory
+// write evaluators and must not silently acquire different SQL semantics.
+export function compileReadWhere(model: CompiledModel, where?: Where, stage?: FindInput['stage']) {
+  checkPredicateInput(where)
+  return compileGroup(model, where, stage, model.fields.some(field => field.name === 'not') ? 'legacy' : 'read', 'where')
+}
+
+function compileGroup(model: CompiledModel, where: Where | undefined, stage: FindInput['stage'], mode: 'grant' | 'legacy' | 'read', path: string): DatabasePredicate | undefined {
   if (where === undefined) return undefined
   if (!isRecord(where)) throw queryError('where must be an object')
   const predicates: DatabasePredicate[] = []
   for (const [key, value] of Object.entries(where)) {
+    if (key === 'not' && mode === 'read') {
+      if (!isRecord(value)) throw queryError(`${path}.not must be an object`)
+      const child = compileGroup(model, value as Where, stage, mode, path + '.not')
+      if (!child) throw queryError(`${path}.not cannot be empty`)
+      predicates.push({ kind: 'not', predicates: [child] })
+      continue
+    }
     if (key === 'and' || key === 'or') {
-      if (!Array.isArray(value) || value.length === 0) throw queryError(`where.${key} must be a non-empty array`)
+      if (!Array.isArray(value) || value.length === 0) throw queryError(`${path}.${key} must be a non-empty array`)
+      if (value.length > 128 && mode !== 'grant') throw queryError(`${path}.${key} exceeds 128 branches`)
       const nested = value.map((child, index) => {
-        if (!isRecord(child)) throw queryError(`where.${key}[${index}] must be an object`)
-        const compiled = compileWhere(model, child as Where, stage)
-        if (!compiled) throw queryError(`where.${key}[${index}] cannot be empty`)
+        if (!isRecord(child)) throw queryError(`${path}.${key}[${index}] must be an object`)
+        const compiled = compileGroup(model, child as Where, stage, mode, `${path}.${key}[${index}]`)
+        if (!compiled) throw queryError(`${path}.${key}[${index}] cannot be empty`)
         return compiled
       })
       predicates.push({ kind: key, predicates: nested })
       continue
     }
-    if (!isRecord(value)) throw queryError(`where.${key} must contain operator conditions`)
+    if (!isRecord(value)) throw queryError(`${path}.${key} must contain operator conditions`)
     if (key === '$publication' || key === '$translation') {
       const expected = value.eq
       const available = key === '$publication'
@@ -40,7 +60,7 @@ export function compileWhere(model: CompiledModel, where?: Where, stage?: FindIn
       predicates.push({ kind: 'condition', path: [key], localized: false, operator: 'eq', value: expected })
       continue
     }
-    const field = resolveQueryableField(model, key)
+    const field = resolveQueryableField(model, key, path)
     const conditions: DatabasePredicate[] = []
     for (const [rawOperator, rawValue] of Object.entries(value)) {
       let operatorName = rawOperator
@@ -53,9 +73,9 @@ export function compileWhere(model: CompiledModel, where?: Where, stage?: FindIn
           operand = Array.isArray(rawValue) ? rawValue.map(item => measurementKey(item, config, false)) : measurementKey(rawValue, config, false)
         } catch { throw queryError('Expected a measurement with a configured unit.') }
       }
-      if (!operators.has(operatorName as QueryOperator)) throw queryError(`unknown operator "${operatorName}" at where.${key}`)
+      if (!operators.has(operatorName as QueryOperator)) throw queryError(`unknown operator "${operatorName}" at ${path}.${key}`)
       const operator = operatorName as QueryOperator
-      validateOperator(field, operator, operand, `where.${key}.${operator}`)
+      validateOperator(field, operator, operand, `${path}.${key}.${operator}`)
       const condition: DatabasePredicateCondition = {
         kind: 'condition',
         path: field.path ? field.path.split('.') : [key],
@@ -65,7 +85,7 @@ export function compileWhere(model: CompiledModel, where?: Where, stage?: FindIn
       }
       conditions.push(condition)
     }
-    if (conditions.length === 0) throw queryError(`where.${key} needs at least one operator`)
+    if (conditions.length === 0) throw queryError(`${path}.${key} needs at least one operator`)
     if (conditions.length === 1) predicates.push(conditions[0]!)
     else predicates.push({ kind: 'and', predicates: conditions })
   }
@@ -74,10 +94,26 @@ export function compileWhere(model: CompiledModel, where?: Where, stage?: FindIn
   return { kind: 'and', predicates }
 }
 
+function hasTranslation(condition: DatabasePredicate): boolean {
+  return 'predicates' in condition
+    ? condition.predicates.some(hasTranslation)
+    : condition.path[0] === '$translation'
+}
+
 export function includesMissingLocale(condition: DatabasePredicate | undefined): boolean {
   if (!condition) return false
+  if (condition.kind === 'not') {
+    const child = condition.predicates[0]
+    if (child.kind === 'not') return includesMissingLocale(child.predicates[0])
+    // NOT (missing AND shared = X) can match missing translations through
+    // the shared branch. Let SQL evaluate the entire group after the join.
+    if ('predicates' in child) return hasTranslation(child)
+    return child.path[0] === '$translation' &&
+      (child.value === 'exists' || child.value === 'published' || Boolean(coverageCondition(child.value)))
+  }
   if ('predicates' in condition) return condition.predicates.some(includesMissingLocale)
-  return condition.path[0] === '$translation' && (condition.value === 'missing' || condition.value === 'unpublished' || Boolean(coverageCondition(condition.value)))
+  return condition.path[0] === '$translation' &&
+    (condition.value === 'missing' || condition.value === 'unpublished' || Boolean(coverageCondition(condition.value)))
 }
 
 export function compileSort(model: CompiledModel, sort?: string | readonly string[]): readonly DatabaseSort[] {
@@ -111,16 +147,17 @@ export function validateFindInput(model: CompiledModel, input: FindInput): void 
   if (input.publication !== undefined && (!model.publishing || input.stage === 'published' || !['draft', 'published', 'modified'].includes(input.publication))) {
     throw queryError('Publication filtering requires a valid working status on a publishing model')
   }
+  checkPredicateInput(input.where)
   if (input.translation !== undefined && !['missing', 'exists', 'published', 'unpublished'].includes(input.translation)) throw queryError('Unsupported translation filter')
   if ((input.translation === 'published' || input.translation === 'unpublished') && !model.publishing) throw queryError('Publication filtering requires a publishing model')
   if ((input.locale !== undefined || input.allLocales || input.translation) && model.localization === 'none') throw new OperationError('INVALID_OPERATION', `Model "${model.id}" does not use localization; do not pass locale.`)
 }
 
-function resolveQueryableField(model: CompiledModel, path: string): QueryableField {
+function resolveQueryableField(model: CompiledModel, path: string, group?: string): QueryableField {
   if (path === 'id') return { path: undefined, type: 'system', dataType: 'string', localized: false }
   if (path === 'createdAt' || path === 'updatedAt') return { path: undefined, type: 'system', dataType: 'datetime', localized: false }
   const field = findField(model.fields, path)
-  if (!field) throw queryError(`unknown field "${path}" on model "${model.id}"`)
+  if (!field) throw queryError(`unknown field "${path}" on model "${model.id}"${group ? ` at ${group}.${path}` : ''}`)
   if (field.sensitive) throw queryError('Sensitive fields cannot be filtered or sorted.')
   if (field.measurement) return { ...field, dataType: 'bigInteger', precision: 180 }
   if (field.type === 'computed' || field.type === 'group' || field.type === 'array' || field.type === 'blocks' || field.dataType === 'json' || field.dataType === 'richText' || (field.type === 'relationship' && field.hasMany)) {

@@ -254,6 +254,10 @@ App composition accepts declarations and provider instances; importing module or
 
 The optional import/export module owns JSON, CSV and XLSX import and export, plus its background jobs. Register `importExportModule` in `modules`. Background operations require the native PostgreSQL job store and explicitly private, durable `providers.storage.private`; without it, bounded synchronous operations remain available and background operations are not advertised.
 
+For reviewed Management imports, submit the same file and configuration to validation and confirmation. Pass the successful validation response’s `reviewId` as a multipart field to import or queue the file. The reference belongs to the current actor and server instance, expires after 15 minutes and is consumed once. Validate again after a restart, routing change, eviction or failed submission. A queued job keeps its original decisions across restarts and checks permissions again at execution.
+
+A changed target produces `IMPORT_REVIEW_CONFLICT` without overwriting the intervening edit. Other documents can succeed. To review only remaining conflicts, send their one-based logical document numbers in ascending order as the comma-separated `reviewItems` validation field. Translations grouped by ID count as a single document. Confirm the new review only after checking its counts. Reconcile unknown commit outcomes before any further import. Programmatic imports without a review and older queued jobs keep their original execution-time matching behavior.
+
 Authentication is the native `auth` module. Configure [browser sessions and access](authorization-publication.md#authentication-and-session-management) through `authentication`. The module owns human and machine credentials. Use `app.run(({ auth }) => auth.authenticate(request))` at the application boundary. IAM operations still require permission through the Admin API and module operations.
 
 The scoped `notifications` service owns persistent in-app notifications. Configured email delivery uses a durable job per recipient and rechecks preferences and visibility before sending. Direct `app.email.send(...)` waits for provider acceptance. A missing adapter uses a development sink.
@@ -353,7 +357,8 @@ The built-in direct upload path remains the default. Configure a compatible adap
 Use Cases include resuming a large video after a laptop reconnects, retrying only missing archive parts after a network interruption, and cancelling a draft upload before its asset is visible.
 
 ```ts
-import { Config, s3Storage } from 'aonida'
+import { Config } from 'aonida'
+import { s3Storage } from 'aonida/storage/s3'
 
 const config = Config({
   models: [asset],

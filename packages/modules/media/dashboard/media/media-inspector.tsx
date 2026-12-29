@@ -174,14 +174,14 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
 
 const MediaGraph = lazy(() => import('../../../content/dashboard/dependency-graph.js'))
 
-function MediaReferences({ client, asset, bootstrap, suspended = false }: { client: DashboardClient; asset: MediaCatalogEntry; bootstrap: DashboardBootstrap; suspended?: boolean }) {
+export function MediaReferences({ client, asset, bootstrap, suspended = false }: { client: DashboardClient; asset: MediaCatalogEntry; bootstrap: DashboardBootstrap; suspended?: boolean }) {
   const { t } = useTranslation('dashboard')
   const [page, setPage] = useState(1)
   const [graph, setGraph] = useState(false)
   const [active, setActive] = useState('')
   const query = useQuery({ queryKey: [...mediaUsageKey, asset.model, asset.id, page],
     queryFn: ({ signal }) => client.mediaUsage(asset, page, signal), enabled: !suspended })
-  const data = query.data
+  const data = query.isError || suspended ? undefined : query.data
   return <section className="grid gap-1.5 border-t border-ui-border-base pt-2.5 text-sm [&_li]:grid [&_li]:gap-0.5 [&_li]:border-b [&_li]:border-ui-border-base [&_li]:py-2 [&_li]:wrap-anywhere [&_a]:text-ui-fg-interactive [&_a]:underline" aria-label={t('media.usedInDocuments')}>
     <Heading level="h3">{t('media.usedInDocuments')}</Heading>
     {query.isPending && <Skeleton className="h-10 w-full" />}
@@ -212,7 +212,7 @@ function MediaReferences({ client, asset, bootstrap, suspended = false }: { clie
         const destination = model && mediaOccurrenceDestination(model, ref.path, ref.locale)
         const parameters = new URLSearchParams()
         if (destination) parameters.set('field', JSON.stringify(destination.field))
-        if (destination?.gallery) parameters.set('media', JSON.stringify([asset.model, asset.id, ref.poster ? 'poster' : 'asset']))
+        if (destination?.verifyMedia) parameters.set('media', JSON.stringify([asset.model, asset.id, ref.poster ? 'poster' : 'asset']))
         const hash = parameters.toString()
         return <li key={ref.occurrenceId}>
           <div>{model && ref.scope !== 'revision' ? model.upload ?

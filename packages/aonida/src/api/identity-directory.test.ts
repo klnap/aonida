@@ -26,7 +26,9 @@ function fixture(permissions: readonly string[]) {
   }
   return createAdminAPI(runtime, {
     authentication: authentication as never, production: false,
-    runRequest: (actor, source, work) => runtime.execution.run({ actor, context: actorOperationContext(actor, source) }, () => work(actor)),
+    runRequest: (actor, source, work) => actor
+      ? runtime.execution.run({ actor, context: actorOperationContext(actor, source) }, () => work(actor))
+      : Promise.reject(new Error('Fixture request has no authenticated actor.')),
   })
 }
 

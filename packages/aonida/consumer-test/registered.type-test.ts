@@ -11,16 +11,22 @@ import {
   Operation,
   Workflow,
   localStorage,
+  where,
+  whereFor,
   type Actor,
 } from 'aonida'
-import { text } from 'aonida/fields'
+import { number, reference, text } from 'aonida/fields'
 import { z } from 'zod'
 
 const access = { permission: 'documents:read' } as const
 const input = z.object({ id: z.string() })
 const config = Config({
   database: { url: 'postgres://localhost/example' },
-  models: [Model({ name: 'article', schema: { title: text({ required: false }), slug: text({ required: false }) } })],
+  models: [
+    Model({ name: 'article', schema: { title: text({ required: false }), slug: text({ required: false }) } }),
+    Model({ name: 'exhibit', schema: { weight: number({ required: false }), amount: number({ required: false }), material: text({ required: false }), not: text({ required: false }) } }),
+    Model({ name: 'folder', schema: { title: text({ required: false }), parent: reference('folder', { required: false }) } }),
+  ],
   providers: { storage: { backups: localStorage({ id: 'backups' }) } },
   modules: [
     Module({
@@ -52,6 +58,43 @@ declare module 'aonida' {
 
 declare const actor: Actor
 const count: number = modules.get('catalog').count()
+const articleWhere = where('article')
+const composed = articleWhere.and(
+  { title: { contains: 'gold' } },
+  articleWhere.or({ slug: { startsWith: 'modern-' } }, { title: { containsInsensitive: 'museum' } }),
+  articleWhere.not({ title: { eq: 'archived' } }),
+)
+await api.find({ model: 'article', where: composed })
+const standaloneWhere = whereFor<typeof config>()
+await api.count({ model: 'exhibit', where: standaloneWhere('exhibit').and({ weight: { gte: 0 } }) })
+await api.aggregate({ model: 'exhibit', aggregate: 'sum', field: 'amount', where: { weight: { gte: 10 } } })
+const grouped = api.aggregate({ model: 'exhibit', aggregate: 'avg', field: 'weight', dimension: 'material' })
+const scalar = api.aggregate({ model: 'exhibit', aggregate: 'countDistinct', field: 'material' })
+const groupedBuckets: Promise<readonly { readonly key: string | number | boolean | null; readonly value: number | string | null }[]> = grouped
+const scalarValue: Promise<number | string | null> = scalar
+// @ts-expect-error a grouped measure returns buckets
+const groupedScalar: Promise<number | string | null> = grouped
+// @ts-expect-error an ungrouped measure returns one scalar
+const scalarBuckets: Promise<readonly { readonly key: string | number | boolean | null; readonly value: number | string | null }[]> = scalar
+await api.aggregate({ model: 'exhibit', aggregate: 'count', where: { material: { eq: 'gold' } } })
+// @ts-expect-error numeric measures require a numeric model field
+await api.aggregate({ model: 'exhibit', aggregate: 'sum', field: 'material' })
+// @ts-expect-error aggregate fields must exist on the selected model
+await api.aggregate({ model: 'exhibit', aggregate: 'countDistinct', field: 'missing' })
+// @ts-expect-error count does not take a measure field
+await api.aggregate({ model: 'exhibit', aggregate: 'count', field: 'amount' })
+// @ts-expect-error framework context is supplied internally
+await api.aggregate({ model: 'exhibit', aggregate: 'count', context: {} })
+await api.find({ model: 'exhibit', where: { not: { contains: 'reserved' } } })
+await api.find({ model: 'folder', where: { parent: { eq: 'parent-id' } } })
+// @ts-expect-error a model field named not retains its scalar condition contract
+standaloneWhere('exhibit').not({ weight: { eq: 3 } })
+// @ts-expect-error unknown local predicate field
+await api.find({ model: 'article', where: { missing: { eq: 'value' } } })
+// @ts-expect-error field values keep their inferred scalar type
+await api.find({ model: 'exhibit', where: { weight: { eq: 'heavy' } } })
+// @ts-expect-error string operations do not apply to a numeric field
+await api.find({ model: 'exhibit', where: { weight: { contains: 'heavy' } } })
 const id: string = await api.execute('catalog.read', { id: '1' })
 const hit = await api.search({ model: 'article', query: 'example' })
 const name: 'article' | undefined = hit.results[0]?.model
@@ -84,7 +127,7 @@ await jobs.enqueue('catalog.sync', { id: false })
 await workflows.start('catalog.copy', { id: false }, { actor })
 // @ts-expect-error unknown provider
 storage.use('other')
-void [name, count, bad]
+void [name, count, bad, groupedBuckets, scalarValue, groupedScalar, scalarBuckets]
 
 await api.update({ model: 'article', id: 'a', data: { title: 'Updated' }, expectedVersion: 1 })
 await api.delete({ model: 'article', id: 'a', expectedVersion: 2 })

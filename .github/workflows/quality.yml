@@ -21,6 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -29,10 +30,17 @@ jobs:
         with:
           node-version: '26.13.1'
           package-manager-cache: false
-      - name: Audit both locked graphs and enforce the reviewed integration policy
+      - name: Enforce the trusted base policy on pull requests
+        if: github.event_name == 'pull_request'
         env:
-          APPROVED_POLICY_SHA256: ${{ vars.APPROVED_POLICY_SHA256 }}
-        run: bun run check:integration-audit
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git show "$BASE_SHA:tooling/maintainers/dependency-policy.ts" > "$RUNNER_TEMP/base-policy.mts"
+          node "$RUNNER_TEMP/base-policy.mts" release
+      - name: Audit both locked graphs and enforce the reviewed integration policy
+        run: node tooling/maintainers/dependency-policy.ts integration
 
   build:
     outputs:
@@ -52,19 +60,24 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
-          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          if [[ "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
+          if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+            git fetch --unshallow --no-tags origin
+          fi
+          if ! [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$BASE_SHA" HEAD; then
+            echo "Base unavailable or divergent. Checking the full tree and reachable history."
+            BASE_SHA=''
             git diff --check "$(git hash-object -t tree /dev/null)" HEAD
             scan_range=HEAD
           else
             git diff --check "$BASE_SHA" HEAD
             scan_range="$BASE_SHA..HEAD"
           fi
+          echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
           consumers=true
           if [[ "$scan_range" != HEAD ]]; then
             if git diff --quiet "$BASE_SHA" HEAD -- packages scripts docs/aonida docs/third-party skills/aonida apps/playground \
-                .github tooling/maintainers/{consumer.mjs,fixtures} package.json bun.lock bunfig.toml \
-                'tsconfig*.json' vite.config.ts; then
+                .github tooling/maintainers '**/project.json' package.json bun.lock bunfig.toml \
+                'tsconfig*.json' vite.config.ts nx.json; then
               consumers=false
             else
               [[ $? == 1 ]]
@@ -84,8 +97,31 @@ jobs:
       - uses: ./.github/actions/workspace
         with:
           build: 'false'
+      - name: Preview affected checks before full verification
+        id: impact
+        env:
+          BASE_SHA: ${{ steps.range.outputs.base }}
+        run: |
+          set -euo pipefail
+          range=(--full)
+          if [[ -n "$BASE_SHA" ]]; then range=(--base="$BASE_SHA" --head=HEAD); fi
+          plan="$RUNNER_TEMP/affected.json"
+          bun run check:affected --plan --json "${range[@]}" > "$plan"
+          jq -e 'select(.status == "selected" or .status == "no-changes") |
+            {range, status, fallback, services, tasks: [.tasks[].id], checks: [.checks[].reason]}' "$plan"
+          echo "full=$(jq 'has("fallback")' "$plan")" >> "$GITHUB_OUTPUT"
       - name: Build the workspace and prepare generated Playground types
         run: bun run typecheck:prepare
+      - name: Lint affected projects or the full workspace on uncertain ranges
+        env:
+          BASE_SHA: ${{ steps.range.outputs.base }}
+          FULL: ${{ steps.impact.outputs.full }}
+        run: |
+          if [[ "$FULL" == false && -n "$BASE_SHA" ]]; then
+            bunx nx affected -t lint --base="$BASE_SHA" --head=HEAD --parallel=2
+          else
+            bunx nx run-many -t lint --parallel=2
+          fi
       - name: Preserve distribution modes and generated Playground inputs
         run: |
           tar -cf "$RUNNER_TEMP/workspace.tar" packages/*/dist packages/providers/*/*/dist \

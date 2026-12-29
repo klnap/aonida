@@ -1,0 +1,36 @@
+{
+  "tags": ["type:package"],
+  "targets": {
+    "lint": {},
+    "compile": {
+      "command": "bun run build",
+      "options": {
+        "cwd": "packages/aonida"
+      },
+      "dependsOn": [
+        {
+          "target": "build",
+          "projects": [
+            "@aonida/storage-local",
+            "@aonida/storage-s3",
+            "@aonida/storage-sanity",
+            "@aonida/email-smtp",
+            "@aonida/translation-deepl",
+            "@aonida/modules",
+            "@aonida/cli"
+          ]
+        }
+      ]
+    },
+    "build": {
+      "command": "bun scripts/stage-bullmq.ts",
+      "dependsOn": [
+        {
+          "target": "build",
+          "projects": ["@aonida/jobs-bullmq"]
+        }
+      ]
+    }
+  },
+  "implicitDependencies": ["@aonida/email-smtp", "@aonida/jobs-bullmq", "create-aonida"]
+}

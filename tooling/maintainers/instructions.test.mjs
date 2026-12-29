@@ -84,6 +84,21 @@ test('repository routing resolves the import and actual maintainer skill from th
   expect(files.has('.agents/skills/aonida-verify/SKILL.md')).toBe(true)
 })
 
+test('root guidance keeps the framework principles, MVP queue and Nx workflow discoverable', () => {
+  const files = repositoryInstructions()
+  const root = files.get('AGENTS.md')
+  const framework = files.get('docs/maintainer-framework.md')
+  const maintenance = files.get('docs/maintenance.md')
+  expect(root).toContain('Respond to the maintainer briefly in Polish.')
+  expect(root).toContain('GitHub Project #3 as the sole MVP queue')
+  expect(root).toContain('In Progress and In Review')
+  expect(maintenance).toContain('claim.mjs')
+  expect(framework).toContain('Core provides composable primitives for application domains')
+  expect(framework).toContain('Security, authorization, data integrity and transaction guarantees')
+  expect(maintenance).toContain('Start with Nx project and dependency discovery')
+  expect(maintenance).toContain('Remote caching and distributed execution are not enabled.')
+})
+
 test('skill metadata must identify its directory with an unambiguous trigger', async () => {
   const { checkSkill } = await import('./instructions.mjs')
   const path = 'skills/read-docs/SKILL.md'

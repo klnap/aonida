@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test'
 import { scenario, customScenario, indexSearch } from './testing/management.mjs'
-import { Model, text, group } from '../src/models/declarations.js'
+import { Model, text, group, slug } from '../src/models/declarations.js'
 import { fieldPermissionId } from '../../modules/auth/permissions.js'
 
 const model = 'bulletins'
@@ -10,6 +10,7 @@ const bulletins = Model({
   schema: {
     details: group({ required: false, fields: { title: text({ required: false }), notes: text({ required: false }) } }),
     code: text({ required: false }),
+    permalink: slug({ source: 'code', required: false }),
   },
 })
 test(
@@ -92,11 +93,14 @@ test(
           readOnly: true,
           fields: [{ name: 'title', readOnly: true }],
         })
+        const administrator = await request('/api/admin/bootstrap')
+        expect(administrator.models[0].fields.find(field => field.name === 'permalink')).toMatchObject({ source: 'code' })
         const { role: second } = await request('access/roles/' + role.id, 'PUT', {
           name: role.name,
           expectedVersion: role.version,
           permissions: [
             ...permissions,
+            fieldPermissionId(model, 'permalink', 'read'),
             fieldPermissionId(model, 'code', 'read'),
             'documents:write',
             'model.bulletins:update',
@@ -138,6 +142,8 @@ test(
           ])
         }
         const [writable] = (await bootstrap()).models
+        // A field grant alone does not make an unsupported role field visible.
+        expect(writable.fields.some(field => field.name === 'permalink')).toBe(false)
         expect(writable.access).toMatchObject({ update: true, create: false })
         expect(writable.fields[0].readOnly).not.toBe(true)
         const editable = (await editor(path)).model.fields[0]

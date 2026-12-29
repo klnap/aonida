@@ -9,6 +9,8 @@ export interface MuxVideoOperation {
 export interface MuxVideoUpload extends MuxVideoOperation {
   readonly uploadId: string
   readonly assetId?: string
+  /** Pin an already accepted playback identity to the corresponding asset. */
+  readonly playbackId?: string
 }
 
 export type MuxVideoResult =
@@ -55,13 +57,16 @@ export function createMuxVideoProvider(options: {
 
   // Notifications only trigger a read. Never promote event payloads or resubmit an upload.
   async function reconcile(expected: MuxVideoUpload, eventAssetId?: string): Promise<MuxVideoResult> {
-    const { uploadId, assetId } = expected
+    const { uploadId, assetId, playbackId } = expected
     if (!identifier(uploadId) || assetId !== undefined && !identifier(assetId)) return denied
+    if (playbackId !== undefined && (!assetId || !identifier(playbackId))) return denied
+    if (eventAssetId && assetId && eventAssetId !== assetId) return denied
     const { passthrough } = settings(expected)
     try {
       const upload = await client.video.uploads.retrieve(uploadId)
       if (!object(upload) || upload.id !== uploadId || !object(upload.new_asset_settings) ||
           upload.new_asset_settings.passthrough !== passthrough) return denied
+      if (assetId && upload.status !== 'asset_created') return unavailable
       if (upload.status === 'waiting') return { state: 'processing' }
       if (upload.status === 'cancelled' || upload.status === 'timed_out' || upload.status === 'errored')
         return { state: 'failed', reason: upload.status }
@@ -70,6 +75,7 @@ export function createMuxVideoProvider(options: {
       if (assetId && assetId !== id || eventAssetId && eventAssetId !== id) return denied
       const asset = await client.video.assets.retrieve(id)
       if (!object(asset) || asset.id !== id || asset.upload_id !== uploadId || asset.passthrough !== passthrough) return denied
+      if (playbackId && asset.status !== 'ready') return unavailable
       if (asset.status === 'errored') return { state: 'failed', reason: 'errored' }
       if (asset.status === 'preparing') return { state: 'processing', assetId: id }
       if (asset.status !== 'ready' || typeof asset.duration !== 'number' || !Number.isFinite(asset.duration) || asset.duration <= 0)
@@ -77,6 +83,7 @@ export function createMuxVideoProvider(options: {
       const ids = asset.playback_ids
       if (!Array.isArray(ids) || ids.length !== 1 || !object(ids[0]) || ids[0].policy !== 'signed' || !identifier(ids[0].id))
         return { state: 'unavailable', reason: 'playback' }
+      if (playbackId && ids[0].id !== playbackId) return denied
       return { state: 'ready', assetId: id, playbackId: ids[0].id, duration: asset.duration }
     } catch { return unavailable }
   }

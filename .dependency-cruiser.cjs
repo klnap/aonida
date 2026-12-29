@@ -1,7 +1,10 @@
 /** Architecture gate. Workspace packages resolve to source through tsconfig.architecture.json, so no build is needed. */
-const packages = ['packages/create-aonida', 'packages/aonida', 'packages/modules', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/providers/email/smtp', 'packages/providers/jobs/bullmq', 'packages/providers/storage/local', 'packages/providers/storage/sanity', 'packages/providers/storage/s3', 'packages/providers/translation/deepl', 'packages/providers/upload/cloudflare', 'apps/playground', 'apps/web', 'apps/playground/modules/example']
-const { readFileSync, readdirSync } = require('node:fs')
-const { join } = require('node:path')
+const { globSync, readFileSync, readdirSync } = require('node:fs')
+const { dirname, join } = require('node:path')
+const { workspaces } = require('./package.json')
+const packages = globSync(workspaces.map(pattern => pattern + '/package.json'), { cwd: __dirname })
+  .map(file => dirname(file).replaceAll('\\', '/'))
+  .sort()
 const manifests = new Map(packages.map(directory => {
   const pkg = JSON.parse(readFileSync(join(__dirname, directory, 'package.json'), 'utf8'))
   return [pkg.name, { pkg, directory }]
@@ -17,6 +20,7 @@ function requireAcyclicPackages() {
     for (const dependency of Object.keys(installed)) {
       if (!manifests.has(dependency)) continue
       const target = manifests.get(dependency).directory
+      if (name === '@aonida/sdk') throw new Error(`SDK depends on workspace package ${dependency}`)
       if (directory.startsWith('packages/') && target.startsWith('apps/')) {
         throw new Error(`Framework package ${name} depends on application ${dependency}`)
       }

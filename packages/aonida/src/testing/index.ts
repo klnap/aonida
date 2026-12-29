@@ -1,3 +1,4 @@
+import { applyFixtures, type FixtureBatch, type FixtureOutcome } from './fixture-run.js'
 import { assertFixtureTarget, type TestDatabase } from './postgres.js'
 import type { CreateInput, LocalDocument } from '../../../modules/content/types.js'
 import type { App, AppEvent, Operation } from '../application/instance.js'
@@ -13,6 +14,9 @@ import type { FakeEmail, FakeEvents, FakeNotifications, FakeQueue, FakeStorage, 
 import type { JobsAPI } from '../../../modules/jobs/jobs.js'
 
 export { fakeEmail, fakeEvents, fakeNotifications, fakeQueue, fakeStorage, fakeTranslation } from './fakes.js'
+export type { SeedScenario } from './seed-plan.js'
+export type { FixtureBatch, FixtureOutcome } from './fixture-run.js'
+export type { FixtureFile, FixtureRecord, FixtureStep } from './fixture-plan.js'
 export { factories } from './factories.js'
 export type { FactoryContext, FactoryOptions, FactoryRun } from './factories.js'
 export { createTestDatabase } from './postgres.js'
@@ -42,6 +46,7 @@ export interface CreateTestAppOptions {
 
 export interface TestApp extends App {
   readonly fake: TestFakes
+  applyFixtures(request: Request, batch: FixtureBatch): Promise<readonly FixtureOutcome[]>
   createFixture(request: Request, fixture: Pick<CreateInput, 'model' | 'data'>, options?: Pick<CreateInput, 'locale' | 'mode'>): Promise<LocalDocument>
   /** Authenticate the supplied request through the real authentication boundary and execute with its verified Actor. */
   as(request: Request, operationName: string, input: unknown, options?: TestExecutionOptions): Promise<unknown>
@@ -118,6 +123,13 @@ export async function createTestApp(config: AppConfig, options: CreateTestAppOpt
   const fake: TestFakes = Object.freeze({ email, notify, events, queue, storage: storageFakes, translation })
   return Object.freeze(Object.assign(Object.create(host.app) as App, {
     fake,
+    async applyFixtures(request: Request, batch: FixtureBatch) {
+      assertFixtureTarget(target, database.url)
+      const result = await host.app.auth.authenticate(request)
+      if (result.status !== 'ok') throw new Error('Fixture writes require an authenticated request.')
+      return applyFixtures(target, database.url, config.models, host.app.api, result.actor, batch,
+        async model => (await host.app.locale.getModelLocalePolicy(model)).effectiveLocales, host.app.media)
+    },
     async createFixture(request: Request, fixture: Pick<CreateInput, 'model' | 'data'>, input?: Pick<CreateInput, 'locale' | 'mode'>) {
       assertFixtureTarget(target, database.url)
       const result = await host.app.auth.authenticate(request)

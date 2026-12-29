@@ -1,3 +1,4 @@
+import { SlugControl } from './slug-control.js'
 import { EditorTitle } from './editor-title.js'
 import { ViewRegion } from '../view-regions.js'
 import { Composer, FieldContent } from "../composer.js"
@@ -7,7 +8,7 @@ import { GlossaryHints } from './glossary-hints.js'
 import { FieldEditing, patchPaths } from './field-editing.js'
 import { EditorRuleInspector, EditorRuleTrace, EditorSaveInspector, advanceOptionRequest, isCurrentOptionRequest, ruleObservations, saveObservations, autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
-import { useModelContributions } from '../../extensions/model-contributions.js'
+import { useModelContributions, useOptionalModelContributions } from '../../extensions/model-contributions.js'
 import { ExtensionPoint, InjectionZone, Slot } from '../../extensions/injection-zone.js'
 import { ExtensionScope, TargetRendererContext } from '../../extensions/scope.js'
 import { Page } from '../../layouts/page.js'
@@ -70,7 +71,7 @@ import { EditorialGrid, EditorialGridCell } from '../../components/editorial-gri
 import { TranslationCell } from './translation-cell.js'
 import { LocaleLabel, groupedLocales, localeName } from '../../components/locale-label.js'
 import { allLocaleOption } from '../../workspace/locale-scope.js'
-import { DocumentNavigation, EditorialFields, editorialField, mediaOccurrenceTargetMatches, nearestEditorialField, revealEditorialField } from './editorial-navigation.js'
+import { DocumentNavigation, EditorialFields, editorialField, mediaOccurrenceTargetMatches, nearestEditorialField, revealEditorialField, scheduleEditorialReveal } from './editorial-navigation.js'
 import type { EditorialFilter, MediaOccurrenceDestination } from './editorial-navigation.js'
 import type { RevisionChange, RevisionScope } from '@aonida/modules/content/dashboard/revision-review.js'
 import { discardRecovery, listRecovery, recoveryChanges, recoveryScope, storeRecovery } from './draft-recovery.js'
@@ -144,23 +145,24 @@ function orderedFields(fields: readonly DashboardField[]): DashboardField[] {
   ).map(item => item.field)
 }
 
-function renderAdminFields(fields: readonly DashboardField[], renderField: (field: DashboardField) => ReactNode, level: 'h3' | 'h4' = 'h3'): ReactNode[] {
+function renderAdminFields(fields: readonly DashboardField[], renderField: (field: DashboardField) => ReactNode, level: 'h3' | 'h4' = 'h3',
+  fieldKey: (field: DashboardField) => string = field => field.path): ReactNode[] {
   const groups: { key: string; section?: NonNullable<DashboardField['admin']>['section']; fields: DashboardField[] }[] = []
   for (const field of orderedFields(fields)) {
     const section = field.admin?.section
     if (!section) {
-      groups.push({ key: `field:${field.path}`, fields: [field] })
+      groups.push({ key: `field:${fieldKey(field)}`, fields: [field] })
       continue
     }
     const previous = groups.at(-1)
     if (previous?.section?.id === section.id) {
       previous.fields.push(field)
     } else {
-      groups.push({ key: `section:${section.id}:${field.path}`, section, fields: [field] })
+      groups.push({ key: `section:${section.id}:${fieldKey(field)}`, section, fields: [field] })
     }
   }
   return groups.map(group => {
-    if (!group.section) return <Fragment key={group.key}>{group.fields.map(field => <Fragment key={field.path}>{renderField(field)}</Fragment>)}</Fragment>
+    if (!group.section) return <Fragment key={group.key}>{group.fields.map(field => <Fragment key={fieldKey(field)}>{renderField(field)}</Fragment>)}</Fragment>
     const SectionHeading = level
     const headingId = `editor-section-${group.section.id}-${group.fields[0]?.path.replace(/[^A-Za-z0-9_-]/g, '-') ?? 'fields'}`
     return <section key={group.key} data-editorial-section data-editorial-outline-key={`section:${group.section.id}:${group.fields[0]?.path ?? ''}`}
@@ -175,7 +177,7 @@ function renderAdminFields(fields: readonly DashboardField[], renderField: (fiel
         </summary>
         <div className="mt-3 grid min-w-0 gap-3">
           {group.section.description && <Text size="small" className="text-ui-fg-subtle">{group.section.description}</Text>}
-          {group.fields.map(field => <Fragment key={field.path}>{renderField(field)}</Fragment>)}
+          {group.fields.map(field => <Fragment key={fieldKey(field)}>{renderField(field)}</Fragment>)}
         </div>
       </details>
     </section>
@@ -465,7 +467,7 @@ export function DocumentEditor(props: {
         mediaTarget = { model: target[0] as string, id: target[1] as string, kind: target[2] }
       }
       const key = JSON.stringify(identity)
-      const target = formElement.current && editorialField(formElement.current, key)
+      const target = formElement.current && (editorialField(formElement.current, key) ?? nearestEditorialField(formElement.current, key))
       const tab = target?.closest<HTMLElement>('[data-editorial-tab-panel]')?.dataset.editorialTabPanel
       if (tab) setActiveTab(tab)
       setFieldDestination({ key, ...(mediaTarget ? { mediaTarget } : {}) })
@@ -477,7 +479,7 @@ export function DocumentEditor(props: {
       preferences.setOutlineOpen(false)
       return
     }
-    const frame = requestAnimationFrame(() => {
+    const reveal = () => {
       const root = formElement.current
       const field = root && editorialField(root, fieldDestination.key)
       const mediaMatches = !fieldDestination.mediaTarget || field && mediaOccurrenceTargetMatches(field, fieldDestination.mediaTarget)
@@ -495,8 +497,8 @@ export function DocumentEditor(props: {
         } else if (!fieldDestination.mediaTarget) dashboardToast.info(uiMessage('editor.document.unavailableField'))
       }
       setFieldDestination(undefined)
-    })
-    return () => cancelAnimationFrame(frame)
+    }
+    return scheduleEditorialReveal(formElement.current, fieldDestination.key, reveal)
   }, [fieldDestination, navigationOpen, activeTab])
   const openField = (key: string, keepOutlineOpen = false) => {
     let targetLocale: string | undefined
@@ -2871,9 +2873,11 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
   const { field, editorial } = props
   const { control, getValues } = useFormContext<FieldValues>()
   const name = field.name as Path<FieldValues>
-  const watchValue = ['empty', 'modified', 'unsaved'].includes(editorial.filter)
+  const media = useOptionalModelContributions('media')
+  const watchValue = field.type === 'assetUsage' || ['empty', 'modified', 'unsaved'].includes(editorial.filter)
   const watched = useWatch({ control, name, disabled: !watchValue })
   const value = watchValue ? getValues(name) : watched
+  const mediaUsage = field.type === 'assetUsage' ? media?.asUsage(value) : undefined
   const { errors } = useFormState({ control, name, exact: true })
   const path = editorialPath(field.name, editorial.workspace, getValues)
   const isStable = path.every(part => part && !part.startsWith('@new:'))
@@ -2890,6 +2894,8 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
     ).changes.length > 0) ||
     filter === 'shared' && !field.localized || filter === 'localized' && field.localized
   return <div data-editorial-field={key} data-editorial-label={label} data-editorial-form-path={field.name} data-editorial-invalid={hasError || undefined}
+    data-editorial-media-model={mediaUsage?.model} data-editorial-media-id={mediaUsage?.assetId}
+    data-editorial-poster-model={mediaUsage?.poster?.model} data-editorial-poster-id={mediaUsage?.poster?.assetId}
     data-editorial-search={[label, field.name, props.historyPath, field.description].filter(Boolean).join(' ')}
     tabIndex={key ? -1 : undefined} hidden={!visible || field.admin?.hidden === true}>
     <ActiveEditorTab.Provider value={activeTab && visible}>
@@ -3301,17 +3307,8 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
         {palette.length > 0 && <span className="text-xs text-ui-fg-subtle">{current || t('common.actions.blank')}</span>}
         {!field.required && <Button type="button" size="sm" variant="ghost" disabled={disabled || !current} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
       </div>
-    }} /> : field.type === 'slug' ? <Controller control={control} name={name} render={({ field: input }) => {
-      const sourceName = name.replace(/[^.]+$/, field.source!) as Path<FieldValues>
-      const generate = () => {
-        const source = getValues(sourceName)
-        if (typeof source === 'string') input.onChange(slugify(source))
-      }
-      return <div className="grid min-w-0 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-        <Input {...a11y} type="text" placeholder={placeholder} ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={typeof input.value === 'string' ? input.value : ''} onChange={input.onChange} />
-        <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={generate}>{t(input.value ? 'editor.fields.regenerateSlug' : 'editor.fields.generateSlug')}</Button>
-      </div>
-    }} /> : field.type === 'code' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
+    }} /> : field.type === 'slug' ? <SlugControl name={name} source={field.source}
+      inputProps={a11y} placeholder={placeholder} disabled={disabled} /> : field.type === 'code' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
       <Controller control={control} name={name} render={({ field: input }) => <CodeFieldControl value={input.value} language={field.language} disabled={disabled}
         inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur} onChange={input.onChange} />} />
     </Suspense> : field.type === 'markdown' ? <Controller control={control} name={name} render={({ field: input }) => {
@@ -3977,13 +3974,16 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
       }}><Select.Trigger aria-label={t('editor.fields.blocks.type')}><Select.Value /></Select.Trigger><Select.Content>
         {[...blocks.values()].map(item => <Select.Item key={item.id} value={item.id}><span className="flex items-center gap-2"><BlockTypeIcon icon={item.icon} />{item.label?.trim() || humanize(item.id)}</span></Select.Item>)}
       </Select.Content></Select>
+      // ReorderableList keys the row by RHF identity. Keep slug mode with that row
+      // while its controller subscribes to the new indexed path.
+      const childKey = (child: DashboardField) => JSON.stringify([block?.id, child.name.slice(child.name.lastIndexOf('.') + 1)])
       const itemEditor = <>
         <input type="hidden" {...register(`${field.name}.${fieldIndex}.id`)} />
         {blockTypeControl}
-        {renderAdminFields(children.map(child => ({ ...child, name: `${field.name}.${fieldIndex}.${child.name}`, path: `${field.path}.${fieldIndex}.${child.name}` })), child => <FieldRenderer key={child.path}
+        {renderAdminFields(children.map(child => ({ ...child, name: `${field.name}.${fieldIndex}.${child.name}`, path: `${field.path}.${fieldIndex}.${child.name}` })), child => <FieldRenderer key={child.type === 'slug' ? childKey(child) : child.path}
           field={child}
           historyPath={children.find(original => original.name === child.name.slice(child.name.lastIndexOf('.') + 1))?.path ?? child.path}
-          disabled={disabled} modelId={modelId} client={client} locale={locale} localeMetadata={localeMetadata} onFieldHistory={onFieldHistory} comments={comments} />, 'h4')}
+          disabled={disabled} modelId={modelId} client={client} locale={locale} localeMetadata={localeMetadata} onFieldHistory={onFieldHistory} comments={comments} />, 'h4', childKey)}
       </>
       const focused = focusedItem === id
       return <>
@@ -4261,7 +4261,6 @@ function humanize(value: string): string {
   return leaf.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, char => char.toUpperCase())
 }
 function toLocalDateTime(value: string): string { const date = new Date(value); if (Number.isNaN(date.getTime())) return ''; const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000); return local.toISOString().slice(0, 16) }
-function slugify(value: string): string { return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') }
 function validationPath(error: unknown, root: string): string | undefined {
   const raw = error instanceof DashboardRequestError ? error.validation?.path ?? error.validationIssues[0]?.path : undefined
   return raw ? validationIssueFieldPath(raw, root) : undefined

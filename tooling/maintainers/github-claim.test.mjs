@@ -98,15 +98,10 @@ test('simultaneous issue contenders produce one permanent fast-forward owner', a
   expect(git(winner.cwd, ['ls-tree', '-r', '--name-only', recovery])).toBe('claim.json')
 })
 
-test('planning bindings remain permanent and issue claims can be released', (ctx) => {
+test('non-issue claims fail and issue claims can be released', (ctx) => {
   const { client } = fixture(ctx)
   const { claims } = client('worker')
-  const planningToken = token()
-  claims.acquire('planning-DX-01', planningToken)
-  claims.bind('planning-DX-01', planningToken, 150)
-  expect(claims.inspect('planning-DX-01')).toMatchObject({ state: 'bound', number: 150 })
-  expect(() => claims.release('planning-DX-01', planningToken)).toThrow(/current holder/)
-  expect(() => claims.acquire('planning-DX-01', token())).toThrow(/already held/)
+  expect(() => claims.acquire('planning-DX-01', token())).toThrow(/Invalid coordination key/)
 
   const issueToken = token()
   claims.acquire('issue-150', issueToken)
@@ -180,4 +175,30 @@ test('lost tickets require explicit owner approval for this issue and exact clai
   expect(check({ user: { login: 'someone' } })).toBe(false)
   expect(check({ issue_url: comment.issue_url + '0' })).toBe(false)
   expect(check({ body: 'Approve reservation recovery at ' + 'b'.repeat(40) })).toBe(false)
+})
+
+test('a reviewed handoff between distinct Git identities fences the old writer', (ctx) => {
+  const { client } = fixture(ctx)
+  const first = client('original')
+  const second = client('successor')
+  git(second.cwd, ['config', 'user.email', '67890+successor@users.noreply.github.com'])
+  const original = token()
+  const replacement = token()
+  const key = 'issue-150'
+  first.claims.acquire(key, original)
+  const held = second.claims.inspect(key)
+  expect(() => second.claims.acquire(key, replacement)).toThrow(/already held/)
+  const handoff = second.claims.recover(
+    key,
+    replacement,
+    held.oid,
+    'reviewed: original checkout preserved and writer stopped',
+    { previousToken: original },
+  )
+  expect(git(second.cwd, ['show', '-s', '--format=%ae', handoff])).toBe(
+    '67890+successor@users.noreply.github.com',
+  )
+  expect(() => first.claims.release(key, original)).toThrow(/current holder/)
+  second.claims.release(key, replacement)
+  expect(first.claims.inspect(key).state).toBe('released')
 })
