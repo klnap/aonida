@@ -20,7 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ReferenceProjectionError } from './database/postgres/reference-pairs.js'
 import { createRegisteredMigrations, migrateRegisteredOwners, registeredOwners } from './database/postgres/registered-owners.js'
 import { protection } from './encryption.js'
-import { storageInventory, inspectStorage } from './execution/storage-diagnostics.js'
+import { declaredStorageChecks, storageInventory, inspectStorage } from './execution/storage-diagnostics.js'
 import { nativeModules } from './application/native-modules.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { agentRulesCurrent, InvalidAgentMarkers, UnsafeAgentFile, updateAgentRules } from './application/agent-rules.js'
@@ -325,7 +325,7 @@ async function run(): Promise<number> {
       schema: schema.models.map(model => ({ id: model.id, singleton: model.singleton, localization: model.localization, fields: fieldCatalog(model.fields) })),
       nativeOwners: (await import('./database/postgres/native-owners.js')).nativeOwnerIds,
       dependencies: activeModules.map(module => ({ name: module.name, required: module.modules?.required ?? [], optional: module.modules?.optional ?? [] })),
-      checks: [...authChecks, ...moduleDependencyChecks(diagnosticModules)],
+      checks: [...authChecks, ...moduleDependencyChecks(diagnosticModules), ...declaredStorageChecks(storageProviders)],
       owners: schema.owners?.map(entry => entry.owner) ?? [],
       modules: activeModules.map(module => module.name).sort(),
       eventSchemas: activeModules.flatMap(module => (module.events ?? []).map(event => ({
