@@ -230,7 +230,9 @@ test(
         code: 'CONCURRENCY_CONFLICT',
         status: 409,
       })
-      expect((await client.reviewContentRelease(draft.id, updated.version)).review.ready).toBe(true)
+      const releaseReview = await client.reviewContentRelease(draft.id, updated.version)
+      expect(releaseReview.review.ready).toBe(true)
+      expect(releaseReview.review.findings).toEqual([])
       const at = new Date(Date.now() + 86400000).toISOString()
       const scheduled = await client.scheduleContentRelease(draft.id, updated.version, at, 'UTC')
       expect(scheduled.status).toBe('scheduled')

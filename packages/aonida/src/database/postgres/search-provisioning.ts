@@ -20,18 +20,24 @@ function sourceRelation(name: string, fallback: string) {
 export async function postgresSearchStatus({ url, schema }: PostgresSearchProvisioning) {
   const orm = await createOrm({ url, maxConnections: 1 })
   try {
-    const db = databaseOf(orm.em)
-    const [info] = await db.execute(sql`SELECT to_regclass('public.aonida_search_state') IS NOT NULL AS installed,
-      (SELECT count(*) FROM pg_extension WHERE extname IN ('pg_trgm','unaccent')) = 2 AS extensions`)
-    const absent = { prepared: false, ready: false, pending: 0, model: undefined }
-    if (!info?.extensions) throw migrationError('Provision pg_trgm and unaccent with the database owner before indexing.')
-    if (!info.installed) return absent
-    const [state] = await db.execute(sql`SELECT fingerprint, ready, to_jsonb(s)->>'rebuild_model' AS model,
-      source_schema = current_schema() AND environment = public.aonida_search_environment() AS compatible,
-      (SELECT count(*)::int FROM public.aonida_search_sources WHERE NOT done) AS pending FROM public.aonida_search_state s`)
-    if (!state?.compatible || state.fingerprint !== searchFingerprint(compilePostgresSchema(schema))) return absent
-    return { prepared: true, ready: Boolean(state.ready), pending: Number(state.pending), model: state.model ? String(state.model) : undefined }
+    return (await readSearchStatus(databaseOf(orm.em), compilePostgresSchema(schema)))!
   } finally { await orm.close() }
+}
+
+// The standalone status command requires extensions. Diagnostics can also observe an unused installation.
+export async function readSearchStatus(db: import('./types.js').Executor, physical: ReturnType<typeof compilePostgresSchema>, required?: boolean) {
+  const [info] = await db.execute(sql`SELECT to_regclass('public.aonida_search_state') IS NOT NULL AS installed,
+    (SELECT count(*) FROM pg_extension WHERE extname IN ('pg_trgm','unaccent')) = 2 AS extensions`)
+  const absent = { prepared: false, ready: false, pending: 0, model: undefined }
+  if (required === false && !info?.installed) return null
+  if (!info?.extensions && required !== undefined) return absent
+  if (!info?.extensions) throw migrationError('Provision pg_trgm and unaccent with the database owner before indexing.')
+  if (!info.installed) return absent
+  const [state] = await db.execute(sql`SELECT fingerprint, ready, to_jsonb(s)->>'rebuild_model' AS model,
+    source_schema = current_schema() AND environment = public.aonida_search_environment() AS compatible,
+    (SELECT count(*)::int FROM public.aonida_search_sources WHERE NOT done) AS pending FROM public.aonida_search_state s`)
+  if (!state?.compatible || state.fingerprint !== searchFingerprint(physical)) return absent
+  return { prepared: true, ready: Boolean(state.ready), pending: Number(state.pending), model: state.model ? String(state.model) : undefined }
 }
 
 export async function preparePostgresSearch({ url, schema }: PostgresSearchProvisioning, options: { readonly rebuild?: boolean; readonly model?: string } = {}): Promise<void> {
