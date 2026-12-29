@@ -10,6 +10,51 @@ export function postgresPublicationSchedules(execute: Execute,
   read: <T>(run: (executor: Executor) => Promise<T>) => Promise<T> = run => run({ execute }),
 ): PublicationScheduleDatabaseOperations {
   return {
+    async progress(thresholdSeconds) {
+      if (!Number.isInteger(thresholdSeconds) || thresholdSeconds < 0 || thresholdSeconds > 86_400)
+        throw new RangeError('Publication progress threshold must be between 0 and 86400 seconds.')
+      const result = await read(async executor => {
+        const settingRows = await executor.execute(sql`SELECT current_setting('statement_timeout') AS value`)
+        const setting = String(settingRows[0]?.value ?? '0')
+        await executor.execute(sql`SELECT set_config('statement_timeout',
+          CASE WHEN ${setting} = '0' THEN '2000ms'
+            ELSE LEAST(CEIL(EXTRACT(EPOCH FROM ${setting}::interval) * 1000)::integer, 2000)::text || 'ms' END, true)`)
+        return executor.execute(sql`WITH clock AS (SELECT statement_timestamp() AS now), due_candidates AS (
+          (SELECT starts_at AS due_at FROM public.cms_publication_schedule, clock
+            WHERE status IN ('scheduled', 'publishing') AND starts_at <= now
+            ORDER BY starts_at, id LIMIT 1001)
+          UNION ALL
+          (SELECT starts_at AS due_at FROM public.cms_publication_schedule, clock
+            WHERE status = 'unpublishing' AND action = 'unpublish' AND starts_at <= now
+            ORDER BY starts_at, id LIMIT 1001)
+          UNION ALL
+          (SELECT ends_at AS due_at FROM public.cms_publication_schedule, clock
+            WHERE status IN ('active', 'unpublishing') AND action = 'publish' AND ends_at IS NOT NULL AND ends_at <= now
+            ORDER BY ends_at, id LIMIT 1001)
+        ), progress AS (
+          SELECT count(*) FILTER (WHERE due_at < now - ${thresholdSeconds} * interval '1 second')::int AS sampled_overdue,
+            min(due_at) AS oldest_due
+          FROM due_candidates CROSS JOIN clock
+        ), terminal AS (
+          SELECT count(*) FILTER (WHERE status = 'failed') AS failed,
+            count(*) FILTER (WHERE status = 'conflict') AS conflicts
+          FROM public.cms_publication_schedule
+        )
+        SELECT CASE WHEN p.oldest_due IS NULL THEN NULL
+          ELSE floor(extract(epoch FROM (c.now - p.oldest_due)))::int END AS oldest_due_seconds,
+          least(p.sampled_overdue, 1000)::int AS overdue_count, p.sampled_overdue > 1000 AS capped,
+          t.failed, t.conflicts
+        FROM progress p CROSS JOIN terminal t CROSS JOIN clock c`)
+      })
+      const row = result[0]!
+      return {
+        oldestDueSeconds: row.oldest_due_seconds === null ? null : Number(row.oldest_due_seconds),
+        overdueCount: Number(row.overdue_count),
+        capped: Boolean(row.capped),
+        failed: Number(row.failed),
+        conflicts: Number(row.conflicts),
+      }
+    },
     async create(input) {
       const rows = await execute(sql`INSERT INTO public.cms_publication_schedule
         (id, model, document_id, locales, action, starts_at, ends_at, time_zone, expected_version, include_shared, content_hash, published_hash,

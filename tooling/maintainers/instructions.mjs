@@ -61,9 +61,29 @@ export function checkChains(files, fallback = [], limit = 32768) {
   return selected
 }
 
+const navigation = [
+  '.agents/skills/aonida-verify/SKILL.md',
+  'docs/maintainer-framework.md',
+  'docs/maintainer-interfaces.md',
+  'docs/maintainer-dashboard.md',
+  'docs/maintenance.md',
+  'docs/quality-gates.md',
+  'SECURITY.md',
+]
+const skillGuide = (path) => /^(?:\.agents\/|docs\/aonida\/)?skills\/[^/]+\/SKILL\.md$/.test(path)
+const installedGuide = (path) => /^docs\/aonida\/[^/]+\.md$/.test(path)
+const agentGuide = (path) => ['AGENTS.override.md', 'AGENTS.md'].includes(basename(path))
+
+export function guidanceInput(path) {
+  return agentGuide(path) || skillGuide(path) || installedGuide(path) || navigation.includes(path) ||
+    path.startsWith('.agents/') || [
+      'CLAUDE.md', 'package.json', 'tooling/maintainers/instructions.mjs',
+      'tooling/maintainers/instructions.test.mjs', 'packages/aonida/src/application/agent-rules.ts',
+    ].includes(path)
+}
+
 export function repositoryInstructions(fallback = []) {
   const workspace = resolve(import.meta.dirname, '../..')
-  const names = new Set(['AGENTS.override.md', 'AGENTS.md', ...fallback])
   const files = new Map()
   const paths = execFileSync(
     'git',
@@ -71,7 +91,7 @@ export function repositoryInstructions(fallback = []) {
     { encoding: 'utf8', cwd: workspace },
   ).split('\0')
   for (const path of paths) {
-    if (!names.has(basename(path))) continue
+    if (!agentGuide(path) && !fallback.includes(basename(path))) continue
     files.set(path, readGuide(path, workspace))
   }
   const selected = checkChains(files, fallback)
@@ -86,28 +106,18 @@ export function repositoryInstructions(fallback = []) {
     throw Error('Invalid or recursive Claude import')
   files.set('CLAUDE.md', bridge)
   const descriptions = new Set()
-  for (const path of paths.filter((path) =>
-    /^(?:\.agents\/|docs\/aonida\/)?skills\/[^/]+\/SKILL\.md$/.test(path),
-  )) {
+  for (const path of paths.filter(skillGuide)) {
     const text = readGuide(path, workspace)
     const description = checkSkill(path, text)
     if (descriptions.has(description)) throw Error('Duplicate skill description ' + path)
     descriptions.add(description)
     files.set(path, text)
   }
-  for (const path of [
-    '.agents/skills/aonida-verify/SKILL.md',
-    'docs/maintainer-framework.md',
-    'docs/maintainer-interfaces.md',
-    'docs/maintainer-dashboard.md',
-    'docs/maintenance.md',
-    'docs/quality-gates.md',
-    'SECURITY.md',
-  ]) {
+  for (const path of navigation) {
     if (!root.includes('](' + path + ')')) throw Error('Missing root navigation to ' + path)
     files.set(path, readGuide(path, workspace))
   }
-  for (const path of paths.filter((path) => /^docs\/aonida\/[^/]+\.md$/.test(path)))
+  for (const path of paths.filter(installedGuide))
     files.set(path, readGuide(path, workspace))
   for (const [file, text] of files) {
     for (const [, target] of text

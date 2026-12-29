@@ -1,3 +1,5 @@
+import { evidence } from './fast-evidence.mjs'
+import { guidanceInput } from './instructions.mjs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, resolve, sep } from 'node:path'
@@ -84,6 +86,7 @@ export function planChecks(
     tests.add('tooling/maintainers/verification.test.mjs')
   if (changedPaths.has('package.json') || changedPaths.has('.github/workflows/quality.yml'))
     tests.add('tooling/maintainers/quality-workflow.test.mjs')
+  if (changedPaths.has('package.json')) tests.add('tooling/maintainers/email-preview-selection.test.mjs')
   for (const path of sources) {
     for (const kind of ['test', 'spec']) {
       const sibling = ['.ts', '.tsx', '.mjs', '.mts', '.cts', '.js', '.jsx']
@@ -105,6 +108,8 @@ export function planChecks(
     if (!isCurrent(snapshotTest)) throw Error('Missing Management OpenAPI snapshot test')
     tests.add(snapshotTest)
   }
+  const checkGuidance = paths.some(guidanceInput)
+  if (checkGuidance) tests.delete('tooling/maintainers/instructions.test.mjs')
   const testFiles = [...tests].sort((left, right) => left.localeCompare(right))
   if (testFiles.length) {
     const sourceTests = testFiles.some(
@@ -141,14 +146,7 @@ export function planChecks(
     )
   )
     add(['bun', 'run', 'i18n:check'], 'Dashboard localization contract')
-  if (
-    paths.some(
-      (path) =>
-        /(^|\/)AGENTS(?:\.override)?\.md$/.test(path) ||
-        path.startsWith('.agents/') ||
-        ['docs/maintenance.md', 'docs/quality-gates.md'].includes(path),
-    )
-  )
+  if (checkGuidance)
     add(['bun', 'run', 'check:agents'], 'maintainer instruction chain')
 
   const architectureConfigChanged = paths.some((path) =>
@@ -194,6 +192,17 @@ function dependencyManifestChanged(path) {
   }
 }
 
+export function checksForPaths(paths, dependencyChange = paths.some(dependencyManifestChanged)) {
+  const existingFiles = new Set(paths.filter((path) => existsSync(resolve(rootPath, path))))
+  const sourcePaths = paths.filter((path) => sourcePath(path) && existingFiles.has(path))
+  const importers = sourcePaths.length ? directImporters(sourcePaths) : []
+  return planChecks(paths, {
+    dependencyChange,
+    existingFiles,
+    importers,
+  })
+}
+
 function run({ args, reason }) {
   const result = spawnSync(args[0], args.slice(1), { cwd: rootPath, stdio: 'inherit' })
   if (result.error) throw result.error
@@ -203,7 +212,10 @@ function run({ args, reason }) {
 
 export function main(argv = process.argv.slice(2)) {
   const planOnly = argv.includes('--plan')
-  const explicitPaths = argv.filter((arg) => arg !== '--plan')
+  const json = argv.includes('--json')
+  const compare = argv.includes('--compare-checkpoint')
+  if (compare && !json) throw Error('--compare-checkpoint requires --json')
+  const explicitPaths = argv.filter((arg) => !['--plan', '--json', '--compare-checkpoint'].includes(arg))
   const base = (() => {
     try {
       return git(['rev-parse', '--verify', 'origin/main'])
@@ -215,23 +227,22 @@ export function main(argv = process.argv.slice(2)) {
     ? validatePaths(explicitPaths)
     : collectChangedPaths({
         base,
-        committed: base ? git(['diff', '--name-only', '-z', 'origin/main...HEAD']) : '',
-        tracked: base ? git(['diff', '--name-only', '-z', 'HEAD']) : '',
+        committed: base ? git(['diff', '--name-only', '--no-renames', '-z', 'origin/main...HEAD']) : '',
+        tracked: base ? git(['diff', '--name-only', '--no-renames', '-z', 'HEAD']) : '',
         untracked: git(['ls-files', '--others', '--exclude-standard', '-z']),
       })
-  if (!paths.length) {
+  if (!paths.length && !json) {
     console.log('check:fast: no changed paths against origin/main')
     return
   }
-  const dependencyChange = paths.some(dependencyManifestChanged)
-  const existingFiles = new Set(paths.filter((path) => existsSync(resolve(rootPath, path))))
-  const sourcePaths = paths.filter((path) => sourcePath(path) && existingFiles.has(path))
-  const importers = sourcePaths.length ? directImporters(sourcePaths) : []
-  const checks = planChecks(paths, {
-    dependencyChange,
-    existingFiles,
-    importers,
-  })
+  const checks = checksForPaths(paths)
+  if (json) {
+    const previous = compare ? JSON.parse(readFileSync(0, 'utf8')) : undefined
+    const report = evidence({ paths, base, explicit: explicitPaths.length > 0, planOnly, checks, previous })
+    console.log(JSON.stringify(report))
+    if (!['passed', 'selected', 'no-changes'].includes(report.status)) process.exitCode = 1
+    return
+  }
   console.log(
     `check:fast: ${paths.length} changed path(s)${explicitPaths.length ? ' (explicit)' : ' against origin/main'}`,
   )
@@ -247,7 +258,8 @@ if (import.meta.main) {
   try {
     main()
   } catch (error) {
-    console.error(`check:fast: ${error.message}`)
+    if (process.argv.includes('--json')) console.log(JSON.stringify({ version: 1, status: 'incomplete', failure: 'planning-or-execution-error' }))
+    else console.error(`check:fast: ${error.message}`)
     process.exitCode = 1
   }
 }

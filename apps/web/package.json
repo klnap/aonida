@@ -2,6 +2,9 @@
   "name": "@aonida/web",
   "private": true,
   "type": "module",
+  "nx": {
+    "includedScripts": ["typecheck"]
+  },
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 3100",
     "start": "next start --hostname 127.0.0.1 --port 3100",

@@ -30,8 +30,14 @@ function DiagnosticsPage() {
   if (query.isPending) return <div role="status" aria-label={t('common.status.loading')} className="grid gap-3"><Skeleton className="h-8 w-56" /><Skeleton className="h-36 w-full" /></div>
   if (query.error) return <ErrorPanel title={t('settings.diagnostics.title')} error={query.error} retry={() => void query.refetch()} retrying={query.isFetching} />
   const checks = query.data.checks
+  const lastSuccessfulRefresh = query.dataUpdatedAt > 0 ? new Date(query.dataUpdatedAt) : undefined
   return <Page>
     <Page.Header title={t('settings.diagnostics.title')} subtitle={t('settings.diagnostics.description')} />
+    {lastSuccessfulRefresh && <Text size="small" className="text-ui-fg-subtle">
+      {t('settings.diagnostics.lastSuccessfulRefresh')} <time dateTime={lastSuccessfulRefresh.toISOString()}>
+        {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' }).format(lastSuccessfulRefresh)}
+      </time>
+    </Text>}
     {query.data.development?.diagnostic && <Section>
       <Section.Header><Section.Title>{t('settings.diagnostics.startup')}</Section.Title></Section.Header>
       <Section.Body>
@@ -56,6 +62,8 @@ function DiagnosticsPage() {
               <StatusBadge color={colors[check.status]}>{t(`settings.diagnostics.status.${check.status}`)}</StatusBadge>
             </div>
             <Text className="wrap-anywhere">{check.message}</Text>
+            <Text size="small" className="font-mono wrap-anywhere">{check.code}</Text>
+            {check.evidence && <Text size="small">{t(`settings.diagnostics.evidence.${check.evidence}`)}</Text>}
             {check.owner && <Text size="small">{t('settings.diagnostics.owner', { value: check.owner })}</Text>}
             {check.declarationPath && <Text size="small">{t('settings.diagnostics.declaration', { value: check.declarationPath })}</Text>}
             {check.dependencyChain && <Text size="small">{t('settings.diagnostics.dependency', { value: check.dependencyChain.join(' → ') })}</Text>}

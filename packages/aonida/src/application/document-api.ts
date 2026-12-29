@@ -1,5 +1,5 @@
 import type { PaginationInput, Paginated } from '@aonida/sdk/contracts'
-import type { UpdateInput, SingletonUpdateInput, FindByIdInput, CreateInput, FieldCondition, FindInput, FindResult, LocalDocument } from '../../../modules/content/types.js'
+import type { UpdateInput, SingletonUpdateInput, FindByIdInput, CreateInput, FieldCondition, FindInput, FindResult, LocalDocument, AggregateInput, AggregateResult } from '../../../modules/content/types.js'
 import type { JsonValue } from '../models/types.js'
 import type { CompiledModel } from '../models/schema.js'
 import { OperationError } from '../errors.js'
@@ -81,7 +81,7 @@ type IsSingleton<C, M> = M extends { singleton: infer S extends boolean } ? S :
   DefaultsFor<C, M> extends { singleton: true } ? true : false
 type Capability<C, M, K extends PropertyKey> = M extends { technical: true } | { upload: true | object } ? false :
   Enabled<M, K, Enabled<DefaultsFor<C, M>, K, false>>
-type WriteInput<C, N, Mode extends 'create' | 'patch'> =
+export type WriteInput<C, N, Mode extends 'create' | 'patch'> =
   WriteData<C, ModelOf<C, N>, Capability<C, BaseModel<C, N>, 'drafts'> extends false ? Mode : 'draft'>
 type Duplicate<C, M> = IsSingleton<C, M> extends true ? never : M extends { upload: true | object } ? never :
   Allowed<C, M, 'duplicate'> extends false ? never : Capability<C, M, 'drafts'> extends false ? never : true
@@ -146,7 +146,7 @@ type Condition<T> = Pick<FieldCondition, 'isNull'> & {
 type Filter<T> = { readonly [K in keyof T]?: Condition<T[K]> } & {
   readonly and?: readonly Filter<T>[]
   readonly or?: readonly Filter<T>[]
-}
+} & ('not' extends keyof T ? {} : { readonly not?: Filter<T> })
 // Bound recursive expansion when a caller passes a non-literal, recursive Field union.
 type QueryPath<C, F, Prefix extends string = '', Depth extends 0[] = []> = Depth['length'] extends 8 ? never : F extends { name: infer K extends string }
   ? F extends { type: 'group' } ? QueryPath<C, Fields<F>, `${Prefix}${K}.`, [...Depth, 0]>
@@ -154,6 +154,18 @@ type QueryPath<C, F, Prefix extends string = '', Depth extends 0[] = []> = Depth
   : never
 type PathMap<Paths extends { path: string; value: unknown }> = { [P in Paths as P['path']]: P['value'] }
 type Queryable<C, M> = Pick<Metadata, 'id' | 'createdAt' | 'updatedAt'> & PathMap<QueryPath<C, Fields<M>>>
+type NumericAggregateType = 'number' | 'integer' | 'percentage' | 'rating' | 'slider' | 'duration' | 'decimal' | 'bigInteger'
+type NumericAggregateField<C, F> = F extends { readonly name: infer K extends string; readonly type: infer T extends string }
+  ? T extends NumericAggregateType ? K
+    : [Extract<Contributions<C, 'fields'>, { readonly type: T }>] extends [never] ? never
+      : Extract<Contributions<C, 'fields'>, { readonly type: T }> extends { readonly dataType: NumericAggregateType } ? K : never
+  : never
+type NumericAggregatePath<C, M> = NumericAggregateField<C, Fields<M>>
+type ScalarAggregatePath<C, M> = Fields<M> extends infer F
+  ? F extends { readonly name: infer K extends string }
+    ? [Value<C, F>] extends [string | number | boolean] ? K : never
+    : never
+  : never
 type SortKey<C, M> = keyof Queryable<C, M> & string
 type Ordering<C, M> = `${'' | '-'}${SortKey<C, M>}${'' | ':nulls-first' | ':nulls-last'}`
 type SingletonNames<C> = Registered<C> extends infer M
@@ -171,10 +183,23 @@ type ReadFilter<C, N> = Omit<FindInput, 'context' | 'model' | 'pagination' | 'so
   readonly model: N
   readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
 }
+type AggregateScope<C, N> = Omit<AggregateInput, 'context' | 'model' | 'where' | 'field' | 'dimension'> & {
+  readonly context?: never
+  readonly model: N
+  readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
+}
+type ConfiguredAggregateInput<C, N> =
+  | (AggregateScope<C, N> & { readonly aggregate: 'count'; readonly field?: never; readonly dimension?: ScalarAggregatePath<C, ModelOf<C, NoInfer<N>>> })
+  | (AggregateScope<C, N> & { readonly aggregate: 'countDistinct'; readonly field: ScalarAggregatePath<C, ModelOf<C, NoInfer<N>>>; readonly dimension?: ScalarAggregatePath<C, ModelOf<C, NoInfer<N>>> })
+  | (AggregateScope<C, N> & { readonly aggregate: 'sum' | 'avg' | 'min' | 'max'; readonly field: NumericAggregatePath<C, ModelOf<C, NoInfer<N>>>; readonly dimension?: ScalarAggregatePath<C, ModelOf<C, NoInfer<N>>> })
+type AggregateOutput<I> = I extends { readonly dimension: string }
+  ? Extract<AggregateResult, readonly unknown[]>
+  : 'dimension' extends keyof I ? AggregateResult : Exclude<AggregateResult, readonly unknown[]>
 type Perspective<D extends number> = { readonly perspective?: FindInput['perspective'] & { readonly depth?: D } }
 type UniqueRead<N, D extends number> = { readonly model: N } & Pick<FindInput, 'locale' | 'stage'> & Perspective<D>
 export type ConfiguredDocuments<C> = {
   count<const N extends Names<C>>(input: ReadFilter<C, N> & Pick<FindInput, 'perspective'>, options?: Options): Promise<number>
+  aggregate<const N extends Names<C>, const I extends ConfiguredAggregateInput<C, N>>(input: I, options?: Options): Promise<AggregateOutput<I>>
   findOne<const N extends Names<C>, const D extends number = 0>(
     input: ReadFilter<C, N> & Perspective<D> & {
       readonly sort?: Ordering<C, ModelOf<C, NoInfer<N>>> | readonly Ordering<C, ModelOf<C, NoInfer<N>>>[]
@@ -250,6 +275,38 @@ export type ConfiguredDocuments<C> = {
 
 export type DocumentMethods<C, Base> = [Registered<C>] extends [never] ? Base :
   string extends Names<C> ? Base : ConfiguredDocuments<C>
+
+type RegisteredConfig = import('./facades.js').RegisteredApplication extends { readonly config: infer C } ? C : never
+
+/** A model-specific local predicate accepted by the configured Local API. */
+export type ModelPredicate<C, N extends Names<C>> = Filter<Queryable<C, ModelOf<C, N>>>
+
+/** Pure composition helpers for predicates on one registered model. */
+export type ModelPredicateBuilder<C, N extends Names<C>> = {
+  and(...predicates: readonly [ModelPredicate<C, N>, ...ModelPredicate<C, N>[]]): ModelPredicate<C, N>
+  or(...predicates: readonly [ModelPredicate<C, N>, ...ModelPredicate<C, N>[]]): ModelPredicate<C, N>
+} & ('not' extends keyof Queryable<C, ModelOf<C, N>> ? {
+  readonly not: never
+} : {
+  not(predicate: ModelPredicate<C, N>): ModelPredicate<C, N>
+})
+
+// Composition does not read a live App. The model argument narrows the public
+// signature while validation remains at the authorized document boundary.
+const predicates = Object.freeze({
+  and: (...and: readonly unknown[]) => ({ and }),
+  or: (...or: readonly unknown[]) => ({ or }),
+  not: (not: unknown) => ({ not }),
+})
+
+/** Build a predicate helper for an explicitly supplied application config. */
+export function whereFor<C>() {
+  return <const N extends Names<C>>(_model: N): ModelPredicateBuilder<C, N> =>
+    predicates as unknown as ModelPredicateBuilder<C, N>
+}
+
+/** Build typed predicates using the registered application config. */
+export const where: <const N extends Names<RegisteredConfig>>(model: N) => ModelPredicateBuilder<RegisteredConfig, N> = whereFor<RegisteredConfig>()
 
 const metadata = new Set(['id', 'createdAt', 'updatedAt', 'locale', 'localeId', 'status', 'version', 'publishedAt', 'hasLocalizedChanges', 'hasSharedChanges'])
 

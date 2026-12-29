@@ -1,3 +1,4 @@
+import { checkpointName, compareCheckpoint } from './fast-evidence.mjs'
 import { expect, test } from 'vite-plus/test'
 import { directImporters } from './fast-types.mjs'
 import { collectChangedPaths, planChecks } from './check-fast.mjs'
@@ -126,7 +127,8 @@ test('dependency changes preserve focused source checks and root scripts-only ed
   ).toHaveLength(1)
   const scriptsOnly = commands(['package.json'])
   expect(scriptsOnly).toEqual([
-    'node_modules/.bin/vp test --maxWorkers=2 tooling/maintainers/quality-workflow.test.mjs tooling/maintainers/verification.test.mjs',
+    'node_modules/.bin/vp test --maxWorkers=2 tooling/maintainers/email-preview-selection.test.mjs tooling/maintainers/quality-workflow.test.mjs tooling/maintainers/verification.test.mjs',
+    'bun run check:agents',
   ])
   expect(scriptsOnly.some((command) => command.includes('fast-types.mjs'))).toBe(false)
   expect(scriptsOnly.some((command) => command.includes('install'))).toBe(false)
@@ -149,4 +151,61 @@ test('deleted paths are never passed to tools as inputs', () => {
       },
     ),
   ).toEqual([])
+})
+
+test('each guidance input selects the validator once, including deletions and moves', () => {
+  const paths = [
+    'CLAUDE.md', 'skills/aonida/SKILL.md', 'docs/aonida/skills/aonida-development/SKILL.md',
+    'docs/aonida/agent-experience.md', 'nested/AGENTS.override.md', 'SECURITY.md',
+    'tooling/maintainers/instructions.mjs', 'docs/maintainer-framework.md',
+  ]
+  for (const path of paths) {
+    expect(commands([path])).toContain('bun run check:agents')
+    expect(commands([path, 'moved.txt'], { existingFiles: new Set(['moved.txt']) })).toEqual(['bun run check:agents'])
+  }
+  const combined = commands([...paths, 'tooling/maintainers/instructions.test.mjs'])
+  expect(combined.filter(command => command === 'bun run check:agents')).toHaveLength(1)
+  expect(combined.some(command => command.includes('vp test') && command.includes('instructions.test.mjs'))).toBe(false)
+})
+
+test('structured focus reports distinguish a plan and unclassified changes without exposing paths', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const inspect = (...args) => {
+    const result = spawnSync(process.execPath, ['tooling/maintainers/check-fast.mjs', '--json', ...args], { encoding: 'utf8' })
+    expect(result.stdout).not.toContain(process.cwd())
+    return JSON.parse(result.stdout)
+  }
+  const plan = inspect('--plan', 'CLAUDE.md')
+  expect(plan).toMatchObject({ version: 1, mode: 'plan', status: 'selected', checks: [{ id: 'check:agents', status: 'selected' }] })
+  if (plan.base !== null) expect(plan.base).toMatch(/^[a-f0-9]{40}$/)
+  const unknown = inspect('--plan', 'secret-value.unknown')
+  expect(unknown.status).toBe('unclassified')
+  expect(JSON.stringify(unknown)).not.toContain('secret-value')
+  expect(inspect('--plan', '/private/secret-value')).toMatchObject({ status: 'incomplete' })
+})
+
+test('checkpoint comparison binds the exact selection without replaying command text', () => {
+  const report = {
+    version: 1,
+    source: 'git',
+    base: 'a'.repeat(40),
+    head: 'b'.repeat(40),
+    checkout: 'checkout',
+    fingerprint: 'inputs',
+  }
+  const checks = [{ args: ['test', 'private-path'] }]
+  const name = checkpointName(report, checks)
+  expect(name).toMatch(/^check:fast\/[a-f0-9]{64}$/)
+  const previous = { name, head: report.head, result: 'passed', at: 1 }
+  expect(compareCheckpoint(name, report.head, { verification: previous })).toBe('passed')
+  expect(() => compareCheckpoint(name, report.head, { verification: [previous] })).toThrow()
+  for (const result of ['passed', 'failed', 'blocked'])
+    expect(compareCheckpoint(name, report.head, { ...previous, result })).toBe(result)
+  for (const key of Object.keys(report)) {
+    const changed = checkpointName({ ...report, [key]: 'other' }, checks)
+    expect(compareCheckpoint(changed, report.head, previous)).toBe('stale')
+  }
+  expect(compareCheckpoint(checkpointName(report, []), report.head, previous)).toBe('stale')
+  expect(compareCheckpoint(name, report.base, previous)).toBe('stale')
+  expect(() => compareCheckpoint(name, report.head, { ...previous, result: 'unknown' })).toThrow()
 })

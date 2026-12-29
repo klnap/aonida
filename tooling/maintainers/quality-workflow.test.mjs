@@ -25,7 +25,7 @@ test('the monitored check requires every job and retains the offline gates on PR
     ...scripts['check:ci'].split(' && ').filter((command) => command !== 'bun run typecheck'),
     'bun run typecheck:prepare',
     'bun run typecheck:built',
-    'bun run check:integration-audit',
+    'node tooling/maintainers/dependency-policy.ts integration',
   ])
     expect(commands.filter((run) => run === gate)).toHaveLength(1)
   expect(scripts.typecheck).toBe('bun run typecheck:prepare && bun run typecheck:built')
@@ -60,6 +60,34 @@ test('the monitored check requires every job and retains the offline gates on PR
     expect(job.if).toBeUndefined()
     expect(JSON.stringify(job)).not.toContain('continue-on-error')
   }
+})
+
+test('Bun download caches restore compatible main entries and only trusted main saves', () => {
+  const action = JSON.parse(
+    execFileSync(
+      'bun',
+      ['-e', 'console.log(JSON.stringify(Bun.YAML.parse(await Bun.stdin.text())))'],
+      {
+        input: readFileSync(new URL('../../.github/actions/workspace/action.yml', import.meta.url)),
+      },
+    ),
+  )
+  const steps = action.runs.steps
+  const restore = steps.find((step) => step.uses?.includes('actions/cache/restore@'))
+  const save = steps.find((step) => step.uses?.includes('actions/cache/save@'))
+  expect(restore.with.path).toBe('~/.bun/install/cache')
+  const prefix =
+    "bun-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bunfig.toml', 'package.json') }}-"
+  expect(restore.with.key).toBe(prefix + "${{ hashFiles('bun.lock') }}")
+  expect(restore.with['restore-keys'].trim()).toBe(prefix)
+  expect(save.if).toContain("steps.downloads.outputs.cache-hit != 'true'")
+  expect(save.if).toContain("github.event_name == 'push'")
+  expect(save.if).toContain("github.ref == 'refs/heads/main'")
+  expect(save.if).toContain("inputs.build == 'false'")
+  expect(save.with.key).toBe('${{ steps.downloads.outputs.cache-primary-key }}')
+  expect(steps.find((step) => step.run?.includes('bun install')).run).toContain(
+    'bun install --frozen-lockfile --ignore-scripts',
+  )
 })
 
 test('the aggregate check rejects failed, skipped, cancelled and unconfirmed results', () => {
@@ -99,10 +127,90 @@ test('shards cover the full suite and service jobs target disposable loopback da
   }
 })
 
-test('the isolated audit uses an external approval and cannot ignore failures', () => {
+test('required delivery runs exercise both Auth and queued notifications against Mailpit', () => {
+  const { services, env, steps } = jobs.integration
+  expect(services.mailpit.image).toMatch(/^axllent\/mailpit:/)
+  expect(services.mailpit.ports).toEqual(['1025:1025', '8025:8025'])
+  expect(env).toMatchObject({
+    AONIDA_REQUIRE_MAILPIT: '1',
+    MAILPIT_SMTP_HOST: '127.0.0.1',
+    MAILPIT_API_URL: 'http://127.0.0.1:8025',
+  })
+  for (const run of [
+    'bun run --filter @aonida/modules test:integration',
+    'node_modules/.bin/vp test --maxWorkers=1 tests/integration',
+  ]) {
+    expect(steps).toContainEqual({ if: "!cancelled() && steps.prepared.outcome == 'success'", run })
+  }
+  for (const suite of [
+    'packages/modules/auth/authentication-mailpit.integration.test.ts',
+    'tests/integration/notification-mailpit.integration.test.ts',
+  ]) {
+    expect(readFileSync(new URL('../../' + suite, import.meta.url), 'utf8')).toContain(
+      'mailpitSettings(skip)',
+    )
+  }
+  const { scripts } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url)))
+  expect(scripts['check:release']).toContain('AONIDA_REQUIRE_MAILPIT=1 bun run test:integration')
+})
+
+test('the isolated audit runs directly with read-only permissions and cannot ignore failures', () => {
+  const trusted = jobs.audit.steps.at(-2)
+  expect(trusted.if).toBe("github.event_name == 'pull_request'")
+  expect(trusted.env.BASE_SHA).toBe('${{ github.event.pull_request.base.sha }}')
+  expect(trusted.run).toContain('git show "$BASE_SHA:tooling/maintainers/dependency-policy.ts"')
+  expect(trusted.run).toContain('node "$RUNNER_TEMP/base-policy.mts" release')
+  expect(workflow.permissions).toEqual({ contents: 'read' })
   const gate = jobs.audit.steps.at(-1)
-  expect(gate.env.APPROVED_POLICY_SHA256).toBe('${{ vars.APPROVED_POLICY_SHA256 }}')
-  expect(gate.run).toBe('bun run check:integration-audit')
+  expect(gate.env).toBeUndefined()
+  expect(jobs.audit.permissions).toBeUndefined()
+  expect(gate.run).toBe('node tooling/maintainers/dependency-policy.ts integration')
   expect(gate.if).toBeUndefined()
   expect(JSON.stringify(jobs.audit)).not.toContain('continue-on-error')
+})
+
+test('range discovery widens unknown bases and includes Nx controls in consumer scope', () => {
+  const range = jobs.build.steps.find((step) => step.id === 'range').run.split('scan_dir=')[0]
+  const preview = jobs.build.steps.find((step) => step.run?.includes('check:affected --plan'))
+  expect(preview.run).toContain('range=(--full)')
+  expect(preview.run).toContain('range=(--base="$BASE_SHA" --head=HEAD)')
+  const lint = jobs.build.steps.find((step) => step.run?.includes('nx affected -t lint'))
+  expect(lint.run).toContain('nx run-many -t lint')
+  expect(lint.env.FULL).toBe('${{ steps.impact.outputs.full }}')
+  expect(preview.env.BASE_SHA).toBe('${{ steps.range.outputs.base }}')
+  const run = (base, file) =>
+    execFileSync(
+      'bash',
+      [
+        '-c',
+        `
+    set -eu
+    dir=$(mktemp -d)
+    trap 'rm -rf -- "$dir"' EXIT
+    cd "$dir"
+    git init -q
+    git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm base --allow-empty
+    mkdir -p "$(dirname "$FILE")"
+    echo change > "$FILE"
+    git add -- "$FILE"
+    git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm change
+    if [[ "$BASE_SHA" == valid ]]; then BASE_SHA=$(git rev-parse HEAD^); fi
+    ${range}
+    cat "$GITHUB_OUTPUT"
+  `,
+      ],
+      {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, GITHUB_OUTPUT: 'result', BASE_SHA: base, FILE: file },
+      },
+    )
+  expect(run('valid', 'README.md')).toContain('consumers=false')
+  for (const file of [
+    'apps/web/project.json',
+    'nx.json',
+    'tooling/maintainers/workspace-build.mjs',
+  ])
+    expect(run('valid', file)).toContain('consumers=true')
+  for (const base of ['', 'invalid', '0'.repeat(40), 'f'.repeat(40)])
+    expect(run(base, 'README.md')).toContain('base=\nconsumers=true')
 })

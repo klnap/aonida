@@ -13,7 +13,7 @@ import { developmentChangeRequiresWorkerRestart, invalidateDevelopmentHostAfterF
 import { describeParser, fieldCatalog, installedVersion } from './application/cli-discovery.js'
 import { discoverFeatures, featureDiagnostic, registeredModuleRoots, writeFeatureManifest, writeFeatureManifestTo } from './application/feature-discovery.js'
 import { catalogDiagnostic, mergeDashboardDefaults, writeTranslationCatalogs, type DashboardDefaults } from './application/translation-catalogs.js'
-import { ConfigurationError } from './errors.js'
+import { ConfigurationError, OperationError } from './errors.js'
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -37,9 +37,14 @@ const commands = [
   'start               Start the built application behind an HTTPS reverse proxy.',
   'config:validate    Validate app.config.ts without connecting to PostgreSQL.',
   'auth:reset-password <email>  Recover a credential locally using password input on stdin.',
+  'capabilities        List installed capabilities and examples.',
+  'components list     List reusable controls.',
+  'docs search <term>  Search installed guidance.',
+  'examples search <term>  Search public examples.',
   'app:info            Inspect configured models, modules, and provider capabilities.',
   'model:create <name> [--apply revision]  Preview or create a model.',
   'module:create <name> [--move model] [--apply revision]  Preview or create a module.',
+  'seed [--list] | seed <name> --plan [--seed integer]  List or preview local fixture scenarios without writing.',
   'models              List compiled models.',
   'models:list         Alias for models.',
   'models:inspect <model> [--field path|--storage|--indexes|--relationships|--encryption|--database]  Inspect compiled storage.',
@@ -72,12 +77,15 @@ if (argv[0] === 'models:list') argv[0] = 'models'
 if (argv[0] === 'search' && ['status', 'reindex'].includes(argv[1] ?? '')) argv.splice(0, 2, 'search:' + argv[1])
 const resultFile = process.env.AONIDA_CLI_RESULT
 delete process.env.AONIDA_CLI_RESULT
+const preflight = argv[0] === 'config:validate' && process.env.AONIDA_DEV_PREFLIGHT === '1'
+delete process.env.AONIDA_DEV_PREFLIGHT
 let phase: 'configuration' | 'startup' | 'dashboard' = 'configuration'
 const watchWorker = argv[0] === '__dev-worker'
 const reloadFacades = 76
 const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
-const jsonCommands = new Set(['model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
+const offlineCommands = ['capabilities', 'components', 'docs', 'examples']
+const jsonCommands = new Set([...offlineCommands, 'seed', 'model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
 const jsonOutput = !watchWorker && argv[0] !== 'management' && (suggestedCommand || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
 const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
@@ -104,7 +112,28 @@ async function run(): Promise<number> {
     return 0
   }
   if (suggestedCommand) throw commandFailure(`Unknown command. Did you mean "${suggestedCommand}"?`)
+  if (offlineCommands.includes(command)) {
+    const { discoverOffline } = await import('./application/offline-search.js')
+    const report = await discoverOffline(command, argv.slice(1), await installedVersion())
+    if (jsonOutput) present(report, 'Catalogue')
+    else if (!report.results.length) console.log(report.status)
+    else for (const entry of report.results) {
+      const availability = entry.availability
+      const status = availability && [
+        'Registration: ' + availability.registration,
+        'Readiness: ' + availability.readiness,
+        availability.reason,
+      ].join('\n')
+      console.log([entry.title, entry.guidance, entry.summary, status, entry.example].filter(Boolean).join('\n') + '\n')
+    }
+    return report.status === 'ok' || report.status === 'no_matches' ? 0 : 1
+  }
   if (jsonOutput && argv.filter(value => value === '--json').length > 1) throw commandFailure('Specify --json only once.')
+  if (command === 'seed') {
+    const { inspectSeeds } = await import('./testing/seed-plan.js')
+    present(await inspectSeeds(root, args.slice(1), commandFailure), 'Seed scenarios')
+    return 0
+  }
   if (command === 'model:create' || command === 'module:create') {
     const flags = [...extra]
     const move = flags[0] === '--move' ? (flags.shift(), flags.shift() ?? '') : undefined
@@ -207,9 +236,12 @@ async function run(): Promise<number> {
   const discoveryCommand = ['config:validate', 'app:info', 'types:generate', 'build'].includes(command) || watchWorker
   const features = discoveryCommand ? await discoverFeatures({ root, source, config }) : undefined
   if (command === 'build') compileAppSchema(config)
-  const defaults: DashboardDefaults = features ? await writeTranslationCatalogs(root, features) : {}
+  // The supervisor discards this directory even if a candidate is killed mid-write.
+  // Only a serving worker may publish a development manifest and catalogs.
+  const artifactRoot = preflight && resultFile ? dirname(resultFile) : root
+  const defaults: DashboardDefaults = features ? await writeTranslationCatalogs(artifactRoot, features) : {}
   if (features && command !== 'build') {
-    await writeFeatureManifest(root, features.manifest)
+    await writeFeatureManifest(artifactRoot, features.manifest)
   }
   const authChecks = ['config:validate', 'app:info', 'doctor'].includes(command ?? '')
     ? [authenticationSecretCheck(config.authentication?.secret, process.env.NODE_ENV === 'production')] : []
@@ -256,6 +288,26 @@ async function run(): Promise<number> {
   }
   if (command === 'config:validate') {
     const schema = compileAppSchema(config)
+    // Only the supervisor's private candidate may consult the live schema.
+    if (preflight && (schema.models.length || schema.owners?.length)) {
+      const migration = migrationOptions(config, root)
+      if (schema.owners?.length) {
+        const database = await postgres({ url: migration.url, maintenance: true, migrations: { folder: migration.folder } })
+          .initialize(schema, config.encryption && protection(config.encryption))
+        try {
+          const status = await database.operations!.migrationStatus()
+          if (status.state !== 'up-to-date')
+            throw new OperationError('DATABASE_MIGRATION_ERROR', 'Review registered migration owners before reloading.')
+        } finally { await database.close() }
+      }
+      const { compilePostgresSchema } = await import('./database/postgres/schema.js')
+      const { modelOwner } = await import('./database/postgres/registered-owners.js')
+      const { planSchema } = await import('./database/postgres/migrations.js')
+      const physical = compilePostgresSchema(schema, { includeRetainedModels: true })
+      const models = physical.models.filter(entry => !modelOwner(schema, entry.model.id))
+      if (models.length && (await planSchema({ url: migration.url, schema: { models } }, 'public', physical)).length)
+        throw new OperationError('DATABASE_MIGRATION_ERROR', 'Review and apply the pending model migration before reloading.')
+    }
     present({ development: await developmentStatus(root), checks: [...authChecks, ...moduleDependencyChecks(diagnosticModules), diagnosticCheck('configuration', 'healthy', `Configuration is valid; ${schema.models.length} models and ${activeModules.length} custom modules compiled.`)] }, 'Configuration')
     return 0
   }
@@ -399,6 +451,7 @@ async function run(): Promise<number> {
     }
   }
   if (command === 'doctor') {
+    const { referenceIndexProbe, searchRequested } = await import('./application/app-services.js')
     const schema = compileAppSchema(config)
     const migration = migrationOptions(config, root)
     const database = await postgres({ url: migration.url, maintenance: true, migrations: { folder: migration.folder },
@@ -420,6 +473,8 @@ async function run(): Promise<number> {
       const storagePurposes = [...new Set(['default', 'media', ...Object.keys(config.providers?.storage ?? {})])].sort()
       const report = await collectDiagnostics({
         database,
+        referenceIndexes: referenceIndexProbe(schema, database),
+        searchRequested: searchRequested(config),
         storageConfigured: true,
         storagePurposes,
         translationConfigured: config.providers?.translation !== undefined,
@@ -427,6 +482,8 @@ async function run(): Promise<number> {
         mediaProcessingConfigured: config.media?.serverProcessor !== undefined,
         uploadTransportConfigured: config.providers?.upload !== undefined,
         registeredModules: activeModules.length,
+        registeredJobs: [...diagnosticModules.flatMap(module => (module.jobs ?? []).map(job => job.name)),
+          'cms.publication.execute', 'cms.content-release.execute'],
         moduleChecks: moduleDependencyChecks(diagnosticModules),
         registeredWorkflows: activeModules.flatMap(module => module.workflows ?? []).length ?? 0,
         importExportConfigured: activeModules.some(module => module.initializeImportExport !== undefined) ?? false,
@@ -752,7 +809,7 @@ async function watchDevelopment(): Promise<number> {
       directory = await mkdtemp(join(tmpdir(), 'aonida-dev-candidate-'))
       const resultFile = join(directory, 'result.json')
       if (stop.signal.aborted || requested !== candidate) return
-      const environment: NodeJS.ProcessEnv = { ...process.env, AONIDA_CLI_RESULT: resultFile }
+      const environment: NodeJS.ProcessEnv = { ...process.env, AONIDA_CLI_RESULT: resultFile, AONIDA_DEV_PREFLIGHT: '1' }
       delete environment.AONIDA_DEV_SUPERVISOR
       const validation = Bun.spawn([process.execPath, fileURLToPath(import.meta.url), 'config:validate', '--json'], {
         cwd: root, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', env: environment,

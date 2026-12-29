@@ -126,12 +126,13 @@ const schemas: Record<string, Schema> = {
   PublicationScheduleResponse: envelope({ schedule: ref('PublicationSchedule') }),
   ContentRelease: obj({ id: str, name: str, description: str, status: str, entries: list({ type: 'object', additionalProperties: true }), scheduledAt: str, timeZone: str, executionId: str, createdBy: str, failure: json, result: json, history: list({ type: 'object', additionalProperties: true }), version: int, createdAt: str, updatedAt: str, execution: ref('JobExecution') }, ['id', 'name', 'status', 'entries', 'createdBy', 'version', 'createdAt', 'updatedAt']),
   ContentReleasesResponse: envelope(paginated(ref('ContentRelease'))),
-  ContentReleaseResponse: envelope({ release: ref('ContentRelease'), review: obj({ ready: bool, issues: list(str) }, ['ready', 'issues']) }, ['contractVersion', 'release']),
+  ContentReleaseFinding: obj({ model: str, documentId: str, scope: { enum: ['shared', 'localized'] }, locale: str, field: str, code: str, severity: { enum: ['blocking', 'warning', 'info'] }, message: str }, ['model', 'documentId', 'scope', 'field', 'code', 'severity', 'message']),
+  ContentReleaseResponse: envelope({ release: ref('ContentRelease'), review: obj({ ready: bool, issues: list(str), findings: list(ref('ContentReleaseFinding')) }, ['ready', 'issues']) }, ['contractVersion', 'release']),
   ScheduleResponse: envelope({ schedule: ref('JobSchedule') }),
   ScheduleUpdateResponse: envelope({ changed: bool }),
   ImportExportInspectionResponse: envelope({ format: { enum: ['json', 'csv', 'xlsx'] }, headers: list(str), worksheets: list(str), items: int, preview: list({ type: 'object', additionalProperties: true }) }, ['contractVersion', 'format', 'items', 'preview']),
   ImportExportIssue: obj({ item: int, path: str, code: str, severity: { enum: ['error', 'warning'] }, message: str }, ['item', 'code', 'severity', 'message']),
-  ImportValidationResponse: envelope({ total: int, valid: int, invalid: int, warnings: int, creates: int, updates: int, issues: list(ref('ImportExportIssue')), schemaFingerprint: str }),
+  ImportValidationResponse: envelope({ total: int, valid: int, invalid: int, warnings: int, creates: int, updates: int, issues: list(ref('ImportExportIssue')), schemaFingerprint: str, reviewId: str }, ['contractVersion', 'total', 'valid', 'invalid', 'warnings', 'creates', 'updates', 'issues', 'schemaFingerprint']),
   ImportResultResponse: envelope({ total: int, processed: int, created: int, updated: int, failed: int, unknown: int, cancelled: bool, items: list({ type: 'object', additionalProperties: true }) }),
   LocalesResponse: envelope({ defaultLocale: str, locales: list(ref('ContentLocale')) }, ['contractVersion', 'locales']),
   LocaleResponse: envelope({ locale: ref('ContentLocale') }),
@@ -229,8 +230,10 @@ export function managementOpenApi(business?: import('../models/registry.js').Mod
       description: 'Strong ETag from the matching working document GET. Requires access to read that draft. Weak tags and * do not authorize a write.' })
     const upload = operation.id === 'uploadMediaFile' || operation.id === 'createMediaRendition'
     const status = String(operation.status ?? 200)
+    const reviewFields = operation.id === 'validateImport' ? { reviewItems: str }
+      : operation.id === 'importContent' || operation.id === 'queueContentImport' ? { reviewId: str } : {}
     const requestBody = operation.multipartBody
-      ? { required: true, content: { 'multipart/form-data': { schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' }, ...(operation.input ? { config: ref(`${operation.input[0]!.toUpperCase()}${operation.input.slice(1)}Input`) } : {}) }, required: ['file', ...(operation.input ? ['config'] : [])], additionalProperties: false } } } }
+      ? { required: true, content: { 'multipart/form-data': { schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' }, ...reviewFields, ...(operation.input ? { config: ref(`${operation.input[0]!.toUpperCase()}${operation.input.slice(1)}Input`) } : {}) }, required: ['file', ...(operation.input ? ['config'] : [])], additionalProperties: false } } } }
       : operation.input ? { required: true, content: { 'application/json': { schema: ref(`${operation.input[0]!.toUpperCase()}${operation.input.slice(1)}Input`) } } }
       : upload ? { required: operation.id !== 'createMediaRendition', content: { '*/*': { schema: { type: 'string', contentEncoding: 'binary' } } } } : undefined
     const content = operation.response === 'binary'

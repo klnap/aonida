@@ -1,10 +1,11 @@
+import { predicateFields } from 'aonida/models/predicate-input'
 import { OperationError } from 'aonida/errors'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import type { CompiledField, CompiledModel } from 'aonida/models/schema'
 import type { DatabaseOperations } from 'aonida/database'
 import type { ReleaseRow } from 'aonida/database/postgres/document-source'
 import { canManagePublication, permissionSegment } from '../../auth/field-access.js'
-import { effectiveModelLocales, localeChains } from '../../localization/localization.js'
+import { canonicalLocaleCode, effectiveModelLocales, localeChains } from '../../localization/localization.js'
 import type { FindInput, OperationContext, Where } from '../types.js'
 
 function unavailable(): never {
@@ -36,10 +37,8 @@ export function previewAccess(model: CompiledModel, models: readonly CompiledMod
   return auth
 }
 
-function hasStatus(where?: Where): boolean {
-  if (!where) return false
-  return Object.keys(where).some(key => key.startsWith('$')) ||
-    [where.and, where.or].some(items => Array.isArray(items) && items.some(item => hasStatus(item)))
+function hasStatus(model: CompiledModel, where?: Where): boolean {
+  return !!where && [...predicateFields(where, model.fields.some(field => field.name === 'not'))].some(([key]) => key.startsWith('$'))
 }
 
 export async function previewPlan(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput, model: CompiledModel) {
@@ -49,7 +48,7 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
     perspective.fallback !== undefined && typeof perspective.fallback !== 'boolean' ||
     !Number.isInteger(perspective.depth ?? 0) || (perspective.depth ?? 0) < 0 || (perspective.depth ?? 0) > 3 ||
     input.search !== undefined || input.stage === 'draft' || input.publication || input.translation || input.allLocales ||
-    hasStatus(input.where) || !model.publishing)
+    hasStatus(model, input.where) || !model.publishing)
     throw new OperationError('QUERY_VALIDATION_ERROR', 'Unsupported release perspective query.')
   const auth = previewAccess(model, models, input.context)
   if (!auth.superAdmin && (!auth.permissions.includes('publication:publish') ||
@@ -74,7 +73,10 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
     if (entry.revisionIds && (entry.operation !== 'publish' || entry.revisionIds.length !== locales.length || !target.lifecycle.revisions)) unavailable()
     const rows = byModel.get(target.id) ?? []
     const enabled = state && target.localization !== 'none' ? effectiveModelLocales(target, state) : []
-    for (const [index, locale] of locales.entries()) {
+    for (const [index, storedLocale] of locales.entries()) {
+      let locale: string | null
+      try { locale = storedLocale === null ? null : canonicalLocaleCode(storedLocale) }
+      catch { unavailable() }
       const key = target.id + '/' + entry.documentId
       const shared = index === 0 && entry.includeShared && entry.operation === 'publish'
       if (visited.has(key + '/' + locale) || shared && parents.has(key) || visited.size >= 500 ||

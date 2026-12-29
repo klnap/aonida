@@ -129,25 +129,17 @@ export function ContentReleasesSettings() {
         const reviewIssues = [...result.review.issues]
         const comparisons: RevisionChange[] = []
         const seen = new Set<string>()
-        for (const entry of release.entries) {
+        setChanges([]); setReviewed(false); setIssues(reviewIssues)
+        if (!result.review.ready) return
+        for (const entry of result.release.entries) {
           const model = models.find(item => item.id === entry.model)
           if (!model) continue
           const locales: readonly (string | undefined)[] = entry.locales.length ? entry.locales : [undefined]
           let sharedCompared = false
           for (const locale of locales) {
-            const [working, published] = await Promise.all([
-              client.getDocument(entry.model, entry.documentId, locale),
-              client.getDocument(entry.model, entry.documentId, locale, undefined, 'published'),
-            ])
-            if (working.document?.version !== entry.expectedVersion) {
-              reviewIssues.push(`${entry.model}/${entry.documentId} changed after version ${entry.expectedVersion} was reviewed; current content is hidden until the release is updated.`)
-              continue
-            }
-            const localeIndex = locale ? entry.locales.indexOf(locale) : 0
-            const revisionId = localeIndex >= 0 ? entry.revisionIds?.[localeIndex] : undefined
-            const selectedRevision = revisionId ? await client.getRevision(entry.model, entry.documentId, revisionId) : undefined
-            const before = published.document ?? {}
-            const after = entry.operation === 'unpublish' ? {} : selectedRevision?.snapshot ?? working.document ?? {}
+            const projection = await client.releasePreview(entry.model, entry.documentId, result.release.id, result.release.version, locale)
+            const before = projection.before ?? {}
+            const after = projection.after ?? {}
             const scopes: RevisionScope[] = model.localization === 'none' ? [{ key: '' }] : [
               ...(entry.includeShared && !sharedCompared ? [{ key: '', shared: true }] : []),
               ...(locale ? [{ key: '', locale }] : []),

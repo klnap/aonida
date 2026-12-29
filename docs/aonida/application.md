@@ -203,6 +203,39 @@ const draft = await api.create({ model: 'article', data: { title: 'First post' }
 
 A nonempty `select` returns the requested top-level fields after authorization. Omit it or use `{}` to keep the full authorized result. Retain the inferred config type when passing it to `createApp` for model-specific fields, filters and results.
 
+Compose reusable local filters with a typed helper. The plain filter object remains the value passed to `find` or `count`.
+
+```ts
+import { api, where } from 'aonida'
+
+const article = where('article')
+const current = article.and(
+  { title: { contains: 'Published' } },
+  article.or({ title: { contains: 'Aonida' } }, { title: { containsInsensitive: 'framework' } }),
+  article.not({ title: { eq: 'Archived' } }),
+)
+const page = await api.find({ model: 'article', where: current })
+```
+
+`where` uses the config merged into `RegisteredApplication`. In a module or isolated test without that app-level registration, use `whereFor<typeof config>()`. Both forms infer valid model fields and scalar operators. A model with a field named `not` keeps that field's condition type, so the helper does not expose unary negation for that model.
+
+## Aggregate document reads
+
+Use `ctx.documents.aggregate` inside a query operation to share the actor and read snapshot across measures. Outside an operation, pass `{ actor }` to `app.api.aggregate` or use the request-scoped `api.aggregate`.
+
+```ts
+const scope = { model: 'exhibit', where: { weight: { gte: 10 } } } as const
+const total = await ctx.documents.aggregate({ ...scope, aggregate: 'sum', field: 'amount' })
+const groups = await ctx.documents.aggregate({ ...scope, aggregate: 'count', dimension: 'material' })
+```
+
+Measures use all matching roots before pagination. They share the document list permission, model access rule, locale, stage, tags, search and release selection. The caller must be able to query each filter, dimension and measure field. Choose one locale for a localized model. Omit projections, sort, pagination and relationship expansion.
+
+- `count` takes no field. `countDistinct` counts distinct non-null scalar values. Both return zero for an empty selection.
+- `sum`, `avg`, `min` and `max` ignore nulls and return null without a value. Ordinary numbers use JavaScript numbers within the safe range. Decimal and big integer measures return PostgreSQL numeric text, including PostgreSQL's division scale and rounding for averages. Keep exact results as strings when serializing them.
+- Use stored top-level scalar fields. For currency or physical quantities, use one fixed currency or unit per numeric field. Composite money, measurement, encrypted, sensitive and computed fields are unavailable.
+- A dimension returns up to 100 `{ key, value }` buckets sorted by key with null first. Exact numeric keys are strings. A larger result fails without returning a partial list.
+
 ## Concurrent edits and recovery
 
 A write protects the whole source document while it reads, changes and indexes it. A competing edit can receive `REFERENCE_BUSY` even for another field or locale. A reference assignment also protects its target against deletion or unpublication. Independent edits may share a target. With Media enabled, ordinary non-upload updates and autosaves share the index lock. Asset lifecycle changes, deletion and index rebuilds still require exclusive access and can wait.
@@ -302,7 +335,7 @@ Use [native Workflows](workflows.md) for conditional business processes, transac
 
 Register `Job({ name: 'catalog.syncProducts', input: syncProductsSchema, run: async ({ input, app, ctx }) => { /* deferred work */ } })` in a module's `jobs`. The execution ID and idempotency key stay stable across retries. Each attempt receives its own attempt number, cancellation signal and progress reporter on `ctx`. It does not inherit the enqueueing transaction. Use `authorize` to recheck work initiated by a user.
 
-When `createApp` receives modules with literal job declarations, TypeScript checks job names and inputs for `enqueue`, `schedule`, `batch`, `chain` and `createSchedule`. Keep the inferred config type to retain those checks. A widened `App` or dynamic registry uses runtime validation. Execution results come from durable records and remain JSON values. A void handler completes with a null result. Check status before reading the result. A failed Job can carry partial output. The manual retry flag reflects the current registration, failed state and attempt budget. Check for external side effects even when retry is available.
+When `createApp` receives modules with literal job declarations, TypeScript checks job names and inputs for `enqueue`, `schedule`, `batch`, `chain` and `createSchedule`. Keep the inferred config type to retain those checks. A widened `App` or dynamic registry uses runtime validation. Execution results come from durable records and remain JSON values. A void handler completes with a null result. Check status before reading the result. A failed Job can carry partial output. The manual retry flag reflects the current registration, failed state and attempt budget. A handler that ran but returned a value rejected by its registered result schema cannot be retried, because its effects may already have occurred. Check for external side effects even when retry is available.
 
 Set an optional integer `priority` from 0 to 10 on enqueue or schedule. The default is 0. Workers consider only due work. Each point moves the ordering time one minute earlier, so a new arrival cannot overtake eligible work more than ten minutes older. Equal priorities preserve scheduled time and execution ID order. Transactional enqueue uses the same bounds.
 
@@ -324,6 +357,16 @@ The HTTP Admin API and public Content API remain transport adapters with separat
 The built-in server and CLI worker share application startup, readiness, and shutdown. An admitted request carries its verified Actor and authorization decision within one execution scope. The Content API retains its public projections and credential grants. The job runner opens a fresh scope for each claimed attempt and checks that any recorded user is still active. Shutdown stops admitting work and settles in-flight handlers before closing database and authentication resources.
 
 Await asynchronous email, notification and locale calls before returning from a handler. App shutdown drains accepted calls and rejects new ones with `INVALID_OPERATION`. Provider code must settle its own requests. An interrupted send can have an unknown outcome, so check provider evidence before resending.
+
+### Changing a queued input
+
+Use a stable dotted job name for one owning module and operation. Put an explicit version in the input when its shape changes. For example, if the original `{ amount }` always meant cents, a strict legacy schema can convert it to `{ version: 2, cents: amount }`. Accept the current shape unchanged. Reject extra keys on the legacy branch so a payload with an unknown version cannot silently become a legacy one. Never infer units or authorization from missing fields.
+
+The input parser runs at enqueue and again on claim. Keep conversions deterministic, free of effects and safe to parse again. Deploy readers that understand both formats before enabling new writers. Drain older workers before storing values they cannot read, including values created by schedules. During rollback retain a compatible reader until queued, delayed and retryable executions using the new shape are reconciled.
+
+Workers claim only job names registered by their current modules. If an upgrade removes a handler, its queued and delayed executions remain durable and visible in the Jobs list without consuming attempts. A recurring schedule for that name stays at its due occurrence. Restore a compatible handler under the same owner and name, then inspect the existing execution and attempt history before using an authorized retry. Do not enqueue replacement work.
+
+A rejected input fails before the handler runs. After restoring compatible code, check the attempt history and use authorized retry on the existing execution if available. A failed result schema check happens after the handler ran and prevents manual retry. Reconcile committed effects directly before considering a new execution.
 
 ### Operating an App
 

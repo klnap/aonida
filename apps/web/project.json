@@ -1,0 +1,7 @@
+{
+  "tags": ["type:app"],
+  "targets": {
+    "lint": {}
+  },
+  "implicitDependencies": ["@aonida/playground"]
+}

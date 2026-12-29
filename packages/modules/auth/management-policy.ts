@@ -210,7 +210,7 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
       let where: Where | undefined
       try { where = url.searchParams.has('where') ? readWhere(url.searchParams.get('where')!) : undefined }
       catch { return { allowed: false, reason: 'The Secret Key query filter is invalid.' } }
-      if (where && [...whereFieldNames(where)].some(path => !isRoleQueryablePath(model.id, model.fields, path, grants))) return { allowed: false, reason: 'The Secret Key cannot filter by one or more fields.' }
+      if (where && [...whereFieldNames(where, model.fields)].some(path => !isRoleQueryablePath(model.id, model.fields, path, grants))) return { allowed: false, reason: 'The Secret Key cannot filter by one or more fields.' }
       const sort = url.searchParams.get('sort')?.split(',') ?? []
       if (sort.some(value => !isDocumentSortAllowed(model, value, grants))) {
         return { allowed: false, reason: 'The Secret Key cannot sort by one or more fields.' }

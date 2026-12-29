@@ -1,3 +1,4 @@
+import { checkPredicateInput, predicateFields } from 'aonida/models/predicate-input'
 import { canReadLocalComputation } from '../content/computation.js'
 import type { LocalizationWorkspace, Where } from '../content/types.js'
 import type { CompiledField, CompiledModel } from "aonida/models/schema"
@@ -228,12 +229,9 @@ export function forbiddenDocumentWriteField(model: CompiledModel, data: Readonly
   }
 }
 
-export function* whereFieldNames(where: Where): Generator<string> {
-  for (const [key, value] of Object.entries(where)) {
-    if ((key === 'and' || key === 'or') && Array.isArray(value)) {
-      for (const child of value) if (isRecord(child)) yield* whereFieldNames(child as Where)
-    } else yield key
-  }
+export function* whereFieldNames(where: Where, fields: readonly CompiledField[]): Generator<string> {
+  checkPredicateInput(where)
+  for (const [key] of predicateFields(where, fields.some(field => field.name === 'not'))) yield key
 }
 
 // A partial workspace cannot report completeness, drift or validation for hidden fields.

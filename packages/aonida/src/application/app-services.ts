@@ -49,7 +49,7 @@ import { cacheSettings } from '../providers/cache/coordinator.js'
 import { createContentCache } from '../../../modules/content/public/cache.js'
 import { createContentAPI } from "../../../modules/content/public/index.js"
 import type { ContentAPI } from "../../../modules/content/public/index.js"
-import { effectiveModelLocales } from "../../../modules/localization/localization.js"
+import { canonicalLocaleCode, effectiveModelLocales } from "../../../modules/localization/localization.js"
 import { initializeProject } from "../../../modules/localization/project.js"
 import { createTranslationAPI, validateTranslationConfig } from "../../../modules/localization/translation.js"
 import { checkReadiness, collectDiagnostics, moduleDependencyChecks } from '../execution/health.js'
@@ -314,6 +314,26 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   return { encryption, orderedModules, moduleRegistry, permissions, fields, blocks, richText, models, schema, userFields, notifications }
 }
 
+export function searchRequested(config: Pick<AppDefinition, 'models' | 'modules'>) {
+  return config.models.some(model => Boolean(model.search)) ||
+    Boolean(config.modules?.some(module => module.enabled !== false &&
+      (module.searchableFields?.length || module.models?.some(model => Boolean(model.search)))))
+}
+
+export function referenceIndexProbe(schema: CompiledSchema, database: DatabaseAdapter | undefined) {
+  const sources = schema.models.filter(source => schema.models.some(target => mayReference(source.fields, target.id)))
+  return async () => {
+    if (!sources.length) return { status: 'disabled' } as const
+    const integrity = database?.documents.integrity
+    if (!integrity) return { status: 'unavailable' } as const
+    for (const model of sources) {
+      if (!await integrity.referenceIndexReady(model.id, referenceIndexFingerprint(model)))
+        return { status: 'degraded', model: model.id } as const
+    }
+    return { status: 'healthy' } as const
+  }
+}
+
 export function compileAppSchema(config: Omit<AppDefinition, 'database'>): CompiledSchema {
   return compileAppDefinition(config).schema
 }
@@ -571,7 +591,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       input: args.input, ctx: args.ctx, get app() { return moduleLifecycle.view(module.name) },
     }), args.ctx.signal),
   })))
-  const contentReleases = createContentReleases({ contentOptions, api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: getDomainJobs })
+  const contentReleases = createContentReleases({ canonicalLocaleCode, contentOptions, api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: getDomainJobs })
   const workflowRuntime = createWorkflows({ runOwned, api, execution, accessManagement, permissions, modules: compiled.moduleRegistry,
     getApp: () => { if (!getApp) throw new OperationError('INVALID_CONFIG', 'Workflow needs an application host.'); return getApp() },
   },logger)
@@ -600,17 +620,10 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     return actor.id.replace(/^user:/, '')
   })
   let closing: Promise<void> | undefined
-  const referenceModels = schema.models.filter(source => schema.models.some(target => mayReference(source.fields, target.id)))
-  const health = { database, referenceIndexes: async () => {
-      if (referenceModels.length === 0) return 'disabled' as const
-      const integrity = database?.documents.integrity
-      if (!integrity) return 'incomplete' as const
-      for (const model of referenceModels) {
-        if (!await integrity.referenceIndexReady(model.id, referenceIndexFingerprint(model))) return 'incomplete' as const
-      }
-      return 'healthy' as const
-    }, storageConfigured: Object.keys(storage).length > 0, storagePurposes: Object.keys(storage), translationConfigured: config.providers?.translation !== undefined, emailDeliveryAvailable: email.deliveryAvailable,
+  const health = { database, searchRequested: searchRequested(config), referenceIndexes: referenceIndexProbe(schema, database),
+    storageConfigured: Object.keys(storage).length > 0, storagePurposes: Object.keys(storage), translationConfigured: config.providers?.translation !== undefined, emailDeliveryAvailable: email.deliveryAvailable,
     mediaProcessingConfigured: config.media?.serverProcessor !== undefined, uploadTransportConfigured: config.providers?.upload !== undefined, registeredModules: orderedModules.length,
+    registeredJobs: [...registeredJobs, ...importExportJobs, ...reservedJobs].map(job => job.name),
     moduleChecks: moduleDependencyChecks(orderedModules),
     registeredWorkflows: orderedModules.flatMap(module => module.workflows ?? []).length,
     importExportConfigured: importExport !== undefined, backgroundImportExportConfigured: importExportBackground !== undefined }

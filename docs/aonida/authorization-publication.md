@@ -279,6 +279,6 @@ Other open clients see changes on refetch, without push or polling.
 
 A standard installation uses PostgreSQL, the existing application pool, Node-compatible crypto and the platform build of `@node-rs/argon2`. No OAuth packages, shared cache or background service are needed for login, recovery, password screening, API keys or local MCP. Set `AONIDA_AUTH_SECRET` or configure `authentication.secret`. See [the upgrade instructions](installation.md#upgrading-the-session-secret-setting).
 
-Remote MCP is unavailable. Remove the `remoteMcp` setting and use local MCP over stdio with a scoped Management API credential. Remote access requires a separately approved authorization design.
+Remote MCP is unsupported. An existing `remoteMcp` setting is rejected during configuration validation and prevents application startup. Remove it when upgrading. Historical OAuth clients, consents and tokens cannot authorize new work. Use local MCP over stdio with a scoped Management API Secret Key in `AONIDA_API_KEY` and the explicit loopback application URL in `AONIDA_URL`. The Management API checks current authorization for each call. Tool discovery grants no permissions.
 
 The authentication logger samples the first and every 256th occurrence of each fixed event per instance. Compare `identity.loaded`, `identity.reused` and `identity.denied` with `grants.hit`, `grants.compiled` and `grants.bypassed`. Check `hash.queued`, `hash.saturated` and `rate.denied` for pressure. Samples carry counts without identifiers. Use the audit trail for individual administrative changes.

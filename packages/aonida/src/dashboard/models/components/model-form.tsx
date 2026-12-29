@@ -1,3 +1,4 @@
+import { SlugControl } from './slug-control.js'
 import { EditorTitle } from './editor-title.js'
 import { ViewRegion } from '../view-regions.js'
 import { Composer, FieldContent } from "../composer.js"
@@ -5,9 +6,9 @@ import { EditorState as FormScope, FieldState } from "../view-state.js"
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { GlossaryHints } from './glossary-hints.js'
 import { FieldEditing, patchPaths } from './field-editing.js'
-import { EditorSaveInspector, saveObservations, autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
+import { EditorRuleInspector, EditorRuleTrace, EditorSaveInspector, advanceOptionRequest, isCurrentOptionRequest, ruleObservations, saveObservations, autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
-import { useModelContributions } from '../../extensions/model-contributions.js'
+import { useModelContributions, useOptionalModelContributions } from '../../extensions/model-contributions.js'
 import { ExtensionPoint, InjectionZone, Slot } from '../../extensions/injection-zone.js'
 import { ExtensionScope, TargetRendererContext } from '../../extensions/scope.js'
 import { Page } from '../../layouts/page.js'
@@ -70,8 +71,8 @@ import { EditorialGrid, EditorialGridCell } from '../../components/editorial-gri
 import { TranslationCell } from './translation-cell.js'
 import { LocaleLabel, groupedLocales, localeName } from '../../components/locale-label.js'
 import { allLocaleOption } from '../../workspace/locale-scope.js'
-import { DocumentNavigation, EditorialFields, editorialField, revealEditorialField } from './editorial-navigation.js'
-import type { EditorialFilter } from './editorial-navigation.js'
+import { DocumentNavigation, EditorialFields, editorialField, mediaOccurrenceTargetMatches, nearestEditorialField, revealEditorialField, scheduleEditorialReveal } from './editorial-navigation.js'
+import type { EditorialFilter, MediaOccurrenceDestination } from './editorial-navigation.js'
 import type { RevisionChange, RevisionScope } from '@aonida/modules/content/dashboard/revision-review.js'
 import { discardRecovery, listRecovery, recoveryChanges, recoveryScope, storeRecovery } from './draft-recovery.js'
 import type { DraftRecovery } from './draft-recovery.js'
@@ -144,23 +145,24 @@ function orderedFields(fields: readonly DashboardField[]): DashboardField[] {
   ).map(item => item.field)
 }
 
-function renderAdminFields(fields: readonly DashboardField[], renderField: (field: DashboardField) => ReactNode, level: 'h3' | 'h4' = 'h3'): ReactNode[] {
+function renderAdminFields(fields: readonly DashboardField[], renderField: (field: DashboardField) => ReactNode, level: 'h3' | 'h4' = 'h3',
+  fieldKey: (field: DashboardField) => string = field => field.path): ReactNode[] {
   const groups: { key: string; section?: NonNullable<DashboardField['admin']>['section']; fields: DashboardField[] }[] = []
   for (const field of orderedFields(fields)) {
     const section = field.admin?.section
     if (!section) {
-      groups.push({ key: `field:${field.path}`, fields: [field] })
+      groups.push({ key: `field:${fieldKey(field)}`, fields: [field] })
       continue
     }
     const previous = groups.at(-1)
     if (previous?.section?.id === section.id) {
       previous.fields.push(field)
     } else {
-      groups.push({ key: `section:${section.id}:${field.path}`, section, fields: [field] })
+      groups.push({ key: `section:${section.id}:${fieldKey(field)}`, section, fields: [field] })
     }
   }
   return groups.map(group => {
-    if (!group.section) return <Fragment key={group.key}>{group.fields.map(field => <Fragment key={field.path}>{renderField(field)}</Fragment>)}</Fragment>
+    if (!group.section) return <Fragment key={group.key}>{group.fields.map(field => <Fragment key={fieldKey(field)}>{renderField(field)}</Fragment>)}</Fragment>
     const SectionHeading = level
     const headingId = `editor-section-${group.section.id}-${group.fields[0]?.path.replace(/[^A-Za-z0-9_-]/g, '-') ?? 'fields'}`
     return <section key={group.key} data-editorial-section data-editorial-outline-key={`section:${group.section.id}:${group.fields[0]?.path ?? ''}`}
@@ -175,7 +177,7 @@ function renderAdminFields(fields: readonly DashboardField[], renderField: (fiel
         </summary>
         <div className="mt-3 grid min-w-0 gap-3">
           {group.section.description && <Text size="small" className="text-ui-fg-subtle">{group.section.description}</Text>}
-          {group.fields.map(field => <Fragment key={field.path}>{renderField(field)}</Fragment>)}
+          {group.fields.map(field => <Fragment key={fieldKey(field)}>{renderField(field)}</Fragment>)}
         </div>
       </details>
     </section>
@@ -436,7 +438,7 @@ export function DocumentEditor(props: {
   const [filters, setFilters] = useState<WorkspaceFilters>(defaultWorkspaceFilters)
   const editorialFilter = filters.fields ?? 'all'
   const setEditorialFilter = (fields: EditorialFilter) => setFilters(previous => ({ ...previous, fields }))
-  const [fieldDestination, setFieldDestination] = useState<{ key: string }>()
+  const [fieldDestination, setFieldDestination] = useState<{ key: string; mediaTarget?: MediaOccurrenceDestination }>()
   const [activeField, setActiveField] = useState<string>()
   const [activeTab, setActiveTab] = useState(props.model.admin?.tabs?.[0]?.id ?? '__general')
   const hash = useLocation({ select: ({ href }) => {
@@ -448,17 +450,27 @@ export function DocumentEditor(props: {
     if (props.onCloseGuard || !hash.startsWith('field=')) return
     try {
       setFilters(defaultWorkspaceFilters)
-      const identity: unknown = JSON.parse(decodeURIComponent(hash.slice(6)))
+      const parameters = new URLSearchParams(hash)
+      const identity: unknown = JSON.parse(parameters.get('field') ?? '')
       if (!Array.isArray(identity) || identity.length < 2 ||
           (identity[0] !== null && typeof identity[0] !== 'string') ||
           !identity.slice(1).every(part => typeof part === 'string' && part.length > 0)) {
         throw new Error('Invalid field identity')
       }
+      let mediaTarget: MediaOccurrenceDestination | undefined
+      const encodedMedia = parameters.get('media')
+      if (encodedMedia !== null) {
+        const target: unknown = JSON.parse(encodedMedia)
+        if (!Array.isArray(target) || target.length !== 3 ||
+            !target.every(part => typeof part === 'string' && part.length > 0 && part.length <= 160) ||
+            (target[2] !== 'asset' && target[2] !== 'poster')) throw new Error('Invalid media target')
+        mediaTarget = { model: target[0] as string, id: target[1] as string, kind: target[2] }
+      }
       const key = JSON.stringify(identity)
-      const target = formElement.current && editorialField(formElement.current, key)
+      const target = formElement.current && (editorialField(formElement.current, key) ?? nearestEditorialField(formElement.current, key))
       const tab = target?.closest<HTMLElement>('[data-editorial-tab-panel]')?.dataset.editorialTabPanel
       if (tab) setActiveTab(tab)
-      setFieldDestination({ key })
+      setFieldDestination({ key, ...(mediaTarget ? { mediaTarget } : {}) })
     } catch { dashboardToast.info(uiMessage('editor.document.invalidFieldLink')) }
   }, [hash, props.document.id, props.onCloseGuard])
   useEffect(() => {
@@ -467,13 +479,26 @@ export function DocumentEditor(props: {
       preferences.setOutlineOpen(false)
       return
     }
-    const frame = requestAnimationFrame(() => {
-      const field = formElement.current && editorialField(formElement.current, fieldDestination.key)
-      if (field && revealEditorialField(field)) setActiveField(fieldDestination.key)
-      else dashboardToast.info(uiMessage('editor.document.unavailableField'))
+    const reveal = () => {
+      const root = formElement.current
+      const field = root && editorialField(root, fieldDestination.key)
+      const mediaMatches = !fieldDestination.mediaTarget || field && mediaOccurrenceTargetMatches(field, fieldDestination.mediaTarget)
+      if (field && mediaMatches && revealEditorialField(field)) setActiveField(fieldDestination.key)
+      else {
+        const fallback = root && nearestEditorialField(root, fieldDestination.key)
+        const fallbackTab = fallback?.closest<HTMLElement>('[data-editorial-tab-panel]')?.dataset.editorialTabPanel
+        if (fallbackTab && fallbackTab !== activeTab) {
+          setActiveTab(fallbackTab)
+          return
+        }
+        if (fieldDestination.mediaTarget) dashboardToast.info(uiMessage('editor.document.unavailableField'))
+        if (fallback && revealEditorialField(fallback, 'center', 'container')) {
+          setActiveField(fallback.dataset.editorialField)
+        } else if (!fieldDestination.mediaTarget) dashboardToast.info(uiMessage('editor.document.unavailableField'))
+      }
       setFieldDestination(undefined)
-    })
-    return () => cancelAnimationFrame(frame)
+    }
+    return scheduleEditorialReveal(formElement.current, fieldDestination.key, reveal)
   }, [fieldDestination, navigationOpen, activeTab])
   const openField = (key: string, keepOutlineOpen = false) => {
     let targetLocale: string | undefined
@@ -587,6 +612,9 @@ export function DocumentEditor(props: {
   const trace = useMemo(() => import.meta.env?.DEV ? saveObservations() : undefined, [props.resetKey])
   const registerTrace = EditorSaveInspector ? use(EditorSaveInspector) : null
   useEffect(() => trace && registerTrace ? registerTrace(trace) : undefined, [registerTrace, trace])
+  const ruleTrace = useMemo(() => import.meta.env?.DEV ? ruleObservations() : undefined, [props.resetKey])
+  const registerRuleTrace = EditorRuleInspector ? use(EditorRuleInspector) : null
+  useEffect(() => ruleTrace && registerRuleTrace ? registerRuleTrace(ruleTrace) : undefined, [registerRuleTrace, ruleTrace])
   const conflictDetected = useRef(false)
   const unconfirmed = useRef(false)
   const applyingIdentity = useRef(false)
@@ -1466,7 +1494,7 @@ export function DocumentEditor(props: {
   const primaryAction = props.model.publishing ? publishAction : saveAction
 
   const zoneContext = { model: props.model.id, documentId: props.document.id, locale: props.locale, stage: commentStage, revision: props.document.version ?? 1, canWrite: !editingDisabled, view: props.singleton ? 'singleton' : 'document' }
-  return <EditorProvider store={editorStore}>
+  return <EditorRuleTrace.Provider value={ruleTrace}><EditorProvider store={editorStore}>
   <ExtensionScope {...zoneContext}>
   <TargetRendererContext.Provider value={target => {
     if (target === 'editor.publish') return reviewOpen ? null : publishAction
@@ -1782,7 +1810,7 @@ export function DocumentEditor(props: {
   </FieldFailures.Provider></ReferenceGalleries.Provider></GalleryFields.Provider></FormScope.Provider></FormProvider>
   </TargetRendererContext.Provider>
   </ExtensionScope>
-  </EditorProvider>
+  </EditorProvider></EditorRuleTrace.Provider>
 }
 
 function historyExcluded(field: DashboardField): boolean {
@@ -2551,6 +2579,9 @@ export function CreateDocumentForm(props: {
   onCreated(document: DashboardDocument): void | Promise<void>
 }) {
   const { t } = useTranslation('dashboard')
+  const ruleTrace = useMemo(() => import.meta.env?.DEV ? ruleObservations() : undefined, [props.model.id, props.locale])
+  const registerRuleTrace = EditorRuleInspector ? use(EditorRuleInspector) : null
+  useEffect(() => ruleTrace && registerRuleTrace ? registerRuleTrace(ruleTrace) : undefined, [registerRuleTrace, ruleTrace])
   const formId = useId()
   const formElement = useRef<HTMLFormElement>(null)
   const form = useForm<FieldValues>({ defaultValues: { ...initialModelValues(props.model), ...props.initialValues }, mode: 'onSubmit' })
@@ -2726,7 +2757,7 @@ export function CreateDocumentForm(props: {
       if (await prompt(t => ({ title: t('editor.document.discardValuesTitle'), description: modal.discardDescription ?? t('editor.document.noRelatedCreate'), confirmText: t('editor.document.discardValues'), confirmIcon: icons.action.discard, cancelText: t('editor.document.keepEditing'), variant: 'danger' }))) modal.dismiss()
     } finally { confirmingLeave.current = false }
   }
-  return <FormProvider {...form}><FormScope.Provider value={{ model: props.model, dirty: hasUnsavedValues(), readOnly: created !== undefined, locked: saving, submit: async () => { if (!saving && created === undefined && (!upload || file)) await submit() } }}><FieldFailures.Provider value={fieldFailures}>
+  return <EditorRuleTrace.Provider value={ruleTrace}><FormProvider {...form}><FormScope.Provider value={{ model: props.model, dirty: hasUnsavedValues(), readOnly: created !== undefined, locked: saving, submit: async () => { if (!saving && created === undefined && (!upload || file)) await submit() } }}><FieldFailures.Provider value={fieldFailures}>
     {modal ? <FocusModal open onOpenChange={open => { if (!open) void dismissModal() }}>
       <FocusModal.Content onCloseAutoFocus={modal.restoreFocus}>
         <FocusModal.Header>
@@ -2739,7 +2770,7 @@ export function CreateDocumentForm(props: {
         </FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal> : formContent}
-  </FieldFailures.Provider></FormScope.Provider></FormProvider>
+  </FieldFailures.Provider></FormScope.Provider></FormProvider></EditorRuleTrace.Provider>
 }
 
 // JSON fields retain invalid text locally until it can be parsed into form data.
@@ -2830,6 +2861,11 @@ function editorialPath(name: string, workspace: boolean, getValues: (path: strin
   })
 }
 
+export function editorialItemIdentity(localized: boolean, locale: string | undefined, path: readonly (string | null)[], child?: string): string | undefined {
+  if (path.includes(null)) return undefined
+  return JSON.stringify([localized ? locale ?? null : null, ...path, ...(child ? [child] : [])])
+}
+
 function EditorialField(props: FieldRendererProps & { editorial: NonNullable<ContextType<typeof EditorialFields>> }) {
   const { diffContent } = useModelContributions('content')
   const dashboardToast = useDashboardToast()
@@ -2837,9 +2873,11 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
   const { field, editorial } = props
   const { control, getValues } = useFormContext<FieldValues>()
   const name = field.name as Path<FieldValues>
-  const watchValue = ['empty', 'modified', 'unsaved'].includes(editorial.filter)
+  const media = useOptionalModelContributions('media')
+  const watchValue = field.type === 'assetUsage' || ['empty', 'modified', 'unsaved'].includes(editorial.filter)
   const watched = useWatch({ control, name, disabled: !watchValue })
   const value = watchValue ? getValues(name) : watched
+  const mediaUsage = field.type === 'assetUsage' ? media?.asUsage(value) : undefined
   const { errors } = useFormState({ control, name, exact: true })
   const path = editorialPath(field.name, editorial.workspace, getValues)
   const isStable = path.every(part => part && !part.startsWith('@new:'))
@@ -2856,6 +2894,8 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
     ).changes.length > 0) ||
     filter === 'shared' && !field.localized || filter === 'localized' && field.localized
   return <div data-editorial-field={key} data-editorial-label={label} data-editorial-form-path={field.name} data-editorial-invalid={hasError || undefined}
+    data-editorial-media-model={mediaUsage?.model} data-editorial-media-id={mediaUsage?.assetId}
+    data-editorial-poster-model={mediaUsage?.poster?.model} data-editorial-poster-id={mediaUsage?.poster?.assetId}
     data-editorial-search={[label, field.name, props.historyPath, field.description].filter(Boolean).join(' ')}
     tabIndex={key ? -1 : undefined} hidden={!visible || field.admin?.hidden === true}>
     <ActiveEditorTab.Provider value={activeTab && visible}>
@@ -2869,15 +2909,35 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
 
 function ConditionalField(props: FieldRendererProps) {
   const { t } = useTranslation('dashboard')
+  const ruleTrace = use(EditorRuleTrace)
   const scope = /^(translations\.l\d+|shared)\./.exec(props.field.name)?.[1] ?? ''
   const path = scope ? props.field.name.slice(scope.length + 1) : props.field.name
   const { condition, readOnly } = props.field.admin ?? {}
+  const readOnlyCondition = useMemo(() => typeof readOnly === 'object' ? { not: readOnly } : undefined, [readOnly])
   const checks: WorkspaceCondition[] = []
   if (condition) checks.push({ path, condition })
-  if (typeof readOnly === 'object') checks.push({ path, condition: { not: readOnly } })
+  if (readOnlyCondition) checks.push({ path, condition: readOnlyCondition })
   const unavailable = useUnavailableCondition(checks, scope, scope ? 'shared' : undefined)
   const requirement = props.field.requiredWhen
   const optional = useUnavailableCondition(requirement ? [{ path, condition: requirement }] : [], scope, scope ? 'shared' : undefined)
+  const visibilityResult = condition ? unavailable?.condition === condition ? 'hidden' : 'visible' : undefined
+  const requiredResult = requirement ? optional ? 'not-required' : 'required' : undefined
+  const readOnlyResult = readOnlyCondition ? unavailable?.condition === readOnlyCondition ? 'read-only' : 'editable' : undefined
+  const readOnlyRule = typeof readOnly === 'object' ? readOnly : undefined
+  const dependencies = JSON.stringify([condition && comparisons(condition).map(item => item.field), requirement && comparisons(requirement).map(item => item.field), readOnlyRule && comparisons(readOnlyRule).map(item => item.field)])
+  useEffect(() => {
+    if (!ruleTrace) return
+    const observations = [
+      condition && { kind: 'visibility' as const, rule: 'condition', result: visibilityResult!, dependencies: comparisons(condition).map(item => item.field) },
+      requirement && { kind: 'required' as const, rule: 'requiredWhen', result: requiredResult!, dependencies: comparisons(requirement).map(item => item.field) },
+      readOnlyCondition && { kind: 'readOnly' as const, rule: 'readOnly', result: readOnlyResult!, dependencies: comparisons(readOnlyRule!).map(item => item.field) },
+    ].filter((item): item is NonNullable<typeof item> => Boolean(item))
+    for (const observation of observations) ruleTrace.record({
+      path: props.field.path.replace(/\.\d+(?=\.|$)/g, '.[]'), kind: observation.kind,
+      owner: props.modelId, rule: observation.rule, dependencies: observation.dependencies,
+      result: observation.result,
+    })
+  }, [ruleTrace, props.field.path, props.modelId, condition, requirement, readOnlyCondition, visibilityResult, requiredResult, readOnlyResult, dependencies])
   if (condition && unavailable?.condition === condition) return <Text size="xsmall" className="py-2 text-ui-fg-subtle">
     {props.field.label ?? humanize(props.field.name)} · {props.field.admin?.conditionDescription ?? conditionExplanation(condition, t)}
   </Text>
@@ -3247,17 +3307,8 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
         {palette.length > 0 && <span className="text-xs text-ui-fg-subtle">{current || t('common.actions.blank')}</span>}
         {!field.required && <Button type="button" size="sm" variant="ghost" disabled={disabled || !current} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
       </div>
-    }} /> : field.type === 'slug' ? <Controller control={control} name={name} render={({ field: input }) => {
-      const sourceName = name.replace(/[^.]+$/, field.source!) as Path<FieldValues>
-      const generate = () => {
-        const source = getValues(sourceName)
-        if (typeof source === 'string') input.onChange(slugify(source))
-      }
-      return <div className="grid min-w-0 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-        <Input {...a11y} type="text" placeholder={placeholder} ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={typeof input.value === 'string' ? input.value : ''} onChange={input.onChange} />
-        <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={generate}>{t(input.value ? 'editor.fields.regenerateSlug' : 'editor.fields.generateSlug')}</Button>
-      </div>
-    }} /> : field.type === 'code' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
+    }} /> : field.type === 'slug' ? <SlugControl name={name} source={field.source}
+      inputProps={a11y} placeholder={placeholder} disabled={disabled} /> : field.type === 'code' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
       <Controller control={control} name={name} render={({ field: input }) => <CodeFieldControl value={input.value} language={field.language} disabled={disabled}
         inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur} onChange={input.onChange} />} />
     </Suspense> : field.type === 'markdown' ? <Controller control={control} name={name} render={({ field: input }) => {
@@ -3391,13 +3442,39 @@ function ContextualSelect({ field, source, client, disabled, modelId, locale, co
   const paths = useMemo(() => source.dependsOn.map(key => key.startsWith('$root.') ? key.slice(6)
     : [...field.name.split('.').slice(0, -1), key].join('.')), [field.name, source])
   const values = useWatch({ control, name: paths })
+  const ruleTrace = use(EditorRuleTrace)
+  const formSegments = field.name.split('.')
+  const rowIdPaths = formSegments.flatMap((part, index) => /^\d+$/.test(part) ? [`${formSegments.slice(0, index + 1).join('.')}.id`] : [])
+  const rowIds = useWatch({ control, name: rowIdPaths, disabled: rowIdPaths.length === 0 })
+  const rowIdentity = rowIds.flatMap(id => {
+    if (typeof id !== 'string') return []
+    return /^(?:itm|blk)_[0-9a-hjkmnp-tv-z]{26}$/.test(id) ||
+      /^new:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id) ? [id] : []
+  }).join('/') || undefined
+  const requestKey = JSON.stringify([locale, values, field.path, rowIdentity])
+  const request = useRef({ key: requestKey, fieldPath: field.path, rowIdentity: rowIdentity as string | undefined, generation: 0 })
+  request.current = advanceOptionRequest(request.current, requestKey, field.path, rowIdentity)
+  const generation = request.current.generation
   const ready = values.every(value => typeof value === 'boolean' || typeof value === 'number' ||
     typeof value === 'string' && value.length > 0)
   const [active, activate] = useState(false)
   const session = useQueryClient().getQueryData<DashboardBootstrap>(bootstrapKey)
   const choices = useQuery({
-    queryKey: ['dashboard', 'field-options', session?.sessionRow, session?.accessScope, modelId, source.path, locale, values],
-    queryFn: ({ signal }) => client.fieldOptions(modelId, source.path, values, locale, signal),
+    queryKey: ['dashboard', 'field-options', session?.sessionRow, session?.accessScope, modelId, source.path, locale, values, rowIdentity],
+    queryFn: async ({ signal }) => {
+      const observation = { path: field.path.replace(/\.\d+(?=\.|$)/g, '.[]'), kind: 'options' as const, owner: modelId,
+        rule: source.path, dependencies: source.dependsOn, ...(rowIdentity ? { rowIdentity } : {}) }
+      ruleTrace?.record({ ...observation, result: 'pending' })
+      try {
+        const result = await client.fieldOptions(modelId, source.path, values, locale, signal)
+        const discarded = signal.aborted || !isCurrentOptionRequest(request.current, generation, field.path, rowIdentity)
+        ruleTrace?.record({ ...observation, result: discarded ? 'discarded:stale' : 'accepted' })
+        return result
+      } catch (error) {
+        ruleTrace?.record({ ...observation, result: signal.aborted || !isCurrentOptionRequest(request.current, generation, field.path, rowIdentity) ? 'discarded:stale' : 'failed' })
+        throw error
+      }
+    },
     enabled: active && ready && !disabled, retry: false, gcTime: 0, refetchOnWindowFocus: false,
   })
   const items = choices.data ?? []
@@ -3866,10 +3943,13 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
       const itemLabel = labelItem(current, index)
       const itemHasError = hasValidationError(valueAt(errors, `${field.name}.${fieldIndex}`))
       const path = editorial ? editorialPath(`${field.name}.${fieldIndex}`, editorial.workspace, getValues) : []
-      const key = editorial && !path.includes(null) ? JSON.stringify([field.localized ? locale ?? null : null, ...path]) : undefined
+      const key = editorial ? editorialItemIdentity(field.localized, locale, path, attachment?.name) : undefined
+      const mediaUsage = attachment?.relationTo ? asUsage(current[attachment.name]) : undefined
       if (attachment?.relationTo) return <div data-editorial-item data-editorial-field={key} data-editorial-label={itemLabel}
+        data-editorial-media-model={mediaUsage?.model} data-editorial-media-id={mediaUsage?.assetId}
+        data-editorial-poster-model={mediaUsage?.poster?.model} data-editorial-poster-id={mediaUsage?.poster?.assetId}
         tabIndex={key ? -1 : undefined}>
-        <GalleryItem client={client} collection={attachment.relationTo} visualOnly usage={asUsage(current[attachment.name])}
+        <GalleryItem client={client} collection={attachment.relationTo} visualOnly usage={mediaUsage}
           fallbackLabel={itemLabel} grip={grip} index={fieldIndex} total={ids.length} disabled={disabled} busy={busy}
           selected={selection.has(id)} canRemove={canRemove(1)} onSelect={checked => selectItem(id, checked)}
           onMove={position => reorder(moveListItem(ids, fieldIndex, position))}
@@ -3894,13 +3974,16 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
       }}><Select.Trigger aria-label={t('editor.fields.blocks.type')}><Select.Value /></Select.Trigger><Select.Content>
         {[...blocks.values()].map(item => <Select.Item key={item.id} value={item.id}><span className="flex items-center gap-2"><BlockTypeIcon icon={item.icon} />{item.label?.trim() || humanize(item.id)}</span></Select.Item>)}
       </Select.Content></Select>
+      // ReorderableList keys the row by RHF identity. Keep slug mode with that row
+      // while its controller subscribes to the new indexed path.
+      const childKey = (child: DashboardField) => JSON.stringify([block?.id, child.name.slice(child.name.lastIndexOf('.') + 1)])
       const itemEditor = <>
         <input type="hidden" {...register(`${field.name}.${fieldIndex}.id`)} />
         {blockTypeControl}
-        {renderAdminFields(children.map(child => ({ ...child, name: `${field.name}.${fieldIndex}.${child.name}`, path: `${field.path}.${fieldIndex}.${child.name}` })), child => <FieldRenderer key={child.path}
+        {renderAdminFields(children.map(child => ({ ...child, name: `${field.name}.${fieldIndex}.${child.name}`, path: `${field.path}.${fieldIndex}.${child.name}` })), child => <FieldRenderer key={child.type === 'slug' ? childKey(child) : child.path}
           field={child}
           historyPath={children.find(original => original.name === child.name.slice(child.name.lastIndexOf('.') + 1))?.path ?? child.path}
-          disabled={disabled} modelId={modelId} client={client} locale={locale} localeMetadata={localeMetadata} onFieldHistory={onFieldHistory} comments={comments} />, 'h4')}
+          disabled={disabled} modelId={modelId} client={client} locale={locale} localeMetadata={localeMetadata} onFieldHistory={onFieldHistory} comments={comments} />, 'h4', childKey)}
       </>
       const focused = focusedItem === id
       return <>
@@ -4178,7 +4261,6 @@ function humanize(value: string): string {
   return leaf.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, char => char.toUpperCase())
 }
 function toLocalDateTime(value: string): string { const date = new Date(value); if (Number.isNaN(date.getTime())) return ''; const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000); return local.toISOString().slice(0, 16) }
-function slugify(value: string): string { return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') }
 function validationPath(error: unknown, root: string): string | undefined {
   const raw = error instanceof DashboardRequestError ? error.validation?.path ?? error.validationIssues[0]?.path : undefined
   return raw ? validationIssueFieldPath(raw, root) : undefined

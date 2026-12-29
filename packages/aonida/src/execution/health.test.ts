@@ -81,6 +81,29 @@ describe('shared runtime diagnostics', () => {
     expect(report.checks.find(item => item.capability === 'import-export')?.status).toBe('unknown')
   })
 
+  test('keeps provider declarations independent of database reachability', async () => {
+    const providers = {
+      storageConfigured: true, translationConfigured: true, emailDeliveryAvailable: true,
+      mediaProcessingConfigured: true, uploadTransportConfigured: false,
+    }
+    const offline = await collectDiagnostics({ ...providers, database: undefined })
+    const unavailable = await collectDiagnostics({
+      ...providers,
+      database: { operations: { ping: async () => { throw Error('private-error') } } } as never,
+    })
+    for (const report of [offline, unavailable]) {
+      expect(report.translation).toBe('configured')
+      for (const capability of ['storage', 'translation', 'email', 'media-processing']) {
+        expect(report.checks.filter(item => item.capability === capability)).toMatchObject([
+          { status: 'unknown', evidence: 'not-probed' },
+        ])
+      }
+      expect(report.checks.find(item => item.capability === 'upload-transport'))
+        .toMatchObject({ status: 'disabled', evidence: 'declared' })
+      expect(JSON.stringify(report)).not.toContain('private-error')
+    }
+  })
+
   test('reports optional processing and upload providers without probing them', async () => {
     const report = await collectDiagnostics({ database: undefined, storageConfigured: false, translationConfigured: false,
       mediaProcessingConfigured: true, uploadTransportConfigured: false })
@@ -109,6 +132,74 @@ describe('shared runtime diagnostics', () => {
     const report = await collectDiagnostics({ database, storageConfigured: false, translationConfigured: false })
     expect(report.checks.find(item => item.capability === 'queue')?.status).toBe('healthy')
     expect(report.checks.find(item => item.capability === 'worker')?.status).toBe('unknown')
+  })
+
+  test('keeps bounded probe timeouts isolated from database and unrelated checks', async () => {
+    const database = {
+      operations: {
+        ping: async () => undefined,
+        migrationStatus: async () => ({ state: 'up-to-date' as const }),
+      },
+      localization: { read: async () => ({ initialized: true, defaultLocale: 'en' }) },
+    } as never
+    const report = await collectDiagnostics({
+      database,
+      referenceIndexes: () => new Promise(() => {}),
+      storageConfigured: false,
+      translationConfigured: false,
+    })
+    expect(report.database).toBe('available')
+    expect(report.checks.find((item) => item.capability === 'references')).toMatchObject({
+      status: 'unavailable',
+      severity: 'error',
+    })
+    expect(report.checks.find((item) => item.capability === 'schema')?.status).toBe('healthy')
+    expect(report.checks.find((item) => item.capability === 'storage')?.status).toBe('disabled')
+  }, 10_000)
+
+  test('does not report prepared search as healthy while sources remain pending', async () => {
+    const database = {
+      operations: {
+        ping: async () => undefined,
+        searchStatus: async () => ({ prepared: true, ready: true, pending: 2 }),
+      },
+    } as never
+    const report = await collectDiagnostics({
+      database,
+      searchRequested: true,
+      storageConfigured: false,
+      translationConfigured: false,
+    })
+    expect(report.checks.find((item) => item.capability === 'search')).toMatchObject({
+      status: 'degraded',
+      severity: 'warning',
+      message: expect.stringContaining('Pending sources: 2'),
+    })
+  })
+
+  test('an active worker and recent success cannot mask overdue work or incomplete evidence', async () => {
+    const database = {
+      operations: { ping: async () => undefined, migrationStatus: async () => ({ state: 'up-to-date' }) },
+      localization: { read: async () => ({ initialized: true, defaultLocale: 'en' }) },
+      jobs: {
+        list: async () => [], workerStatus: async () => ({ active: 1, stale: 0 }),
+        queueProgress: async () => ({ oldestDueSeconds: 3600, overdueCount: 1, capped: false, lastSuccess: new Date().toISOString() }),
+      },
+      publicationSchedules: { progress: async () => ({ oldestDueSeconds: 700, overdueCount: 1, capped: false, failed: 0, conflicts: 0 }) },
+    }
+    const report = () => collectDiagnostics({ database: database as never, registeredJobs: ['private-task'], storageConfigured: false, translationConfigured: false })
+    const active = await report()
+    expect(active.checks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ capability: 'worker', status: 'healthy' }),
+      expect.objectContaining({ capability: 'queue', status: 'healthy' }),
+      expect.objectContaining({ code: 'JOBS_OVERDUE', status: 'degraded', message: expect.stringContaining('3600 s') }),
+      expect.objectContaining({ code: 'PUBLICATION_OVERDUE', status: 'degraded' }),
+    ]))
+    database.jobs.queueProgress = async () => { throw new Error('private-task') }
+    database.publicationSchedules.progress = async () => ({} as never)
+    const failed = await report()
+    expect(failed.checks.filter(item => item.capability.endsWith('.progress')).map(item => item.status)).toEqual(['unavailable', 'unavailable'])
+    expect(JSON.stringify(failed)).not.toContain('private-task')
   })
 
   test('reports active, stale, and unreadable worker heartbeat evidence independently', async () => {
