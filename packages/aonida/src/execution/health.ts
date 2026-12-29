@@ -203,10 +203,6 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
     check('database', 'unavailable', 'Database is not configured.', 'Configure database.url.'),
     ...(dependencies.moduleChecks ?? []),
     ...optionalProviderChecks(dependencies),
-    check('storage', dependencies.storageConfigured ? 'unknown' : 'disabled', dependencies.storageConfigured
-      ? `Storage is configured for ${[...(dependencies.storagePurposes ?? [])].sort().join(', ') || 'unnamed'} purpose(s). Configuration alone does not establish reachability.`
-      : 'Storage is intentionally not configured.'), check('translation', 'disabled', 'Translation is not configured.'),
-    check('email', dependencies.emailDeliveryAvailable ? 'unknown' : 'disabled', dependencies.emailDeliveryAvailable ? 'Email delivery is configured but not probed.' : 'No delivering email adapter is configured.'),
     check('import-export', dependencies.importExportConfigured ? 'unknown' : 'disabled', dependencies.importExportConfigured
       ? 'Import/export is registered; operations require current authorization and database availability.' : 'Import/export is not registered.'),
     check('background-import-export', dependencies.backgroundImportExportConfigured ? 'unknown' : 'disabled', dependencies.backgroundImportExportConfigured
@@ -222,13 +218,6 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
     ...(dependencies.moduleChecks ?? []),
     check('schema', 'unknown', 'Schema state could not be checked while the database was unavailable.'),
     ...optionalProviderChecks(dependencies),
-    check('storage', dependencies.storageConfigured ? 'unknown' : 'disabled', dependencies.storageConfigured
-      ? `Storage is configured for ${[...(dependencies.storagePurposes ?? [])].sort().join(', ') || 'unnamed'} purpose(s). Configuration alone does not establish reachability.`
-      : 'Storage is intentionally not configured.'),
-    check('translation', dependencies.translationConfigured ? 'unknown' : 'disabled', dependencies.translationConfigured
-      ? 'Translation is configured; no external provider call was made.' : 'Translation is intentionally not configured.'),
-    check('email', dependencies.emailDeliveryAvailable ? 'unknown' : 'disabled', dependencies.emailDeliveryAvailable
-      ? 'A delivering email adapter is configured; recipient delivery is not probed.' : 'No delivering email adapter is configured.'),
     check('import-export', dependencies.importExportConfigured ? 'unknown' : 'disabled', dependencies.importExportConfigured
       ? 'Import/export is registered; operations require database availability.' : 'Import/export is not registered.'),
     check('background-import-export', dependencies.backgroundImportExportConfigured ? 'unknown' : 'disabled', dependencies.backgroundImportExportConfigured
@@ -302,11 +291,6 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
     check('database', reachable === true ? 'healthy' : 'unknown', reachable === true ? 'PostgreSQL accepted a bounded readiness query.' : 'The database adapter does not provide a bounded connectivity probe.'),
     check('schema', schema === 'available' ? 'healthy' : schema === 'incompatible' ? 'misconfigured' : schema === 'unavailable' ? 'unavailable' : 'unknown', schema === 'available' ? 'The application schema is readable.' : schema === 'incompatible' ? 'The application schema is incompatible with the installed models.' : 'Schema health could not be established.', schema === 'incompatible' ? 'Review and apply the generated forward-only migrations.' : undefined),
     check('migrations', migrations.state === 'up-to-date' ? 'healthy' : migrations.state === 'pending' || migrations.state === 'incompatible' ? 'misconfigured' : migrations.state === 'unavailable' ? 'unavailable' : 'unknown', `Migration state: ${migrations.state}.`, migrations.state === 'pending' ? 'Review pending migrations, then run aonida migrate.' : migrations.state === 'incompatible' ? 'Compare the migration journal with the applied history; restore missing history entries or resolve the schema with a reviewed forward-only migration.' : migrations.state === 'unavailable' ? 'Check the migration manifest and database connectivity.' : undefined),
-    check('storage', dependencies.storageConfigured ? 'unknown' : 'disabled', dependencies.storageConfigured
-      ? `Storage is configured for ${[...(dependencies.storagePurposes ?? [])].sort().join(', ') || 'unnamed'} purpose(s). Configuration alone does not establish reachability.`
-      : 'Storage is intentionally not configured.'),
-    check('translation', dependencies.translationConfigured ? 'unknown' : 'disabled', dependencies.translationConfigured ? 'Translation is configured; no external provider call was made.' : 'Translation is intentionally not configured.'),
-    check('email', dependencies.emailDeliveryAvailable ? 'unknown' : 'disabled', dependencies.emailDeliveryAvailable ? 'A delivering email adapter is configured; recipient delivery is not probed.' : 'No delivering email adapter is configured.'),
     ...optionalProviderChecks(dependencies),
     check('import-export', dependencies.importExportConfigured ? 'unknown' : 'disabled', dependencies.importExportConfigured
       ? 'Import/export is registered; operations require current authorization and database availability.' : 'Import/export is not registered.'),
@@ -332,13 +316,18 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
 
 function optionalProviderChecks(dependencies: HealthDependencies): DiagnosticCheck[] {
   return [
+    check('storage', dependencies.storageConfigured ? 'unknown' : 'disabled', dependencies.storageConfigured
+      ? `Storage is configured for ${[...(dependencies.storagePurposes ?? [])].sort().join(', ') || 'unnamed'} purpose(s). Configuration alone does not establish reachability.`
+      : 'Storage is intentionally not configured.'),
+    check('translation', dependencies.translationConfigured ? 'unknown' : 'disabled', dependencies.translationConfigured ? 'Translation is configured; no external provider call was made.' : 'Translation is intentionally not configured.'),
+    check('email', dependencies.emailDeliveryAvailable ? 'unknown' : 'disabled', dependencies.emailDeliveryAvailable ? 'A delivering email adapter is configured; recipient delivery is not probed.' : 'No delivering email adapter is configured.'),
     check('media-processing', dependencies.mediaProcessingConfigured ? 'unknown' : 'disabled', dependencies.mediaProcessingConfigured
       ? 'An explicit server-side media processor is configured; no media was processed.'
       : 'Server-side media processing is disabled; browser processing remains available.'),
     check('upload-transport', dependencies.uploadTransportConfigured ? 'unknown' : 'disabled', dependencies.uploadTransportConfigured
       ? 'An external upload transport is configured; no upload was started.'
       : 'No external upload transport is configured; the native upload path remains available.'),
-  ]
+  ].map(item => ({ ...item, evidence: item.status === 'disabled' ? 'declared' : 'not-probed' }))
 }
 
 async function searchReadiness(database: DatabaseAdapter, requested?: boolean): Promise<DiagnosticCheck> {
