@@ -81,7 +81,7 @@ type IsSingleton<C, M> = M extends { singleton: infer S extends boolean } ? S :
   DefaultsFor<C, M> extends { singleton: true } ? true : false
 type Capability<C, M, K extends PropertyKey> = M extends { technical: true } | { upload: true | object } ? false :
   Enabled<M, K, Enabled<DefaultsFor<C, M>, K, false>>
-type WriteInput<C, N, Mode extends 'create' | 'patch'> =
+export type WriteInput<C, N, Mode extends 'create' | 'patch'> =
   WriteData<C, ModelOf<C, N>, Capability<C, BaseModel<C, N>, 'drafts'> extends false ? Mode : 'draft'>
 type Duplicate<C, M> = IsSingleton<C, M> extends true ? never : M extends { upload: true | object } ? never :
   Allowed<C, M, 'duplicate'> extends false ? never : Capability<C, M, 'drafts'> extends false ? never : true

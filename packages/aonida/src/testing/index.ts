@@ -1,3 +1,5 @@
+import { assertFixtureTarget, type TestDatabase } from './postgres.js'
+import type { CreateInput, LocalDocument } from '../../../modules/content/types.js'
 import type { App, AppEvent, Operation } from '../application/instance.js'
 import type { AppConfig } from '../application/config.js'
 import { createAppHost } from '../application/instance.js'
@@ -11,6 +13,8 @@ import type { FakeEmail, FakeEvents, FakeNotifications, FakeQueue, FakeStorage, 
 import type { JobsAPI } from '../../../modules/jobs/jobs.js'
 
 export { fakeEmail, fakeEvents, fakeNotifications, fakeQueue, fakeStorage, fakeTranslation } from './fakes.js'
+export { factories } from './factories.js'
+export type { FactoryContext, FactoryOptions, FactoryRun } from './factories.js'
 export { createTestDatabase } from './postgres.js'
 export type { CreateTestDatabaseOptions, TestDatabase } from './postgres.js'
 export type { Calls, FakeDispatch, FakeEmail, FakeEmailCall, FakeEvents, FakeNotifications, FakeQueue, FakeStorage, FakeStorageCall, FakeTranslation } from './fakes.js'
@@ -25,6 +29,8 @@ export interface TestFakes {
 }
 
 export interface CreateTestAppOptions {
+  /** Explicitly enable fixture writes to this disposable database with provider fakes. */
+  readonly fixtures?: TestDatabase
   /** Project root used for ordinary configuration-relative resources. */
   readonly root?: string
   /** Explicit provider replacements take precedence over the corresponding fake. */
@@ -36,6 +42,7 @@ export interface CreateTestAppOptions {
 
 export interface TestApp extends App {
   readonly fake: TestFakes
+  createFixture(request: Request, fixture: Pick<CreateInput, 'model' | 'data'>, options?: Pick<CreateInput, 'locale' | 'mode'>): Promise<LocalDocument>
   /** Authenticate the supplied request through the real authentication boundary and execute with its verified Actor. */
   as(request: Request, operationName: string, input: unknown, options?: TestExecutionOptions): Promise<unknown>
   as<Input, Output, Raw = unknown>(request: Request, operation: Operation<Input, Output, Raw, unknown>, input: NoInfer<RequestInput<Input, Raw>>, options?: TestExecutionOptions): Promise<Output>
@@ -56,6 +63,12 @@ type RequestInput<Input, Raw> = unknown extends Raw ? Input : Raw
  * A PostgreSQL URL and migrated schema are still required: this helper deliberately has no in-memory database mode.
  */
 export async function createTestApp(config: AppConfig, options: CreateTestAppOptions = {}): Promise<TestApp> {
+  const target = options.fixtures
+  const database = { ...config.database }
+  if (target !== undefined) {
+    assertFixtureTarget(target, database.url)
+    if (options.production || options.providers) throw new Error('Fixture writes require isolated provider fakes and development mode.')
+  }
   const email = fakeEmail()
   const notify = fakeNotifications()
   const events = fakeEvents()
@@ -85,7 +98,7 @@ export async function createTestApp(config: AppConfig, options: CreateTestAppOpt
     // External upload transports are not safe test defaults. A test must explicitly opt in.
     ...(options.providers?.upload ? { upload: options.providers.upload } : {}),
   }
-  const testConfig: AppConfig = { ...config, providers: providerOverrides }
+  const testConfig: AppConfig = { ...config, database, providers: providerOverrides }
   const hooks = {
     queue: queue.api as JobsAPI,
     notify: (real: NotificationAPI) => {
@@ -105,6 +118,17 @@ export async function createTestApp(config: AppConfig, options: CreateTestAppOpt
   const fake: TestFakes = Object.freeze({ email, notify, events, queue, storage: storageFakes, translation })
   return Object.freeze(Object.assign(Object.create(host.app) as App, {
     fake,
+    async createFixture(request: Request, fixture: Pick<CreateInput, 'model' | 'data'>, input?: Pick<CreateInput, 'locale' | 'mode'>) {
+      assertFixtureTarget(target, database.url)
+      const result = await host.app.auth.authenticate(request)
+      if (result.status !== 'ok') throw new Error('Fixture writes require an authenticated request.')
+      assertFixtureTarget(target, database.url)
+      return host.app.api.create({
+        model: fixture.model, data: fixture.data,
+        ...(input?.locale !== undefined ? { locale: input.locale } : {}),
+        ...(input?.mode !== undefined ? { mode: input.mode } : {}),
+      }, { actor: result.actor })
+    },
     async as<Input, Output>(request: Request, operation: Operation<Input, Output> | string, input: unknown, execution?: TestExecutionOptions): Promise<Output> {
       const result = await host.app.auth.authenticate(request)
       if (result.status !== 'ok') throw new Error(`Test request authentication failed: ${result.status}.`)

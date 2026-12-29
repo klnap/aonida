@@ -1,3 +1,4 @@
+import { progressChecks } from './progress.js'
 import { declarationHint } from '../declaration-checks.js'
 import { OperationError, errorCategory, isOperationError } from "../errors.js"
 import type { DatabaseAdapter, MigrationStatus, OutboxStatus } from '../database/types.js'
@@ -160,7 +161,8 @@ export interface Readiness { readonly ready: boolean; readonly reason?: 'databas
 
 export interface HealthDependencies {
   readonly database: DatabaseAdapter | undefined
-  readonly referenceIndexes?: () => Promise<'healthy' | 'incomplete' | 'disabled'>
+  readonly searchRequested?: boolean
+  readonly referenceIndexes?: ReturnType<typeof import('../application/app-services.js').referenceIndexProbe>
   readonly storageConfigured: boolean
   readonly storagePurposes?: readonly string[]
   readonly translationConfigured: boolean
@@ -170,6 +172,7 @@ export interface HealthDependencies {
   readonly registeredModules?: number
   readonly moduleChecks?: readonly DiagnosticCheck[]
   readonly registeredWorkflows?: number
+  readonly registeredJobs?: readonly string[]
   readonly importExportConfigured?: boolean
   readonly backgroundImportExportConfigured?: boolean
 }
@@ -232,6 +235,7 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
       ? 'Persistent background import/export is configured; worker execution is reported separately.' : 'Background import/export requires persistent Jobs and private, durable storage.'),
     check('queue', database.jobs ? 'unavailable' : 'disabled', database.jobs ? 'Queue connectivity could not be checked.' : 'No database-backed queue is configured.'),
     check('references', 'unknown', 'Reference-index readiness could not be checked while the database was unavailable.'),
+    check('search', 'unknown', 'Search readiness could not be checked while the database was unavailable.'),
     check('worker', 'unknown', 'Worker availability is not currently verifiable; no worker heartbeat is registered.'),
     check('outbox', database.outbox ? 'unavailable' : 'disabled', database.outbox ? 'Outbox state could not be checked.' : 'Transactional Outbox is not configured.'),
   ] }
@@ -256,7 +260,10 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
     } catch { outbox = { state: 'unavailable' } }
   }
   let queueState: DiagnosticStatus = database.jobs ? 'unknown' : 'disabled'
-  if (database.jobs && typeof database.jobs.list === 'function') {
+  if (database.jobs?.probeQueue) {
+    try { await bounded(database.jobs.probeQueue()); queueState = 'healthy' }
+    catch { queueState = 'unavailable' }
+  } else if (database.jobs && typeof database.jobs.list === 'function') {
     try { await bounded(database.jobs.list({ pagination: { mode: 'page', page: 1, limit: 1, offset: 0, total: false } })); queueState = 'healthy' }
     catch { queueState = 'unavailable' }
   }
@@ -268,10 +275,13 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
     } catch { worker = { state: 'unavailable' } }
   }
   let referenceState: DiagnosticStatus = 'unknown'
-  try {
-    const state = dependencies.referenceIndexes ? await bounded(dependencies.referenceIndexes()) : 'disabled'
-    referenceState = state === 'healthy' ? 'healthy' : state === 'incomplete' ? 'degraded' : 'disabled'
+  let incompleteModel: string | undefined
+  if (dependencies.referenceIndexes) try {
+    const result = await bounded(dependencies.referenceIndexes())
+    referenceState = result.status
+    if (result.status === 'degraded') incompleteModel = result.model
   } catch { referenceState = 'unavailable' }
+  const search = await searchReadiness(database, dependencies.searchRequested)
   const workflowChecks: DiagnosticCheck[] = []
   if (dependencies.registeredWorkflows) {
     try {
@@ -286,6 +296,7 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
   }
   const checks = [
     ...workflowChecks,
+    ...await progressChecks(database, dependencies.registeredJobs, overdueSeconds, bounded, diagnosticCheck),
     ...(dependencies.moduleChecks ?? []),
     check('modules', 'healthy', `${dependencies.registeredModules ?? 0} application modules were registered and validated.`),
     check('database', reachable === true ? 'healthy' : 'unknown', reachable === true ? 'PostgreSQL accepted a bounded readiness query.' : 'The database adapter does not provide a bounded connectivity probe.'),
@@ -303,7 +314,8 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
       ? 'Persistent background import/export is configured; worker execution is reported separately.' : 'Background import/export requires persistent Jobs and private, durable storage.'),
     check('authentication', 'unknown', 'Authentication and administrator provisioning are checked by the protected Management diagnostics endpoint.'),
     check('queue', queueState, queueState === 'healthy' ? 'A bounded read against persistent job state succeeded; worker availability is reported separately.' : queueState === 'unavailable' ? 'The configured persistent job store could not be queried.' : queueState === 'disabled' ? 'No persistent job queue capability is configured.' : 'The queue is configured, but this adapter does not provide a bounded queue readiness probe.', queueState === 'unavailable' ? 'Check the Jobs schema and database connectivity, then rerun Doctor.' : undefined),
-    check('references', referenceState, referenceState === 'healthy' ? 'Reference indexes for models that declare references are marked current.' : referenceState === 'degraded' ? 'One or more reference indexes are not marked current; integrity checks use the bounded authoritative scan fallback.' : referenceState === 'disabled' ? 'No model declares reference fields.' : referenceState === 'unavailable' ? 'Reference-index readiness could not be read.' : 'Reference-index readiness is not available from this database adapter.', referenceState === 'degraded' ? 'Run the explicit, model-scoped content reference reindex operation, then rerun Doctor.' : undefined),
+    search,
+    check('references', referenceState, referenceState === 'healthy' ? 'Reference indexes for models that declare references are marked current.' : referenceState === 'degraded' ? `The reference index for ${incompleteModel} is incomplete. Integrity checks fall back to a bounded scan of authoritative records.` : referenceState === 'disabled' ? 'No model declares reference fields.' : referenceState === 'unavailable' ? 'Reference-index readiness could not be read.' : 'Reference-index readiness was not checked.', referenceState === 'degraded' ? `Run bun run aonida references:reindex ${incompleteModel}, then rerun Doctor.` : undefined),
     check('scheduling', database.jobs ? 'unknown' : 'disabled', database.jobs ? 'Persistent schedules are configured; actual worker execution is not proven.' : 'Scheduling is not configured.'),
     check('outbox', outbox.state === 'available' ? 'healthy' : outbox.state === 'degraded' ? 'degraded' : outbox.state === 'unavailable' ? 'unavailable' : 'disabled', outbox.state === 'available' ? 'Transactional Outbox has no overdue or terminal deliveries.' : outbox.state === 'degraded' ? 'Transactional Outbox has overdue or terminal deliveries.' : outbox.state === 'unavailable' ? 'Transactional Outbox state could not be read.' : 'Transactional Outbox is not configured.', outbox.state === 'degraded' ? 'Inspect Outbox failures and retry or resolve the affected deliveries.' : undefined),
     check('worker', worker.state === 'active' ? 'healthy' : worker.state === 'stale' ? 'degraded' : worker.state === 'none' ? 'unknown' : worker.state === 'disabled' ? 'disabled' : worker.state === 'unavailable' ? 'unavailable' : 'unknown',
@@ -327,6 +339,25 @@ function optionalProviderChecks(dependencies: HealthDependencies): DiagnosticChe
       ? 'An external upload transport is configured; no upload was started.'
       : 'No external upload transport is configured; the native upload path remains available.'),
   ]
+}
+
+async function searchReadiness(database: DatabaseAdapter, requested?: boolean): Promise<DiagnosticCheck> {
+  const repair = 'Run bun run aonida search:status --json. Follow search.md#provision-and-recover and preserve the rebuild scope.'
+  if (requested === undefined) return check('search', 'unknown', 'Search readiness was not checked.')
+  if (!database.operations?.searchStatus) return requested
+    ? check('search', 'unavailable', 'This adapter cannot inspect the search projection.', repair)
+    : check('search', 'disabled', 'Search was not requested.')
+  try {
+    const state = await bounded(database.operations.searchStatus(requested))
+    if (!state) return check('search', 'disabled', 'Search was not requested and no projection is installed.')
+    if (!state.prepared) return check('search', 'degraded', 'Search is not prepared for the current schema and environment.', repair)
+    const ready = state.ready && state.pending === 0
+    const scope = state.model && /^[a-zA-Z][a-zA-Z0-9_-]{0,127}$/.test(state.model) ? ' Model: ' + state.model + '.' : ''
+    return check('search', ready ? 'healthy' : 'degraded',
+      `Search is prepared. Ready: ${state.ready}. Pending sources: ${state.pending}.${scope}`, ready ? undefined : repair)
+  } catch {
+    return check('search', 'unavailable', 'Search readiness could not be read.', repair)
+  }
 }
 
 export function diagnosticCheck(capability: string, status: DiagnosticStatus, message: string, remediation?: string, code?: string): DiagnosticCheck {

@@ -2,7 +2,7 @@
 
 ## Coding tasks
 
-Start at the installed [index](index.md). Use `bun run aonida --help` in a trusted project. Local commands import application code. Run `config:validate --json` and `app:info --json` through that executable for offline compilation, model fields, module contracts and provider discovery. Check the exit status and diagnostic code, phase, subject and suggestion. Verify suggestions against declarations. Physical storage and readiness require separate checks.
+Start at the installed [index](index.md). Use `bun run aonida --help` in a trusted project. Project inspection commands import application code. Run `config:validate --json` and `app:info --json` through that executable for offline compilation, model fields, module contracts and provider discovery. Check the exit status and diagnostic code, phase, subject and suggestion. Verify suggestions against declarations. Physical storage and readiness require separate checks.
 
 Follow [installation](installation.md) for starter history, migration review and initial administrator setup. Check `bun run aonida migration:status --json` and `bun run aonida doctor --json`. Never apply migrations automatically. Regenerate [SDK types](interfaces.md) after changing exposure. See [testing](testing.md) for isolated applications.
 
@@ -10,7 +10,26 @@ From the project root, `bun run aonida agents:update --check` returns 0 for curr
 
 Read the [development skill](skills/aonida-development/SKILL.md) directly. The separate editorial skill at `dist/docs/skills/aonida/SKILL.md` in the installed framework requires explicit operational authority. Neither is installed into personal settings. See [CLI diagnostics](cli-and-diagnostics.md) for snapshot freshness and failure shapes.
 
+## Offline discovery
+
+These commands read the installed catalogue without loading project configuration, starting services or executing examples.
+
+```sh
+bun run aonida capabilities --json
+bun run aonida components list
+bun run aonida docs search upload --json
+bun run aonida examples search approval --json
+```
+
+Search uses a case-insensitive substring of up to 128 characters. Quote multiword queries. Results include up to 20 matches in catalogue order. Documentation search includes headings in shipped guides. Example entries identify their public import, owner, environment, required modules and setup.
+
+JSON has `formatVersion` (1), `packageVersion`, `status` and `results`. Each result includes `id`, `title`, `guidance` and `summary`. Examples also include `example` and `availability`. A successful lookup returns `ok` or `no_matches` with exit 0. Invalid syntax (`invalid_arguments`), malformed input (`invalid_app_info`) and incompatible versions (`version_mismatch`) return exit 1.
+
+In a trusted project, pipe `bun run aonida app:info --json` to `bun run aonida capabilities --app-info --json` to compare required module names against a local snapshot of up to 1 MiB. Keep that input private. Registration is `registered`, `disabled`, `not_required` or `unknown` without a snapshot. Readiness stays `unknown` until checked independently with Doctor.
+
 ## Authorized editorial tasks
+
+### Connect local MCP
 
 Local MCP uses the running Management API. Configure a stdio client with the project root as working directory, command `bun` and arguments `["run","aonida","management","mcp"]`. Supply the explicit loopback origin in `AONIDA_URL` and inject a scoped Secret Key as `AONIDA_API_KEY` through the client environment. Never put the key in arguments, content or prompts. Protocol messages use stdout. Startup messages use stderr. Close the client and reconnect with a new process to change startup options.
 
@@ -33,7 +52,7 @@ Check `isError` before using MCP results. Consume structured content once. Text 
 
 A 401 requires checking the connection or credential with the operator. Report a 403 and stop the denied operation. Correct validation issues at their field paths. On 409 read the current state and compare the requested and intervening edits. Never silently refresh a version. If `error.outcome` is `unknown`, or a mutation loses its response, do not replay. Inspect the document, version, history and relevant side effects. If reconciliation is inconclusive, stop for review. A failed provider call may still incur cost.
 
-Remote MCP is unavailable. Remove the `remoteMcp` setting and use local MCP over stdio with a scoped Management API credential. Remote access requires a separately approved authorization design.
+Remote MCP is unsupported. An existing `remoteMcp` setting is rejected during configuration validation and prevents application startup. Remove it when upgrading. Historical OAuth records cannot authorize new work. Use the [local stdio setup](#connect-local-mcp) with a scoped Management API Secret Key in `AONIDA_API_KEY` and the explicit loopback application URL in `AONIDA_URL`.
 
 ## Experimental WebMCP status
 

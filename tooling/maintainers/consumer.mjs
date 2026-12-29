@@ -217,6 +217,19 @@ try {
     const check = () => run(cli, ['agents:update', '--check'], { ...options, cwd: starter })
     await check()
     const version = packages.get('aonida').manifest.version
+    const catalogueFiles = []
+    if (manager === 'bun') {
+      const catalogue = JSON.parse((await run(cli, ['capabilities', '--json'], options)).stdout)
+      assert.equal(catalogue.packageVersion, version)
+      assert.equal(catalogue.status, 'ok')
+      for (const id of ['media.upload', 'operations.protected-mutation', 'dashboard.data-table'])
+        assert.ok(catalogue.results.some(entry => entry.id === id), id)
+      for (const entry of catalogue.results) {
+        const file = 'catalogue-' + catalogueFiles.length + '.tsx'
+        await writeFile(join(cwd, file), entry.example)
+        catalogueFiles.push(file)
+      }
+    }
     assert.equal(
       JSON.parse(await readFile(join(starter, 'package.json'), 'utf8')).dependencies.aonida,
       version,
@@ -415,6 +428,8 @@ createClient({})
           mode,
           '--module',
           mode === 'Bundler' ? 'ESNext' : mode,
+          '--jsx', 'react-jsx',
+          ...catalogueFiles,
           'consumer.mts',
           'app.config.ts',
           'query.mts',

@@ -33,13 +33,21 @@ export async function inspectStorage(stores: Stores = {}): Promise<DiagnosticChe
     const adapter = stores[item.purpose] ?? (item.purpose === 'media' ? stores.default : undefined)
     if (adapter && !attempts.has(adapter)) attempts.set(adapter, probe(adapter))
     const result = adapter ? await attempts.get(adapter)! : 'not-run'
-    const status = result === 'healthy' ? 'healthy' : result === 'failed' ? 'unavailable' : 'unknown'
-    const purpose = /^[a-zA-Z][a-zA-Z0-9._-]{0,63}$/.test(item.purpose) ? item.purpose : 'custom'
-    const description = result === 'not-run' ? 'reachability unverified' : result === 'healthy' ? 'read probe succeeded' : 'read probe failed or timed out'
-    return {
-      ...diagnosticCheck('storage.' + purpose, status, `${item.provider} (${item.source}): ${description}.`,
-        result === 'failed' ? 'Check provider credentials, endpoint and connectivity before retrying.' : undefined),
-      evidence: result === 'not-run' ? 'not-probed' as const : 'probed' as const,
-    }
+    return storageCheck(item, result)
   }))
+}
+
+export function declaredStorageChecks(inventory: readonly StorageProviderDiagnostic[]) {
+  return inventory.map(item => storageCheck(item, 'not-run'))
+}
+
+function storageCheck(item: StorageProviderDiagnostic, result: StorageProviderDiagnostic['probe']): DiagnosticCheck {
+  const status = result === 'healthy' ? 'healthy' : result === 'failed' ? 'unavailable' : 'unknown'
+  const purpose = /^[a-zA-Z][a-zA-Z0-9._-]{0,63}$/.test(item.purpose) ? item.purpose : 'custom'
+  const description = result === 'not-run' ? 'reachability unverified' : result === 'healthy' ? 'read probe succeeded' : 'read probe failed or timed out'
+  return {
+    ...diagnosticCheck('storage.' + purpose, status, `${item.provider} (${item.source}): ${description}.`,
+      result === 'failed' ? 'Check provider credentials, endpoint and connectivity before retrying.' : undefined),
+    evidence: result === 'not-run' ? 'not-probed' as const : 'probed' as const,
+  }
 }

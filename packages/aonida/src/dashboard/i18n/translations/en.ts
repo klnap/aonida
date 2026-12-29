@@ -2,6 +2,8 @@ export const en = {
   extensionInspector: import.meta.env?.DEV === false ? {} : {
     open: 'Open Dashboard Inspector',
     editorSaves: 'Editor {{id}} save history',
+    fieldRules: 'Editor {{id}} field rule trace',
+    noDependencies: 'no dependencies',
     waitingForSave: 'No save activity while inspecting this editor.',
     saveObservation: '{{phase}} · attempt {{attempt}} · baseline v{{baseline}} · {{elapsed}} ms',
     label: 'Inspector',
@@ -522,6 +524,11 @@ export const en = {
       description: 'Current, bounded readiness checks for this application. Disabled optional capabilities are expected.',
       capabilities: 'Capabilities',
       startup: 'Development startup',
+      evidence: {
+        declared: 'Based on configuration',
+        probed: 'Live probe performed',
+        'not-probed': 'No live probe performed',
+      },
       owner: 'Owner: {{value}}',
       declaration: 'Declaration: {{value}}',
       dependency: 'Dependency: {{value}}',

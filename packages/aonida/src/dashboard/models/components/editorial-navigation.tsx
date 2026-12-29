@@ -50,12 +50,40 @@ export function editorialField(root: HTMLElement, key: string): HTMLElement | un
   return [...root.querySelectorAll<HTMLElement>('[data-editorial-field]')].find(field => field.dataset.editorialField === key)
 }
 
-export function revealEditorialField(field: HTMLElement, block: ScrollLogicalPosition = 'center'): boolean {
+export interface MediaOccurrenceDestination {
+  readonly model: string
+  readonly id: string
+  readonly kind: 'asset' | 'poster'
+}
+
+export function mediaOccurrenceTargetMatches(field: HTMLElement, target: MediaOccurrenceDestination): boolean {
+  return target.kind === 'poster'
+    ? field.dataset.editorialPosterModel === target.model && field.dataset.editorialPosterId === target.id
+    : field.dataset.editorialMediaModel === target.model && field.dataset.editorialMediaId === target.id
+}
+
+export function nearestEditorialField(root: HTMLElement, key: string): HTMLElement | undefined {
+  let identity: unknown
+  try { identity = JSON.parse(key) } catch { return undefined }
+  if (!Array.isArray(identity) || identity.length < 3) return undefined
+  for (let length = identity.length - 1; length >= 2; length--) {
+    const candidate = editorialField(root, JSON.stringify(identity.slice(0, length)))
+    if (candidate) return candidate
+  }
+  return undefined
+}
+
+export function revealEditorialField(field: HTMLElement, block: ScrollLogicalPosition = 'center', focus: 'control' | 'container' = 'control'): boolean {
   const hidden = field.closest<HTMLElement>('[hidden]')
   if (hidden && !hidden.matches('[role="tabpanel"][data-editorial-tab-panel]')) return false
   if (field instanceof HTMLDetailsElement) field.open = true
   for (let ancestor = field.parentElement; ancestor; ancestor = ancestor.parentElement) {
     if (ancestor instanceof HTMLDetailsElement) ancestor.open = true
+  }
+  if (focus === 'container') {
+    field.scrollIntoView({ block })
+    field.focus({ preventScroll: true })
+    return true
   }
   const itemSummary = field.hasAttribute('data-editorial-item')
     ? field.querySelector<HTMLElement>(':scope > details > summary')

@@ -1,5 +1,13 @@
 import { expect, test } from 'vite-plus/test'
-import { saveObservations, autosaveInterval, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
+import { advanceOptionRequest, isCurrentOptionRequest, saveObservations, autosaveInterval, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
+
+test('dependent option results become stale when an array row moves at the same field path', () => {
+  const first = advanceOptionRequest({ key: '', fieldPath: '', generation: 0 }, '["en",["same"]]', 'items.0.choice', 'itm_00000000000000000000000000')
+  const moved = advanceOptionRequest(first, '["en",["same"]]', 'items.0.choice', 'itm_00000000000000000000000001')
+  expect(moved.generation).toBe(first.generation + 1)
+  expect(isCurrentOptionRequest(moved, first.generation, 'items.0.choice', 'itm_00000000000000000000000000')).toBe(false)
+  expect(isCurrentOptionRequest(moved, moved.generation, 'items.0.choice', 'itm_00000000000000000000000001')).toBe(true)
+})
 
 test('only the last scheduled edit runs and disabling autosave cancels a queued callback', () => {
   const timer = { current: undefined }
