@@ -5,7 +5,7 @@ description: Select verification levels and run focused checks for Aonida code, 
 
 # Verify a repository change
 
-Follow [parallel development](../../../docs/maintenance.md#parallel-development) and [Nx verification](../../../docs/quality-gates.md#build-once-and-reuse-evidence). Start with `bun run check:fast`. Preview the affected checks with `bun run check:fast --plan`. Use explicit repository-relative paths for a focused diagnostic. Inspect the selection for missing business or security guarantees. CI independently verifies the full integration and built packages.
+Follow [parallel development](../../../docs/maintenance.md#parallel-development) and [Nx verification](../../../docs/quality-gates.md#build-once-and-reuse-evidence). Preview `bun run check:affected --plan --json` before `bun run check:fast`. Follow [integration management](../../../docs/maintenance.md#private-integration) through verification on main. Use explicit repository-relative paths for a focused diagnostic. Inspect the selection for missing business or security guarantees. CI independently verifies the full integration and built packages.
 
 The default selection combines the branch diff against the merge base with tracked edits and untracked files. It checks lint, matching and directly importing tests, TypeScript for changed files and direct importers, and both architecture graphs from source. Dashboard, Management OpenAPI and instruction changes select their contract checks. Review deletions, transitive callers and changes without matching tests manually. Use explicit paths such as `bun run check:fast packages/modules/media/framing.ts` to investigate a failure. Service and distribution tests still need their own prerequisites.
 
