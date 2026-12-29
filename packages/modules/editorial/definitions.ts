@@ -42,7 +42,7 @@ export interface EditorialValidationContext {
   readonly models: ReadonlyMap<string, import('aonida/models/schema').CompiledModel>
   readonly allowedModelIds?: ReadonlySet<string>
   /** Resolve selectors using current server-side Auth data. `undefined` means unresolved or unavailable. */
-  readonly resolveReviewerPool: (selector: EditorialReviewerSelector) => EditorialResolvedReviewerPool | undefined
+  readonly resolveReviewerPool: (selector: EditorialReviewerSelector) => EditorialResolvedReviewerPool | undefined | Promise<EditorialResolvedReviewerPool | undefined>
 }
 
 export interface EditorialValidationIssue {
