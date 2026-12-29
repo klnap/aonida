@@ -253,3 +253,52 @@ test(
     }),
   30000,
 )
+
+test(
+  'restoring a projected field permits a fresh export without replaying the denied job',
+  () =>
+    withExporter(async ({ client, services, owner, role, sql }) => {
+      const request = { ...selection, fields: ['name', 'identifier'] }
+      const setPermissions = (expectedVersion, granted) =>
+        owner.updateAccessRole(role.id, {
+          name: role.name,
+          description: '',
+          expectedVersion,
+          permissions: granted,
+        })
+      const expanded = [...permissions, 'field.categories.identifier:read']
+      const granted = await setPermissions(role.version, expanded)
+      const completed = await client.queueContentExport(model, request)
+      await services.jobs.processBatch({ limit: 1 })
+      const read = async (id) => {
+        const output = await client.downloadContentTransferJob(id)
+        return JSON.parse(await output.blob.text()).documents[0].shared.identifier
+      }
+      expect(await read(completed.id)).toBe('secret-visible')
+      const pending = await client.queueContentExport(model, request)
+      const narrowed = await setPermissions(granted.version, permissions)
+      const status = await client.contentTransferJob(completed.id)
+      expect(status).not.toHaveProperty('result')
+      expect(Object.keys(status.progress).sort()).toEqual(['percent', 'phase'])
+      await expect(
+        services.importExportBackground.getOutput({ jobId: completed.id, ownerId: status.actor.id }),
+      ).rejects.toThrow()
+      await expect(client.downloadContentTransferJob(completed.id)).rejects.toMatchObject({
+        status: 403,
+      })
+      expect(await services.jobs.processBatch({ limit: 1 })).toMatchObject({ failed: 1 })
+      await setPermissions(narrowed.version, expanded)
+      await expect(services.jobs.retry(pending.id)).rejects.toThrow()
+      expect(await services.jobs.processBatch({ limit: 1 })).toMatchObject({ claimed: 0 })
+      expect(await services.jobs.get(pending.id)).toMatchObject({
+        status: 'failed',
+        attempts: 1,
+        retryAvailable: false,
+      })
+      expect(await sql`SELECT storage_key FROM public.cms_transfer_artifact`).toHaveLength(1)
+      const fresh = await client.queueContentExport(model, request)
+      await services.jobs.processBatch({ limit: 1 })
+      expect(await read(fresh.id)).toBe('secret-visible')
+    }),
+  30000,
+)
