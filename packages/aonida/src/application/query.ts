@@ -9,7 +9,7 @@ export const runQuery = <T>(work: () => T) => queries.run(true, work)
 export const queryViolation = () => new OperationError('INVALID_OPERATION', 'A read-only query cannot execute managed writes or mutations.')
 
 export const documentReads = new Set([
-  'find', 'findOne', 'count', 'findById', 'get', 'getSingletonIdentity', 'getTranslationCounts',
+  'find', 'findOne', 'count', 'aggregate', 'findById', 'get', 'getSingletonIdentity', 'getTranslationCounts',
   'getLocalization', 'getTranslations', 'getLifecycleMetadata', 'findRevisions', 'findRevision',
 ])
 

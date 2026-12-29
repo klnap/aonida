@@ -1,5 +1,5 @@
 import type { PaginationInput, Paginated } from '@aonida/sdk/contracts'
-import type { UpdateInput, SingletonUpdateInput, FindByIdInput, CreateInput, FieldCondition, FindInput, FindResult, LocalDocument } from '../../../modules/content/types.js'
+import type { UpdateInput, SingletonUpdateInput, FindByIdInput, CreateInput, FieldCondition, FindInput, FindResult, LocalDocument, AggregateInput, AggregateResult } from '../../../modules/content/types.js'
 import type { JsonValue } from '../models/types.js'
 import type { CompiledModel } from '../models/schema.js'
 import { OperationError } from '../errors.js'
@@ -154,6 +154,18 @@ type QueryPath<C, F, Prefix extends string = '', Depth extends 0[] = []> = Depth
   : never
 type PathMap<Paths extends { path: string; value: unknown }> = { [P in Paths as P['path']]: P['value'] }
 type Queryable<C, M> = Pick<Metadata, 'id' | 'createdAt' | 'updatedAt'> & PathMap<QueryPath<C, Fields<M>>>
+type NumericAggregateType = 'number' | 'integer' | 'percentage' | 'rating' | 'slider' | 'duration' | 'decimal' | 'bigInteger'
+type NumericAggregateField<C, F> = F extends { readonly name: infer K extends string; readonly type: infer T extends string }
+  ? T extends NumericAggregateType ? K
+    : [Extract<Contributions<C, 'fields'>, { readonly type: T }>] extends [never] ? never
+      : Extract<Contributions<C, 'fields'>, { readonly type: T }> extends { readonly dataType: NumericAggregateType } ? K : never
+  : never
+type NumericAggregatePath<C, M> = NumericAggregateField<C, Fields<M>>
+type ScalarAggregatePath<C, M> = Fields<M> extends infer F
+  ? F extends { readonly name: infer K extends string }
+    ? [Value<C, F>] extends [string | number | boolean] ? K : never
+    : never
+  : never
 type SortKey<C, M> = keyof Queryable<C, M> & string
 type Ordering<C, M> = `${'' | '-'}${SortKey<C, M>}${'' | ':nulls-first' | ':nulls-last'}`
 type SingletonNames<C> = Registered<C> extends infer M
@@ -171,10 +183,23 @@ type ReadFilter<C, N> = Omit<FindInput, 'context' | 'model' | 'pagination' | 'so
   readonly model: N
   readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
 }
+type AggregateScope<C, N> = Omit<AggregateInput, 'context' | 'model' | 'where' | 'field' | 'dimension'> & {
+  readonly context?: never
+  readonly model: N
+  readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
+}
+type ConfiguredAggregateInput<C, N> =
+  | (AggregateScope<C, N> & { readonly aggregate: 'count'; readonly field?: never; readonly dimension?: ScalarAggregatePath<C, ModelOf<C, NoInfer<N>>> })
+  | (AggregateScope<C, N> & { readonly aggregate: 'countDistinct'; readonly field: ScalarAggregatePath<C, ModelOf<C, NoInfer<N>>>; readonly dimension?: ScalarAggregatePath<C, ModelOf<C, NoInfer<N>>> })
+  | (AggregateScope<C, N> & { readonly aggregate: 'sum' | 'avg' | 'min' | 'max'; readonly field: NumericAggregatePath<C, ModelOf<C, NoInfer<N>>>; readonly dimension?: ScalarAggregatePath<C, ModelOf<C, NoInfer<N>>> })
+type AggregateOutput<I> = I extends { readonly dimension: string }
+  ? Extract<AggregateResult, readonly unknown[]>
+  : 'dimension' extends keyof I ? AggregateResult : Exclude<AggregateResult, readonly unknown[]>
 type Perspective<D extends number> = { readonly perspective?: FindInput['perspective'] & { readonly depth?: D } }
 type UniqueRead<N, D extends number> = { readonly model: N } & Pick<FindInput, 'locale' | 'stage'> & Perspective<D>
 export type ConfiguredDocuments<C> = {
   count<const N extends Names<C>>(input: ReadFilter<C, N> & Pick<FindInput, 'perspective'>, options?: Options): Promise<number>
+  aggregate<const N extends Names<C>, const I extends ConfiguredAggregateInput<C, N>>(input: I, options?: Options): Promise<AggregateOutput<I>>
   findOne<const N extends Names<C>, const D extends number = 0>(
     input: ReadFilter<C, N> & Perspective<D> & {
       readonly sort?: Ordering<C, ModelOf<C, NoInfer<N>>> | readonly Ordering<C, ModelOf<C, NoInfer<N>>>[]
