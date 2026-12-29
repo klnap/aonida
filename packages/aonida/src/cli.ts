@@ -44,6 +44,7 @@ const commands = [
   'app:info            Inspect configured models, modules, and provider capabilities.',
   'model:create <name> [--apply revision]  Preview or create a model.',
   'module:create <name> [--move model] [--apply revision]  Preview or create a module.',
+  'seed [--list] | seed <name> --plan [--seed integer]  List or preview local fixture scenarios without writing.',
   'models              List compiled models.',
   'models:list         Alias for models.',
   'models:inspect <model> [--field path|--storage|--indexes|--relationships|--encryption|--database]  Inspect compiled storage.',
@@ -84,7 +85,7 @@ const reloadFacades = 76
 const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
 const offlineCommands = ['capabilities', 'components', 'docs', 'examples']
-const jsonCommands = new Set([...offlineCommands, 'model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
+const jsonCommands = new Set([...offlineCommands, 'seed', 'model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
 const jsonOutput = !watchWorker && argv[0] !== 'management' && (suggestedCommand || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
 const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
@@ -128,6 +129,11 @@ async function run(): Promise<number> {
     return report.status === 'ok' || report.status === 'no_matches' ? 0 : 1
   }
   if (jsonOutput && argv.filter(value => value === '--json').length > 1) throw commandFailure('Specify --json only once.')
+  if (command === 'seed') {
+    const { inspectSeeds } = await import('./testing/seed-plan.js')
+    present(await inspectSeeds(root, args.slice(1), commandFailure), 'Seed scenarios')
+    return 0
+  }
   if (command === 'model:create' || command === 'module:create') {
     const flags = [...extra]
     const move = flags[0] === '--move' ? (flags.shift(), flags.shift() ?? '') : undefined

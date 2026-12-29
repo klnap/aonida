@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, symlinkSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
@@ -178,3 +178,37 @@ test('readable examples distinguish module registration from runtime readiness',
     }
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 15000)
+
+test('seed lists local scenarios without importing them and plans only the requested dependency graph', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-seed-'))
+  const invoke = (args: string[], mode = 'test') => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'seed', ...args, '--json'],
+    { cwd, encoding: 'utf8', env: { ...process.env, NODE_ENV: mode } })
+  try {
+    expect(JSON.parse(invoke([]).stdout)).toEqual({ scenarios: [] })
+    const seeds = join(cwd, 'seeds')
+    mkdirSync(seeds)
+    writeFileSync(join(cwd, 'app.config.ts'), "throw Error('must not load configuration')")
+    writeFileSync(join(seeds, 'unrelated.ts'), "throw Error('must not load another scenario')")
+    symlinkSync(join(seeds, 'unrelated.ts'), join(seeds, 'linked.ts'))
+    writeFileSync(join(seeds, 'blog.ts'), `
+      import { Model, text, reference } from ${JSON.stringify(join(import.meta.dirname, 'models/declarations.ts'))}
+      export default run => {
+        const author = Model({ name: 'author', schema: { name: text() } })
+        const post = Model({ name: 'post', schema: { owner: reference('author') } })
+        const writer = run.define(author, () => ({ name: 'fixture-private' })).build()
+        const article = run.define(post, () => ({ owner: writer.key })).build()
+        return [article, writer]
+      }`)
+    expect(JSON.parse(invoke(['--list']).stdout)).toEqual({ scenarios: ['blog', 'unrelated'] })
+    const planned = invoke(['blog', '--plan', '--seed', '42'])
+    expect(planned.status, planned.stderr + planned.stdout).toBe(0)
+    expect(JSON.parse(planned.stdout)).toEqual({ scenario: 'blog', seed: 42, records: [
+      { key: 'author:1', model: 'author', dependencies: [], status: 'planned' },
+      { key: 'post:1', model: 'post', dependencies: ['author:1'], status: 'planned' },
+    ] })
+    for (const args of [['blog'], ['../blog', '--plan'], ['linked', '--plan'], ['blog', '--plan', '--seed', '1.5']])
+      expect(invoke(args).status).toBe(1)
+    expect(invoke(['blog', '--plan'], 'production').status).toBe(1)
+    expect(readdirSync(cwd).sort()).toEqual(['app.config.ts', 'seeds'])
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 30000)
