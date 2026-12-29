@@ -66,6 +66,16 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
         WHERE datname=current_database() AND pid<>pg_backend_pid() ORDER BY pid`
       const originalPool = await connections()
       expect(originalPool.length).toBeGreaterThan(0)
+      const replacementPool = async (previous: typeof originalPool) => {
+        const retired = new Set(previous.map(row => row.pid))
+        // Ready can precede the last socket closing on the retired worker.
+        let current = previous
+        await expect.poll(async () => {
+          current = await connections()
+          return current.length > 0 && current.every(row => !retired.has(row.pid))
+        }, { timeout: 5000 }).toBe(true)
+        return current
+      }
       const catalog = join(cwd, '.aonida/i18n-dashboard.ts')
       const manifest = join(cwd, '.aonida/features.json')
       const waitForCatalog = async (check: () => boolean) => {
@@ -122,6 +132,7 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
       const afterSlowPreflight = await waitForStatus(value => Number(value.revision) > Number(missing.revision) && value.phase === 'ready')
       expect(afterSlowPreflight).toMatchObject({ activeRevision: afterSlowPreflight.revision, workerPid: expect.any(Number) })
       expect(afterSlowPreflight.workerPid).not.toBe(previousWorkerPid)
+      const repairedPool = await replacementPool(originalPool)
       writeFileSync(preflightRelease, 'release')
       await new Promise(resolve => setTimeout(resolve, 200))
       expect(JSON.parse(readFileSync(status, 'utf8'))).toMatchObject({
@@ -157,21 +168,27 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
       expect(recovered).toMatchObject({ activeRevision: recovered.revision, workerPid: expect.any(Number) })
       expect(recovered.workerPid).not.toBe(previousWorkerPid)
       expect(() => process.kill(previousWorkerPid, 0)).toThrow()
+      const recoveredPool = await replacementPool(repairedPool)
       writeFileSync(join(email, 'en.ts'), "export default { save: 'Confirm' }")
       const serverEdit = await waitForStatus(value => Number(value.revision) > Number(recovered.revision) && value.phase === 'ready')
       expect(serverEdit.workerPid).not.toBe(recovered.workerPid)
+      const serverPool = await replacementPool(recoveredPool)
       const ownerArtifacts = () => ['facades.js', 'facades.d.ts', 'features.json', 'i18n-dashboard.ts', 'i18n-server.ts']
         .filter(name => readFileSync(join(cwd, '.aonida', name), 'utf8').includes('orders'))
       expect(ownerArtifacts()).toHaveLength(5)
       writeFileSync(config, "import { Config } from 'aonida'\nexport default Config({ modules: [] })")
       const removed = await waitForStatus(value => Number(value.revision) > Number(serverEdit.revision) && value.phase === 'ready')
       expect(removed.activeRevision).toBe(removed.revision)
+      await replacementPool(serverPool)
       expect(ownerArtifacts()).toEqual([])
       expect(() => process.kill(serverEdit.workerPid as number, 0)).toThrow()
       writeFileSync(config, 'export default { incomplete: [\n')
       const afterRepair = await waitForStatus(value => Number(value.revision) > Number(removed.revision) && value.code === 'SOURCE_SYNTAX_ERROR')
       expect(afterRepair).toMatchObject({ activeRevision: removed.revision, workerPid: removed.workerPid })
       expect((await fetch('http://127.0.0.1:' + port + '/health/live')).status).toBe(200)
+      child.kill('SIGTERM')
+      await exited
+      await expect.poll(connections, { timeout: 5000 }).toEqual([])
     } finally {
       if (child && child.exitCode === null) child.kill('SIGTERM')
       await exited
