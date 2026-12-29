@@ -62,3 +62,23 @@ test('plans a snapshot and rejects ambiguous keys and mismatched reference targe
   expect(() => run.define({ ...author }, () => writer.data)).toThrow('Conflicting fixture model')
   expect(() => factories({ seed: 1, now }).plan([writer])).toThrow('Unknown fixture model')
 })
+
+test('plans required children and defaults without running field initializers', () => {
+  const run = factories({ seed: 1, now })
+  const book = Model({ name: 'book', schema: {
+    title: text(),
+    label: text({ defaultFrom: 'title' }),
+    note: text({ defaultValue: () => { throw new Error('unexpected initializer') } }),
+    credits: reference('author', { many: true, fields: { role: text() } }),
+  } })
+  const writer = run.define(author, () => ({ name: 'Example' })).build()
+  const record = run.define(book, () => ({
+    title: 'Title', credits: [{ target: writer.key, metadata: { role: 'editor' } }],
+  })).build()
+  expect(run.plan([writer, record])).toHaveLength(2)
+  expect(() => run.plan([{ ...writer, data: {} }])).toThrow('author:1.name')
+  expect(() => run.plan([{ ...writer, data: { name: null } }])).toThrow('author:1.name')
+  expect(() => run.plan([writer, { ...record, data: {
+    title: 'Title', credits: [{ target: writer.key, metadata: {} }],
+  } }])).toThrow('book:1.credits[0].metadata.role')
+})
