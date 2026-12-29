@@ -841,3 +841,27 @@ test('a concurrent write after the last reviewed lookup wins at the transaction 
     expect(result).toMatchObject({ updated: 0, failed: 1, items: [{ issues: [{ code: 'IMPORT_REVIEW_CONFLICT' }] }] })
     expect(await all()).toEqual(intervening)
   }), 30000)
+
+test(
+  'revocation at an import checkpoint stops before the next document transaction',
+  () =>
+    transfers(async ({ client, services, sql, execute, all }) => {
+      const job = await client.queueContentImport(
+        model, file(['first,First,first', 'second,Second,second']), config, locale,
+      )
+      await sql.unsafe(`CREATE FUNCTION disable_transfer_owner() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          UPDATE public.cms_users SET status = 'inactive' WHERE user_id IN
+            (SELECT actor_id FROM public.cms_job_execution WHERE status = 'running' AND job_name = 'content-transfer.import');
+          RETURN NEW;
+        END $$`)
+      await sql.unsafe(`CREATE TRIGGER revoke_after_first_document AFTER INSERT
+        ON public.categories FOR EACH ROW
+        EXECUTE FUNCTION disable_transfer_owner()`)
+      expect(await execute()).toMatchObject({ failed: 1, completed: 0 })
+      expect(await services.jobs.get(job.id)).toMatchObject({ status: 'failed', attempts: 1 })
+      expect((await all()).map((row) => row.name)).toEqual(['First'])
+      expect(await execute()).toMatchObject({ claimed: 0 })
+    }),
+  30000,
+)
