@@ -69,10 +69,36 @@ import { evaluateComputedFields, expressionFieldPaths } from '../../../modules/c
 import { fieldPermissionId } from "../../../modules/auth/permissions.js"
 import { assertInputScope, splitAndValidateDocument } from '../../../modules/content/validation.js'
 import { validateCandidate, type ValidationRuntime } from 'aonida/models/validation'
-import { compileMeasure } from '../../../modules/content/aggregate.js'
 import type { AggregateInput, AggregateResult, ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LocalizationWorkspace, TranslationReviewInput, TranslationReviewState, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, TranslationCounts, TranslationDetails, SingletonUpdateInput, UpdateInput } from '../../../modules/content/types.js'
 
 const purgeAction = 'content.purge'
+
+const supportedAggregates = new Set(['count', 'countDistinct', 'sum', 'avg', 'min', 'max'])
+const aggregateInputKeys = new Set(['model', 'context', 'locale', 'stage', 'where', 'search', 'tags', 'publication',
+  'translation', 'perspective', 'aggregate', 'field', 'dimension'])
+
+function compileMeasure(model: CompiledModel, input: AggregateInput) {
+  const { aggregate, field, dimension } = input
+  if (!supportedAggregates.has(aggregate) || Object.keys(input).some(key => !aggregateInputKeys.has(key)) ||
+      (input.stage !== undefined && input.stage !== 'published' && input.stage !== 'draft') ||
+      input.perspective?.depth) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unsupported document aggregate scope.')
+  if (aggregate === 'count' && field !== undefined)
+    throw new OperationError('QUERY_VALIDATION_ERROR', 'Count takes no field.')
+
+  function column(name: string | undefined, numeric: boolean) {
+    const candidate = model.fields.find(item => item.name === name)
+    if (!candidate || candidate.sensitive || candidate.encrypted || candidate.measurement ||
+        ['computed', 'relationship', 'upload', 'money'].includes(candidate.type) ||
+        !['number', 'decimal', 'bigInteger', 'string', 'boolean'].includes(candidate.dataType) ||
+        (numeric && !['number', 'decimal', 'bigInteger'].includes(candidate.dataType)))
+      throw new OperationError('QUERY_VALIDATION_ERROR', 'The requested field is unavailable for this aggregate.')
+    return { name: candidate.name, localized: candidate.localized,
+      exact: candidate.dataType === 'decimal' || candidate.dataType === 'bigInteger' }
+  }
+
+  return { aggregate, ...(aggregate !== 'count' && { field: column(field, aggregate !== 'countDistinct') }),
+    ...(dimension !== undefined && { dimension: column(dimension, false) }) }
+}
 
 type PublishBatch = { readonly targets: ReadonlySet<string>; readonly publishedAt: string }
 type RedirectPathTransition = { readonly locale?: string; readonly before?: Record<string, unknown>; readonly after?: Record<string, unknown> }
