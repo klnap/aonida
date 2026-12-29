@@ -181,7 +181,7 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
         const rows = await tx(sql`UPDATE public.cms_job_execution SET status = 'queued', attempts_in_budget = 0, scheduled_at = clock_timestamp(),
           started_at = NULL, completed_at = NULL, result = NULL, error_code = NULL, error_message = NULL, cancel_requested = false,
           lease_owner = NULL, lease_until = NULL, progress = NULL, updated_at = clock_timestamp()
-          WHERE id = ${id}::uuid AND status = 'failed' AND attempts < 100
+          WHERE id = ${id}::uuid AND status = 'failed' AND error_code IS DISTINCT FROM 'JOB_RESULT_VALIDATION_ERROR' AND attempts < 100
             AND attempts = COALESCE(${expectedAttempts ?? null}::integer, attempts) RETURNING *`)
         if (!rows[0]) return null
         await tx(sql`UPDATE public.cms_job_execution SET status = 'queued', completed_at = NULL, blocked_by_failure = NULL WHERE blocked_by_failure = ${id}::uuid AND group_id = (SELECT group_id FROM public.cms_job_execution WHERE id = ${id}::uuid)

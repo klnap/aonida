@@ -24,7 +24,7 @@ function jobPriority(value: number = 0) {
 
 function canRetry(record: StoredJobExecution, registry: ReadonlyMap<string, JobDefinition>) {
   const definition = registry.get(record.name)
-  return record.status === 'failed' && record.attempts < 100 && !!definition && definition.manualRetry !== false
+  return record.status === 'failed' && record.error?.code !== 'JOB_RESULT_VALIDATION_ERROR' && record.attempts < 100 && !!definition && definition.manualRetry !== false
 }
 
 function executionResult(record: StoredJobExecution, registry: ReadonlyMap<string, JobDefinition>): JobExecution {
