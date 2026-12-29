@@ -81,7 +81,7 @@ export interface FieldCondition {
 export interface Where {
   readonly and?: readonly Where[]
   readonly or?: readonly Where[]
-  readonly [field: string]: FieldCondition | readonly Where[] | undefined
+  readonly [field: string]: FieldCondition | Where | readonly Where[] | undefined
 }
 
 export type TranslationFilter = 'missing' | 'exists' | 'published' | 'unpublished'
@@ -151,6 +151,18 @@ export interface FindInput {
   readonly translation?: TranslationFilter
   readonly context?: OperationContext
 }
+
+export type AggregateInput = Omit<FindInput, 'sort' | 'pagination' | 'allLocales' | 'units'> &
+  { readonly dimension?: string } & (
+    | { readonly aggregate: 'count'; readonly field?: never }
+    | { readonly aggregate: 'countDistinct' | 'sum' | 'avg' | 'min' | 'max'; readonly field: string }
+  )
+
+export type AggregateValue = number | string | null
+export type AggregateResult = AggregateValue | readonly {
+  readonly key: string | number | boolean | null
+  readonly value: AggregateValue
+}[]
 
 export type FindResult = import('@aonida/sdk/contracts').Paginated<LocalDocument, import('@aonida/sdk/contracts').PaginationInput>
 
@@ -393,6 +405,7 @@ export interface LocalTransactionAPI {
   update(input: UpdateInput | SingletonUpdateInput): Promise<LocalDocument>
   delete(input: FindByIdInput): Promise<boolean>
   deleteLocale(input: DeleteLocaleInput): Promise<boolean>
+  aggregate(input: AggregateInput): Promise<AggregateResult>
   count(input: Omit<FindInput, 'sort' | 'pagination'>): Promise<number>
   get(input: Pick<FindInput, 'perspective'> & { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<LocalDocument | null>
   getSingletonIdentity(input: { readonly model: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<{ readonly id: string; readonly version?: number } | null>

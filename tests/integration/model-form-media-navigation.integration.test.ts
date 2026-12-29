@@ -59,6 +59,12 @@ test('translated gallery links follow the same asset after reorder and fall back
   expect(revealEditorialField(reorderedTarget!)).toBe(true)
   expect(document.activeElement).toBe(reorderedTarget?.querySelector('[data-editorial-control]'))
 
+  const ambiguous = render([{ id: 'itm_target', assetId: 'asset-target' }, { id: 'itm_target', assetId: 'asset-target' }])
+  expect(editorialField(root, targetKey)).toBeUndefined()
+  expect(nearestEditorialField(root, targetKey)).toBe(ambiguous)
+  root.append(ambiguous.cloneNode(true))
+  expect(nearestEditorialField(root, targetKey)).toBeUndefined()
+
   const replacementParent = render([{ id: 'itm_target', assetId: 'asset-replaced' }, { id: 'itm_other', assetId: 'asset-other' }])
   const replacedTarget = editorialField(root, targetKey)
   expect(replacedTarget).toBeTruthy()
