@@ -15,7 +15,7 @@ import {
   playgroundMigrations,
 } from '../../tooling/testing/postgres/support.js'
 
-test('fixture scenarios create linked records, detect edits, and preserve unrelated data', async () => {
+async function runScenario(seed, reconcile = false) {
   const database = await createTestDatabase({ adminUrl: playgroundAdminUrl, migrations: playgroundMigrations })
   const author = Model({ name: 'fixtureRunAuthor', schema: { name: text({ required: true }) } })
   const article = Model({
@@ -63,9 +63,9 @@ test('fixture scenarios create linked records, detect edits, and preserve unrela
     expect(authenticated.status).toBe('ok')
     if (authenticated.status !== 'ok') throw new Error('Disposable fixture sign-in did not create an actor.')
 
-    const run = factories({ seed: 319, now: '2026-01-01T00:00:00Z' })
+    const run = factories({ seed, now: '2026-01-01T00:00:00Z' })
     const authorFixture = run.define(author, ({ key }) => ({ name: key })).build()
-    const articleFixtures = run.define(article, ({ key }) => ({ title: key, author: authorFixture.key })).buildMany(20)
+    const articleFixtures = run.define(article, ({ key, random }) => ({ title: key + '-' + random(), author: authorFixture.key })).buildMany(20)
     const batch = { scenario: 'blog', records: [...articleFixtures, authorFixture] }
 
     await expect(app.applyFixtures(new Request(baseURL + '/'), batch)).rejects.toThrow('authenticated')
@@ -75,12 +75,28 @@ test('fixture scenarios create linked records, detect edits, and preserve unrela
     const createdByKey = new Map(created.map(result => [result.key, result]))
     const authorId = createdByKey.get(authorFixture.key)?.id
     expect(authorId).toBeDefined()
+    const owner = await app.api.findById({ model: author.id, id: authorId }, { actor: authenticated.actor })
+    const articles = []
     for (const fixture of articleFixtures) {
       const result = createdByKey.get(fixture.key)
       expect(result?.status).toBe('created')
       const stored = await app.api.findById({ model: article.id, id: result.id }, { actor: authenticated.actor })
       expect(stored).toMatchObject({ title: fixture.data.title, author: authorId })
+      articles.push({ key: fixture.key, title: stored.title, author: owner.name })
     }
+
+    const translated = { ...run.define(notice, () => ({ title: 'Ogłoszenie' })).build(), locale: 'pl' }
+    const localized = { scenario: 'localized', records: [translated] }
+    const [polish] = await app.applyFixtures(request, localized)
+    expect(polish.status).toBe('created')
+    const localizedNotice = await app.api.findById({ model: notice.id, locale: 'pl', id: polish.id }, { actor: authenticated.actor })
+    expect(localizedNotice).toMatchObject({ title: 'Ogłoszenie' })
+    expect(await app.applyFixtures(request, localized)).toEqual([{ ...polish, status: 'unchanged' }])
+    expect(await app.applyFixtures(request, { ...localized, records: [{ ...translated, locale: 'en' }] }))
+      .toEqual([{ key: translated.key, status: 'conflict' }])
+
+    const snapshot = { articles, notice: { key: translated.key, locale: translated.locale, title: localizedNotice.title } }
+    if (!reconcile) return snapshot
 
     const broken = { ...articleFixtures[0], data: { ...articleFixtures[0].data, title: 123 } }
     const interrupted = await app.applyFixtures(request, { scenario: 'retry', records: [authorFixture, broken] })
@@ -129,16 +145,6 @@ test('fixture scenarios create linked records, detect edits, and preserve unrela
       expect(await app.applyFixtures(request, input)).toEqual(result)
       expect(writes).toBe(1)
     }
-    const translated = { ...run.define(notice, () => ({ title: 'Ogłoszenie' })).build(), locale: 'pl' }
-    const localized = { scenario: 'localized', records: [translated] }
-    const [polish] = await app.applyFixtures(request, localized)
-    expect(polish.status).toBe('created')
-    expect(await app.api.findById({ model: notice.id, locale: 'pl', id: polish.id }, { actor: refreshed.actor }))
-      .toMatchObject({ title: 'Ogłoszenie' })
-    expect(await app.applyFixtures(request, localized)).toEqual([{ ...polish, status: 'unchanged' }])
-    expect(await app.applyFixtures(request, { ...localized, records: [{ ...translated, locale: 'en' }] }))
-      .toEqual([{ key: translated.key, status: 'conflict' }])
-
     const editedFixture = articleFixtures[0]
     const editedResult = createdByKey.get(editedFixture.key)
     const edited = await app.api.findById({ model: article.id, id: editedResult.id }, { actor: refreshed.actor })
@@ -163,8 +169,21 @@ test('fixture scenarios create linked records, detect edits, and preserve unrela
       .toMatchObject({ title: 'Unrelated article', author: authorId })
     expect(app.fake.email.calls.all).toEqual([])
     expect(app.fake.queue.calls.all).toEqual([])
+    return snapshot
   } finally {
     await Promise.all([app?.cleanup(), bootstrap?.close()])
     await database.dispose()
   }
+}
+
+test('fixture scenarios create linked records, detect edits, and preserve unrelated data', async () => {
+  await runScenario(319, true)
 }, 60_000)
+
+test('independent databases reproduce seeded relationships and localized values', async () => {
+  const first = await runScenario(319)
+  expect(await runScenario(319)).toEqual(first)
+  const changed = await runScenario(320)
+  expect(changed.articles.map(record => record.key)).toEqual(first.articles.map(record => record.key))
+  expect(changed.articles.map(record => record.title)).not.toEqual(first.articles.map(record => record.title))
+}, 90_000)
