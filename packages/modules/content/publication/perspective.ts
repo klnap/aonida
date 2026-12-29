@@ -1,3 +1,4 @@
+import { predicateFields } from 'aonida/models/predicate-input'
 import { OperationError } from 'aonida/errors'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import type { CompiledField, CompiledModel } from 'aonida/models/schema'
@@ -36,10 +37,8 @@ export function previewAccess(model: CompiledModel, models: readonly CompiledMod
   return auth
 }
 
-function hasStatus(where?: Where): boolean {
-  if (!where) return false
-  return Object.keys(where).some(key => key.startsWith('$')) ||
-    [where.and, where.or].some(items => Array.isArray(items) && items.some(item => hasStatus(item)))
+function hasStatus(model: CompiledModel, where?: Where): boolean {
+  return !!where && [...predicateFields(where, model.fields.some(field => field.name === 'not'))].some(([key]) => key.startsWith('$'))
 }
 
 export async function previewPlan(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput, model: CompiledModel) {
@@ -49,7 +48,7 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
     perspective.fallback !== undefined && typeof perspective.fallback !== 'boolean' ||
     !Number.isInteger(perspective.depth ?? 0) || (perspective.depth ?? 0) < 0 || (perspective.depth ?? 0) > 3 ||
     input.search !== undefined || input.stage === 'draft' || input.publication || input.translation || input.allLocales ||
-    hasStatus(input.where) || !model.publishing)
+    hasStatus(model, input.where) || !model.publishing)
     throw new OperationError('QUERY_VALIDATION_ERROR', 'Unsupported release perspective query.')
   const auth = previewAccess(model, models, input.context)
   if (!auth.superAdmin && (!auth.permissions.includes('publication:publish') ||

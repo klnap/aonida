@@ -81,7 +81,7 @@ export interface FieldCondition {
 export interface Where {
   readonly and?: readonly Where[]
   readonly or?: readonly Where[]
-  readonly [field: string]: FieldCondition | readonly Where[] | undefined
+  readonly [field: string]: FieldCondition | Where | readonly Where[] | undefined
 }
 
 export type TranslationFilter = 'missing' | 'exists' | 'published' | 'unpublished'
