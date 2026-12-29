@@ -174,7 +174,7 @@ module.exports = {
       comment: 'Cross compilation boundaries through declared package entries.',
       from: {
         path: directory === 'packages/modules' ? '^packages/modules/(?!.*\\.(?:test|integration)\\.)' : `^${directory}/`,
-        ...(directory === 'packages/aonida' ? { pathNot: '^packages/aonida/postgres-test/testing/management\\.mjs$' } : {}),
+        ...(directory === 'packages/aonida' ? { pathNot: '^packages/aonida/postgres-test/' } : {}),
       },
       to: {
         pathNot: directory === 'packages/aonida'
@@ -188,10 +188,10 @@ module.exports = {
       severity: 'error',
     })),
     {
-      name: 'test-management-fixture-imports-stay-inside-approved-boundaries',
-      comment: 'The PostgreSQL management fixture can use its explicit Playground model and PostgreSQL test harness.',
+      name: 'postgres-test-private-imports',
+      comment: 'Only PostgreSQL tests may use the shared harness. The application rule separately limits the category model to its management fixture.',
       severity: 'error',
-      from: { path: '^packages/aonida/postgres-test/testing/management\\.mjs$' },
+      from: { path: '^packages/aonida/postgres-test/' },
       to: {
         pathNot: '^(packages/(aonida/|modules/|providers/media/processing/)|apps/playground/models/categories\\.ts$|tooling/testing/postgres/support\\.ts$)',
         dependencyTypes: ['local'],

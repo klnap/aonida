@@ -37,9 +37,15 @@ test('the PostgreSQL management fixture has only its explicit application and ha
     (rule) => rule.name === 'no-private-imports-from-packages-aonida',
   )
   const fixtureBoundary = config.forbidden.find(
-    (rule) => rule.name === 'test-management-fixture-imports-stay-inside-approved-boundaries',
+    (rule) => rule.name === 'postgres-test-private-imports',
   )
 
+  const testFile = 'packages/aonida/postgres-test/app-documents.test.ts'
+  const support = 'tooling/testing/postgres/support.ts'
+  expect(applies(packageBoundary, 'packages/aonida/src/application/index.ts', support)).toBe(true)
+  expect(applies(product, testFile, 'apps/playground/models/categories.ts')).toBe(true)
+  expect(applies(fixtureBoundary, testFile, support)).toBe(false)
+  expect(applies(fixtureBoundary, testFile, 'tooling/testing/postgres/other.ts')).toBe(true)
   expect(applies(product, fixture, 'apps/playground/models/categories.ts')).toBe(false)
   expect(applies(appException, fixture, 'apps/playground/models/categories.ts')).toBe(false)
   expect(applies(appException, fixture, 'apps/playground/other-model.ts')).toBe(true)
