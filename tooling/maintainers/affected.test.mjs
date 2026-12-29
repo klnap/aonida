@@ -29,6 +29,9 @@ test('missing history widens to the full task graph with a visible service requi
   const plan = discover(resolveChangedPaths({ base: 'not-a-valid-revision-for-this-fixture' }))
   expect(plan.fallback.reason).toMatch(/unavailable|Shallow/)
   expect(plan.services).toContain('disposable PostgreSQL')
+  for (const id of ['aonida:typecheck', '@aonida/storage-sanity:test']) {
+    expect(plan.tasks.find((task) => task.id === id)?.prerequisites).toContain('aonida:build')
+  }
   expect(plan.tasks.map((task) => task.id)).toEqual(
     expect.arrayContaining(['@aonida/sdk:build', 'aonida:build', '@aonida/playground:typecheck']),
   )

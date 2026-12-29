@@ -98,15 +98,10 @@ test('simultaneous issue contenders produce one permanent fast-forward owner', a
   expect(git(winner.cwd, ['ls-tree', '-r', '--name-only', recovery])).toBe('claim.json')
 })
 
-test('planning bindings remain permanent and issue claims can be released', (ctx) => {
+test('non-issue claims fail and issue claims can be released', (ctx) => {
   const { client } = fixture(ctx)
   const { claims } = client('worker')
-  const planningToken = token()
-  claims.acquire('planning-DX-01', planningToken)
-  claims.bind('planning-DX-01', planningToken, 150)
-  expect(claims.inspect('planning-DX-01')).toMatchObject({ state: 'bound', number: 150 })
-  expect(() => claims.release('planning-DX-01', planningToken)).toThrow(/current holder/)
-  expect(() => claims.acquire('planning-DX-01', token())).toThrow(/already held/)
+  expect(() => claims.acquire('planning-DX-01', token())).toThrow(/Invalid coordination key/)
 
   const issueToken = token()
   claims.acquire('issue-150', issueToken)
