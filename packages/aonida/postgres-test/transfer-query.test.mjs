@@ -2,7 +2,7 @@ import { expect, test } from 'vite-plus/test'
 import { fakeStorage } from '../src/testing/fakes.js'
 import { z } from 'zod'
 import { importExportModule } from '../../modules/content-transfer/module.js'
-import { Job } from '../../modules/jobs/jobs.js'
+import { Job, JobError } from '../../modules/jobs/jobs.js'
 import { scenario } from './testing/management.mjs'
 
 const model = 'categories'
@@ -340,3 +340,38 @@ test(
     }),
   30000,
 )
+
+test('delegated retries recheck the initiating user before resuming protected work', () => {
+  let allowed = true
+  const checks = []
+  let calls = 0
+  const report = Job({
+    name: 'reports.delegatedRetry',
+    input: z.strictObject({}),
+    maxAttempts: 3,
+    manualRetry: false,
+    async authorize({ actor }) {
+      checks.push(actor.id)
+      return allowed
+    },
+    async run() {
+      calls++
+      throw new JobError('temporary provider outage', { retryable: true })
+    },
+  })
+  return scenario(async ({ services, owner, sql }) => {
+    const actor = { type: 'user', id: owner.id }
+    const job = await services.jobs.enqueue(report.name, {}, { actor })
+    await services.jobs.processBatch({ limit: 1 })
+    expect(await services.jobs.get(job.id)).toMatchObject({ status: 'queued', attempts: 1 })
+    allowed = false
+    await sql`UPDATE public.cms_job_execution SET scheduled_at=clock_timestamp() WHERE id=${job.id}::uuid`
+    expect(await services.jobs.processBatch({ limit: 1 })).toMatchObject({ failed: 1, completed: 0 })
+    expect(await services.jobs.get(job.id)).toMatchObject({
+      status: 'failed', attempts: 2, retryAvailable: false,
+    })
+    expect(checks).toEqual([owner.id, owner.id])
+    expect(calls).toBe(1)
+    expect(await services.jobs.processBatch({ limit: 1 })).toMatchObject({ claimed: 0 })
+  }, [{ name: 'reports', jobs: [report] }])
+}, 30000)
