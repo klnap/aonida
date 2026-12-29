@@ -358,6 +358,17 @@ test('Management generation shares wire names, pagination and exposure with Open
   const save = { ...list, name: 'stock.save', kind: 'mutation', idempotent: true, authorizeReplay: () => true }
   const hidden = { ...list, management: false, name: 'stock.hidden' }
   const register = (...operations) => new ModuleRegistry([{ name: 'stock', operations }], [{ name: 'disabled', operations: [{ ...list, name: 'disabled.list' }] }])
+  const choices = register({ ...save, input: z.strictObject({
+    delivery: z.enum(['courier', 'collection']).describe('private-hint'),
+    priority: z.enum(['normal', 'urgent']).optional(),
+  }) })
+  const generated = managementClientSource(choices)
+  expect(generated.javascript).not.toContain('private-hint')
+  const descriptors = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(generated.javascript))
+  expect(descriptors.operations['stock.save'].fields).toEqual([
+    { name: 'delivery', type: 'string', required: true, choices: ['courier', 'collection'] },
+    { name: 'priority', type: 'string', required: false, choices: ['normal', 'urgent'] },
+  ])
   const registry = register(save, list, hidden)
   const contracts = managementContracts(registry)
   expect(contracts.map(item => item.name)).toEqual(['stock.list', 'stock.save'])
