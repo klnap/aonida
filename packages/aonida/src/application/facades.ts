@@ -70,6 +70,7 @@ export const cache: Runtime['cache'] = methods(() => resolveApp('cache').cache, 
 })
 export const media: Runtime['media'] = methods(() => resolveApp('media').media, {
   upload: true,
+  replace: true,
   list: true,
   listVisual: true,
   signRead: true,

@@ -339,6 +339,25 @@ The optional `createBullMQRunner` from `aonida/jobs/bullmq` wakes the same runne
 
 After a Redis reconnect the runner upserts its recurring wakeup under the original queue-scoped ID, even when Redis starts empty. Use the same polling interval across peers. Verify a due job by ID in PostgreSQL. If registration fails or keys disappear without a reconnect, check Redis permissions, persistence and eviction policy, then restart one runner on that queue. Never enqueue replacements for work already in PostgreSQL.
 
+### Replace an asset source
+
+Use the source version from the editor's last inspection. The actor needs read and update access to the asset and Media write permission. Apply the reviewed `Native0002_media` migration before using replacement.
+
+```ts
+const asset = { model: 'asset', id: assetId }
+const original = await media.inspect(asset, { actor })
+if (!original) throw new Error('Inspect the current source before replacing it.')
+const next = await media.replace({
+  ...asset, file, expectedSourceVersion: original.sourceVersion,
+}, { actor })
+```
+
+Replacement accepts a file of the same media kind. It stages the bytes on the current provider, then checks the locked source again. A conflict leaves the winning version active. Refresh the asset before deciding whether to submit another edit. After a lost acknowledgement inspect the asset and reconcile the outcome before retrying.
+
+The asset ID stays fixed, so captions, framing and order on referring documents stay intact. Reads without a version follow the active source. To retrieve an earlier original with both Media read and write permissions, pass the saved version to `media.get({ ...asset, sourceVersion: original.sourceVersion }, { actor })`. Keep that version alongside a snapshot that needs the original bytes. Retained originals occupy storage until asset retirement. Old renditions stop serving at commit. Maintenance retries physical cleanup of pending renditions and expired staging reservations.
+
+### Inspect media storage
+
 As a verified Super Admin, start with a read-only inventory. The optional byte comparison streams original objects and can incur provider read charges. Omit it for a metadata-only pass.
 
 ```ts

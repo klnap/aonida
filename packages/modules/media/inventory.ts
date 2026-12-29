@@ -3,7 +3,7 @@ import type { StorageAdapter } from 'aonida/storage'
 import type { DatabaseMediaOperations } from './persistence.js'
 import type { MediaIdentity } from './catalog.js'
 
-type Reader = Pick<DatabaseMediaOperations, 'listObjects' | 'listAssets' | 'listAllRenditions'>
+type Reader = Pick<DatabaseMediaOperations, 'listObjects' | 'listAssets' | 'listAllRenditions' | 'retainedSources'>
 type StorageReader = Pick<StorageAdapter, 'id' | 'stat' | 'get' | 'listKeys'>
 type Identity = MediaIdentity & { readonly storage: string }
 type Issue = {
@@ -52,6 +52,11 @@ export async function inspectMediaInventory(
   const physicalKey = (storage: string, key: string) => JSON.stringify([storage, key])
   const known = new Set(entries.map(entry => physicalKey(entry.storage, entry.objectKey)))
   const protectedKeys = new Set<string>()
+  for (const source of await media.retainedSources()) {
+    const key = physicalKey(source.storage, source.objectKey)
+    known.add(key)
+    protectedKeys.add(key)
+  }
   const detached = (entry: typeof entries[number]) => entry.state === 'ready' &&
     !documents.has(identity(entry)) && !active.has(entry.id) && Date.parse(entry.createdAt) <= cutoff
   for (const entry of entries) {
