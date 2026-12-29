@@ -81,6 +81,29 @@ describe('shared runtime diagnostics', () => {
     expect(report.checks.find(item => item.capability === 'import-export')?.status).toBe('unknown')
   })
 
+  test('keeps provider declarations independent of database reachability', async () => {
+    const providers = {
+      storageConfigured: true, translationConfigured: true, emailDeliveryAvailable: true,
+      mediaProcessingConfigured: true, uploadTransportConfigured: false,
+    }
+    const offline = await collectDiagnostics({ ...providers, database: undefined })
+    const unavailable = await collectDiagnostics({
+      ...providers,
+      database: { operations: { ping: async () => { throw Error('private-error') } } } as never,
+    })
+    for (const report of [offline, unavailable]) {
+      expect(report.translation).toBe('configured')
+      for (const capability of ['storage', 'translation', 'email', 'media-processing']) {
+        expect(report.checks.filter(item => item.capability === capability)).toMatchObject([
+          { status: 'unknown', evidence: 'not-probed' },
+        ])
+      }
+      expect(report.checks.find(item => item.capability === 'upload-transport'))
+        .toMatchObject({ status: 'disabled', evidence: 'declared' })
+      expect(JSON.stringify(report)).not.toContain('private-error')
+    }
+  })
+
   test('reports optional processing and upload providers without probing them', async () => {
     const report = await collectDiagnostics({ database: undefined, storageConfigured: false, translationConfigured: false,
       mediaProcessingConfigured: true, uploadTransportConfigured: false })

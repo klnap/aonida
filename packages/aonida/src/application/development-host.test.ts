@@ -104,3 +104,49 @@ test('cancellation during the synchronous part of startup only rejects that wait
   await host.close()
   expect(worker.close).toHaveBeenCalledTimes(1)
 })
+
+test('startup callbacks share the pending generation before the first await', async () => {
+  const worker = resource()
+  let nested: Promise<unknown> | undefined
+  let starts = 0
+  const host = new DevelopmentHost(async () => {
+    if (++starts === 1) nested = host.acquire()
+    return worker
+  })
+  const first = await host.acquire()
+  expect(await nested).toBe(first)
+  expect(starts).toBe(1)
+  await host.close()
+  expect(worker.close).toHaveBeenCalledTimes(1)
+})
+
+test('shutdown requested by startup waits for late candidate disposal', async () => {
+  const worker = resource()
+  const gate = Promise.withResolvers<void>()
+  const closed = vi.fn()
+  const host = new DevelopmentHost(async () => {
+    void host.close().then(closed)
+    await gate.promise
+    return worker
+  })
+  const pending = host.acquire()
+  await new Promise<void>(resolve => setImmediate(resolve))
+  expect(closed).not.toHaveBeenCalled()
+  gate.resolve()
+  await host.close()
+  expect(await pending).toBeUndefined()
+  expect(worker.close).toHaveBeenCalledTimes(1)
+  expect(closed).toHaveBeenCalledTimes(1)
+})
+
+test('resource cleanup observes the same shutdown promise', async () => {
+  const worker = resource()
+  const host = new DevelopmentHost(async () => worker)
+  let nested: Promise<void> | undefined
+  worker.close.mockImplementation(async () => { nested = host.close() })
+  await host.acquire()
+  const closing = host.close()
+  await closing
+  expect(nested).toBe(closing)
+  expect(worker.close).toHaveBeenCalledTimes(1)
+})
