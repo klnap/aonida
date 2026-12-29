@@ -358,6 +358,16 @@ The built-in server and CLI worker share application startup, readiness, and shu
 
 Await asynchronous email, notification and locale calls before returning from a handler. App shutdown drains accepted calls and rejects new ones with `INVALID_OPERATION`. Provider code must settle its own requests. An interrupted send can have an unknown outcome, so check provider evidence before resending.
 
+### Changing a queued input
+
+Use a stable dotted job name for one owning module and operation. Put an explicit version in the input when its shape changes. For example, if the original `{ amount }` always meant cents, a strict legacy schema can convert it to `{ version: 2, cents: amount }`. Accept the current shape unchanged. Reject extra keys on the legacy branch so a payload with an unknown version cannot silently become a legacy one. Never infer units or authorization from missing fields.
+
+The input parser runs at enqueue and again on claim. Keep conversions deterministic, free of effects and safe to parse again. Deploy readers that understand both formats before enabling new writers. Drain older workers before storing values they cannot read, including values created by schedules. During rollback retain a compatible reader until queued, delayed and retryable executions using the new shape are reconciled.
+
+Workers claim only job names registered by their current modules. If an upgrade removes a handler, its queued and delayed executions remain durable and visible in the Jobs list without consuming attempts. A recurring schedule for that name stays at its due occurrence. Restore a compatible handler under the same owner and name, then inspect the existing execution and attempt history before using an authorized retry. Do not enqueue replacement work.
+
+A rejected input fails before the handler runs. After restoring compatible code, check the attempt history and use authorized retry on the existing execution if available. A failed result schema check happens after the handler ran and prevents manual retry. Reconcile committed effects directly before considering a new execution.
+
 ### Operating an App
 
 Use `/health/live` for process liveness and `/health/ready` for routing. Readiness checks database connectivity, authentication schema and known migration history. It can pass before initial setup or when a required model migration was never generated. Check initialization separately and run a representative query. Concurrent calls share work only while a check is in progress. A new check reads current state. Budget up to five application and three authentication connections per default App, including workers. Add capacity for migrations, administration and separate provider pools.
