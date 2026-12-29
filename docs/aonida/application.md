@@ -219,6 +219,23 @@ const page = await api.find({ model: 'article', where: current })
 
 `where` uses the config merged into `RegisteredApplication`. In a module or isolated test without that app-level registration, use `whereFor<typeof config>()`. Both forms infer valid model fields and scalar operators. A model with a field named `not` keeps that field's condition type, so the helper does not expose unary negation for that model.
 
+## Aggregate document reads
+
+Use `ctx.documents.aggregate` inside a query operation to share the actor and read snapshot across measures. Outside an operation, pass `{ actor }` to `app.api.aggregate` or use the request-scoped `api.aggregate`.
+
+```ts
+const scope = { model: 'exhibit', where: { weight: { gte: 10 } } } as const
+const total = await ctx.documents.aggregate({ ...scope, aggregate: 'sum', field: 'amount' })
+const groups = await ctx.documents.aggregate({ ...scope, aggregate: 'count', dimension: 'material' })
+```
+
+Measures use all matching roots before pagination. They share the document list permission, model access rule, locale, stage, tags, search and release selection. The caller must be able to query each filter, dimension and measure field. Choose one locale for a localized model. Omit projections, sort, pagination and relationship expansion.
+
+- `count` takes no field. `countDistinct` counts distinct non-null scalar values. Both return zero for an empty selection.
+- `sum`, `avg`, `min` and `max` ignore nulls and return null without a value. Ordinary numbers use JavaScript numbers within the safe range. Decimal and big integer measures return PostgreSQL numeric text, including PostgreSQL's division scale and rounding for averages. Keep exact results as strings when serializing them.
+- Use stored top-level scalar fields. For currency or physical quantities, use one fixed currency or unit per numeric field. Composite money, measurement, encrypted, sensitive and computed fields are unavailable.
+- A dimension returns up to 100 `{ key, value }` buckets sorted by key with null first. Exact numeric keys are strings. A larger result fails without returning a partial list.
+
 ## Concurrent edits and recovery
 
 A write protects the whole source document while it reads, changes and indexes it. A competing edit can receive `REFERENCE_BUSY` even for another field or locale. A reference assignment also protects its target against deletion or unpublication. Independent edits may share a target. With Media enabled, ordinary non-upload updates and autosaves share the index lock. Asset lifecycle changes, deletion and index rebuilds still require exclusive access and can wait.

@@ -61,6 +61,7 @@ export interface DatabaseFindResult {
   readonly pagination?: import('./types.js').FindResult['pagination']
   readonly records: readonly StoredDocumentResult[]
   readonly totalDocs: number
+  readonly measure?: import('./types.js').AggregateResult
 }
 
 export interface StoredTranslationCount {
@@ -167,6 +168,11 @@ export interface DocumentDatabaseOperations {
     readonly coverageMatches?: ReadonlyMap<string, readonly string[]>
     readonly window?: import('aonida/database/postgres/pagination').WindowRequest
     readonly search?: { readonly query: string; readonly fields: readonly string[]; readonly relevance: boolean }
+    readonly measure?: {
+      readonly aggregate: 'count' | 'countDistinct' | 'sum' | 'avg' | 'min' | 'max'
+      readonly field?: { readonly name: string; readonly localized: boolean; readonly exact: boolean }
+      readonly dimension?: { readonly name: string; readonly localized: boolean; readonly exact: boolean }
+    }
     readonly tags?: import('aonida/contracts/dashboard').TagFilter
     readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly allLocales?: boolean; readonly publication?: 'draft' | 'published' | 'modified'; readonly translation?: TranslationFilter; readonly where?: DatabasePredicate; readonly sort: readonly DatabaseSort[]; readonly limit: number; readonly offset: number }): Promise<DatabaseFindResult>
   getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published' }): Promise<readonly StoredTranslationCount[]>
