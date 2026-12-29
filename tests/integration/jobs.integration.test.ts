@@ -1,16 +1,15 @@
 import { createAppServices, normalizePagination, Job, JobError } from 'aonida/internal'
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'vite-plus/test'
-import { z } from 'zod'
+import { jobContracts } from '../../packages/aonida/postgres-test/testing/job-contracts.js'
 import type { JobRecurrence } from 'aonida/internal'
-import { CronExpressionParser } from 'cron-parser'
-import { postgres } from '../src/database/postgres/index.js'
-import { postgresJobs } from "../../modules/jobs/postgres/jobs.js"
-import { jobsSchemaStatements } from "../../modules/jobs/postgres/jobs-schema.js"
-import { createOrm, databaseOf } from '../src/database/postgres/orm/index.js'
-import { migrate } from '../src/database/postgres/migrations.js'
-import { playgroundMigrations, pruneDuringRetry, withDatabase } from '../../../tooling/testing/postgres/support.js'
-import type { TestSQL } from '../../../tooling/testing/postgres/support.js'
+import { postgres } from '../../packages/aonida/src/database/postgres/index.js'
+import { postgresJobs } from "../../packages/modules/jobs/postgres/jobs.js"
+import { jobsSchemaStatements } from "../../packages/modules/jobs/postgres/jobs-schema.js"
+import { createOrm, databaseOf } from '../../packages/aonida/src/database/postgres/orm/index.js'
+import { migrate } from '../../packages/aonida/src/database/postgres/migrations.js'
+import { playgroundMigrations, pruneDuringRetry, withDatabase } from '../../tooling/testing/postgres/support.js'
+import type { TestSQL } from '../../tooling/testing/postgres/support.js'
 
 async function withJobs<T>(run: (jobs: ReturnType<typeof postgresJobs>, sql: TestSQL, queryCount: () => number) => Promise<T>): Promise<T> {
   return withDatabase(async (url, sql) => {
@@ -70,7 +69,7 @@ describe('PostgreSQL jobs', () => {
       await migrate({ url, folder: playgroundMigrations })
       const calls: string[] = []
       const job = Job({
-        name: 'test.pipeline', maxAttempts: 1, input: z.object({ step: z.string() }),
+        name: 'test.pipeline', maxAttempts: 1, input: jobContracts.pipeline,
         async run({ input, ctx }) {
           calls.push(input.step)
           if (input.step === 'preview' && ctx.attempt === 1) throw new Error('forced failure')
@@ -204,7 +203,7 @@ describe('PostgreSQL jobs', () => {
       await migrate({ url, folder: playgroundMigrations })
       const job = Job({
         name: 'test.runtime', maxAttempts: 1,
-        input: z.object({ amount: z.number() }),
+        input: jobContracts.amount,
         async run({ input, ctx: { reportProgress } }) { await reportProgress({ percent: 50, phase: 'processing' }); return { total: input.amount * 2 } },
       })
       const runtime = await createAppServices({ models: [], modules: [{ name: 'jobsTest', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
@@ -228,17 +227,38 @@ describe('PostgreSQL jobs', () => {
   test('registered result schemas reject invalid handler output before persistence', async () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
+      let runs = 0
       const job = Job({ name: 'test.resultSchema', maxAttempts: 1,
-        input: z.object({}),
-        result: z.object({ total: z.number() }),
-        async run() { return { total: 'not numeric' } as unknown as { total: number } },
+        input: jobContracts.empty,
+        result: jobContracts.total,
+        async run() { runs++; return { total: 'not numeric' } as unknown as { total: number } },
       })
-      const runtime = await createAppServices({ models: [], modules: [{ name: 'resultSchemaTest', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
+      const open = () => createAppServices({ models: [], modules: [{ name: 'resultSchemaTest', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
+      const runtime = await open()
+      let id: string
       try {
         const queued = await runtime.jobs.enqueue('test.resultSchema', {})
+        id = queued.id
         await runtime.jobs.processBatch({ limit: 1 })
-        expect(await runtime.jobs.get(queued.id)).toMatchObject({ status: 'failed', retryAvailable: true, error: { code: 'JOB_RESULT_VALIDATION_ERROR' } })
       } finally { await runtime.close() }
+
+      const restarted = await open()
+      try {
+        const failed = await restarted.jobs.get(id!)
+        expect(failed).toMatchObject({ status: 'failed', retryAvailable: false, error: { code: 'JOB_RESULT_VALIDATION_ERROR' },
+          attemptHistory: [{ attempt: 1, status: 'failed', error: { code: 'JOB_RESULT_VALIDATION_ERROR' } }] })
+        await expect(restarted.jobs.retry(id!)).rejects.toThrow('This job cannot be retried.')
+        const orm = await createOrm({ url, maxConnections: 4 })
+        try {
+          const db = databaseOf(orm.em)
+          const persistence = postgresJobs(query => db.execute(query), callback => db.transaction(tx => callback(query => tx.execute(query))))
+          expect(await persistence.retry(id!, 1)).toBeNull()
+        } finally { await orm.close() }
+        expect(await restarted.jobs.get(id!)).toMatchObject({ status: 'failed', attempts: 1, retryAvailable: false,
+          attemptHistory: [{ attempt: 1, status: 'failed', error: { code: 'JOB_RESULT_VALIDATION_ERROR' } }] })
+        expect(await restarted.jobs.processBatch({ limit: 1 })).toMatchObject({ claimed: 0 })
+        expect(runs).toBe(1)
+      } finally { await restarted.close() }
     })
   })
 
@@ -246,7 +266,7 @@ describe('PostgreSQL jobs', () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
       const job = Job({ name: 'test.timeout', maxAttempts: 1, timeoutMs: 50,
-        input: z.object({}),
+        input: jobContracts.empty,
         async run({ ctx: { signal } }) { await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true })); return { late: true } },
       })
       const runtime = await createAppServices({ models: [], modules: [{ name: 'timeoutTest', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
@@ -263,7 +283,7 @@ describe('PostgreSQL jobs', () => {
       await migrate({ url, folder: playgroundMigrations })
       const keys: string[] = []
       const job = Job({
-        name: 'test.transient', maxAttempts: 2, input: z.object({}),
+        name: 'test.transient', maxAttempts: 2, input: jobContracts.empty,
         async run({ ctx }) {
           keys.push(ctx.idempotencyKey)
           if (ctx.attempt === 1) throw new JobError('Try later', { code: 'BUSY', retryable: true })
@@ -296,7 +316,7 @@ describe('PostgreSQL jobs', () => {
     await withDatabase(async (url) => {
       await migrate({ url, folder: playgroundMigrations })
       let runs = 0
-      const job = Job({ name: 'test.retry', maxAttempts: 1, input: z.object({}), async run() { runs++; if (runs === 1) throw new Error('first attempt fails'); return { ok: true } } })
+      const job = Job({ name: 'test.retry', maxAttempts: 1, input: jobContracts.empty, async run() { runs++; if (runs === 1) throw new Error('first attempt fails'); return { ok: true } } })
       const runtime = await createAppServices({ models: [], modules: [{ name: 'retryTest', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
       try {
         const failed = await runtime.jobs.enqueue('test.retry', {})
@@ -315,7 +335,7 @@ describe('PostgreSQL jobs', () => {
   test('running handlers receive cooperative cancellation', async () => {
     await withDatabase(async (url) => {
       await migrate({ url, folder: playgroundMigrations })
-      const job = Job({ name: 'test.cooperativeCancel', maxAttempts: 2, input: z.object({}),
+      const job = Job({ name: 'test.cooperativeCancel', maxAttempts: 2, input: jobContracts.empty,
         async run({ ctx: { signal } }) { await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true })); return { ended: 'cooperatively' } },
       })
       const runtime = await createAppServices({ models: [], modules: [{ name: 'cancelTest', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
@@ -558,7 +578,7 @@ describe('PostgreSQL jobs', () => {
       await migrate({ url, folder: playgroundMigrations })
       const seen: string[] = []
       const job = Job({
-        name: 'test.calendar', input: z.object({ label: z.string().trim().min(1) }),
+        name: 'test.calendar', input: jobContracts.calendar,
         async run({ input }) { seen.push(input.label); return null },
       })
       const runtime = await createAppServices({ models: [], modules: [{ name: 'scheduleTest', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
@@ -591,7 +611,7 @@ describe('PostgreSQL jobs', () => {
   test('project scheduling time zone is validated, persisted, and only defaults new schedules', async () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
-      const job = Job({ name: 'test.timeZoneDefault', input: z.object({}), async run() { return {} } })
+      const job = Job({ name: 'test.timeZoneDefault', input: jobContracts.empty, async run() { return {} } })
       const runtime = await createAppServices({ models: [], modules: [{ name: 'timeZoneTest', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
       try {
         await runtime.project.initialize({ projectName: 'Scheduling test', locale: { code: 'en' } })
@@ -612,9 +632,9 @@ describe('PostgreSQL jobs', () => {
 
   test('calendar recurrences preserve IANA wall time through DST gaps and overlaps', async () => {
     await withJobs(async (jobs, sql) => {
-      const spring = CronExpressionParser.parse('0 30 2 * * *', { currentDate: '2026-03-28T12:00:00Z', tz: 'Europe/Warsaw' })
+      const spring = jobContracts.recurrence.parse('0 30 2 * * *', { currentDate: '2026-03-28T12:00:00Z', tz: 'Europe/Warsaw' })
       expect(spring.next().toDate().toISOString()).toBe('2026-03-29T01:30:00.000Z')
-      const autumn = CronExpressionParser.parse('0 30 2 * * *', { currentDate: '2026-10-24T12:00:00Z', tz: 'Europe/Warsaw' })
+      const autumn = jobContracts.recurrence.parse('0 30 2 * * *', { currentDate: '2026-10-24T12:00:00Z', tz: 'Europe/Warsaw' })
       expect(autumn.take(2).map(item => item.toDate().toISOString())).toEqual([
         '2026-10-25T00:30:00.000Z',
         '2026-10-26T01:30:00.000Z',
@@ -625,7 +645,7 @@ describe('PostgreSQL jobs', () => {
         nextRunAt: '2026-03-29T01:30:00.000Z', overlap: 'skip', maxAttempts: 2 })
       expect((await jobs.listSchedules()).find(item => item.id === schedule.id)).toMatchObject({ recurrence: { kind: 'calendar', cron: '0 30 2 * * *' }, timeZone: 'Europe/Warsaw' })
       expect(await jobs.processSchedules({ now: '2026-03-29T01:30:00.000Z', limit: 10, nextRun: (entry, now) =>
-        CronExpressionParser.parse(entry.recurrence.kind === 'calendar' ? entry.recurrence.cron : '* * * * *', { currentDate: now, tz: entry.timeZone }).next().toDate().toISOString() })).toBe(1)
+        jobContracts.recurrence.parse(entry.recurrence.kind === 'calendar' ? entry.recurrence.cron : '* * * * *', { currentDate: now, tz: entry.timeZone }).next().toDate().toISOString() })).toBe(1)
       const [row] = await sql.unsafe('SELECT next_run_at FROM public.cms_job_schedule WHERE id = $1', [schedule.id]) as { next_run_at: Date }[]
       expect(new Date(row!.next_run_at).toISOString()).toBe('2026-03-30T00:30:00.000Z')
     })
