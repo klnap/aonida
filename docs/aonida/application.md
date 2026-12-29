@@ -409,6 +409,22 @@ const report = await media.reconcile({ dryRun: true, compareBytes: true }, { act
 
 The report groups byte-identical originals by their separate model, asset and storage identities. It never merges assets or changes references. Live staging is excluded. Expired reservations are cleanup candidates, and an untracked provider key is an orphan candidate. A ready original or rendition whose document is gone is also reported as an orphan after the grace period if its bytes still exist and no live owner or reservation shares its storage key. Missing listing support produces `listing-unavailable`. Treat incomplete scans and concurrent changes as reasons to recheck. The report never authorizes deletion. The ordinary maintenance call without `dryRun` can modify the index, journal and storage.
 
+A provider change affects new writes only. To move one ready original, a verified Super Admin can first inventory current mappings and then submit each `ready` row with its expected source version:
+
+```ts
+const plan = await media.planStorageMigration({ destination: 'storage-next' }, { actor })
+for (const item of plan) {
+  if (item.status !== 'ready' || !item.sourceVersion) continue
+  await media.migrateStorage({
+    model: item.model, id: item.id, destination: 'storage-next',
+    sourceStorage: item.sourceStorage, sourceKey: item.sourceKey,
+    expectedSourceVersion: item.sourceVersion,
+  }, { actor })
+}
+```
+
+The inventory is read-only and flags objects without a persisted provider mapping for manual reconciliation. Each copy streams through a bounded verifier to a deterministic destination key, compares complete SHA-256 digests and checks the source again before a locked mapping update. Repeating an acknowledged or interrupted item is safe. A provider that assigns a different key, cannot verify reads or cannot attest the same public-delivery policy is rejected. Use providers that change the object version metadata on replacement. A provider that silently changes bytes while retaining the same key, size and creation time cannot reliably signal a concurrent replacement. This operation moves active originals only. Retained historical originals and renditions require their own migration support. It never removes source objects. Review each result and keep both providers available until all intended mappings have moved.
+
 For multiple writers, mount the same object namespace and use identical provider IDs. A local directory on each independent host will split the data. Keep temporary processing space separate. For background import/export also configure durable private storage. When replacing an asset, upload a new object and update the reference with the reviewed document version. Published and historical references can retain the original. If deletion reports an unavailable Media index, review storage and run `await media.reconcile({}, { actor })` as a verified Super Admin during maintenance. Inspect reported issues before deleting anything. Reconciliation can clean staged objects.
 
 For authenticated HTTP invocations, create one `createRequestHost(config)` from `aonida` per isolate. Await `host.withRequest(request, app => ...)` for each invocation. Concurrent cold requests share startup and the next invocation retries a failed startup. Await writes and durable enqueue operations inside the callback. The host starts no queue consumer. Call `await host.close()` at shutdown. Set `database.maxConnections` to a positive integer to limit the application pool (default 5). For example, `Config({ database: { url, maxConnections: 3 } })` allows four warm isolates to use at most 12 application pool connections in total. Standard authentication shares this pool. Budget separately for workers and migration tools.
