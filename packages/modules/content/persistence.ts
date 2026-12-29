@@ -42,7 +42,8 @@ export interface DatabasePredicateGroup {
   readonly kind: 'and' | 'or'
   readonly predicates: readonly DatabasePredicate[]
 }
-export type DatabasePredicate = DatabasePredicateCondition | DatabasePredicateGroup
+export type DatabasePredicate = DatabasePredicateCondition | DatabasePredicateGroup |
+  { readonly kind: 'not'; readonly predicates: readonly [DatabasePredicate] }
 
 export interface DatabaseSort {
   readonly path: readonly string[]
