@@ -2,11 +2,11 @@
 import { act, use, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, test, vi } from 'vite-plus/test'
-import { EditorSaveInspector, saveObservations } from './autosave.js'
-import { InspectorSaves, SaveInspectorScope } from './save-inspector.js'
+import { EditorRuleInspector, EditorSaveInspector, ruleObservations, saveObservations } from './autosave.js'
+import { InspectorRules, InspectorSaves, SaveInspectorScope } from './save-inspector.js'
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({
-  t: (key: string, values: { phase?: string } = {}) => values.phase ?? key,
+    t: (key: string, values: { phase?: string; id?: number } = {}) => values.phase ?? (values.id === undefined ? key : `${key}:${values.id}`),
 }) }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -37,6 +37,34 @@ test('closing inspection releases history without remounting the editor or retai
     await render(true, false)
     expect(element.querySelector('details')).toBeNull()
     trace.record('acknowledged', 5)
+    expect(trace.snapshot()).toEqual([])
+  } finally {
+    await act(async () => root.unmount())
+  }
+})
+
+test('field rule traces are opt-in and released when the Inspector closes', async () => {
+  const element = document.createElement('div')
+  const root = createRoot(element)
+  const trace = ruleObservations()
+  function Editor() {
+    const register = use(EditorRuleInspector!)
+    useEffect(() => register?.(trace), [register])
+    return null
+  }
+  const event = { path: 'body.title', kind: 'required' as const, owner: 'article', rule: 'requiredWhen', dependencies: ['enabled'], result: 'required' }
+  const render = (open: boolean, mounted = true) => act(async () => root.render(
+    <SaveInspectorScope>{mounted && <Editor />}{open && <InspectorRules />}</SaveInspectorScope>,
+  ))
+  try {
+    trace.record(event)
+    expect(trace.snapshot()).toEqual([])
+    await render(true)
+    await act(async () => trace.record(event))
+    expect(element.querySelector('li')?.textContent).toContain('body.title · required · article · requiredWhen · enabled · required')
+    await render(false)
+    expect(trace.snapshot()).toEqual([])
+    trace.record(event)
     expect(trace.snapshot()).toEqual([])
   } finally {
     await act(async () => root.unmount())

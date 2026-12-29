@@ -2,6 +2,8 @@ export const en = {
   extensionInspector: import.meta.env?.DEV === false ? {} : {
     open: 'Open Dashboard Inspector',
     editorSaves: 'Editor {{id}} save history',
+    fieldRules: 'Editor {{id}} field rule trace',
+    noDependencies: 'no dependencies',
     waitingForSave: 'No save activity while inspecting this editor.',
     saveObservation: '{{phase}} · attempt {{attempt}} · baseline v{{baseline}} · {{elapsed}} ms',
     label: 'Inspector',

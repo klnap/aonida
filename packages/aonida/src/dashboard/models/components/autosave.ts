@@ -80,3 +80,36 @@ export type SaveTrace = ReturnType<typeof saveObservations>
 export const EditorSaveInspector = import.meta.env?.DEV
   ? createContext<((trace: SaveTrace) => () => void) | null>(null)
   : null
+
+export type RuleObservation = {
+  readonly path: string
+  readonly kind: 'visibility' | 'required' | 'readOnly' | 'options'
+  readonly owner: string
+  readonly rule: string
+  readonly dependencies: readonly string[]
+  readonly result: string
+  readonly rowIdentity?: string
+}
+
+export function ruleObservations() {
+  let history: readonly RuleObservation[] = []
+  const listeners = new Set<() => void>()
+  return {
+    snapshot: () => history,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener); if (!listeners.size) history = [] }
+    },
+    record(observation: RuleObservation) {
+      if (!listeners.size) return
+      history = [...history.slice(-99), observation]
+      for (const listener of listeners) listener()
+    },
+  }
+}
+
+export type RuleTrace = ReturnType<typeof ruleObservations>
+export const EditorRuleTrace = createContext<RuleTrace | undefined>(undefined)
+export const EditorRuleInspector = import.meta.env?.DEV
+  ? createContext<((trace: RuleTrace) => () => void) | null>(null)
+  : null

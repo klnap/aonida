@@ -5,7 +5,7 @@ import { EditorState as FormScope, FieldState } from "../view-state.js"
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { GlossaryHints } from './glossary-hints.js'
 import { FieldEditing, patchPaths } from './field-editing.js'
-import { EditorSaveInspector, saveObservations, autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
+import { EditorRuleInspector, EditorRuleTrace, EditorSaveInspector, ruleObservations, saveObservations, autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
 import { useModelContributions } from '../../extensions/model-contributions.js'
 import { ExtensionPoint, InjectionZone, Slot } from '../../extensions/injection-zone.js'
@@ -610,6 +610,9 @@ export function DocumentEditor(props: {
   const trace = useMemo(() => import.meta.env?.DEV ? saveObservations() : undefined, [props.resetKey])
   const registerTrace = EditorSaveInspector ? use(EditorSaveInspector) : null
   useEffect(() => trace && registerTrace ? registerTrace(trace) : undefined, [registerTrace, trace])
+  const ruleTrace = useMemo(() => import.meta.env?.DEV ? ruleObservations() : undefined, [props.resetKey])
+  const registerRuleTrace = EditorRuleInspector ? use(EditorRuleInspector) : null
+  useEffect(() => ruleTrace && registerRuleTrace ? registerRuleTrace(ruleTrace) : undefined, [registerRuleTrace, ruleTrace])
   const conflictDetected = useRef(false)
   const unconfirmed = useRef(false)
   const applyingIdentity = useRef(false)
@@ -1489,7 +1492,7 @@ export function DocumentEditor(props: {
   const primaryAction = props.model.publishing ? publishAction : saveAction
 
   const zoneContext = { model: props.model.id, documentId: props.document.id, locale: props.locale, stage: commentStage, revision: props.document.version ?? 1, canWrite: !editingDisabled, view: props.singleton ? 'singleton' : 'document' }
-  return <EditorProvider store={editorStore}>
+  return <EditorRuleTrace.Provider value={ruleTrace}><EditorProvider store={editorStore}>
   <ExtensionScope {...zoneContext}>
   <TargetRendererContext.Provider value={target => {
     if (target === 'editor.publish') return reviewOpen ? null : publishAction
@@ -1805,7 +1808,7 @@ export function DocumentEditor(props: {
   </FieldFailures.Provider></ReferenceGalleries.Provider></GalleryFields.Provider></FormScope.Provider></FormProvider>
   </TargetRendererContext.Provider>
   </ExtensionScope>
-  </EditorProvider>
+  </EditorProvider></EditorRuleTrace.Provider>
 }
 
 function historyExcluded(field: DashboardField): boolean {
@@ -2574,6 +2577,9 @@ export function CreateDocumentForm(props: {
   onCreated(document: DashboardDocument): void | Promise<void>
 }) {
   const { t } = useTranslation('dashboard')
+  const ruleTrace = useMemo(() => import.meta.env?.DEV ? ruleObservations() : undefined, [props.model.id, props.locale])
+  const registerRuleTrace = EditorRuleInspector ? use(EditorRuleInspector) : null
+  useEffect(() => ruleTrace && registerRuleTrace ? registerRuleTrace(ruleTrace) : undefined, [registerRuleTrace, ruleTrace])
   const formId = useId()
   const formElement = useRef<HTMLFormElement>(null)
   const form = useForm<FieldValues>({ defaultValues: { ...initialModelValues(props.model), ...props.initialValues }, mode: 'onSubmit' })
@@ -2749,7 +2755,7 @@ export function CreateDocumentForm(props: {
       if (await prompt(t => ({ title: t('editor.document.discardValuesTitle'), description: modal.discardDescription ?? t('editor.document.noRelatedCreate'), confirmText: t('editor.document.discardValues'), confirmIcon: icons.action.discard, cancelText: t('editor.document.keepEditing'), variant: 'danger' }))) modal.dismiss()
     } finally { confirmingLeave.current = false }
   }
-  return <FormProvider {...form}><FormScope.Provider value={{ model: props.model, dirty: hasUnsavedValues(), readOnly: created !== undefined, locked: saving, submit: async () => { if (!saving && created === undefined && (!upload || file)) await submit() } }}><FieldFailures.Provider value={fieldFailures}>
+  return <EditorRuleTrace.Provider value={ruleTrace}><FormProvider {...form}><FormScope.Provider value={{ model: props.model, dirty: hasUnsavedValues(), readOnly: created !== undefined, locked: saving, submit: async () => { if (!saving && created === undefined && (!upload || file)) await submit() } }}><FieldFailures.Provider value={fieldFailures}>
     {modal ? <FocusModal open onOpenChange={open => { if (!open) void dismissModal() }}>
       <FocusModal.Content onCloseAutoFocus={modal.restoreFocus}>
         <FocusModal.Header>
@@ -2762,7 +2768,7 @@ export function CreateDocumentForm(props: {
         </FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal> : formContent}
-  </FieldFailures.Provider></FormScope.Provider></FormProvider>
+  </FieldFailures.Provider></FormScope.Provider></FormProvider></EditorRuleTrace.Provider>
 }
 
 // JSON fields retain invalid text locally until it can be parsed into form data.
@@ -2897,15 +2903,35 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
 
 function ConditionalField(props: FieldRendererProps) {
   const { t } = useTranslation('dashboard')
+  const ruleTrace = use(EditorRuleTrace)
   const scope = /^(translations\.l\d+|shared)\./.exec(props.field.name)?.[1] ?? ''
   const path = scope ? props.field.name.slice(scope.length + 1) : props.field.name
   const { condition, readOnly } = props.field.admin ?? {}
+  const readOnlyCondition = useMemo(() => typeof readOnly === 'object' ? { not: readOnly } : undefined, [readOnly])
   const checks: WorkspaceCondition[] = []
   if (condition) checks.push({ path, condition })
-  if (typeof readOnly === 'object') checks.push({ path, condition: { not: readOnly } })
+  if (readOnlyCondition) checks.push({ path, condition: readOnlyCondition })
   const unavailable = useUnavailableCondition(checks, scope, scope ? 'shared' : undefined)
   const requirement = props.field.requiredWhen
   const optional = useUnavailableCondition(requirement ? [{ path, condition: requirement }] : [], scope, scope ? 'shared' : undefined)
+  const visibilityResult = condition ? unavailable?.condition === condition ? 'hidden' : 'visible' : undefined
+  const requiredResult = requirement ? optional ? 'not-required' : 'required' : undefined
+  const readOnlyResult = readOnlyCondition ? unavailable?.condition === readOnlyCondition ? 'read-only' : 'editable' : undefined
+  const readOnlyRule = typeof readOnly === 'object' ? readOnly : undefined
+  const dependencies = JSON.stringify([condition && comparisons(condition).map(item => item.field), requirement && comparisons(requirement).map(item => item.field), readOnlyRule && comparisons(readOnlyRule).map(item => item.field)])
+  useEffect(() => {
+    if (!ruleTrace) return
+    const observations = [
+      condition && { kind: 'visibility' as const, rule: 'condition', result: visibilityResult!, dependencies: comparisons(condition).map(item => item.field) },
+      requirement && { kind: 'required' as const, rule: 'requiredWhen', result: requiredResult!, dependencies: comparisons(requirement).map(item => item.field) },
+      readOnlyCondition && { kind: 'readOnly' as const, rule: 'readOnly', result: readOnlyResult!, dependencies: comparisons(readOnlyRule!).map(item => item.field) },
+    ].filter((item): item is NonNullable<typeof item> => Boolean(item))
+    for (const observation of observations) ruleTrace.record({
+      path: props.field.path.replace(/\.\d+(?=\.|$)/g, '.[]'), kind: observation.kind,
+      owner: props.modelId, rule: observation.rule, dependencies: observation.dependencies,
+      result: observation.result,
+    })
+  }, [ruleTrace, props.field.path, props.modelId, condition, requirement, readOnlyCondition, visibilityResult, requiredResult, readOnlyResult, dependencies])
   if (condition && unavailable?.condition === condition) return <Text size="xsmall" className="py-2 text-ui-fg-subtle">
     {props.field.label ?? humanize(props.field.name)} · {props.field.admin?.conditionDescription ?? conditionExplanation(condition, t)}
   </Text>
@@ -3419,13 +3445,31 @@ function ContextualSelect({ field, source, client, disabled, modelId, locale, co
   const paths = useMemo(() => source.dependsOn.map(key => key.startsWith('$root.') ? key.slice(6)
     : [...field.name.split('.').slice(0, -1), key].join('.')), [field.name, source])
   const values = useWatch({ control, name: paths })
+  const ruleTrace = use(EditorRuleTrace)
+  const requestKey = JSON.stringify([locale, values])
+  const request = useRef({ key: requestKey, generation: 0 })
+  if (request.current.key !== requestKey) request.current = { key: requestKey, generation: request.current.generation + 1 }
   const ready = values.every(value => typeof value === 'boolean' || typeof value === 'number' ||
     typeof value === 'string' && value.length > 0)
   const [active, activate] = useState(false)
   const session = useQueryClient().getQueryData<DashboardBootstrap>(bootstrapKey)
   const choices = useQuery({
     queryKey: ['dashboard', 'field-options', session?.sessionRow, session?.accessScope, modelId, source.path, locale, values],
-    queryFn: ({ signal }) => client.fieldOptions(modelId, source.path, values, locale, signal),
+    queryFn: async ({ signal }) => {
+      const generation = request.current.generation
+      const observation = { path: field.path.replace(/\.\d+(?=\.|$)/g, '.[]'), kind: 'options' as const, owner: modelId,
+        rule: source.path, dependencies: source.dependsOn }
+      ruleTrace?.record({ ...observation, result: 'pending' })
+      try {
+        const result = await client.fieldOptions(modelId, source.path, values, locale, signal)
+        const discarded = signal.aborted || request.current.generation !== generation
+        ruleTrace?.record({ ...observation, result: discarded ? 'discarded:stale' : 'accepted' })
+        return result
+      } catch (error) {
+        ruleTrace?.record({ ...observation, result: signal.aborted || request.current.generation !== generation ? 'discarded:stale' : 'failed' })
+        throw error
+      }
+    },
     enabled: active && ready && !disabled, retry: false, gcTime: 0, refetchOnWindowFocus: false,
   })
   const items = choices.data ?? []
