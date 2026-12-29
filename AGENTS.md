@@ -1,30 +1,20 @@
 # Aonida maintainers
 
-TypeScript CMS framework. English, Bun workspaces. Leave apps/medusa-reference frozen. Register explicitly, keep domain logic in modules, App instances local, PostgreSQL authoritative and browser code server-free. Consumers use public exports only. Preserve persisted IDs, migration history and public contracts.
-Use Module.api, Operation.query/mutation, direct dependencies and permissions. Roles belong to RBAC. See [Stage 16](docs/architecture/foundation.md).
+Respond to the maintainer briefly in Polish. Keep repository content in English.
 
-Use `Config`, `Model` and `Module` from `aonida`. Import factories from `aonida/fields`, key fields by name and register models explicitly. Prefer singular names for new models. Preserve existing identifiers.
+Aonida is a progressive general-purpose TypeScript framework. Keep Core domain-neutral and compose applications from generic typed capabilities. Preserve explicit registration, module ownership, public exports, authorization, data integrity and transaction guarantees. Use simple defaults and let applications adopt advanced capabilities incrementally.
 
-Feature freeze. Public release blocked. No publishing packages, deploying, production Remote MCP, hosted graph, force pushes or bypassing gates. Preserve unrelated work. Deny by default, resolve identity on the server and never log secrets. Use disposable infrastructure only, never the working database. Never retry uncertain effects without reconciliation.
+Use Bun workspaces and keep apps/medusa-reference frozen. Import `Config`, `Model` and `Module` from `aonida`, field factories from `aonida/fields`; register keyed fields and models explicitly. Prefer singular new model names. Preserve identifiers, migration history and public contracts. Use `Module.api`, `Operation.query/mutation`, direct dependencies and permissions. Roles belong to RBAC. See [Stage 16](docs/architecture/foundation.md).
 
-Run `node tooling/maintainers/resume.mjs --github` and `--all`. See [GitHub coordination](docs/maintenance.md#github-coordination) and [parallel development](docs/maintenance.md#parallel-development). Reserve approved work before editing. Run `bun run check:fast`. Continue independent work through CI. Serialize merges through green main.
+Feature freeze and public release block remain active. Do not publish, deploy, use production Remote MCP, force-push or bypass gates. Deny by default, resolve identity on the server and never log secrets. Use disposable infrastructure, never the working database. Reconcile uncertain effects before retrying. Preserve unrelated changes.
 
-Use [Nx](docs/quality-gates.md#build-once-and-reuse-evidence) first. Preview `bun run check:affected --plan --json`, then run `bun run check:affected` in your worktree.
+Use GitHub Project #3 as the sole MVP queue for klnap/aonida. At startup and resume, fetch Git and refresh the Project. Reconcile In Progress and In Review issues first. Follow [parallel development](docs/maintenance.md#parallel-development) to acquire exclusive ownership, recover work and fill capacity with independent Ready issues across approved Epics.
 
-Read scoped AGENTS.md, guides, installed docs and source first. Keep Dashboard UI/UX last. Exclude maintainer guidance from docs/aonida and starter.
+Start with [Nx](docs/quality-gates.md#build-once-and-reuse-evidence). Preview `bun run check:affected --plan --json`, then run `bun run check:affected` and required focused checks. Read scoped instructions, relevant guides, installed docs and source. Keep Dashboard UI/UX last. Exclude maintainer guidance from docs/aonida and the starter.
 
-| Task | Read |
-| --- | --- |
-| Architecture, models, schema, modules, providers, data, transactions, migrations | [Framework](docs/maintainer-framework.md) |
-| Migration review | [Migration procedure](docs/aonida/migrations.md) |
-| Auth, Management, Content or Local API, public contracts, SDK, CLI, MCP, builds, web | [Interfaces](docs/maintainer-interfaces.md) |
-| Security or access changes | [Security](SECURITY.md) |
-| Dashboard and extensions | [Browser](docs/maintainer-dashboard.md) |
-| Durable execution | [Workflows](docs/aonida/workflows.md) |
-| Every change, including recovery and review | [Verification policy](docs/quality-gates.md) · [Focused checks](.agents/skills/aonida-verify/SKILL.md) |
-| Memory, resume, PRs, release boundaries | [Maintenance](docs/maintenance.md) |
+Read [framework](docs/maintainer-framework.md), [migration procedure](docs/aonida/migrations.md), [interfaces](docs/maintainer-interfaces.md), [security](SECURITY.md), [browser](docs/maintainer-dashboard.md), [workflows](docs/aonida/workflows.md), [quality gates](docs/quality-gates.md), [focused checks](.agents/skills/aonida-verify/SKILL.md) and [maintenance](docs/maintenance.md) for scoped guidance.
 
-See [efficient sessions](docs/quality-gates.md#efficient-sessions). Recover [limitations](docs/architecture/outstanding-qualification.md#engineering-limitations). Record dispositions. Level 1 locally, 2 on PRs and main, approved 3 for release. Require independent policy and exception review. Preserve coverage and gates. Check instructions via `bun run check:agents`. Refresh the block via CLI.
+Check relevant [limitations](docs/architecture/outstanding-qualification.md#engineering-limitations) and record dispositions. Use Level 1 locally, Level 2 for PRs and main, and separately authorized Level 3 for release. Require independent review of sensitive changes, including CI and security policy. Preserve coverage and mandatory gates. Run `bun run check:agents` after instruction edits. Refresh the managed block with the CLI.
 
 <!-- BEGIN:aonida-agent-rules -->
 ## aonida. — Version-matched documentation

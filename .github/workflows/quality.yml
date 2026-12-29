@@ -21,6 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -29,10 +30,17 @@ jobs:
         with:
           node-version: '26.13.1'
           package-manager-cache: false
-      - name: Audit both locked graphs and enforce the reviewed integration policy
+      - name: Enforce the trusted base policy on pull requests
+        if: github.event_name == 'pull_request'
         env:
-          APPROVED_POLICY_SHA256: ${{ vars.APPROVED_POLICY_SHA256 }}
-        run: bun run check:integration-audit
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git show "$BASE_SHA:tooling/maintainers/dependency-policy.ts" > "$RUNNER_TEMP/base-policy.mts"
+          node "$RUNNER_TEMP/base-policy.mts" release
+      - name: Audit both locked graphs and enforce the reviewed integration policy
+        run: node tooling/maintainers/dependency-policy.ts integration
 
   build:
     outputs:

@@ -29,7 +29,7 @@ export async function watchQuality(branch, sha, lookup, report, pause) {
     previous = state
     if (run?.status === 'completed') {
       if (run.conclusion !== 'success') throw Error(state)
-      return
+      return run.databaseId
     }
   }
   throw Error('CI unconfirmed before timeout')
@@ -57,13 +57,111 @@ export function qualityRun(branch, sha, event, execute = execFileSync) {
   }
 }
 
+// Run from trusted main so a candidate cannot certify its own aggregate check.
+export function verifyAudit(workflow) {
+  const { jobs, permissions } = JSON.parse(
+    execFileSync(
+      'bun',
+      ['-e', 'console.log(JSON.stringify(Bun.YAML.parse(await Bun.stdin.text())))'],
+      { input: workflow, encoding: 'utf8' },
+    ),
+  )
+  const audit = jobs.audit
+  const [base, candidate] = audit.steps.slice(-2)
+  if (
+    permissions.contents !== 'read' ||
+    Object.keys(permissions).length !== 1 ||
+    audit.permissions ||
+    audit.if ||
+    audit['continue-on-error'] ||
+    audit.steps.some((step) => step['continue-on-error']) ||
+    base.if !== "github.event_name == 'pull_request'" ||
+    base.env?.BASE_SHA !== '${{ github.event.pull_request.base.sha }}' ||
+    base.run?.trim() !==
+      [
+        'set -euo pipefail',
+        '[[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]',
+        'git show "$BASE_SHA:tooling/maintainers/dependency-policy.ts" > "$RUNNER_TEMP/base-policy.mts"',
+        'node "$RUNNER_TEMP/base-policy.mts" release',
+      ].join('\n') ||
+    candidate.if ||
+    candidate.run !== 'node tooling/maintainers/dependency-policy.ts integration'
+  )
+    throw Error('Unexpected audit commands or permissions')
+}
+
+export function verifyJobs(id, sha, event, execute = execFileSync, allowSkip = false) {
+  const endpoint = 'repos/klnap/aonida/actions/runs/' + id + '/jobs?per_page=100'
+  const { jobs, total_count } = JSON.parse(
+    execute('gh', ['api', endpoint], { encoding: 'utf8', timeout: 30000 }),
+  )
+  if (
+    !Array.isArray(jobs) ||
+    jobs.length !== total_count ||
+    jobs.some((job) => job.run_id !== id || job.head_sha !== sha)
+  )
+    throw Error('Incomplete or unrelated CI evidence')
+  const required = [
+    'audit',
+    'build',
+    'contracts',
+    'unit',
+    'integration',
+    'quality',
+    'consumers',
+    ...[1, 2, 3, 4].map((n) => 'postgres (' + n + ')'),
+  ]
+  for (const name of required) {
+    const matches = jobs.filter((job) => job.name === name)
+    const result = matches[0]?.conclusion
+    if (
+      matches.length !== 1 ||
+      (result !== 'success' && !(allowSkip && name === 'consumers' && result === 'skipped'))
+    )
+      throw Error('Unconfirmed job: ' + name)
+  }
+  const audit = jobs.find((job) => job.name === 'audit')
+  const steps = ['Audit both locked graphs and enforce the reviewed integration policy']
+  if (event === 'pull_request') steps.push('Enforce the trusted base policy on pull requests')
+  for (const name of steps)
+    if (!audit.steps.some((step) => step.name === name && step.conclusion === 'success'))
+      throw Error('Unconfirmed audit step: ' + name)
+}
+
 if (import.meta.main) {
   const [, , branch, sha] = process.argv
-  await watchQuality(
+  const id = await watchQuality(
     branch,
     sha,
     (event) => qualityRun(branch, sha, event),
     console.log,
     () => delay(intervalMs),
   )
+  const git = (...args) => execFileSync('git', args, { encoding: 'utf8' })
+  verifyAudit(git('show', sha + ':.github/workflows/quality.yml'))
+  const base = branch === 'main' ? sha + '^1' : 'origin/main'
+  git('merge-base', '--is-ancestor', base, sha)
+  const affected = git(
+    'diff',
+    '--name-only',
+    base,
+    sha,
+    '--',
+    'packages',
+    'scripts',
+    'docs/aonida',
+    'docs/third-party',
+    'skills/aonida',
+    'apps/playground',
+    '.github',
+    'tooling/maintainers',
+    '**/project.json',
+    'package.json',
+    'bun.lock',
+    'bunfig.toml',
+    'tsconfig*.json',
+    'vite.config.ts',
+    'nx.json',
+  )
+  verifyJobs(id, sha, branch === 'main' ? 'push' : 'pull_request', execFileSync, !affected)
 }

@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { expect, test } from 'vite-plus/test'
-import { qualityRun, watchQuality } from './watch-quality.mjs'
+import { qualityRun, watchQuality, verifyAudit, verifyJobs } from './watch-quality.mjs'
 
 const sha = 'a'.repeat(40)
 const run = {
@@ -43,7 +44,7 @@ test('fails closed on absent, failed, unrelated or unavailable checks', async ()
       noop,
       noop,
     ),
-  ).resolves.toBeUndefined()
+  ).resolves.toBe(run.databaseId)
   await expect(
     watchQuality(
       'main',
@@ -117,4 +118,53 @@ test('uses one workflow lookup per poll and rejects unrelated repository respons
   expect(() => lookup(123)).toThrow('repository')
   expect(qualityRun(branch, sha, 'pull_request', () => '{"workflow_runs":[]}')).toBeUndefined()
   expect(() => qualityRun(branch, sha, 'pull_request', () => '{}')).toThrow('response')
+})
+
+test('trusted verification rejects a green aggregate with missing or substituted checks', () => {
+  const jobs = [
+    'audit',
+    'build',
+    'contracts',
+    'unit',
+    'integration',
+    'quality',
+    'consumers',
+    'postgres (1)',
+    'postgres (2)',
+    'postgres (3)',
+    'postgres (4)',
+  ].map((name) => ({
+    name,
+    run_id: 7,
+    head_sha: sha,
+    conclusion: 'success',
+    steps: [
+      'Audit both locked graphs and enforce the reviewed integration policy',
+      'Enforce the trusted base policy on pull requests',
+    ].map((name) => ({ name, conclusion: 'success' })),
+  }))
+  const check = () =>
+    verifyJobs(7, sha, 'pull_request', () => JSON.stringify({ jobs, total_count: jobs.length }))
+  check()
+  jobs[0].steps[1].conclusion = 'skipped'
+  expect(check).toThrow(/audit step/)
+  jobs[0].steps[1].conclusion = 'success'
+  jobs[1].head_sha = 'b'.repeat(40)
+  expect(check).toThrow(/unrelated/)
+  jobs[1].head_sha = sha
+  jobs[6].conclusion = 'skipped'
+  expect(check).toThrow(/consumers/)
+  jobs[6].conclusion = 'success'
+  jobs.pop()
+  expect(check).toThrow(/postgres/)
+})
+
+test('successful labels cannot replace the trusted audit commands', () => {
+  const workflow = readFileSync('.github/workflows/quality.yml', 'utf8')
+  verifyAudit(workflow)
+  for (const command of [
+    'node "$RUNNER_TEMP/base-policy.mts" release',
+    'node tooling/maintainers/dependency-policy.ts integration',
+  ])
+    expect(() => verifyAudit(workflow.replace(command, 'echo success'))).toThrow(/audit commands/)
 })
