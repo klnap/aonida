@@ -62,6 +62,34 @@ test('the monitored check requires every job and retains the offline gates on PR
   }
 })
 
+test('Bun download caches restore compatible main entries and only trusted main saves', () => {
+  const action = JSON.parse(
+    execFileSync(
+      'bun',
+      ['-e', 'console.log(JSON.stringify(Bun.YAML.parse(await Bun.stdin.text())))'],
+      {
+        input: readFileSync(new URL('../../.github/actions/workspace/action.yml', import.meta.url)),
+      },
+    ),
+  )
+  const steps = action.runs.steps
+  const restore = steps.find((step) => step.uses?.includes('actions/cache/restore@'))
+  const save = steps.find((step) => step.uses?.includes('actions/cache/save@'))
+  expect(restore.with.path).toBe('~/.bun/install/cache')
+  const prefix =
+    "bun-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bunfig.toml', 'package.json') }}-"
+  expect(restore.with.key).toBe(prefix + "${{ hashFiles('bun.lock') }}")
+  expect(restore.with['restore-keys'].trim()).toBe(prefix)
+  expect(save.if).toContain("steps.downloads.outputs.cache-hit != 'true'")
+  expect(save.if).toContain("github.event_name == 'push'")
+  expect(save.if).toContain("github.ref == 'refs/heads/main'")
+  expect(save.if).toContain("inputs.build == 'false'")
+  expect(save.with.key).toBe('${{ steps.downloads.outputs.cache-primary-key }}')
+  expect(steps.find((step) => step.run?.includes('bun install')).run).toContain(
+    'bun install --frozen-lockfile --ignore-scripts',
+  )
+})
+
 test('the aggregate check rejects failed, skipped, cancelled and unconfirmed results', () => {
   const results = Object.fromEntries(quality.needs.map((job) => [job, { result: 'success' }]))
   const accepted = () =>

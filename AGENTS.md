@@ -8,9 +8,9 @@ Use Bun workspaces and keep apps/medusa-reference frozen. Import `Config`, `Mode
 
 Feature freeze and public release block remain active. Do not publish, deploy, use production Remote MCP, force-push or bypass gates. Deny by default, resolve identity on the server and never log secrets. Use disposable infrastructure, never the working database. Reconcile uncertain effects before retrying. Preserve unrelated changes.
 
-Use GitHub Project #3 as the sole MVP queue for klnap/aonida. At startup and resume, fetch Git and refresh the Project. Reconcile In Progress and In Review issues first. Follow [parallel development](docs/maintenance.md#parallel-development) to acquire exclusive ownership, recover work and fill capacity with independent Ready issues across approved Epics.
+Use GitHub Project #3 as the sole MVP queue for klnap/aonida. At startup and resume, fetch Git and refresh the Project. Reconcile In Progress and In Review issues first. Follow [parallel development](docs/maintenance.md#parallel-development) to acquire exclusive ownership, recover work and dispatch independent Ready issues across approved Epics in isolated worktrees. Refill available workers during reviews and CI.
 
-Start with [Nx](docs/quality-gates.md#build-once-and-reuse-evidence). Preview `bun run check:affected --plan --json`, then run `bun run check:affected` and required focused checks. Read scoped instructions, relevant guides, installed docs and source. Keep Dashboard UI/UX last. Exclude maintainer guidance from docs/aonida and the starter.
+Start with [Nx](docs/quality-gates.md#build-once-and-reuse-evidence). Preview `bun run check:affected --plan --json`. Run `bun run check:fast` and focused checks locally. Open the PR promptly and use GitHub Actions for expensive verification. Read scoped instructions, relevant guides, installed docs and source. Keep Dashboard UI/UX last. Exclude maintainer guidance from docs/aonida and the starter.
 
 Read [framework](docs/maintainer-framework.md), [migration procedure](docs/aonida/migrations.md), [interfaces](docs/maintainer-interfaces.md), [security](SECURITY.md), [browser](docs/maintainer-dashboard.md), [workflows](docs/aonida/workflows.md), [quality gates](docs/quality-gates.md), [focused checks](.agents/skills/aonida-verify/SKILL.md) and [maintenance](docs/maintenance.md) for scoped guidance.
 
