@@ -63,3 +63,14 @@ export function dashboardLanguageLabel(language: string, metadata: { readonly la
   if (metadata.label) return metadata.label
   return new Intl.DisplayNames([language], { type: 'language' }).of(language) ?? language
 }
+
+/** A rejected development edit must not unmount an editor with unsaved changes. */
+export async function refreshDashboardResources(instance: i18n, installation: string, next: DashboardI18nResources) {
+  try {
+    await registerDashboardResources(instance, installation, next)
+    return true
+  } catch {
+    console.warn('Dashboard translation update rejected. Check the language and translation keys.')
+    return false
+  }
+}
