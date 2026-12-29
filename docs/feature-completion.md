@@ -57,7 +57,7 @@ After the in-memory check, a fresh framework package reproduced the result witho
 
 **VERIFIED** [Server imports](aonida/application.md#runtime-facades) use the initialized App or an active owner view. The host retains lifecycle and worker control. [Runtime tests](../packages/aonida/src/application/facades.test.ts), [PostgreSQL boundaries](../packages/aonida/postgres-test/facades.test.ts), document, module, workflow and cache scenarios cover isolation, stale work, revocation and rollback. Separate consumer projects verify dynamic and [registered](../packages/aonida/consumer-test/registered.type-test.ts) inference. Node 26 and Bun 1.4.5 smoke checks used built exports. Agent review found and corrected public method inventory and test binding errors. Nine alternating Node rounds showed about 4 ns median paired additional time for a presence check and 26 ns in two nested scopes. Memory-cache timing varied in both directions. No SQL or socket writes in the measured loops. No new performance budget or production qualification. Keep F8 and security decisions open.
 
-**Maintenance** · [Parallel development](maintenance.md#parallel-development) · [Disposable Git tests](../tooling/maintainers/github-claim.test.mjs). Verify ownership and preserve unpublished work before manual cleanup.
+**Maintenance** · [Current development workflow](maintenance.md#start-and-resume). Keep implementation evidence with the issue, PR and hosted checks. Preserve unpublished work when resuming an issue.
 
 **Maintenance** · [Engineering verification policy](quality-gates.md) · [Graph regressions](../tooling/maintainers/verification.test.mjs). Focused local checks, a distribution build without Playground and strict framework and BullMQ checks during emission. Full offline gates remain on PRs and integrated main.
 
@@ -662,13 +662,13 @@ Rebuilding a valid shared published reference previously required the target in 
 
 ## Stage 15.3.3 · Development experience
 
-Maintainer routing now includes a focused verification skill and a Claude import. [Recovery](maintenance.md) compares a local note with Git without interpreting its contents as commands. The isolated fixture detected all 18 mutations of the branch, head, base and dirty-state decisions. [Discovery exercises](quality-gates.md#cold-discovery-exercises) separate navigation from behavioral evidence.
+This entry records the historical development-experience work. Current issue startup and continuation follow [AGENTS.md](../AGENTS.md) and [maintenance.md](maintenance.md). Historical checks below remain tied to their tested revisions.
 
 Installed applications use separate development and editorial guides. The starter points to versioned documentation and supports read-only upgrade checks. JSON migration status isolates configuration output. The [consumer fixture](quality-gates.md) checks public imports and compiles the testing and SDK examples. On Linux, the original testing example left migration history pending in a path containing spaces and Unicode. Converting the file URL to a filesystem path restored startup and cleanup against disposable PostgreSQL. This does not establish native Windows compatibility or automatic skill discovery.
 
 ## Maintainer context
 
-[Maintainer guidance](maintenance.md) routes decisions, vocabulary and handoff. The minimal Atlas pilot conflicted with selective reading and the terminal consumer block. The existing instruction suite enforces root and chain budgets, navigation and installer parity. No distribution or runtime changes.
+Current repository development guidance is maintained in [AGENTS.md](../AGENTS.md), with quality and integration requirements in [quality-gates.md](quality-gates.md). This historical note does not add a separate startup or coordination process.
 
 ## Stage 15.3.2 · Behavioral test expansion · partial
 
