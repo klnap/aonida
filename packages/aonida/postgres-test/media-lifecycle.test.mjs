@@ -61,7 +61,7 @@ async function session(host, credentials, apiPath = '/api') {
   return { origin, fetch, api }
 }
 
-async function library(run, transport, owners = [], contentAPI, enumerate = true, multipart = false) {
+async function library(run, transport, owners = [], contentAPI, enumerate = true, multipart = false, archiveAdapter) {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const models = [
@@ -179,7 +179,8 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
       },
     }
     if (!enumerate) delete adapter.listKeys
-    const providers = { storage: { default: adapter, ...(transport && { images: adapter, archive: fakeStorage('archive').adapter }) }, ...(transport ? { upload: transport } : {}) }
+    const archive = transport ? fakeStorage('archive') : undefined
+    const providers = { storage: { default: adapter, ...(archive && { images: adapter, archive: archiveAdapter ?? archive.adapter }) }, ...(transport ? { upload: transport } : {}) }
     const schema = compilePostgresSchema(compileAppSchema({ models, providers }))
     const plan = await diffSchema({ url, schema })
     await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
@@ -221,6 +222,46 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
     }
   })
 }
+
+test('storage migration resumes after a lost destination put response without switching early or copying twice', () => {
+  const archive = fakeStorage('archive')
+  let failAfterPut = true
+  const wrappedDestination = {
+    ...archive.adapter,
+    async put(input) {
+      const metadata = await archive.adapter.put(input)
+      if (failAfterPut) {
+        failAfterPut = false
+        throw new Error('destination response lost')
+      }
+      return metadata
+    },
+  }
+  return library(async ({ media, options, upload, storage }) => {
+    const asset = await upload('migration-source.png', 'Migration source')
+    const [source] = await media.planStorageMigration({ destination: 'archive' }, options)
+    expect(source).toMatchObject({ status: 'ready', sourceStorage: 'local' })
+    const migration = {
+      ...asset,
+      destination: 'archive',
+      sourceStorage: source.sourceStorage,
+      sourceKey: source.sourceKey,
+      expectedSourceVersion: source.sourceVersion,
+    }
+    await expect(media.migrateStorage(migration, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    expect(await media.planStorageMigration({ destination: 'archive' }, options)).toEqual([source])
+    expect(storage.adapter.id).toBe('local')
+    const migrated = await media.migrateStorage(migration, options)
+    expect(migrated).toMatchObject({ status: 'migrated', destination: 'archive' })
+    expect(await media.migrateStorage(migration, options)).toMatchObject({ status: 'already-migrated' })
+    expect(archive.calls.all.filter(call => call.method === 'put')).toHaveLength(1)
+    const read = await media.get(asset, options)
+    expect(Buffer.from(await new Response(read.body).arrayBuffer())).toEqual(bytes)
+  }, {
+    id: 'migration-test', endpoint: 'https://uploads.test', storage: 'local', protocol: 'sanity-assets-v1',
+    secret: crypto.randomUUID() + crypto.randomUUID(), maxSizeBytes: 1024,
+  }, [], undefined, true, false, wrappedDestination)
+}, 60000)
 
 test('media pickers traverse a bounded catalog and reject changed filters', () =>
   library(async ({ media, options, upload }) => {
