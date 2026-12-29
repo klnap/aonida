@@ -162,3 +162,19 @@ test('offline discovery distinguishes missing results, bad flags and incompatibl
     expect(lookup(['examples', 'search', 'approval'])).toMatchObject({ exit: 0, status: 'ok', formatVersion: 1 })
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 15000)
+
+test('readable examples distinguish module registration from runtime readiness', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-offline-readable-'))
+  try {
+    const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8'))
+    const args = [join(import.meta.dirname, 'cli.ts'), 'examples', 'search', 'review.notice', '--app-info']
+    for (const registered of [false, true]) {
+      const input = JSON.stringify({ version, modules: registered ? ['review'] : [] })
+      const readable = spawnSync('bun', args, { cwd, input, encoding: 'utf8' })
+      expect(readable.status).toBe(0)
+      expect(readable.stdout).toContain('Registration: ' + (registered ? 'registered' : 'disabled'))
+      expect(readable.stdout).toContain('Readiness: unknown')
+      expect(readable.stdout.includes('Enable required modules: review')).toBe(!registered)
+    }
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 15000)
