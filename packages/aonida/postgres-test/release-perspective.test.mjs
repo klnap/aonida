@@ -106,6 +106,7 @@ test('historical locale uses the reviewed shared fields and optional fallback pa
       { ...member(edited, 'publish', model), includeShared: false, locales: ['en'], revisionIds: [selected.id] },
     ] }, owner.id)
     const perspective = { release: release.id }
+    expect(await contentReleases.review(release.id, release.version, owner.id)).toMatchObject({ ready: true, issues: [], findings: [] })
     expect(await api.findById({ model, id, locale: 'en-GB', perspective, context })).toBeNull()
     const preview = await api.find({ model, locale: 'en-GB', context, perspective: { ...perspective, fallback: true },
       where: { title: { eq: 'Selected' } }, pagination: { mode: 'page', total: true, limit: 1 } })

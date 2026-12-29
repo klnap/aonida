@@ -601,9 +601,14 @@ export class DashboardClient {
     return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}`, 'PUT', input,
       (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release) && value.release.id === id).then(value => value.release)
   }
-  reviewContentRelease(id: string, expectedVersion: number): Promise<{ release: DashboardContentRelease; review: { ready: boolean; issues: readonly string[] } }> {
+  reviewContentRelease(id: string, expectedVersion: number): Promise<ReleaseReviewResponse> {
     return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/review`, 'POST', { expectedVersion },
-      (value): value is { release: DashboardContentRelease; review: { ready: boolean; issues: readonly string[] } } => isRecord(value) && isContentRelease(value.release) && value.release.id === id && isRecord(value.review) && typeof value.review.ready === 'boolean' && Array.isArray(value.review.issues) && value.review.issues.every(isString)).then(value => ({ release: value.release, review: { ready: value.review.ready, issues: value.review.issues as string[] } }))
+      (value): value is ReleaseReviewResponse => isRecord(value) && isContentRelease(value.release) && value.release.id === id &&
+        isRecord(value.review) && typeof value.review.ready === 'boolean' &&
+        Array.isArray(value.review.issues) && value.review.issues.every(isString) &&
+        (value.review.findings === undefined || Array.isArray(value.review.findings) && value.review.findings.every(isReleaseFinding)))
+      .then(({ release, review }) => ({ release, review: { ready: review.ready, issues: review.issues,
+        ...(review.findings ? { findings: review.findings } : {}) } }))
   }
   publishContentRelease(id: string, expectedVersion: number): Promise<DashboardContentRelease> {
     return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/publish`, 'POST', { expectedVersion },
@@ -1847,6 +1852,29 @@ function isPublicationSchedule(value: unknown): value is DashboardPublicationSch
     ['scheduled', 'publishing', 'active', 'unpublishing', 'completed', 'failed', 'conflict', 'expired', 'cancelled', 'modifying'].includes(String(value.status)) &&
     isString(value.createdBy) && isString(value.createdAt) && isString(value.updatedAt) && isNumber(value.version) && isNumber(value.generation) &&
     (value.endsAt === undefined || isString(value.endsAt)) && (value.failure === undefined || isRecord(value.failure) && isString(value.failure.code) && isString(value.failure.message))
+}
+
+interface ReleaseFinding {
+  model: string
+  documentId: string
+  scope: 'shared' | 'localized'
+  locale?: string
+  field: string
+  code: string
+  severity: 'blocking' | 'warning' | 'info'
+  message: string
+}
+
+interface ReleaseReviewResponse {
+  release: DashboardContentRelease
+  review: { ready: boolean; issues: readonly string[]; findings?: readonly ReleaseFinding[] }
+}
+
+function isReleaseFinding(item: unknown): item is ReleaseFinding {
+  return isRecord(item) && isString(item.model) && isString(item.documentId) &&
+    (item.scope === 'shared' || item.scope === 'localized') && (item.locale === undefined || isString(item.locale)) &&
+    isString(item.field) && isString(item.code) && isString(item.message) &&
+    (item.severity === 'blocking' || item.severity === 'warning' || item.severity === 'info')
 }
 
 function isContentRelease(value: unknown): value is DashboardContentRelease {
