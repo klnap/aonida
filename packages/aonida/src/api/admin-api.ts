@@ -4335,6 +4335,7 @@ function projectField(field: CompiledField): DashboardField {
     ...(field.readOnly ? { readOnly: true } : {}),
     ...(field.defaultValue !== undefined ? { defaultValue: field.defaultValue } : {}),
     ...(field.defaultFrom ? { defaultFrom: field.defaultFrom } : {}),
+    ...(field.type === 'slug' && field.source ? { source: field.source } : {}),
     ...(label === undefined ? {} : { label }),
     ...projectDisplayText({ label: field.label, description: field.description, conditionDescription }),
     ...(field.placeholder === undefined ? {} : { placeholder: field.placeholder }),

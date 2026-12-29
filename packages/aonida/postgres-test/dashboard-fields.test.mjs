@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { test, expect } from 'vite-plus/test'
 import { scenario } from './testing/management.mjs'
-import { Model, text, telephone, measurement, select, multiSelect } from '../src/models/declarations.js'
+import { Model, text, slug, telephone, measurement, select, multiSelect } from '../src/models/declarations.js'
 import { createRequire } from 'node:module'
 const tools = process.env.AONIDA_BROWSER_TOOLS
 const origin = 'http://127.0.0.1:4178'
@@ -11,11 +11,12 @@ const models = [
     dashboard: { layout: { primary: [
       { type: 'row', fields: ['title'], legend: 'Copy', collapsible: true },
       { type: 'preview', id: 'title-preview', label: 'Title preview', field: 'title' },
-      'phone', 'weight', 'country', 'city', 'extras', 'region', 'summary',
+      'permalink', 'phone', 'weight', 'country', 'city', 'extras', 'region', 'summary',
     ] } },
     localization: 'none',
     schema: {
       title: text({ required: false }),
+      permalink: slug({ source: 'title', required: false }),
       region: text({ required: { field: 'country', equals: 'PL' },
         dashboard: { condition: { and: [{ field: 'country', exists: true }, { not: { field: 'country', equals: 'DE' } }] } } }),
       summary: text({ required: false, dashboard: { readOnly: { field: 'country', equals: 'DE' } } }),
@@ -126,6 +127,23 @@ test.runIf(tools)(
           await choose(page.locator('#field-extras'), 'Wrap')
           await expect.poll(async () => (await read()).extras, { timeout: 10000 }).toEqual(['Gift', 'Wrap'])
           expect((await read()).region).toBe('Mazovia')
+          const title = page.locator('#field-title')
+          const permalink = page.locator('#field-permalink')
+          await title.fill('First title')
+          await page.getByRole('heading', { name: 'First title', exact: true }).waitFor()
+          expect(await page.locator('output[aria-label="Title preview"]').textContent()).toBe('First title')
+          await expect.poll(() => permalink.inputValue()).toBe('first-title')
+          await expect.poll(async () => (await read()).permalink, { timeout: 10000 }).toBe('first-title')
+          await permalink.fill('editor-choice')
+          await title.fill('Second title')
+          await expect.poll(async () => {
+            const saved = await read()
+            return [saved.title, saved.permalink]
+          }, { timeout: 10000 }).toEqual(['Second title', 'editor-choice'])
+          await page.getByRole('button', { name: 'Regenerate slug', exact: true }).click()
+          await expect.poll(() => permalink.inputValue()).toBe('second-title')
+          await title.fill('Last title')
+          await expect.poll(async () => (await read()).permalink, { timeout: 10000 }).toBe('last-title')
           expect(errors).toEqual([])
         } finally {
           await browser.close()
