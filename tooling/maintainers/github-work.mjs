@@ -146,18 +146,20 @@ export function projectInventory(project, refs, local, load = readProjectIssues)
       if (other) visit(other)
       if (!other || !done(other) || !other.dependenciesReady) task.dependenciesReady = false
     }
+    // An Epic's closure is evidence for other tasks only after its children
+    // and their own prerequisites have been reconciled, in any page order.
+    if (task.epic) {
+      const children = tasks.filter((child) => child.parent === task.number)
+      for (const child of children) visit(child)
+      task.completed &&=
+        children.length > 0 && children.every((child) => done(child) && child.dependenciesReady)
+    }
+    task.completed &&= task.dependenciesReady
+    if (task.deferred) task.trusted = false
     visiting.delete(task)
     checked.add(task)
   }
-  for (const task of tasks) {
-    visit(task)
-    task.completed &&= task.dependenciesReady
-    if (task.deferred) task.trusted = false
-    if (task.epic) {
-      const children = tasks.filter((child) => child.parent === task.number)
-      task.completed &&= !!children.length && children.every(done)
-    }
-  }
+  for (const task of tasks) visit(task)
   return tasks
 }
 
