@@ -43,7 +43,7 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
         mkdirSync(directory, { recursive: true })
         writeFileSync(join(directory, 'en.ts'), "export default { save: 'Save' }")
       }
-      writeFileSync(join(owner, 'index.ts'), "export default { name: 'orders' }")
+      writeFileSync(join(owner, 'index.ts'), "import { Module } from 'aonida'; export default Module({ name: 'orders', api: () => ({ list: () => [] }) })()")
       const valid = "import { Config } from 'aonida'\nimport Orders from './modules/orders/index.ts'\nexport default Config({ modules: [Orders] })"
       writeFileSync(config, valid)
       const migration = spawnSync('bun', [join(import.meta.dirname, '../../packages/aonida/src/cli.ts'), 'migrate', '--json'], {
@@ -160,9 +160,17 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
       writeFileSync(join(email, 'en.ts'), "export default { save: 'Confirm' }")
       const serverEdit = await waitForStatus(value => Number(value.revision) > Number(recovered.revision) && value.phase === 'ready')
       expect(serverEdit.workerPid).not.toBe(recovered.workerPid)
+      const ownerArtifacts = () => ['facades.js', 'facades.d.ts', 'features.json', 'i18n-dashboard.ts', 'i18n-server.ts']
+        .filter(name => readFileSync(join(cwd, '.aonida', name), 'utf8').includes('orders'))
+      expect(ownerArtifacts()).toHaveLength(5)
+      writeFileSync(config, "import { Config } from 'aonida'\nexport default Config({ modules: [] })")
+      const removed = await waitForStatus(value => Number(value.revision) > Number(serverEdit.revision) && value.phase === 'ready')
+      expect(removed.activeRevision).toBe(removed.revision)
+      expect(ownerArtifacts()).toEqual([])
+      expect(() => process.kill(serverEdit.workerPid as number, 0)).toThrow()
       writeFileSync(config, 'export default { incomplete: [\n')
-      const afterRepair = await waitForStatus(value => Number(value.revision) > Number(serverEdit.revision) && value.code === 'SOURCE_SYNTAX_ERROR')
-      expect(afterRepair).toMatchObject({ activeRevision: serverEdit.revision, workerPid: serverEdit.workerPid })
+      const afterRepair = await waitForStatus(value => Number(value.revision) > Number(removed.revision) && value.code === 'SOURCE_SYNTAX_ERROR')
+      expect(afterRepair).toMatchObject({ activeRevision: removed.revision, workerPid: removed.workerPid })
       expect((await fetch('http://127.0.0.1:' + port + '/health/live')).status).toBe(200)
     } finally {
       if (child && child.exitCode === null) child.kill('SIGTERM')
