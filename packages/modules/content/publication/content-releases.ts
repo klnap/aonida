@@ -24,12 +24,22 @@ export interface ContentReleaseInput {
   readonly entries: readonly StoredContentReleaseEntry[]
 }
 export interface ContentRelease extends StoredContentRelease { readonly execution?: JobExecution }
+export interface ContentReleaseFinding {
+  readonly model: string
+  readonly documentId: string
+  readonly scope: 'shared' | 'localized'
+  readonly locale?: string
+  readonly field: string
+  readonly code: string
+  readonly severity: 'blocking' | 'warning' | 'info'
+  readonly message: string
+}
 export interface ContentReleaseAPI {
   create(input: ContentReleaseInput, actorId: string): Promise<ContentRelease>
   get(id: string): Promise<ContentRelease | null>
   list(input?: ContentReleaseFilters & { readonly pagination?: PaginationInput; readonly actorId?: string }): Promise<Paginated<ContentRelease, PaginationInput>>
   update(id: string, input: ContentReleaseInput & { readonly expectedVersion: number }, actorId: string): Promise<ContentRelease>
-  review(id: string, expectedVersion: number, actorId: string): Promise<{ readonly release: ContentRelease; readonly issues: readonly string[]; readonly ready: boolean }>
+  review(id: string, expectedVersion: number, actorId: string): Promise<{ readonly release: ContentRelease; readonly issues: readonly string[]; readonly findings: readonly ContentReleaseFinding[]; readonly ready: boolean }>
   publish(id: string, expectedVersion: number, actorId: string): Promise<ContentRelease>
   retry(id: string, expectedVersion: number, actorId: string): Promise<ContentRelease>
   schedule(id: string, expectedVersion: number, at: Date, timeZone: string, actorId: string): Promise<ContentRelease>
@@ -82,10 +92,23 @@ export function createContentReleases(options: {
   const validateEntries = (entries: readonly StoredContentReleaseEntry[]) => {
     if (!Array.isArray(entries) || entries.length < 1 || entries.length > 100) throw new OperationError('INVALID_OPERATION', 'A release must contain between 1 and 100 content operations.')
     const intents = new Map<string, StoredContentReleaseEntry['operation']>()
+    const documentVersions = new Map<string, number>()
+    const sharedSources = new Set<string>()
+    let pairs = 0
     for (const entry of entries) {
       const model = modelFor(entry.model)
       if (entry.revisionIds && !model.lifecycle.revisions) throw new OperationError('INVALID_REVISION', 'This model has no historical revisions.')
       if (!entry.documentId || !Number.isSafeInteger(entry.expectedVersion) || entry.expectedVersion < 1 || !Array.isArray(entry.locales) || new Set(entry.locales).size !== entry.locales.length) throw new OperationError('INVALID_OPERATION', 'Every release entry needs a document, reviewed version, and unique locale selection.')
+      const documentKey = `${entry.model}\0${entry.documentId}`
+      const version = documentVersions.get(documentKey)
+      if (version !== undefined && version !== entry.expectedVersion) throw new OperationError('INVALID_OPERATION', 'All operations for one document must use the same reviewed version.')
+      documentVersions.set(documentKey, entry.expectedVersion)
+      if (entry.includeShared) {
+        if (sharedSources.has(documentKey)) throw new OperationError('INVALID_OPERATION', 'Choose the shared source once for each document.')
+        sharedSources.add(documentKey)
+      }
+      pairs += entry.locales.length || 1
+      if (pairs > 500) throw new OperationError('INVALID_OPERATION', 'A release cannot review more than 500 document and locale pairs.')
       if (entry.revisionIds !== undefined && (!Array.isArray(entry.revisionIds) || entry.operation !== 'publish' || entry.revisionIds.length !== (entry.locales.length || 1) || new Set(entry.revisionIds).size !== entry.revisionIds.length || entry.revisionIds.some((id: unknown) => typeof id !== 'string' || !/^rev_[0-9a-hjkmnp-tv-z]{26}$/.test(id)))) {
         throw new OperationError('INVALID_REVISION', 'Choose one valid draft revision for each selected locale when explicitly binding release content.')
       }
@@ -111,47 +134,83 @@ export function createContentReleases(options: {
     validateEntries(record.entries)
     const context = await options.accessManagement.operationContext(actor, `content-release:${record.id}`)
     const issues: string[] = []
+    const findings: ContentReleaseFinding[] = []
+    const sharedRevisionByDocument = new Map(record.entries.flatMap(entry => {
+      const revisionId = entry.includeShared ? entry.revisionIds?.[0] : undefined
+      return revisionId ? [[`${entry.model}\0${entry.documentId}`, revisionId] as const] : []
+    }))
+    const addIssue = (entry: StoredContentReleaseEntry, message: string, details?: Partial<ContentReleaseFinding>) => {
+      issues.push(message)
+      findings.push({ model: entry.model, documentId: entry.documentId, scope: entry.locales.length ? 'localized' : 'shared',
+        ...(entry.locales.length === 1 ? { locale: entry.locales[0] } : {}), field: '', code: 'RELEASE_REVIEW_REQUIRED', severity: 'blocking',
+        ...details, message })
+    }
+    const selectedRevision = async (entry: StoredContentReleaseEntry, revisionId: string) => {
+      try { return await options.api.findRevision({ model: entry.model, id: entry.documentId, revisionId, context }) }
+      catch (error) {
+        if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED') return null
+        throw error
+      }
+    }
+    const addImpact = (entry: StoredContentReleaseEntry, locale: string | undefined, impact: Awaited<ReturnType<LocalAPI['previewImpact']>>) => {
+      if (impact.status !== 'blocked' && impact.status !== 'unavailable') return
+      for (const issue of impact.issues) addIssue(entry, `${entry.model}/${entry.documentId}${locale ? ` (${locale})` : ''}: ${issue.message}`,
+        { scope: issue.scope, ...(issue.locale ? { locale: issue.locale } : locale ? { locale } : {}), field: issue.field, code: issue.code, severity: issue.severity })
+    }
     for (const entry of record.entries) {
       await authorize(actor, entry)
       requireEntry(entry)
       const state = (await options.api.getLifecycleMetadata({ model: entry.model, ids: [entry.documentId] }))[0]
-      if (!state) { issues.push(`${entry.model}/${entry.documentId} no longer exists.`); continue }
-      if (state.version !== entry.expectedVersion) issues.push(`${entry.model}/${entry.documentId} changed from reviewed version ${entry.expectedVersion} to ${state.version}.`)
+      if (!state) { addIssue(entry, `${entry.model}/${entry.documentId} no longer exists.`, { code: 'OPERATION_NOT_FOUND' }); continue }
+      if (state.version !== entry.expectedVersion) addIssue(entry, `${entry.model}/${entry.documentId} changed from reviewed version ${entry.expectedVersion} to ${state.version}.`, { code: 'CONCURRENCY_CONFLICT' })
       if (entry.operation === 'publish') {
         if (entry.locales.length) for (const locale of entry.locales) {
-          if (!state.locales.some(item => item.locale === locale && item.working)) issues.push(`${entry.model}/${entry.documentId} has no working content for ${locale}.`)
+          if (!state.locales.some(item => item.locale === locale && item.working)) addIssue(entry, `${entry.model}/${entry.documentId} has no working content for ${locale}.`, { locale, code: 'OPERATION_NOT_FOUND' })
           else {
             const revisionId = entry.revisionIds?.[entry.locales.indexOf(locale)]
+            let revisionValid = true
             if (revisionId) {
-              const revision = await options.api.findRevision({ model: entry.model, id: entry.documentId, revisionId, context })
+              const revision = await selectedRevision(entry, revisionId)
               if (!revision?.snapshot || revision.locale !== locale || revision.operation === 'unpublish' || revision.version > entry.expectedVersion) {
-                issues.push(`${entry.model}/${entry.documentId} has no eligible draft revision ${revisionId} for ${locale}.`)
+                addIssue(entry, `${entry.model}/${entry.documentId} has no eligible draft revision ${revisionId} for ${locale}.`, { locale, code: 'INVALID_REVISION' })
+                revisionValid = false
               }
             }
-            const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, locale, operation: 'publish', includeShared: entry.includeShared, context })
-            if (impact.status === 'blocked' || impact.status === 'unavailable') issues.push(...impact.issues.map(issue => `${entry.model}/${entry.documentId} (${locale}): ${issue.message}`))
+            if (revisionValid) {
+              const includeShared = entry.includeShared && entry.locales[0] === locale
+              const sharedRevisionId = sharedRevisionByDocument.get(`${entry.model}\0${entry.documentId}`)
+              const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, locale, operation: 'publish', includeShared,
+                ...(revisionId ? { revisionId } : {}),
+                ...(sharedRevisionId && !includeShared ? { sharedRevisionId } : {}), context })
+              addImpact(entry, locale, impact)
+            }
           }
         }
         else {
           const revisionId = entry.revisionIds?.[0]
+          let revisionValid = true
           if (revisionId) {
-            const revision = await options.api.findRevision({ model: entry.model, id: entry.documentId, revisionId, context })
+            const revision = await selectedRevision(entry, revisionId)
             if (!revision?.snapshot || revision.locale !== undefined || revision.operation === 'unpublish' || revision.version > entry.expectedVersion) {
-              issues.push(`${entry.model}/${entry.documentId} has no eligible document revision ${revisionId}.`)
+              addIssue(entry, `${entry.model}/${entry.documentId} has no eligible document revision ${revisionId}.`, { scope: 'shared', code: 'INVALID_REVISION' })
+              revisionValid = false
             }
           }
-          const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, operation: 'publish', includeShared: true, context })
-          if (impact.status === 'blocked' || impact.status === 'unavailable') issues.push(...impact.issues.map(issue => `${entry.model}/${entry.documentId}: ${issue.message}`))
+          if (revisionValid) {
+            const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, operation: 'publish', includeShared: true,
+              ...(revisionId ? { revisionId } : {}), context })
+            addImpact(entry, undefined, impact)
+          }
         }
       } else {
         const locales = entry.locales.length ? entry.locales : [undefined]
         for (const locale of locales) {
           const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, ...(locale ? { locale } : {}), operation: 'unpublish', context })
-          if (impact.status === 'blocked' || impact.status === 'unavailable') issues.push(...impact.issues.map(issue => `${entry.model}/${entry.documentId}: ${issue.message}`))
+          addImpact(entry, locale, impact)
         }
       }
     }
-    return issues
+    return { issues, findings }
   }
   const run = async (id: string, expectedVersion: number, actorId: string, executionId?: string, signal?: AbortSignal): Promise<StoredContentRelease | { readonly outcome: string }> => {
     const record = await store().get(id)
@@ -168,8 +227,8 @@ export function createContentReleases(options: {
     // Persist their terminal outcome too, so scheduled failures are visible in release
     // history even when no document operation was attempted.
     try {
-      const issues = await review(record, actorId)
-      if (issues.length) throw new JobError(`Release requires review: ${issues.slice(0, 5).join(' ')}`, { code: 'RELEASE_REVIEW_REQUIRED', retryable: false })
+      const reviewResult = await review(record, actorId)
+      if (reviewResult.issues.length) throw new JobError(`Release requires review: ${reviewResult.issues.slice(0, 5).join(' ')}`, { code: 'RELEASE_REVIEW_REQUIRED', retryable: false })
     } catch (error) {
       const code = error instanceof JobError ? error.options.code ?? 'RELEASE_CONFLICT' : error instanceof OperationError ? error.code : 'RELEASE_FAILED'
       const message = (error instanceof Error ? error.message : 'Release review failed.').slice(0, 1000)
@@ -208,7 +267,7 @@ export function createContentReleases(options: {
             if (entry.operation === 'publish') {
               const revisionId = entry.revisionIds?.[index]
               const restored = revisionId ? await tx.restoreRevision({ model: entry.model, id: entry.documentId, revisionId, expectedVersion: version,
-                ...(locale ? { locale } : {}), context }) : undefined
+                ...(locale ? { locale, ...(index === 0 && entry.includeShared ? { includeShared: true } : {}) } : {}), context }) : undefined
               const publishVersion = restored?.version ?? version
               const published = await tx.publish({ model: entry.model, id: entry.documentId, expectedVersion: publishVersion, ...(locale ? { locale } : {}), includeShared: index === 0 && entry.includeShared, context })
               if (published.version !== undefined) versions.set(`${entry.model}\0${entry.documentId}`, published.version)
@@ -297,8 +356,8 @@ export function createContentReleases(options: {
       const record = await store().get(id)
       if (!record || record.version !== expectedVersion || record.status !== 'draft') throw new OperationError('CONCURRENCY_CONFLICT', 'The release changed or is not in draft.')
       await assertManager(record, actorId)
-      const issues = await review(record, actorId)
-      return { release: await executions(record), issues, ready: issues.length === 0 }
+      const result = await review(record, actorId)
+      return { release: await executions(record), ...result, ready: result.issues.length === 0 }
     },
     async publish(id, expectedVersion, actorId) {
       const current = await store().get(id)
@@ -321,8 +380,8 @@ export function createContentReleases(options: {
       const record = await store().get(id)
       if (!record || record.version !== expectedVersion || record.status !== 'draft') throw new OperationError('CONCURRENCY_CONFLICT', 'Only the current draft release can be scheduled.')
       await assertManager(record, actorId)
-      const issues = await review(record, actorId)
-      if (issues.length) throw new OperationError('INVALID_OPERATION', `Release requires review: ${issues.slice(0, 5).join(' ')}`)
+      const reviewResult = await review(record, actorId)
+      if (reviewResult.issues.length) throw new OperationError('INVALID_OPERATION', `Release requires review: ${reviewResult.issues.slice(0, 5).join(' ')}`)
       const { updated } = await persistSchedule(record, expectedVersion, at, timeZone)
       return executions(updated)
     },
@@ -332,8 +391,8 @@ export function createContentReleases(options: {
       const record = await store().get(id)
       if (!record || record.version !== expectedVersion || record.status !== 'scheduled') throw new OperationError('CONCURRENCY_CONFLICT', 'Only the current scheduled release can be rescheduled.')
       await assertManager(record, actorId)
-      const issues = await review(record, actorId)
-      if (issues.length) throw new OperationError('INVALID_OPERATION', `Release requires review: ${issues.slice(0, 5).join(' ')}`)
+      const reviewResult = await review(record, actorId)
+      if (reviewResult.issues.length) throw new OperationError('INVALID_OPERATION', `Release requires review: ${reviewResult.issues.slice(0, 5).join(' ')}`)
       const { updated } = await persistSchedule(record, expectedVersion, at, timeZone)
       if (record.executionId) await options.getJobs().cancel(record.executionId)
       return executions(updated)

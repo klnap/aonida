@@ -12,6 +12,10 @@ export type IntegrityOperation = 'publish' | 'publish-all' | 'unpublish' | 'tras
 export interface ImpactInput extends IntegrityTarget {
   readonly operation: IntegrityOperation
   readonly includeShared?: boolean
+  /** Evaluate publication with this retained revision as the selected locale source. */
+  readonly revisionId?: string
+  /** Use this retained revision as the one shared-field source for a release's other locales. */
+  readonly sharedRevisionId?: string
   readonly context?: OperationContext
 }
 export interface IntegrityIssue extends FieldIssue {
