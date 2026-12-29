@@ -326,6 +326,8 @@ test('App document calls share a verified session and roll back with their opera
       await expect(host.app.media.delete(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.media.list({ model: ['asset'] }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.media.reconcile({}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(host.app.media.planStorageMigration({ destination: 'storage-next' }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(host.app.media.migrateStorage({ model, id: created.id, destination: 'storage-next', sourceStorage: 'storage-original', sourceKey: 'key', expectedSourceVersion: 'a'.repeat(64) }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.media.upload({ file }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       expect((await host.app.api.find({ pagination: { total: true }, model }, access)).results[0]?.title).toBe('Blue')
       expect((await host.app.api.find({ pagination: { total: true }, model, select: { title: true } }, access)).results).toEqual([data])

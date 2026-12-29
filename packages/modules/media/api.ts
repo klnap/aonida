@@ -50,6 +50,33 @@ export interface MediaReconcileReport {
   readonly issues: readonly { readonly model?: string; readonly storage?: string; readonly id: string; readonly status: 'missing' | 'orphan' | 'active' | 'staged' | 'cleanup-failed' | 'index-failed' | 'storage-unavailable' | 'listing-unavailable' | 'cleanup-candidate' }[]
 }
 
+export interface MediaStorageMigrationInput {
+  readonly model: string
+  readonly id: string
+  readonly destination: string
+  readonly sourceStorage: string
+  readonly sourceKey: string
+  readonly expectedSourceVersion: string
+  readonly dryRun?: boolean
+}
+
+export interface MediaStorageMigrationEntry {
+  readonly model: string
+  readonly id: string
+  readonly sourceStorage: string
+  readonly sourceKey: string
+  readonly sourceVersion?: string
+  readonly size?: number
+  readonly status: 'ready' | 'source-unavailable' | 'source-missing' | 'already-at-destination' | 'not-ready' | 'policy-unverifiable' | 'missing-mapping' | 'destination-not-allowed'
+}
+
+export interface MediaStorageMigrationResult {
+  readonly status: 'would-migrate' | 'migrated' | 'already-migrated' | 'source-changed'
+  readonly sourceVersion: string
+  readonly destination: string
+  readonly destinationKey?: string
+}
+
 export interface MediaAPI {
   replace(input: MediaIdentity & { readonly expectedSourceVersion: string; readonly file: File; readonly context?: OperationContext }): Promise<{ readonly file: MediaMetadata; readonly sourceVersion: string }>
   list(input?: import('./catalog.js').MediaCatalogQuery): Promise<import('./catalog.js').MediaCatalogPage>
@@ -61,6 +88,8 @@ export interface MediaAPI {
   }>
   delete(input: { readonly model: string; readonly id: string; readonly context?: import('../content/types.js').OperationContext }): Promise<boolean>
   reconcile(input?: { readonly stagedGraceMs?: number; readonly dryRun?: boolean; readonly compareBytes?: boolean }): Promise<MediaReconcileReport>
+  planStorageMigration(input: { readonly destination: string }): Promise<readonly MediaStorageMigrationEntry[]>
+  migrateStorage(input: MediaStorageMigrationInput): Promise<MediaStorageMigrationResult>
   renditions(input: import('./catalog.js').MediaIdentity & { readonly context?: import('../content/types.js').OperationContext }): Promise<readonly import('./rendition.js').MediaRendition[]>
   createRendition(input: import('./rendition.js').MediaRenditionInput): Promise<import('./rendition.js').MediaRendition>
   createServerRendition(input: import('./catalog.js').MediaIdentity & { readonly recipe: import('./recipe.js').MediaRecipe; readonly filename?: string; readonly signal?: AbortSignal }): Promise<import('./rendition.js').MediaRendition>
@@ -92,6 +121,9 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
   }
   const storageAdapters = [...new Set(Object.values(storage))]
   const storageFor = (id: string) => storageAdapters.find(adapter => adapter.id === id)
+  const storageAllowed = (model: CompiledModel, destination: StorageAdapter) => model.upload!.destinations
+    ? model.upload!.destinations.some(name => storage[name] === destination)
+    : storageFor(model.upload!.storage) === destination
   function uploadAdapter(model: CompiledModel, fallback: StorageAdapter, choice?: string, directStorage?: string) {
     const allowed = model.upload!.destinations
     if (choice === undefined && !allowed) return fallback
@@ -147,6 +179,190 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     return db.media
   }
   const activeUploads = new Set<string>()
+  const migrationKey = (storage: string, key: string, version: string, destination: string) =>
+    'aonida-migration-' + createHash('sha256').update(JSON.stringify([storage, key, version, destination])).digest('hex')
+  const storageCall = async <T>(work: () => Promise<T>): Promise<T> => {
+    try { return await work() }
+    catch (error) {
+      if (error instanceof OperationError) throw error
+      throw new OperationError('INVALID_OPERATION', 'Storage provider could not complete migration verification.')
+    }
+  }
+  const digestBody = async (body: ReadableStream<Uint8Array>, expectedSize: number) => {
+    const reader = body.getReader()
+    const hash = createHash('sha256')
+    let size = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > expectedSize) throw new OperationError('INVALID_OPERATION', 'Storage returned more bytes than its metadata reports.')
+        hash.update(value)
+      }
+      if (size !== expectedSize) throw new OperationError('INVALID_OPERATION', 'Storage returned an incomplete object.')
+      return hash.digest('hex')
+    } finally {
+      await reader.cancel().catch(() => undefined)
+      reader.releaseLock()
+    }
+  }
+  const planStorageMigration = async (input: { readonly destination: string }): Promise<readonly MediaStorageMigrationEntry[]> => {
+    const destination = storageFor(input.destination)
+    if (!destination || destination.id !== input.destination || destination === storage.private)
+      throw new OperationError('INVALID_OPERATION', 'The destination storage provider is unavailable.')
+    const journal = queryMedia()
+    const [assets, objects] = await Promise.all([journal.listAssets(), journal.listObjects()])
+    const byIdentity = new Map(objects.map(object => [JSON.stringify([object.model, object.id]), object]))
+    const entries: MediaStorageMigrationEntry[] = []
+    for (const asset of assets) {
+      const object = byIdentity.get(JSON.stringify([asset.model, asset.id]))
+      const model = models.get(asset.model)
+      if (!model?.upload || !storageAllowed(model, destination)) {
+        entries.push({ ...asset, sourceStorage: object?.storage ?? 'unrecorded', sourceKey: object?.objectKey ?? asset.id, status: 'destination-not-allowed' })
+        continue
+      }
+      if (!object) {
+        entries.push({ ...asset, sourceStorage: 'unrecorded', sourceKey: asset.id, status: 'missing-mapping' })
+        continue
+      }
+      if (object.state !== 'ready') {
+        entries.push({ ...asset, sourceStorage: object.storage, sourceKey: object.objectKey, status: 'not-ready' })
+        continue
+      }
+      const storageId = object.storage
+      const adapter = storageId ? storageFor(storageId) : undefined
+      const key = object.objectKey
+      if (!storageId || !adapter) {
+        entries.push({ ...asset, sourceStorage: storageId ?? 'unavailable', sourceKey: key, status: 'source-unavailable' })
+        continue
+      }
+      if (storageId === destination.id) {
+        entries.push({ ...asset, sourceStorage: storageId, sourceKey: key, status: 'already-at-destination' })
+        continue
+      }
+      if (adapter.capabilities.publiclyReadable === undefined || destination.capabilities.publiclyReadable === undefined ||
+        adapter.capabilities.publiclyReadable !== destination.capabilities.publiclyReadable) {
+        entries.push({ ...asset, sourceStorage: storageId, sourceKey: key, status: 'policy-unverifiable' })
+        continue
+      }
+      try {
+        const metadata = await adapter.stat(key)
+        entries.push(metadata
+          ? { ...asset, sourceStorage: storageId, sourceKey: key, sourceVersion: mediaSourceVersion(metadata), size: metadata.size, status: 'ready' }
+          : { ...asset, sourceStorage: storageId, sourceKey: key, status: 'source-missing' })
+      } catch {
+        entries.push({ ...asset, sourceStorage: storageId, sourceKey: key, status: 'source-unavailable' })
+      }
+    }
+    return entries
+  }
+  const migrateStorage = async (input: MediaStorageMigrationInput): Promise<MediaStorageMigrationResult> => {
+    checkIdentity(input)
+    if (!/^[a-f0-9]{64}$/.test(input.expectedSourceVersion) || (input.dryRun !== undefined && typeof input.dryRun !== 'boolean'))
+      throw new OperationError('INVALID_OPERATION', 'A valid source version and dry-run flag are required.')
+    const { model } = modelFor(input.model)
+    const destination = storageFor(input.destination)
+    if (!destination || destination.id !== input.destination || destination === storage.private)
+      throw new OperationError('INVALID_OPERATION', 'The destination storage provider is unavailable.')
+    if (!storageAllowed(model, destination))
+      throw new OperationError('INVALID_OPERATION', 'The destination is not allowed for this media collection.')
+    const current = await queryMedia().findObject(input)
+    if (!current || current.state !== 'ready') throw new OperationError('INVALID_OPERATION', 'Only ready media objects can be migrated.')
+    const source = storageFor(current.storage)
+    if (current.storage === destination.id) {
+      if (current.objectKey === migrationKey(input.sourceStorage, input.sourceKey, input.expectedSourceVersion, destination.id))
+        return { status: 'already-migrated', sourceVersion: input.expectedSourceVersion, destination: destination.id, destinationKey: current.objectKey }
+      return { status: 'source-changed', sourceVersion: input.expectedSourceVersion, destination: destination.id }
+    }
+    if (!source || current.storage !== input.sourceStorage || current.objectKey !== input.sourceKey)
+      return { status: 'source-changed', sourceVersion: input.expectedSourceVersion, destination: destination.id }
+    if (source.capabilities.publiclyReadable === undefined || destination.capabilities.publiclyReadable === undefined ||
+      source.capabilities.publiclyReadable !== destination.capabilities.publiclyReadable)
+      throw new OperationError('INVALID_OPERATION', 'Storage providers cannot verify equivalent public delivery policy.')
+    const original = await storageCall(() => source.stat(current.objectKey))
+    if (!original || mediaSourceVersion(original) !== input.expectedSourceVersion)
+      return { status: 'source-changed', sourceVersion: input.expectedSourceVersion, destination: destination.id }
+    const targetKey = migrationKey(current.storage, current.objectKey, input.expectedSourceVersion, destination.id)
+    const existing = await storageCall(() => destination.stat(targetKey))
+    if (input.dryRun) return { status: 'would-migrate', sourceVersion: input.expectedSourceVersion, destination: destination.id, destinationKey: targetKey }
+    const sourceRead = await storageCall(() => source.get({ key: current.objectKey }))
+    if (!sourceRead || !sameMediaSource(original, sourceRead)) {
+      await sourceRead?.body.cancel().catch(() => undefined)
+      return { status: 'source-changed', sourceVersion: input.expectedSourceVersion, destination: destination.id }
+    }
+    let sourceDigest: string
+    if (existing) {
+      sourceDigest = await storageCall(() => digestBody(sourceRead.body, original.size))
+    } else {
+      const sourceHash = createHash('sha256')
+      let copiedBytes = 0
+      let copyCompleted = false
+      const uploadBody = sourceRead.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          copiedBytes += chunk.byteLength
+          if (copiedBytes > original.size) throw new OperationError('INVALID_OPERATION', 'Storage returned more bytes than its metadata reports.')
+          sourceHash.update(chunk)
+          controller.enqueue(chunk)
+        },
+        flush() {
+          if (copiedBytes !== original.size) throw new OperationError('INVALID_OPERATION', 'Storage returned an incomplete object.')
+          copyCompleted = true
+        },
+      }))
+      let stored: StorageObjectMetadata
+      try {
+        stored = await storageCall(() => destination.put({
+          key: targetKey, body: uploadBody, contentType: original.contentType, filename: original.filename,
+          maxBytes: model.upload!.maxSizeBytes,
+          ...(original.width === undefined ? {} : { width: original.width }),
+          ...(original.height === undefined ? {} : { height: original.height }),
+        }))
+      } catch (error) {
+        await uploadBody.cancel(error).catch(() => undefined)
+        throw error
+      }
+      if (stored.key !== targetKey) throw new OperationError('INVALID_OPERATION', 'The destination cannot provide an idempotent migration key.')
+      if (!copyCompleted) {
+        await uploadBody.cancel().catch(() => undefined)
+        throw new OperationError('INVALID_OPERATION', 'The destination stopped before verifying the complete source.')
+      }
+      sourceDigest = sourceHash.digest('hex')
+    }
+    try {
+      const verified = await storageCall(() => destination.get({ key: targetKey }))
+      if (!verified || verified.key !== targetKey || verified.size !== original.size ||
+        verified.contentType !== original.contentType || verified.filename !== original.filename ||
+        verified.width !== original.width || verified.height !== original.height) {
+        await verified?.body.cancel().catch(() => undefined)
+        throw new OperationError('INVALID_OPERATION', 'The destination copy metadata could not be verified.')
+      }
+      const destinationDigest = await storageCall(() => digestBody(verified.body, original.size))
+      if (sourceDigest !== destinationDigest)
+        throw new OperationError('INVALID_OPERATION', 'The destination copy content does not match the source.')
+      const latest = await storageCall(() => source.stat(current.objectKey))
+      if (!sameMediaSource(original, latest)) throw new OperationError('CONCURRENCY_CONFLICT', 'The source changed while it was copied.')
+      const moved = await transaction(async (_tx, db) => {
+        const journal = dbMedia(db)
+        const locked = await journal.lockObject(input)
+        if (!locked || locked.state !== 'ready' || locked.storage !== input.sourceStorage || locked.objectKey !== input.sourceKey) return false
+        const sourceNow = await storageCall(() => source.stat(locked.objectKey))
+        if (!sameMediaSource(original, sourceNow)) return false
+        const inspectionVersion = mediaSourceVersion(verified)
+        const nextInspection = locked.file?.inspection ? {
+          ...locked.file.inspection, sourceVersion: inspectionVersion,
+          warnings: locked.file.inspection.warnings.map(warning => ({ ...warning, sourceVersion: inspectionVersion })),
+        } : undefined
+        await journal.putObject({ ...locked, storage: destination.id, objectKey: targetKey,
+          ...(locked.file ? { file: { ...locked.file, ...(nextInspection ? { inspection: nextInspection } : {}) } } : {}) })
+        return true
+      })
+      return { status: moved ? 'migrated' : 'source-changed', sourceVersion: input.expectedSourceVersion, destination: destination.id, destinationKey: targetKey }
+    } catch (error) {
+      await sourceRead.body.cancel(error).catch(() => undefined)
+      throw error
+    }
+  }
   const cleanup = async (model: string, id: string, cutoff?: number) => transaction(async (tx, db) => {
     const media = dbMedia(db)
     if (activeUploads.has(id)) return 'active' as const
@@ -953,6 +1169,8 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
         return deleted
       })
     },
+    planStorageMigration,
+    migrateStorage,
     async reconcile(input) {
       const grace = input?.stagedGraceMs ?? 60 * 60 * 1000
       if (!Number.isSafeInteger(grace) || grace < 1000) throw new TypeError('stagedGraceMs must be at least 1000.')
