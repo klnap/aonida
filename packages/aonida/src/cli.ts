@@ -251,13 +251,23 @@ async function run(): Promise<number> {
   if (command === 'config:validate') {
     const schema = compileAppSchema(config)
     // Only the supervisor's private candidate may consult the live schema.
-    if (preflight && schema.models.length) {
+    if (preflight && (schema.models.length || schema.owners?.length)) {
+      const migration = migrationOptions(config, root)
+      if (schema.owners?.length) {
+        const database = await postgres({ url: migration.url, maintenance: true, migrations: { folder: migration.folder } })
+          .initialize(schema, config.encryption && protection(config.encryption))
+        try {
+          const status = await database.operations!.migrationStatus()
+          if (status.state !== 'up-to-date')
+            throw new OperationError('DATABASE_MIGRATION_ERROR', 'Review registered migration owners before reloading.')
+        } finally { await database.close() }
+      }
       const { compilePostgresSchema } = await import('./database/postgres/schema.js')
       const { modelOwner } = await import('./database/postgres/registered-owners.js')
       const { planSchema } = await import('./database/postgres/migrations.js')
       const physical = compilePostgresSchema(schema, { includeRetainedModels: true })
       const models = physical.models.filter(entry => !modelOwner(schema, entry.model.id))
-      if (models.length && (await planSchema({ url: migrationOptions(config, root).url, schema: { models } }, 'public', physical)).length)
+      if (models.length && (await planSchema({ url: migration.url, schema: { models } }, 'public', physical)).length)
         throw new OperationError('DATABASE_MIGRATION_ERROR', 'Review and apply the pending model migration before reloading.')
     }
     present({ development: await developmentStatus(root), checks: [...moduleDependencyChecks(diagnosticModules), diagnosticCheck('configuration', 'healthy', `Configuration is valid; ${schema.models.length} models and ${activeModules.length} custom modules compiled.`)] }, 'Configuration')

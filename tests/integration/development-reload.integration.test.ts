@@ -145,8 +145,15 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
       expect(await sql`SELECT to_regclass('public.reload_probe') AS table`).toEqual([{ table: null }])
       expect(await sql`SELECT name FROM public.mikro_orm_migrations ORDER BY id`).toEqual(historyBeforeModelEdit)
 
+      writeFileSync(config, modelConfig.replace("name: 'reloadProbe'", "name: 'ownedProbe', migrations: 'owners/probe'"))
+      const ownedEdit = await waitForStatus(value => Number(value.revision) > Number(migrationRequired.revision) &&
+        value.code === 'DATABASE_MIGRATION_ERROR')
+      expect(ownedEdit).toMatchObject({ activeRevision: afterSlowPreflight.revision, workerPid: afterSlowPreflight.workerPid })
+      expect(await sql`SELECT relname FROM pg_class WHERE relname = 'owned_probe'`).toHaveLength(0)
+      expect(await sql`SELECT name FROM public.mikro_orm_migrations ORDER BY id`).toEqual(historyBeforeModelEdit)
+
       writeFileSync(config, valid)
-      const recovered = await waitForStatus(value => Number(value.revision) > Number(migrationRequired.revision) && value.phase === 'ready')
+      const recovered = await waitForStatus(value => Number(value.revision) > Number(ownedEdit.revision) && value.phase === 'ready')
       expect(recovered).toMatchObject({ activeRevision: recovered.revision, workerPid: expect.any(Number) })
       expect(recovered.workerPid).not.toBe(previousWorkerPid)
       expect(() => process.kill(previousWorkerPid, 0)).toThrow()
