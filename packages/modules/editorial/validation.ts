@@ -1,6 +1,7 @@
 import type {
   EditorialDefinitionDraft,
   EditorialReviewerSelector,
+  EditorialResolvedReviewerPool,
   EditorialValidationContext,
   EditorialValidationIssue,
 } from './definitions.js'
@@ -14,7 +15,7 @@ const boundedText = (value: unknown, maximum: number, allowEmpty = false): value
 const knownKeys = (value: Record<string, unknown>, keys: readonly string[]) => Object.keys(value).every(key => keys.includes(key))
 
 /** Validate untrusted draft data against current compiled capabilities and server-resolved reviewers. */
-export function validateEditorialDraft(input: unknown, context: EditorialValidationContext): readonly EditorialValidationIssue[] {
+export async function validateEditorialDraft(input: unknown, context: EditorialValidationContext): Promise<readonly EditorialValidationIssue[]> {
   const issues: EditorialValidationIssue[] = []
   const issue = (path: string, code: EditorialValidationIssue['code'], message: string) => issues.push({ path, code, message })
   if (!plainObject(input) || !knownKeys(input, ['id', 'name', 'description', 'expectedVersion', 'modelIds', 'languageReview', 'steps'])) {
@@ -54,6 +55,7 @@ export function validateEditorialDraft(input: unknown, context: EditorialValidat
     issue('steps', 'missing', 'Add between one and 30 review steps.')
     return issues
   }
+  const pools = new Map<string, EditorialResolvedReviewerPool | undefined>()
   const stepIds = new Set<string>()
   const stepValues = draft.steps
   for (const [index, rawStep] of stepValues.entries()) {
@@ -101,8 +103,11 @@ export function validateEditorialDraft(input: unknown, context: EditorialValidat
       const selectorKey = `${selector.type}:${selector.id}`
       if (selectorKeys.has(selectorKey)) issue(reviewerPath, 'duplicate', 'Reviewer selectors must be unique.')
       selectorKeys.add(selectorKey)
-      let pool
-      try { pool = context.resolveReviewerPool(selector) } catch { pool = undefined }
+      if (!pools.has(selectorKey)) {
+        try { pools.set(selectorKey, await context.resolveReviewerPool(selector)) }
+        catch { pools.set(selectorKey, undefined) }
+      }
+      const pool = pools.get(selectorKey)
       if (!pool || !Array.isArray(pool.principalKeys) || pool.principalKeys.length === 0 || pool.principalKeys.some(key => typeof key !== 'string' || !key)) {
         issue(reviewerPath, 'unresolved', 'Reviewer pool is unavailable or has no eligible reviewers.')
       } else {
