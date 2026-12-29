@@ -1,12 +1,24 @@
 // @vitest-environment jsdom
 import { act, use, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
+import { FormProvider, useForm } from 'react-hook-form'
 import { expect, test, vi } from 'vite-plus/test'
-import { EditorRuleInspector, EditorSaveInspector, ruleObservations, saveObservations } from './autosave.js'
+import { EditorRuleInspector, EditorRuleTrace, EditorSaveInspector, ruleObservations, saveObservations } from './autosave.js'
 import { InspectorRules, InspectorSaves, SaveInspectorScope } from './save-inspector.js'
+import { FieldRenderer } from './model-form.js'
+
+vi.mock('../../components/dashboard-prompt.js', () => ({ useDashboardPrompt: () => async () => false }))
+vi.mock('../../components/dashboard-toast.js', () => ({ useDashboardToast: () => ({ error() {}, info() {}, success() {} }) }))
+vi.mock('../../extensions/dashboard-views.js', () => ({ useRichTextFeatures: () => undefined, useRichTextFeatureLoader: () => async () => undefined }))
+
+vi.mock('../../extensions/model-contributions.js', () => ({
+  useModelContributions: (owner: string) => owner === 'comments' ? { commentAnchorKey: () => 'title' } : {},
+  useOptionalModelContributions: () => undefined,
+}))
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({
     t: (key: string, values: { phase?: string; id?: number } = {}) => values.phase ?? (values.id === undefined ? key : `${key}:${values.id}`),
+    i18n: { language: 'en' },
 }) }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -69,4 +81,61 @@ test('field rule traces are opt-in and released when the Inspector closes', asyn
   } finally {
     await act(async () => root.unmount())
   }
+})
+
+test('editor rule inspection preserves the required control state, saved payload and write count', async () => {
+  type Result = { visible: boolean; required: boolean[]; writes: number; payloads: unknown[] }
+  async function run(inspect: boolean): Promise<Result> {
+    const element = document.createElement('div')
+    const root = createRoot(element)
+    const trace = ruleObservations()
+    const payloads: unknown[] = []
+    let writes = 0
+    let submit!: () => Promise<void>
+    let enableRequirement!: () => void
+    function Editor() {
+      const form = useForm({ defaultValues: { enabled: false, title: 'Ready' } })
+      const register = use(EditorRuleInspector!)
+      useEffect(() => register?.(trace), [register])
+      enableRequirement = () => form.setValue('enabled', true, { shouldValidate: true })
+      submit = form.handleSubmit(async values => {
+        writes++
+        payloads.push(structuredClone(values))
+      })
+      return <EditorRuleTrace.Provider value={trace}><FormProvider {...form}>
+        <FieldRenderer field={{
+          name: 'title', path: 'title', label: 'Title', type: 'text', dataType: 'string',
+          required: false, localized: false,
+          requiredWhen: { field: 'enabled', equals: true },
+        }} disabled={false} modelId="articles" client={{} as never} />
+      </FormProvider></EditorRuleTrace.Provider>
+    }
+    try {
+      await act(async () => root.render(
+        <SaveInspectorScope>
+          {inspect && <InspectorRules />}
+          <Editor />
+        </SaveInspectorScope>,
+      ))
+      const control = () => element.querySelector<HTMLInputElement>('#field-title')
+      const visible = control() !== null
+      const required = [control()?.getAttribute('aria-required') === 'true']
+      await act(async () => enableRequirement())
+      if (inspect) {
+        expect(trace.snapshot().at(-1)).toMatchObject({
+          path: 'title', owner: 'articles', rule: 'requiredWhen', dependencies: ['enabled'], result: 'required',
+        })
+      } else expect(trace.snapshot()).toEqual([])
+      required.push(control()?.getAttribute('aria-required') === 'true')
+      await act(async () => { await submit() })
+      return { visible, required, writes, payloads }
+    } finally {
+      await act(async () => root.unmount())
+    }
+  }
+
+  const inspected = await run(true)
+  const uninspected = await run(false)
+  expect(inspected).toEqual(uninspected)
+  expect(inspected).toEqual({ visible: true, required: [false, true], writes: 1, payloads: [{ enabled: true, title: 'Ready' }] })
 })
