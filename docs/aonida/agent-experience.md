@@ -2,13 +2,30 @@
 
 ## Coding tasks
 
-Start at the installed [index](index.md). Use `bun run aonida --help` in a trusted project. Local commands import application code. Run `config:validate --json` and `app:info --json` through that executable for offline compilation, model fields, module contracts and provider discovery. Check the exit status and diagnostic code, phase, subject and suggestion. Verify suggestions against declarations. Physical storage and readiness require separate checks.
+Start at the installed [index](index.md). Use `bun run aonida --help` in a trusted project. Project inspection commands import application code. Run `config:validate --json` and `app:info --json` through that executable for offline compilation, model fields, module contracts and provider discovery. Check the exit status and diagnostic code, phase, subject and suggestion. Verify suggestions against declarations. Physical storage and readiness require separate checks.
 
 Follow [installation](installation.md) for starter history, migration review and initial administrator setup. Check `bun run aonida migration:status --json` and `bun run aonida doctor --json`. Never apply migrations automatically. Regenerate [SDK types](interfaces.md) after changing exposure. See [testing](testing.md) for isolated applications.
 
 From the project root, `bun run aonida agents:update --check` returns 0 for current guidance and 1 for missing, stale or unsafe guidance. Neither mode imports application configuration. After upgrading, review the file and run `bun run aonida agents:update`. It creates a missing file, appends to unmarked text or replaces one managed block. Keep each reserved marker alone on its line. Repair damaged markers manually. Use a regular UTF-8 file without links and avoid concurrent edits. Replacement requires a writable project directory and owner-writable file. It preserves permission bits but can replace extended metadata. After interruption inspect the original and any private staging directory before retrying.
 
 Read the [development skill](skills/aonida-development/SKILL.md) directly. The separate editorial skill at `dist/docs/skills/aonida/SKILL.md` in the installed framework requires explicit operational authority. Neither is installed into personal settings. See [CLI diagnostics](cli-and-diagnostics.md) for snapshot freshness and failure shapes.
+
+## Offline discovery
+
+These commands read the installed catalogue without loading project configuration, starting services or executing examples.
+
+```sh
+bun run aonida capabilities --json
+bun run aonida components list
+bun run aonida docs search upload --json
+bun run aonida examples search approval --json
+```
+
+Search uses a case-insensitive substring of up to 128 characters. Quote multiword queries. Results include up to 20 matches in catalogue order. Documentation search includes headings in shipped guides. Example entries identify their public import, owner, environment, required modules and setup.
+
+JSON has `formatVersion` (1), `packageVersion`, `status` and `results`. Each result includes `id`, `title`, `guidance` and `summary`. Examples also include `example` and `availability`. A successful lookup returns `ok` or `no_matches` with exit 0. Invalid syntax (`invalid_arguments`), malformed input (`invalid_app_info`) and incompatible versions (`version_mismatch`) return exit 1.
+
+In a trusted project, pipe `bun run aonida app:info --json` to `bun run aonida capabilities --app-info --json` to compare required module names against a local snapshot of up to 1 MiB. Keep that input private. Registration is `registered`, `disabled`, `not_required` or `unknown` without a snapshot. Readiness stays `unknown` until checked independently with Doctor.
 
 ## Authorized editorial tasks
 

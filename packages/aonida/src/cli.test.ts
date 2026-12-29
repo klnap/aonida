@@ -127,3 +127,21 @@ test('dev supervision recovers from an invalid edit and advances the serving att
     rmSync(cwd, { force: true, recursive: true })
   }
 }, 35000)
+
+test('offline discovery distinguishes missing results, bad flags and incompatible snapshots without importing the project', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-offline-'))
+  try {
+    writeFileSync(join(cwd, 'app.config.ts'), 'throw Error("project must not load")')
+    const lookup = (args: string[], input = '') => {
+      const result = spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), ...args, '--json'], { cwd, input, encoding: 'utf8' })
+      expect(result.stdout).not.toContain(cwd)
+      expect(result.stdout).not.toContain('private-snapshot')
+      return { exit: result.status, ...JSON.parse(result.stdout) }
+    }
+    expect(lookup(['docs', 'search', 'no-such-term-12345'])).toMatchObject({ exit: 0, status: 'no_matches', results: [] })
+    expect(lookup(['components', 'list', '--private'])).toMatchObject({ exit: 1, status: 'invalid_arguments' })
+    expect(lookup(['capabilities', '--app-info'], '{"modules":["private-snapshot"],"version":"0.0.0-invalid"}'))
+      .toMatchObject({ exit: 1, status: 'version_mismatch' })
+    expect(lookup(['examples', 'search', 'approval'])).toMatchObject({ exit: 0, status: 'ok', formatVersion: 1 })
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 15000)
