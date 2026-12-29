@@ -17,6 +17,7 @@ test('one shared physical key is not a duplicate and live reservations remain pr
       { ...staged, id: 'active', objectKey: 'active' },
       { ...staged, id: 'transfer', objectKey: 'multipart', uploadIntent: { status: 'claimed', expiresAt: '2100-01-01T00:00:00Z' } },
     ],
+    retainedSources: async () => [],
     listAssets: async () => assets,
     listAllRenditions: async () => [],
   }
@@ -30,6 +31,7 @@ test('reports detached originals and renditions only after grace and without a l
   const asset = { model: 'image', id: 'existing' }
   const entry = id => ({ ...local, id, objectKey: id })
   const inventory = {
+    retainedSources: async () => [],
     listAssets: async () => [asset],
     listObjects: async () => [
       entry('detached'), entry('missing'), { ...entry('alias'), objectKey: asset.id },
