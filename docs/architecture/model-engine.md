@@ -98,3 +98,9 @@ The original baseline recorded 13 build tasks, 207 focused checks and 17 Postgre
 | Dependency audit | The inherited React Email chain blocks release. See [DEP-1](outstanding-qualification.md#engineering-limitations) for the time-limited development decision. Both advisories remain visible. |
 
 These observations cover the development scope on isolated fixtures. They do not establish deployment readiness, throughput, complete browser behavior or the compatibility of arbitrary modules.
+
+### Packed consumer readiness
+
+Build the framework distribution through the package build, then run `node tooling/maintainers/packed-readiness.mjs`. The harness packs the staged `aonida` package into a temporary archive, installs it into a fresh isolated Bun consumer, and reports archive size, installed package size, full installed dependency footprint and install time separately. A fresh Node process measures host readiness and the first locale response. A second fresh process repeats that fixture with an ESM loader to record the actual resolved module graph; its instrumentation time is separate from the runtime wall time. When `AONIDA_TEST_POSTGRES_ADMIN_URL` points to a disposable loopback PostgreSQL cluster, each process creates and removes its own test database and provisions the generated model schema after baseline migrations. Without that URL it still verifies the packed install and module imports, but reports database readiness as unavailable. Failed packaging, installation and runtime samples remain explicit failed rows.
+
+This compares one packed API host, not the SDK-only, CLI, Jobs or browser profiles. It does not measure Dashboard initial/deferred transfer or parsing. The module graph shows package-to-package imports loaded in the measured runtime process; it is not an installation inventory. No package is published.
