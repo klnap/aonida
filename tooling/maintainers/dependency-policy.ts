@@ -80,7 +80,7 @@ export function exposure(read?: (path: string) => Buffer) {
 }
 
 // The approved value is held outside the checkout. CI only reads it.
-export function policyDigest(commit?: string) {
+export function policyDigest(commit?: string, read: (path: string) => Buffer = readFileSync) {
   if (commit && !/^[0-9a-f]{40}$/.test(commit)) throw Error('Expected full commit SHA')
   const listing = commit
     ? ['ls-tree', '-r', '-z', '--name-only', commit, '--']
@@ -92,6 +92,8 @@ export function policyDigest(commit?: string) {
       (path) =>
         path.startsWith('.github/workflows/') ||
         path.startsWith('.github/actions/') ||
+        // Workspace scripts and includedScripts define inferred Nx tasks.
+        /^(?:packages|apps\/(?:playground|web))\/.*package\.json$/.test(path) ||
         path === 'nx.json' ||
         path === 'project.json' ||
         path.endsWith('/project.json') ||
@@ -111,9 +113,8 @@ export function policyDigest(commit?: string) {
       'tooling/maintainers/quality-workflow.test.mjs',
       'docs/quality-gates.md',
       'package.json',
-      ...['aonida', 'create-aonida', 'sdk'].map((name) => 'packages/' + name + '/package.json'),
     ],
-    commit ? (file) => execFileSync('git', ['show', commit + ':' + file]) : readFileSync,
+    commit ? (file) => execFileSync('git', ['show', commit + ':' + file]) : read,
   )
 }
 

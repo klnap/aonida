@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { globSync, readFileSync } from 'node:fs'
 import { expect, test } from 'vite-plus/test'
 import {
   verifyCommit,
@@ -103,4 +103,16 @@ test('all publishable workspaces enforce the strict release entry point', () => 
 test('trusted pre-merge verification cannot accept a substituted policy or ref', () => {
   expect(() => verifyCommit('HEAD', approved)).toThrow(/full commit/)
   expect(() => verifyCommit('', approved)).toThrow(/Unapproved/)
+})
+
+test('every Bun workspace manifest participates in independent task policy review', () => {
+  const { workspaces } = JSON.parse(readFileSync('package.json', 'utf8'))
+  const files = globSync(workspaces.map((root) => root + '/package.json'))
+  expect(files).toContain('apps/playground/package.json')
+  for (const file of files) {
+    const changed = policyDigest(undefined, (path) =>
+      path === file ? Buffer.from('{"nx":{"includedScripts":[]}}') : readFileSync(path),
+    )
+    expect(changed, file).not.toBe(approved)
+  }
 })
