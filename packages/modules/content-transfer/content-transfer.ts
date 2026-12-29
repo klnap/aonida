@@ -11,7 +11,7 @@ import type { JsonValue } from 'aonida/models'
 import type { LocalAPI, LocalDocument } from '../content/types.js'
 import type { StorageAdapter } from 'aonida/storage'
 import { assertInputScope, splitAndValidateDocument } from '../content/validation.js'
-import type { ImportExportAPI, ImportExportBackgroundAPI, ImportExportDocument, ImportExportFile, ImportExportOptions, ImportItemResult, ImportOptions, ImportResult, ImportExportAuthorization, ExportInput, ImportFieldMapping, ImportExportIssue, TransferJobOptions, ImportExportLimits, ImportMode, ImportValidationResult } from './contracts.js'
+import type { ImportExportAPI, ImportExportBackgroundAPI, ImportExportDocument, ImportExportFile, ImportExportOptions, ImportItemResult, ImportOptions, ImportResult, ImportExportAuthorization, ExportInput, ImportFieldMapping, ImportExportIssue, TransferJobOptions, TransferGrant, ImportExportLimits, ImportMode, ImportValidationResult } from './contracts.js'
 import { columnToIndex, detectSpreadsheetFormat, openXlsx, writeXlsx } from 'openjsxl'
 import type { CellValue, Worksheet } from 'openjsxl'
 
@@ -582,10 +582,18 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
     ids: z.array(z.string()).optional(), where: z.custom<NonNullable<ExportInput['where']>>((value) => isRecord(value)).optional(),
     sort: z.array(z.string()).optional(), fields: z.array(z.string()).optional(), maxDocuments: z.number().int().positive().optional(),
   }).passthrough()
-  const importInput = z.object({ operation: z.literal('import'), jobId: z.string().min(1), ownerId: z.string().min(1), model: z.string().min(1),
+  const grant = z.object({ roles: z.array(z.string()), permissions: z.array(z.string()), superAdmin: z.boolean() })
+  function originalGrant(authorization: ImportExportAuthorization, ownerId: string): TransferGrant {
+    const context = authorization.context
+    if (context?.actor?.type !== 'user' || context.actor.id !== 'user:' + ownerId || !context.authorization) {
+      throw new OperationError('TRANSFER_ACCESS_DENIED', 'Background transfers require the initiating user grant.')
+    }
+    return grant.parse(context.authorization)
+  }
+  const importInput = z.object({ grant, operation: z.literal('import'), jobId: z.string().min(1), ownerId: z.string().min(1), model: z.string().min(1),
     reviewBytes: z.number().int().positive().max(maxReviewBytes).optional(),
     artifactId: z.string().min(1), inputSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(), filename: z.string().min(1), config: importConfigSchema }).passthrough()
-  const exportInput = z.object({ operation: z.literal('export'), jobId: z.string().min(1), ownerId: z.string().min(1), model: z.string().min(1),
+  const exportInput = z.object({ grant, operation: z.literal('export'), jobId: z.string().min(1), ownerId: z.string().min(1), model: z.string().min(1),
     request: exportRequestSchema }).passthrough()
   const inputSchema = z.discriminatedUnion('operation', [
     importInput,
@@ -596,7 +604,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
     maxAttempts: 1, manualRetry: false, timeoutMs: 60 * 60 * 1000,
     async authorize({ input, actor }) {
       if (actor.id !== input.ownerId || protectedModels.has(input.model)) return false
-      try { await options.authorize(actor.id, input.model, input.config.locale, 'draft', 'import'); return true }
+      try { await options.authorize(actor.id, input.model, input.config.locale, 'draft', 'import', input.grant); return true }
       catch { return false }
     },
     async run({ input, ctx: { actor, signal, reportProgress } }) {
@@ -623,16 +631,29 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
         const review = input.reviewBytes
           ? reviewSchema.parse(JSON.parse(new TextDecoder().decode(payload.subarray(0, input.reviewBytes))))
           : undefined
-        const authorization = await options.authorize(input.ownerId, input.model, input.config.locale, 'draft', 'import')
+        const authorize = () => options.authorize(input.ownerId, input.model, input.config.locale, 'draft', 'import', input.grant)
         await reportProgress({ percent: 0, phase: 'validating' })
+        const authorization = await authorize()
+        const initial = authorization.context?.authorization
         const result = await transfer.importFile({
           ...input.config, ...(review ? { review } : {}), bytes, filename: artifact.filename, model: input.model,
           authorization, ...(authorization.context ? { context: authorization.context } : {}), signal,
-          onProgress: async progress => reportProgress({
-            percent: progress.total ? Math.floor(progress.processed / progress.total * 100) : 100,
-            phase: 'importing',
-            metadata: { processed: progress.processed, total: progress.total, created: progress.created, updated: progress.updated, failed: progress.failed, unknown: progress.unknown },
-          }),
+          async onProgress(progress) {
+            await reportProgress({
+              percent: progress.total ? Math.floor(progress.processed / progress.total * 100) : 100,
+              phase: 'importing',
+              metadata: { processed: progress.processed, total: progress.total, created: progress.created, updated: progress.updated, failed: progress.failed, unknown: progress.unknown },
+            })
+            if (progress.processed >= progress.total) return
+            // The import keeps its original context across per-document transactions.
+            const current = (await authorize()).context?.authorization
+            const permissions = new Set(current?.permissions)
+            if (!initial || !current || (initial.superAdmin && !current.superAdmin) ||
+                initial.roles.some(role => !current.roles.includes(role)) ||
+                initial.permissions.some(permission => !permissions.has(permission))) {
+              throw new OperationError('TRANSFER_ACCESS_DENIED', 'The initiating user lost access during import.')
+            }
+          },
         })
         const compact = compactImportResult(result)
         if (result.unknown) throw new JobError('An import document has an unknown commit outcome. Review the current content before starting another import.',
@@ -650,15 +671,15 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
     maxAttempts: 1, manualRetry: false, timeoutMs: 60 * 60 * 1000,
     async authorize({ input, actor }) {
       if (actor.id !== input.ownerId || protectedModels.has(input.model)) return false
-      try { await options.authorize(actor.id, input.model, input.request.locale, input.request.stage ?? 'draft', 'export', transferQueryFields(input.request)); return true }
+      try { await options.authorize(actor.id, input.model, input.request.locale, input.request.stage ?? 'draft', 'export', input.grant, transferQueryFields(input.request)); return true }
       catch { return false }
     },
     async run({ input, ctx: { actor, signal, reportProgress, executionId } }) {
       requireArtifactSupport(input.model)
       if (actor.id !== input.ownerId) throw new OperationError('TRANSFER_ACCESS_DENIED', 'This transfer belongs to another initiating user.')
       signal.throwIfAborted()
-      const authorization = await options.authorize(input.ownerId, input.model, input.request.locale, input.request.stage ?? 'draft', 'export', transferQueryFields(input.request))
       await reportProgress({ percent: 5, phase: 'authorizing' })
+      const authorization = await options.authorize(input.ownerId, input.model, input.request.locale, input.request.stage ?? 'draft', 'export', input.grant, transferQueryFields(input.request))
       requireArtifactSupport(input.request.model)
       const exported = await transfer.exportFile({ ...input.request, authorization })
       signal.throwIfAborted()
@@ -684,8 +705,39 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
       return { artifactId: executionId, count: exported.count, filename: exported.filename, contentType: exported.contentType }
     },
   })
+  async function ownedInput(jobId: string, ownerId: string, completed = false) {
+    const stored = await options.databaseJobs.get(jobId)
+    if (!stored || stored.actorType !== 'user' || stored.actorId !== ownerId ||
+        (completed && stored.status !== 'succeeded')) return null
+    const parsed = inputSchema.safeParse(stored.input)
+    if (!parsed.success) return null
+    const input = parsed.data
+    if (stored.name !== 'content-transfer.' + input.operation || input.ownerId !== ownerId || input.jobId !== jobId ||
+        (input.operation === 'export' && input.model !== input.request.model)) return null
+    return input
+  }
+  const verifiedOutput = async ({ jobId, ownerId }: { jobId: string; ownerId: string }) => {
+    const parsed = await ownedInput(jobId, ownerId, true)
+    if (parsed?.operation !== 'export' || protectedModels.has(parsed.model)) return null
+    const artifact = await options.artifacts.get({ jobId, ownerId, purpose: 'output' })
+    if (!artifact || artifact.expiresAt <= new Date().toISOString()) return null
+    const authorization = await options.authorize(ownerId, parsed.model, parsed.request.locale, parsed.request.stage ?? 'draft', 'export', parsed.grant, transferQueryFields(parsed.request))
+    const storage = storageFor(artifact.storageId)
+    if (!storage || storage.durable !== true || storage.capabilities.publiclyReadable !== false) return null
+    const stored = await storage.get({ key: artifact.storageKey })
+    if (!stored) return null
+    if (stored.key !== artifact.storageKey || stored.size !== artifact.size || stored.size > maxOutputBytes) {
+      await stored.body.cancel().catch(() => undefined)
+      return null
+    }
+    const oldBytes = await readStoredBytes(stored.body, stored.size, maxOutputBytes)
+    const current = await transfer.exportFile({ ...parsed.request, authorization })
+    if (!equalBytes(oldBytes, current.bytes) || current.filename !== artifact.filename || current.contentType !== artifact.contentType) return null
+    return { artifact, bytes: oldBytes, count: current.count }
+  }
   const api: ImportExportBackgroundAPI = {
     async enqueueImport(input) {
+      const original = originalGrant(input.authorization, input.ownerId)
       requireArtifactSupport(input.model)
       await input.authorization.assertModel({ model: input.model, ...(input.locale ? { locale: input.locale } : {}), operation: 'write' })
       if (input.bytes.byteLength > maxBytes) throw new RangeError(`Transfer input exceeds the ${maxBytes}-byte limit.`)
@@ -706,7 +758,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
         if (stored.size !== payload.byteLength) throw new TypeError('The private storage adapter returned an inconsistent file size.')
         registrationStarted = true
         return await options.jobs().enqueue('content-transfer.import', {
-          operation: 'import', jobId, ownerId: input.ownerId, model: input.model,
+          operation: 'import', jobId, grant: original, ownerId: input.ownerId, model: input.model,
           artifactId, inputSha256, filename: input.filename, ...(prefix ? { reviewBytes: prefix.length } : {}),
           config: { ...(input.worksheet ? { worksheet: input.worksheet } : {}), ...(input.mapping ? { mapping: input.mapping } : {}),
             ...(input.idColumn ? { idColumn: input.idColumn } : {}), ...(input.localeColumn ? { localeColumn: input.localeColumn } : {}),
@@ -722,16 +774,14 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
       }
     },
     async get({ jobId, ownerId }) {
-      const stored = await options.databaseJobs.get(jobId)
-      if (!stored || stored.actorType !== 'user' || stored.actorId !== ownerId ||
-          stored.name !== 'content-transfer.import' && stored.name !== 'content-transfer.export') return null
-      const parsed = inputSchema.parse(stored.input)
+      const parsed = await ownedInput(jobId, ownerId)
+      if (!parsed) return null
       const stage = parsed.operation === 'export' ? parsed.request.stage ?? 'draft' : 'draft'
-      await options.authorize(ownerId, parsed.model, parsed.operation === 'export' ? parsed.request.locale : parsed.config.locale, stage, parsed.operation,
+      await options.authorize(ownerId, parsed.model, parsed.operation === 'export' ? parsed.request.locale : parsed.config.locale, stage, parsed.operation, parsed.grant,
         parsed.operation === 'export' ? transferQueryFields(parsed.request) : undefined)
       const execution = await options.jobs().get(jobId)
       if (!execution) return null
-      if (stored.name === 'content-transfer.export') {
+      if (parsed.operation === 'export') {
         const { result: _result, progress, ...safeExecution } = execution
         void _result
         return { ...safeExecution, ...(progress ? { progress: {
@@ -739,7 +789,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
           ...(progress.phase !== undefined ? { phase: progress.phase } : {}),
         } } : {}) }
       }
-      if (execution.result && isRecord(execution.result) && stored.name === 'content-transfer.import') {
+      if (execution.result && isRecord(execution.result)) {
         const result = Object.fromEntries(['total', 'processed', 'created', 'updated', 'failed', 'unknown', 'cancelled']
           .filter(key => Object.hasOwn(execution.result as Record<string, unknown>, key))
           .map(key => [key, (execution.result as Record<string, unknown>)[key]]))
@@ -752,45 +802,29 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
       return execution
     },
     async cancel({ jobId, ownerId }) {
-      const stored = await options.databaseJobs.get(jobId)
-      if (!stored || stored.actorType !== 'user' || stored.actorId !== ownerId ||
-          stored.name !== 'content-transfer.import' && stored.name !== 'content-transfer.export') return false
-      const parsed = inputSchema.parse(stored.input)
+      const parsed = await ownedInput(jobId, ownerId)
+      if (!parsed) return false
       const stage = parsed.operation === 'export' ? parsed.request.stage ?? 'draft' : 'draft'
-      await options.authorize(ownerId, parsed.model, parsed.operation === 'export' ? parsed.request.locale : parsed.config.locale, stage, parsed.operation,
+      await options.authorize(ownerId, parsed.model, parsed.operation === 'export' ? parsed.request.locale : parsed.config.locale, stage, parsed.operation, parsed.grant,
         parsed.operation === 'export' ? transferQueryFields(parsed.request) : undefined)
       return options.jobs().cancel(jobId)
     },
-    async download({ jobId, ownerId }) {
-      const storedJob = await options.databaseJobs.get(jobId)
-      if (!storedJob || storedJob.status !== 'succeeded' || storedJob.actorType !== 'user' || storedJob.actorId !== ownerId || storedJob.name !== 'content-transfer.export') return null
-      const parsed = inputSchema.parse(storedJob.input)
-      if (parsed.operation !== 'export' || protectedModels.has(parsed.request.model)) return null
-      const artifact = await options.artifacts.get({ jobId, ownerId, purpose: 'output' })
-      if (!artifact || artifact.expiresAt <= new Date().toISOString()) return null
-      const storage = storageFor(artifact.storageId)
-      if (!storage || storage.durable !== true || storage.capabilities.publiclyReadable !== false) return null
-      const stored = await storage.get({ key: artifact.storageKey })
-      if (!stored) return null
-      if (stored.key !== artifact.storageKey || stored.size !== artifact.size || stored.size > maxOutputBytes) {
-        await stored.body.cancel().catch(() => undefined)
-        return null
-      }
-      const oldBytes = await readStoredBytes(stored.body, stored.size, maxOutputBytes)
-      const authorization = await options.authorize(ownerId, parsed.model, parsed.request.locale, parsed.request.stage ?? 'draft', 'export', transferQueryFields(parsed.request))
-      const current = await transfer.exportFile({ ...parsed.request, authorization })
-      if (!equalBytes(oldBytes, current.bytes) || current.filename !== artifact.filename || current.contentType !== artifact.contentType) return null
-      return { body: streamBytes(oldBytes), count: current.count, size: oldBytes.byteLength, filename: artifact.filename, contentType: artifact.contentType }
+    async download(input) {
+      const output = await verifiedOutput(input)
+      if (!output) return null
+      const { artifact, bytes, count } = output
+      return { body: streamBytes(bytes), count, size: bytes.byteLength, filename: artifact.filename, contentType: artifact.contentType }
     },
     async enqueueExport(input) {
+      const original = originalGrant(input.authorization, input.ownerId)
       requireArtifactSupport(input.request.model)
       await input.authorization.assertModel({ model: input.request.model, ...(input.request.locale ? { locale: input.request.locale } : {}), operation: 'read' })
       const jobId = crypto.randomUUID()
       return options.jobs().enqueue('content-transfer.export', {
-        operation: 'export', jobId, ownerId: input.ownerId, model: input.request.model, request: input.request,
+        operation: 'export', jobId, grant: original, ownerId: input.ownerId, model: input.request.model, request: input.request,
       }, { executionId: jobId, actor: { type: 'user', id: input.ownerId } })
     },
-    getOutput: input => options.artifacts.get({ ...input, purpose: 'output' }),
+    getOutput: async input => (await verifiedOutput(input))?.artifact ?? null,
     async cleanupExpired(now = new Date(), limit = 100) {
       let removed = 0
       for (const artifact of await options.artifacts.listExpired(now.toISOString(), limit)) {
@@ -809,6 +843,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
 }
 
 interface TransferImportJobInput {
+  readonly grant: TransferGrant
   readonly operation: 'import'
   readonly jobId: string
   readonly ownerId: string
@@ -819,7 +854,7 @@ interface TransferImportJobInput {
   readonly filename: string
   readonly config: Omit<Parameters<ImportExportAPI['importFile']>[0], 'bytes' | 'filename' | 'model' | 'authorization' | 'context' | 'signal' | 'limits' | 'review'>
 }
-interface TransferExportJobInput { readonly operation: 'export'; readonly jobId: string; readonly ownerId: string; readonly model: string; readonly request: ExportInput }
+interface TransferExportJobInput { readonly grant: TransferGrant; readonly operation: 'export'; readonly jobId: string; readonly ownerId: string; readonly model: string; readonly request: ExportInput }
 
 function compactImportResult(result: ImportResult): JsonValue {
   const conflicts = result.items.filter(item => item.issues.some(issue => issue.code === 'IMPORT_REVIEW_CONFLICT')).map(item => item.index)

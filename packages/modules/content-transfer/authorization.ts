@@ -5,7 +5,7 @@ import type { AccessManagementAPI } from '../auth/access-management.js'
 import type { CompiledField, CompiledSchema } from 'aonida/models/schema'
 import type { LocalAPI, OperationContext } from '../content/types.js'
 import type { PermissionRegistry } from '../auth/permissions.js'
-import type { ImportExportAuthorization } from './contracts.js'
+import type { ImportExportAuthorization, TransferGrant } from './contracts.js'
 import type { TrustedActor } from 'aonida/contracts/actor'
 import { allSecretFieldPermissions, containsReadableRelationship, permissionSegment, actorFieldPermissions, roleCanReadRelationshipTargets, roleReadPermission } from '../auth/field-access.js'
 
@@ -18,14 +18,24 @@ export async function currentImportExportAuthorization(
   locale: string | undefined,
   stage: 'draft' | 'published',
   operation: 'import' | 'export',
+  grant: TransferGrant,
   queryFields: readonly string[] = [],
 ): Promise<ImportExportAuthorization> {
-  const context = await access.operationContext(userId, 'content-transfer:' + operation).catch(error => {
+  const current = await access.operationContext(userId, 'content-transfer:' + operation).catch(error => {
     if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED')
       throw new OperationError('TRANSFER_ACCESS_DENIED', 'The initiating user is no longer active.')
     throw error
   })
-  const user = context.authorization
+  const active = current.authorization
+  const allowed = new Set(grant.permissions)
+  const user = {
+    ...active,
+    superAdmin: active.superAdmin && grant.superAdmin,
+    permissions: grant.superAdmin ? active.permissions : active.superAdmin ? grant.permissions
+      : active.permissions.filter(permission => allowed.has(permission)),
+    roles: active.roles.filter(role => grant.roles.includes(role)),
+  }
+  const context = { ...current, authorization: user }
   const model = schema.models.find(candidate => candidate.id === modelId)
   if (!model) throw new OperationError('TRANSFER_ACCESS_DENIED', 'The transfer model is no longer available.')
   function deny(): never { throw new OperationError('TRANSFER_ACCESS_DENIED', 'Current permissions do not allow this content transfer.') }

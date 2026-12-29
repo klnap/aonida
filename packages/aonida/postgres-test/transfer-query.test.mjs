@@ -1,6 +1,8 @@
 import { expect, test } from 'vite-plus/test'
 import { fakeStorage } from '../src/testing/fakes.js'
+import { z } from 'zod'
 import { importExportModule } from '../../modules/content-transfer/module.js'
+import { Job } from '../../modules/jobs/jobs.js'
 import { scenario } from './testing/management.mjs'
 
 const model = 'categories'
@@ -18,7 +20,7 @@ const permissions = [
   'field.categories.name:read',
 ]
 
-function withExporter(run) {
+function withExporter(run, extraModules = []) {
   const storage = fakeStorage('archive')
   return scenario(
     async ({ request, anonymous, password, deliveries, login, dashboard, services, sql }) => {
@@ -46,12 +48,66 @@ function withExporter(run) {
       }
       await run({ client, services, sql, owner, role })
     },
-    [importExportModule],
+    [importExportModule, ...extraModules],
     undefined,
     undefined,
     { storage: { private: { ...storage.adapter, durable: true } } },
   )
 }
+
+test(
+  'denied delegated export does not block a system-owned cleanup job',
+  () => {
+    let cleanupCalls = 0
+    const cleanup = Job({
+      name: 'test.cleanupTransfer',
+      input: z.strictObject({ artifact: z.string() }),
+      async run({ input }) {
+        cleanupCalls++
+        return { removed: input.artifact }
+      },
+    })
+    return withExporter(async ({ client, services, owner, role, sql }) => {
+      const delegated = await client.queueContentExport(model, selection)
+      const system = await services.jobs.enqueue(
+        'test.cleanupTransfer',
+        { artifact: 'orphaned-transfer' },
+        { actor: { type: 'system' } },
+      )
+      await owner.updateAccessRole(role.id, {
+        name: role.name,
+        description: '',
+        expectedVersion: role.version,
+        permissions: permissions.filter(
+          (permission) => permission !== 'field.categories.name:read',
+        ),
+      })
+
+      expect(await services.jobs.processBatch({ limit: 2 })).toMatchObject({
+        claimed: 2,
+        completed: 1,
+        failed: 1,
+      })
+      expect(await services.jobs.get(delegated.id)).toMatchObject({
+        actor: { type: 'user' },
+        status: 'failed',
+        attempts: 1,
+        retryAvailable: false,
+      })
+      expect(await services.jobs.get(system.id)).toMatchObject({
+        actor: { type: 'system' },
+        status: 'succeeded',
+        attempts: 1,
+        result: { removed: 'orphaned-transfer' },
+      })
+      expect(cleanupCalls).toBe(1)
+      expect(await sql`SELECT storage_key FROM public.cms_transfer_artifact`).toHaveLength(0)
+      expect(await services.jobs.processBatch({ limit: 2 })).toMatchObject({ claimed: 0 })
+      expect(cleanupCalls).toBe(1)
+    }, [{ name: 'testSystemMaintenance', jobs: [cleanup] }])
+  },
+  30000,
+)
 
 test(
   'filtered background export accepts the same metadata filters and sorts as immediate export for a partial reader',
@@ -104,9 +160,7 @@ test(
         await expect(client.queueContentExport(model, input)).rejects.toMatchObject({ status: 403 })
       }
       expect(await jobs()).toEqual(before)
-      expect(await sql`SELECT storage_key FROM public.cms_transfer_artifact`).toHaveLength(
-        0,
-      )
+      expect(await sql`SELECT storage_key FROM public.cms_transfer_artifact`).toHaveLength(0)
     }),
   30000,
 )
@@ -126,9 +180,76 @@ test(
       })
       await services.jobs.processBatch({ limit: 10 })
       expect(await services.jobs.get(job.id)).toMatchObject({ status: 'failed' })
-      expect(await sql`SELECT storage_key FROM public.cms_transfer_artifact`).toHaveLength(
-        0,
+      expect(await sql`SELECT storage_key FROM public.cms_transfer_artifact`).toHaveLength(0)
+    }),
+  30000,
+)
+
+test(
+  'a completed export cannot disclose metadata or bytes after its filter grant is revoked',
+  () =>
+    withExporter(async ({ client, services, owner, role }) => {
+      const job = await client.queueContentExport(model, selection)
+      await services.jobs.processBatch({ limit: 1 })
+      const { actor } = await services.jobs.get(job.id)
+      const metadata = () =>
+        services.importExportBackground.getOutput({ jobId: job.id, ownerId: actor.id })
+      expect(await metadata()).toMatchObject({ jobId: job.id })
+      await expect(owner.downloadContentTransferJob(job.id)).rejects.toMatchObject({ status: 404 })
+      await owner.updateAccessRole(role.id, {
+        name: role.name,
+        description: '',
+        expectedVersion: role.version,
+        permissions: permissions.filter(
+          (permission) => permission !== 'field.categories.name:read',
+        ),
+      })
+      await expect(metadata()).rejects.toMatchObject({ code: 'TRANSFER_ACCESS_DENIED' })
+      await expect(client.contentTransferJob(job.id)).rejects.toMatchObject({ status: 403 })
+      await expect(client.downloadContentTransferJob(job.id)).rejects.toMatchObject({ status: 403 })
+    }),
+  30000,
+)
+
+test(
+  'a later field grant cannot expand an already queued export',
+  () =>
+    withExporter(async ({ client, services, owner, role, sql }) => {
+      const request = { ...selection, fields: ['name', 'identifier'] }
+      const job = await client.queueContentExport(model, request)
+      await owner.updateAccessRole(role.id, {
+        name: role.name,
+        description: '',
+        expectedVersion: role.version,
+        permissions: [...permissions, 'field.categories.identifier:read'],
+      })
+      await services.jobs.processBatch({ limit: 1 })
+      expect(await services.jobs.get(job.id)).toMatchObject({
+        status: 'failed',
+        attempts: 1,
+        retryAvailable: false,
+      })
+      await expect(services.jobs.retry(job.id)).rejects.toThrow()
+      expect(await sql`SELECT storage_key FROM public.cms_transfer_artifact`).toHaveLength(0)
+      const fresh = await client.queueContentExport(model, request)
+      await services.jobs.processBatch({ limit: 1 })
+      const output = await client.downloadContentTransferJob(fresh.id)
+      expect(JSON.parse(await output.blob.text()).documents[0].shared.identifier).toBe(
+        'secret-visible',
       )
+    }),
+  30000,
+)
+
+test(
+  'a legacy transfer without its original grant cannot borrow current permissions',
+  () =>
+    withExporter(async ({ client, services, sql }) => {
+      const job = await client.queueContentExport(model, selection)
+      await sql`UPDATE public.cms_job_execution SET input = input - 'grant' WHERE id = ${job.id}::uuid`
+      await expect(client.contentTransferJob(job.id)).rejects.toMatchObject({ status: 404 })
+      expect(await services.jobs.processBatch({ limit: 1 })).toMatchObject({ failed: 1 })
+      expect(await sql`SELECT storage_key FROM public.cms_transfer_artifact`).toHaveLength(0)
     }),
   30000,
 )
