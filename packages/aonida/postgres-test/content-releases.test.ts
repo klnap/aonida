@@ -200,7 +200,7 @@ describe('PostgreSQL content releases', () => {
 
         const limitsDocument = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Release limits', identifier: 'release-limits' } })
         const localeEntry = (index: number, locales = 5) => ({ model: 'categories', documentId: limitsDocument.id, operation: 'publish' as const,
-          locales: Array.from({ length: locales }, (_, locale) => `zz-${index}-${locale}`), expectedVersion: limitsDocument.version!, includeShared: index === 0 })
+          locales: Array.from({ length: locales }, (_, locale) => `zz-${String(index * 10 + locale).padStart(5, '0')}`), expectedVersion: limitsDocument.version!, includeShared: index === 0 })
         const fiveHundred = await runtime.contentReleases.create({ name: 'Five hundred pairs', entries: Array.from({ length: 100 }, (_, index) => localeEntry(index)) }, ownerId)
         expect(fiveHundred.entries.reduce((count, entry) => count + entry.locales.length, 0)).toBe(500)
         await expect(runtime.contentReleases.create({ name: 'Five hundred one pairs', entries: [

@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vite-plus/test'
 import { z } from 'zod'
-import { createTestApp, createTestDatabase, fakeEvents } from '../src/testing/index.js'
+import { createTestApp, createTestDatabase, factories, fakeEvents } from '../src/testing/index.js'
 import { Client } from 'pg'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -10,7 +10,7 @@ import { migrate } from '../src/database/postgres/migrations.js'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { compilePostgresSchema } from '../src/database/postgres/schema.js'
 import { diffSchema } from '../src/database/postgres/migrations.js'
-import { Model, text } from '../src/models/declarations.js'
+import { Model, reference, text } from '../src/models/declarations.js'
 import { Module } from '../src/models/types.js'
 import { randomBytes } from 'node:crypto'
 import { aonidaRepositoryRoot, playgroundAdminUrl, playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
@@ -234,6 +234,56 @@ describe('createTestDatabase', () => {
       await database.dispose()
       await database.dispose()
     }
+  }, 30_000)
+
+  test('writes linked fixtures only to the opted-in database through an authenticated session', async () => {
+    const database = await createTestDatabase({ adminUrl: playgroundAdminUrl, migrations: playgroundMigrations })
+    const author = Model({ name: 'fixtureAuthor', schema: { name: text() } })
+    const article = Model({ name: 'fixtureArticle', schema: { title: text(), author: reference('fixtureAuthor') } })
+    const baseURL = 'http://127.0.0.1:4178'
+    const config = {
+      models: [author, article], database: { url: database.url, migrations: playgroundMigrations },
+      authentication: { baseURL, secret: randomBytes(32).toString('hex') },
+    }
+    try {
+      await expect(createTestApp({ ...config, database: { url: 'invalid' } }, { fixtures: database })).rejects.toThrow('live matching')
+      await expect(createTestApp(config, { fixtures: { ...database } })).rejects.toThrow('live matching')
+      await expect(createTestApp(config, { fixtures: database, providers: {} })).rejects.toThrow('isolated provider')
+      const schema = compilePostgresSchema(compileAppSchema(config))
+      const client = new Client({ connectionString: database.url })
+      await client.connect()
+      try {
+        await client.query('BEGIN')
+        for (const statement of await diffSchema({ url: database.url, schema })) await client.query(statement)
+        await client.query('COMMIT')
+      } finally { await client.end() }
+      const bootstrap = await createAppHost(config, { root: aonidaRepositoryRoot })
+      try {
+        const credentials = { name: 'Fixture owner', email: 'owner@example.test', password: randomBytes(24).toString('hex') }
+        await bootstrap.authentication.provisionSuperAdmin(credentials)
+        const signedIn = await bootstrap.authentication.handle(new Request(baseURL + '/api/auth/sign-in/email', {
+          method: 'POST', headers: { origin: baseURL, 'content-type': 'application/json' },
+          body: JSON.stringify({ email: credentials.email, password: credentials.password }),
+        }), '127.0.0.1')
+        const cookie = signedIn.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+        const request = new Request(baseURL, { headers: { cookie } })
+        const app = await createTestApp(config, { fixtures: database, root: aonidaRepositoryRoot })
+        try {
+          const run = factories({ seed: 42, now: '2026-01-01T00:00:00Z' })
+          const sample = run.define(author, ({ key }) => ({ name: key })).build()
+          await expect(app.createFixture(new Request(baseURL), sample)).rejects.toThrow('authenticated')
+          const saved = await app.createFixture(request, sample)
+          const articles = run.define(article, ({ key }) => ({ title: key, author: saved.id }))
+          for (const row of articles.buildMany(20)) {
+            const result = await app.createFixture(request, row)
+            expect(result).toMatchObject({ title: row.key, author: saved.id })
+          }
+          expect(app.fake.email.calls.all).toHaveLength(0)
+          expect(app.fake.queue.calls.all).toHaveLength(0)
+        } finally { await app.cleanup() }
+      } finally { await bootstrap.close() }
+    } finally { await database.dispose() }
+    await expect(createTestApp(config, { fixtures: database })).rejects.toThrow('live matching')
   }, 30_000)
 
   test('removes its generated database when migration setup fails', async () => {

@@ -4,7 +4,7 @@ import type { CompiledField, CompiledModel } from 'aonida/models/schema'
 import type { DatabaseOperations } from 'aonida/database'
 import type { ReleaseRow } from 'aonida/database/postgres/document-source'
 import { canManagePublication, permissionSegment } from '../../auth/field-access.js'
-import { effectiveModelLocales, localeChains } from '../../localization/localization.js'
+import { canonicalLocaleCode, effectiveModelLocales, localeChains } from '../../localization/localization.js'
 import type { FindInput, OperationContext, Where } from '../types.js'
 
 function unavailable(): never {
@@ -74,7 +74,10 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
     if (entry.revisionIds && (entry.operation !== 'publish' || entry.revisionIds.length !== locales.length || !target.lifecycle.revisions)) unavailable()
     const rows = byModel.get(target.id) ?? []
     const enabled = state && target.localization !== 'none' ? effectiveModelLocales(target, state) : []
-    for (const [index, locale] of locales.entries()) {
+    for (const [index, storedLocale] of locales.entries()) {
+      let locale: string | null
+      try { locale = storedLocale === null ? null : canonicalLocaleCode(storedLocale) }
+      catch { unavailable() }
       const key = target.id + '/' + entry.documentId
       const shared = index === 0 && entry.includeShared && entry.operation === 'publish'
       if (visited.has(key + '/' + locale) || shared && parents.has(key) || visited.size >= 500 ||
