@@ -134,6 +134,49 @@ describe('shared runtime diagnostics', () => {
     expect(report.checks.find(item => item.capability === 'worker')?.status).toBe('unknown')
   })
 
+  test('keeps bounded probe timeouts isolated from database and unrelated checks', async () => {
+    const database = {
+      operations: {
+        ping: async () => undefined,
+        migrationStatus: async () => ({ state: 'up-to-date' as const }),
+      },
+      localization: { read: async () => ({ initialized: true, defaultLocale: 'en' }) },
+    } as never
+    const report = await collectDiagnostics({
+      database,
+      referenceIndexes: () => new Promise(() => {}),
+      storageConfigured: false,
+      translationConfigured: false,
+    })
+    expect(report.database).toBe('available')
+    expect(report.checks.find((item) => item.capability === 'references')).toMatchObject({
+      status: 'unavailable',
+      severity: 'error',
+    })
+    expect(report.checks.find((item) => item.capability === 'schema')?.status).toBe('healthy')
+    expect(report.checks.find((item) => item.capability === 'storage')?.status).toBe('disabled')
+  }, 10_000)
+
+  test('does not report prepared search as healthy while sources remain pending', async () => {
+    const database = {
+      operations: {
+        ping: async () => undefined,
+        searchStatus: async () => ({ prepared: true, ready: true, pending: 2 }),
+      },
+    } as never
+    const report = await collectDiagnostics({
+      database,
+      searchRequested: true,
+      storageConfigured: false,
+      translationConfigured: false,
+    })
+    expect(report.checks.find((item) => item.capability === 'search')).toMatchObject({
+      status: 'degraded',
+      severity: 'warning',
+      message: expect.stringContaining('Pending sources: 2'),
+    })
+  })
+
   test('an active worker and recent success cannot mask overdue work or incomplete evidence', async () => {
     const database = {
       operations: { ping: async () => undefined, migrationStatus: async () => ({ state: 'up-to-date' }) },
