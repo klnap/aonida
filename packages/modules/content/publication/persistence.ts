@@ -33,6 +33,7 @@ export interface StoredPublicationSchedule {
   readonly generation: number
 }
 export interface PublicationScheduleDatabaseOperations {
+  progress?(thresholdSeconds: number): Promise<{ readonly oldestDueSeconds: number | null; readonly overdueCount: number; readonly capped: boolean; readonly failed: number; readonly conflicts: number }>
   create(input: Omit<StoredPublicationSchedule, 'createdAt' | 'updatedAt' | 'version' | 'lastPhase'>): Promise<StoredPublicationSchedule>
   get(id: string): Promise<StoredPublicationSchedule | null>
   list(input: PublicationScheduleFilters & { readonly window: import('aonida/database/postgres/pagination').WindowRequest }): Promise<Paginated<StoredPublicationSchedule, PaginationInput>>

@@ -1,9 +1,26 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { test } from 'vite-plus/test'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { consumerModuleName, directoryFootprint } from './packed-readiness.mjs'
 
 const script = new URL('./model-scale.mjs', import.meta.url).pathname
 const schemaScript = new URL('./model-scale-schema.mjs', import.meta.url).pathname
+
+test('packed consumer measurements report installed file bytes and hide local paths in module names', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'aonida-scale-footprint-'))
+  try {
+    mkdirSync(join(directory, 'node_modules', '@scope', 'package'), { recursive: true })
+    writeFileSync(join(directory, 'node_modules', '@scope', 'package', 'index.js'), 'export {}')
+    writeFileSync(join(directory, 'consumer.mjs'), 'import "@scope/package"')
+    assert.deepEqual(directoryFootprint(join(directory, 'node_modules')), { bytes: 9, files: 1 })
+    assert.equal(consumerModuleName(new URL('file://' + join(directory, 'node_modules/@scope/package/index.js')).href, directory), '@scope/package')
+    assert.equal(consumerModuleName(new URL('file://' + join(directory, 'consumer.mjs')).href, directory), 'consumer')
+    assert.equal(consumerModuleName('node:fs', directory), undefined)
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+})
 
 test('records an invalid compiler sample instead of losing the failed case', () => {
   const child = spawnSync(process.execPath, [script, '--sample', '10', 'minimal', 'unknown-export', '1'], {

@@ -70,8 +70,8 @@ import { EditorialGrid, EditorialGridCell } from '../../components/editorial-gri
 import { TranslationCell } from './translation-cell.js'
 import { LocaleLabel, groupedLocales, localeName } from '../../components/locale-label.js'
 import { allLocaleOption } from '../../workspace/locale-scope.js'
-import { DocumentNavigation, EditorialFields, editorialField, revealEditorialField } from './editorial-navigation.js'
-import type { EditorialFilter } from './editorial-navigation.js'
+import { DocumentNavigation, EditorialFields, editorialField, mediaOccurrenceTargetMatches, nearestEditorialField, revealEditorialField } from './editorial-navigation.js'
+import type { EditorialFilter, MediaOccurrenceDestination } from './editorial-navigation.js'
 import type { RevisionChange, RevisionScope } from '@aonida/modules/content/dashboard/revision-review.js'
 import { discardRecovery, listRecovery, recoveryChanges, recoveryScope, storeRecovery } from './draft-recovery.js'
 import type { DraftRecovery } from './draft-recovery.js'
@@ -436,7 +436,7 @@ export function DocumentEditor(props: {
   const [filters, setFilters] = useState<WorkspaceFilters>(defaultWorkspaceFilters)
   const editorialFilter = filters.fields ?? 'all'
   const setEditorialFilter = (fields: EditorialFilter) => setFilters(previous => ({ ...previous, fields }))
-  const [fieldDestination, setFieldDestination] = useState<{ key: string }>()
+  const [fieldDestination, setFieldDestination] = useState<{ key: string; mediaTarget?: MediaOccurrenceDestination }>()
   const [activeField, setActiveField] = useState<string>()
   const [activeTab, setActiveTab] = useState(props.model.admin?.tabs?.[0]?.id ?? '__general')
   const hash = useLocation({ select: ({ href }) => {
@@ -448,17 +448,27 @@ export function DocumentEditor(props: {
     if (props.onCloseGuard || !hash.startsWith('field=')) return
     try {
       setFilters(defaultWorkspaceFilters)
-      const identity: unknown = JSON.parse(decodeURIComponent(hash.slice(6)))
+      const parameters = new URLSearchParams(hash)
+      const identity: unknown = JSON.parse(parameters.get('field') ?? '')
       if (!Array.isArray(identity) || identity.length < 2 ||
           (identity[0] !== null && typeof identity[0] !== 'string') ||
           !identity.slice(1).every(part => typeof part === 'string' && part.length > 0)) {
         throw new Error('Invalid field identity')
       }
+      let mediaTarget: MediaOccurrenceDestination | undefined
+      const encodedMedia = parameters.get('media')
+      if (encodedMedia !== null) {
+        const target: unknown = JSON.parse(encodedMedia)
+        if (!Array.isArray(target) || target.length !== 3 ||
+            !target.every(part => typeof part === 'string' && part.length > 0 && part.length <= 160) ||
+            (target[2] !== 'asset' && target[2] !== 'poster')) throw new Error('Invalid media target')
+        mediaTarget = { model: target[0] as string, id: target[1] as string, kind: target[2] }
+      }
       const key = JSON.stringify(identity)
       const target = formElement.current && editorialField(formElement.current, key)
       const tab = target?.closest<HTMLElement>('[data-editorial-tab-panel]')?.dataset.editorialTabPanel
       if (tab) setActiveTab(tab)
-      setFieldDestination({ key })
+      setFieldDestination({ key, ...(mediaTarget ? { mediaTarget } : {}) })
     } catch { dashboardToast.info(uiMessage('editor.document.invalidFieldLink')) }
   }, [hash, props.document.id, props.onCloseGuard])
   useEffect(() => {
@@ -468,9 +478,22 @@ export function DocumentEditor(props: {
       return
     }
     const frame = requestAnimationFrame(() => {
-      const field = formElement.current && editorialField(formElement.current, fieldDestination.key)
-      if (field && revealEditorialField(field)) setActiveField(fieldDestination.key)
-      else dashboardToast.info(uiMessage('editor.document.unavailableField'))
+      const root = formElement.current
+      const field = root && editorialField(root, fieldDestination.key)
+      const mediaMatches = !fieldDestination.mediaTarget || field && mediaOccurrenceTargetMatches(field, fieldDestination.mediaTarget)
+      if (field && mediaMatches && revealEditorialField(field)) setActiveField(fieldDestination.key)
+      else {
+        const fallback = root && nearestEditorialField(root, fieldDestination.key)
+        const fallbackTab = fallback?.closest<HTMLElement>('[data-editorial-tab-panel]')?.dataset.editorialTabPanel
+        if (fallbackTab && fallbackTab !== activeTab) {
+          setActiveTab(fallbackTab)
+          return
+        }
+        if (fieldDestination.mediaTarget) dashboardToast.info(uiMessage('editor.document.unavailableField'))
+        if (fallback && revealEditorialField(fallback, 'center', 'container')) {
+          setActiveField(fallback.dataset.editorialField)
+        } else if (!fieldDestination.mediaTarget) dashboardToast.info(uiMessage('editor.document.unavailableField'))
+      }
       setFieldDestination(undefined)
     })
     return () => cancelAnimationFrame(frame)
@@ -2830,6 +2853,11 @@ function editorialPath(name: string, workspace: boolean, getValues: (path: strin
   })
 }
 
+export function editorialItemIdentity(localized: boolean, locale: string | undefined, path: readonly (string | null)[], child?: string): string | undefined {
+  if (path.includes(null)) return undefined
+  return JSON.stringify([localized ? locale ?? null : null, ...path, ...(child ? [child] : [])])
+}
+
 function EditorialField(props: FieldRendererProps & { editorial: NonNullable<ContextType<typeof EditorialFields>> }) {
   const { diffContent } = useModelContributions('content')
   const dashboardToast = useDashboardToast()
@@ -3866,10 +3894,13 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
       const itemLabel = labelItem(current, index)
       const itemHasError = hasValidationError(valueAt(errors, `${field.name}.${fieldIndex}`))
       const path = editorial ? editorialPath(`${field.name}.${fieldIndex}`, editorial.workspace, getValues) : []
-      const key = editorial && !path.includes(null) ? JSON.stringify([field.localized ? locale ?? null : null, ...path]) : undefined
+      const key = editorial ? editorialItemIdentity(field.localized, locale, path, attachment?.name) : undefined
+      const mediaUsage = attachment?.relationTo ? asUsage(current[attachment.name]) : undefined
       if (attachment?.relationTo) return <div data-editorial-item data-editorial-field={key} data-editorial-label={itemLabel}
+        data-editorial-media-model={mediaUsage?.model} data-editorial-media-id={mediaUsage?.assetId}
+        data-editorial-poster-model={mediaUsage?.poster?.model} data-editorial-poster-id={mediaUsage?.poster?.assetId}
         tabIndex={key ? -1 : undefined}>
-        <GalleryItem client={client} collection={attachment.relationTo} visualOnly usage={asUsage(current[attachment.name])}
+        <GalleryItem client={client} collection={attachment.relationTo} visualOnly usage={mediaUsage}
           fallbackLabel={itemLabel} grip={grip} index={fieldIndex} total={ids.length} disabled={disabled} busy={busy}
           selected={selection.has(id)} canRemove={canRemove(1)} onSelect={checked => selectItem(id, checked)}
           onMove={position => reorder(moveListItem(ids, fieldIndex, position))}
