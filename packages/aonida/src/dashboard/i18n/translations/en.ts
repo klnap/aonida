@@ -524,6 +524,11 @@ export const en = {
       description: 'Current, bounded readiness checks for this application. Disabled optional capabilities are expected.',
       capabilities: 'Capabilities',
       startup: 'Development startup',
+      evidence: {
+        declared: 'Based on configuration',
+        probed: 'Live probe performed',
+        'not-probed': 'No live probe performed',
+      },
       owner: 'Owner: {{value}}',
       declaration: 'Declaration: {{value}}',
       dependency: 'Dependency: {{value}}',

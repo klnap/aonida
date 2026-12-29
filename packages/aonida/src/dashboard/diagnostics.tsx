@@ -56,6 +56,8 @@ function DiagnosticsPage() {
               <StatusBadge color={colors[check.status]}>{t(`settings.diagnostics.status.${check.status}`)}</StatusBadge>
             </div>
             <Text className="wrap-anywhere">{check.message}</Text>
+            <Text size="small" className="font-mono wrap-anywhere">{check.code}</Text>
+            {check.evidence && <Text size="small">{t(`settings.diagnostics.evidence.${check.evidence}`)}</Text>}
             {check.owner && <Text size="small">{t('settings.diagnostics.owner', { value: check.owner })}</Text>}
             {check.declarationPath && <Text size="small">{t('settings.diagnostics.declaration', { value: check.declarationPath })}</Text>}
             {check.dependencyChain && <Text size="small">{t('settings.diagnostics.dependency', { value: check.dependencyChain.join(' → ') })}</Text>}
