@@ -212,7 +212,7 @@ export function MediaReferences({ client, asset, bootstrap, suspended = false }:
         const destination = model && mediaOccurrenceDestination(model, ref.path, ref.locale)
         const parameters = new URLSearchParams()
         if (destination) parameters.set('field', JSON.stringify(destination.field))
-        if (destination?.gallery || destination?.richText) parameters.set('media', JSON.stringify([asset.model, asset.id, ref.poster ? 'poster' : 'asset']))
+        if (destination?.verifyMedia) parameters.set('media', JSON.stringify([asset.model, asset.id, ref.poster ? 'poster' : 'asset']))
         const hash = parameters.toString()
         return <li key={ref.occurrenceId}>
           <div>{model && ref.scope !== 'revision' ? model.upload ?

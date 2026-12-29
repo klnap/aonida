@@ -16,7 +16,7 @@ test('translated gallery links follow the same asset after reorder and fall back
   const itemKey = (id: string) => {
     const persistedPath = mediaOccurrenceDestination(model, `gallery[${id}].asset`, 'pl')?.field
     expect(persistedPath).toEqual(['pl', 'gallery', `@${id}`, 'asset'])
-    expect(mediaOccurrenceDestination(model, `gallery[${id}].asset.poster`, 'pl')).toEqual({ field: persistedPath, gallery: true })
+    expect(mediaOccurrenceDestination(model, `gallery[${id}].asset.poster`, 'pl')).toEqual({ field: persistedPath, verifyMedia: true })
     const editorPath = editorialItemIdentity(true, 'pl', ['gallery', `@${id}`], 'asset')
     expect(editorPath).toBe(JSON.stringify(persistedPath))
     return editorPath!
@@ -143,4 +143,24 @@ test('lazy editor navigation waits for readiness and cancels superseded links', 
     await new Promise(requestAnimationFrame)
     expect(calls).toEqual(['new'])
   } finally { finish() }
+})
+
+test('a replaced standalone video poster cannot redirect focus to the replacement', () => {
+  const schema = { fields: [{ name: 'hero', type: 'assetUsage' }] } as unknown as DashboardBootstrap['models'][number]
+  const destination = mediaOccurrenceDestination(schema, 'hero.poster', null)
+  expect(destination).toEqual({ field: [null, 'hero'], verifyMedia: true })
+  const root = document.createElement('div')
+  const field = document.createElement('div')
+  field.dataset.editorialField = JSON.stringify([null, 'hero'])
+  field.dataset.editorialMediaModel = 'videos'
+  field.dataset.editorialMediaId = 'trailer'
+  field.dataset.editorialPosterModel = 'images'
+  field.dataset.editorialPosterId = 'original'
+  root.append(field)
+  const target = { model: 'images', id: 'original', kind: 'poster' } as const
+  const key = JSON.stringify(destination?.field)
+  expect(mediaOccurrenceTargetMatches(editorialField(root, key)!, target)).toBe(true)
+  field.dataset.editorialPosterId = 'new'
+  expect(mediaOccurrenceTargetMatches(editorialField(root, key)!, target)).toBe(false)
+  expect(nearestEditorialField(root, key)).toBeUndefined()
 })
