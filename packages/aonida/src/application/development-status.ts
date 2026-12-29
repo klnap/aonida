@@ -1,5 +1,6 @@
 import { readdir, rmdir, mkdir, readFile, rename, rm, lstat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { secretFailure } from './auth-secret.js'
 import { randomUUID } from 'node:crypto'
 import type { DiagnosticCheck } from '../contracts/dashboard/diagnostics.js'
 
@@ -128,6 +129,8 @@ function startupDiagnostic(code: string | undefined, phase: Phase, path: unknown
     message: 'The database schema requires migration review.',
     remediation: 'Run aonida migration:status and review model changes before applying a migration.',
   }
+  const secret = secretFailure(code)
+  if (secret) return secret
   const dependencyChain = dependencyPath(code, path)
   const cycle = code === 'MODULE_CYCLE'
   return {

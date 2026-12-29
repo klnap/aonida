@@ -54,7 +54,7 @@ import { initializeProject } from "../../../modules/localization/project.js"
 import { createTranslationAPI, validateTranslationConfig } from "../../../modules/localization/translation.js"
 import { checkReadiness, collectDiagnostics, moduleDependencyChecks } from '../execution/health.js'
 import { developmentStatus } from './development-status.js'
-import type { DevelopmentDiagnosticStatus } from '../contracts/dashboard/diagnostics.js'
+import type { DevelopmentDiagnosticStatus, DiagnosticCheck } from '../contracts/dashboard/diagnostics.js'
 import type { Readiness, AppDiagnostics } from '../execution/health.js'
 import { createTelemetry } from '../telemetry.js'
 import { operationalLogger, type Logger } from '../logging.js'
@@ -318,7 +318,7 @@ export function compileAppSchema(config: Omit<AppDefinition, 'database'>): Compi
   return compileAppDefinition(config).schema
 }
 
-export async function createAppServices(config: AppDefinition, getApp?: () => import('./instance.js').App, projectRoot?: string): Promise<AppServices> {
+export async function createAppServices(config: AppDefinition, getApp?: () => import('./instance.js').App, projectRoot?: string, developmentChecks: readonly DiagnosticCheck[] = []): Promise<AppServices> {
   const root = createServiceContainer()
   const telemetry = config.telemetry && createTelemetry(config.telemetry)
   const log = operationalLogger(telemetry ? entry => {
@@ -337,7 +337,7 @@ export async function createAppServices(config: AppDefinition, getApp?: () => im
       log(correlationId ? { ...entry, correlationId } : entry)
     })
     database = config.database ? await config.database.initialize(compiled.schema, compiled.encryption) : undefined
-    return await assembleAppServices(root, config, compiled, email, database, execution, log, telemetry, getApp, projectRoot)
+    return await assembleAppServices(root, config, compiled, email, database, execution, log, telemetry, getApp, projectRoot, developmentChecks)
   } catch (error) {
     const cleanup = await Promise.allSettled([
       root.dispose(),
@@ -379,7 +379,7 @@ async function closeConfiguredProviders(config: AppDefinition, logger?: Logger):
   if (results.some(result => result.status === 'rejected')) throw new Error('One or more providers failed to close.')
 }
 
-async function assembleAppServices(root: ReturnType<typeof createServiceContainer>, config: AppDefinition, compiled: ReturnType<typeof compileAppDefinition>, email: EmailService, database: DatabaseAdapter | undefined, execution: AppServices['execution'], log: Logger, telemetry: ReturnType<typeof createTelemetry> | undefined, getApp?: () => import('./instance.js').App, projectRoot?: string): Promise<AppServices> {
+async function assembleAppServices(root: ReturnType<typeof createServiceContainer>, config: AppDefinition, compiled: ReturnType<typeof compileAppDefinition>, email: EmailService, database: DatabaseAdapter | undefined, execution: AppServices['execution'], log: Logger, telemetry: ReturnType<typeof createTelemetry> | undefined, getApp?: () => import('./instance.js').App, projectRoot?: string, developmentChecks: readonly DiagnosticCheck[] = []): Promise<AppServices> {
   const { orderedModules, permissions, fields, blocks, richText, models, schema, userFields, notifications } = compiled
   const project = await initializeProject(database, schema, config)
   const redirectsModule = orderedModules.find(module => module.name === 'redirects')
@@ -668,7 +668,8 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       const development = projectRoot && process.env.NODE_ENV !== 'production' && process.env.AONIDA_DEV_SUPERVISOR
         ? await developmentStatus(projectRoot)
         : undefined
-      return { ...await collectDiagnostics(health), ...(development ? { development: {
+      const report = await collectDiagnostics(health)
+      return { ...report, ...(development ? { checks: [...report.checks, ...developmentChecks], development: {
         status: development.status as DevelopmentDiagnosticStatus['status'],
         ...('phase' in development ? { phase: development.phase } : {}),
         ...('diagnostic' in development && development.diagnostic ? { diagnostic: development.diagnostic } : {}),
