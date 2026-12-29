@@ -224,6 +224,65 @@ describe('PostgreSQL jobs', () => {
     })
   })
 
+  test('restarts with an explicit legacy conversion and rejects unknown versions before invoking a handler', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const name = 'test.settle'
+      const effects: number[] = []
+      const open = <Input>(job: ReturnType<typeof Job<Input>>) => createAppServices({
+        models: [], modules: [{ name: 'settlement', jobs: [job] }], database: postgres({ url, maxConnections: 4 }),
+      })
+      const old = await open(Job({ name, input: jobContracts.legacy, async run() { throw Error('producer only') } }))
+      let first: string
+      let delayed: string
+      try {
+        first = (await old.jobs.enqueue(name, { amount: 25 })).id
+        delayed = (await old.jobs.schedule(name, { amount: 40 }, new Date(Date.now() + 60_000))).id
+      } finally { await old.close() }
+      const future = Job({ name, input: jobContracts.future, async run({ input }) {
+        effects.push(input.cents)
+        return null
+      } })
+      const producer = await open(future)
+      let unsupported: string
+      try {
+        unsupported = (await producer.jobs.enqueue(name, { version: 3, cents: 100 })).id
+      } finally { await producer.close() }
+      await sql.unsafe(`UPDATE public.cms_job_execution SET scheduled_at = clock_timestamp() - interval '1 second' WHERE id = $1`, [delayed!])
+      const absent = await createAppServices({ models: [], modules: [], database: postgres({ url, maxConnections: 4 }) })
+      try {
+        expect(await absent.jobs.processBatch({ limit: 3 })).toMatchObject({ claimed: 0, completed: 0, failed: 0 })
+        expect(await absent.jobs.get(first!)).toMatchObject({ status: 'queued', attempts: 0, name, attemptHistory: [] })
+        expect(await absent.jobs.get(delayed!)).toMatchObject({ status: 'queued', attempts: 0, name, attemptHistory: [] })
+      } finally { await absent.close() }
+      const worker = await open(Job({ name, input: jobContracts.compatible, async run({ input }) {
+        effects.push(input.cents)
+        return { cents: input.cents }
+      } }))
+      try {
+        const current = await worker.jobs.enqueue(name, { version: 2, cents: 50 })
+        expect(await worker.jobs.processBatch({ limit: 4 })).toMatchObject({ claimed: 4, completed: 3, failed: 1 })
+        expect(await worker.jobs.get(first!)).toMatchObject({ status: 'succeeded', result: { cents: 25 } })
+        expect(await worker.jobs.get(delayed!)).toMatchObject({ status: 'succeeded', result: { cents: 40 } })
+        expect(await worker.jobs.get(current.id)).toMatchObject({ status: 'succeeded', result: { cents: 50 } })
+        expect(await worker.jobs.get(unsupported!)).toMatchObject({ status: 'failed', attempts: 1, error: { code: 'VALIDATION_FAILED' } })
+        expect(await worker.jobs.processBatch()).toMatchObject({ claimed: 0 })
+        expect([...effects].sort((a, b) => a - b)).toEqual([25, 40, 50])
+      } finally { await worker.close() }
+      const restored = await open(future)
+      const peer = await open(future)
+      try {
+        expect(await restored.jobs.processBatch()).toMatchObject({ claimed: 0 })
+        const retries = await Promise.allSettled([restored.jobs.retry(unsupported!), peer.jobs.retry(unsupported!)])
+        expect(retries.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+        const batches = await Promise.all([restored.jobs.processBatch(), peer.jobs.processBatch()])
+        expect(batches.reduce((sum, batch) => sum + batch.completed, 0)).toBe(1)
+        expect(await restored.jobs.get(unsupported!)).toMatchObject({ status: 'succeeded', attempts: 2 })
+        expect(effects.filter(value => value === 100)).toHaveLength(1)
+      } finally { await Promise.all([restored.close(), peer.close()]) }
+    })
+  })
+
   test('registered result schemas reject invalid handler output before persistence', async () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
