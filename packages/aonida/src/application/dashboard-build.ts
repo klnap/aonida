@@ -1,5 +1,5 @@
 import { createServer as createHttpServer } from 'node:http'
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, createServer } from 'vite'
@@ -50,15 +50,24 @@ export function dashboardTranslationHmr(project: AppConfig, root: string, featur
       server.watcher.add(roots.map(owner => resolve(owner, 'dashboard/i18n')))
     },
     async hotUpdate({ file, server, type }) {
+      const sourceFile = file.replaceAll('\\', '/').replace(/(?:\.tmp|\.bak)$/, '')
       if (this.environment.name !== 'client' || !features ||
-          !/(?:^|\/)dashboard\/i18n\/[^/]+\.ts$/.test(file.replaceAll('\\', '/'))) return
-      // Serialize validation and publication, including add/remove bursts from atomic saves.
+          !/(?:^|\/)dashboard\/i18n\/[^/]+\.ts$/.test(sourceFile)) return
+      // Atomic editor saves can report a temporary or backup path. Resolve it to the
+      // registered translation and ignore intermediate paths before publishing.
       const refresh = pending.then(async () => {
+        if (file.replaceAll('\\', '/') !== sourceFile) {
+          try { await stat(sourceFile) }
+          catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+            throw error
+          }
+        }
         const previous = features!
-        const known = owns(previous, file)
+        const known = owns(previous, sourceFile)
         const next = known && type === 'update' ? previous
           : await discoverFeatures({ root, source: resolve(root, 'app.config.ts'), config: project })
-        if (!known && !owns(next, file)) return
+        if (!known && !owns(next, sourceFile)) return
         const defaults = await writeTranslationCatalogs(root, next)
         if (next !== previous) {
           await writeFeatureManifest(root, next.manifest)

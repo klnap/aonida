@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vite-plus/test'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { featureDiagnostic, forbiddenDashboardImport } from './feature-discovery.js'
@@ -30,6 +30,10 @@ test('Dashboard catalog edits refresh browser resources through HMR', async () =
   const file = join(root, 'modules/orders/dashboard/i18n/en.ts')
   try {
     await mkdir(join(root, 'modules/orders/dashboard/i18n'), { recursive: true })
+    await writeFile(join(root, 'app.config.ts'),
+      "import { Config } from 'aonida'\nimport Orders from './modules/orders/index.ts'\nexport default Config({ modules: [Orders] })")
+    await writeFile(join(root, 'modules/orders/index.ts'),
+      "import { Module } from 'aonida'\nexport default Module({ name: 'orders' })")
     await writeFile(file, "export default { save: 'Save', cancel: 'Cancel' }\n")
     const features = {
       manifest: { version: 1, entries: [] },
@@ -37,13 +41,13 @@ test('Dashboard catalog edits refresh browser resources through HMR', async () =
     } as never
     const plugin = dashboardTranslationHmr({ modules: [{ name: 'orders', dashboardTranslations: { en: { save: 'Custom' } } }] } as never, root, features)
     const send = vi.fn()
-    const update = () => {
+    const update = (eventFile = file, type = 'update') => {
       const hook = plugin.hotUpdate
       if (!hook) throw new Error('Dashboard translation HMR hook is missing.')
       const handler = typeof hook === 'function' ? hook : hook.handler
       return handler.call({ environment: { name: 'client' } } as never, {
-        type: 'update',
-        file,
+        type,
+        file: eventFile,
         modules: [],
         timestamp: Date.now(),
         read: () => readFile(file, 'utf8'),
@@ -62,6 +66,22 @@ test('Dashboard catalog edits refresh browser resources through HMR', async () =
       type: 'custom', event: 'aonida:dashboard-translations',
       data: expect.objectContaining({
         moduleTranslations: { en: { modules: { orders: { save: 'Custom', cancel: 'Close' } } } },
+      }),
+    }))
+    send.mockClear()
+    const temporary = file + '.tmp'
+    const backup = file + '.bak'
+    await writeFile(temporary, "export default { save: 'Renamed', cancel: 'Done' }\n")
+    await rename(file, backup)
+    await update(backup, 'create')
+    await rename(temporary, file)
+    await rm(backup)
+    await update(temporary, 'create')
+    expect(await readFile(join(root, '.aonida/i18n-dashboard.ts'), 'utf8')).toContain('Renamed')
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'custom', event: 'aonida:dashboard-translations',
+      data: expect.objectContaining({
+        moduleTranslations: { en: { modules: { orders: { save: 'Custom', cancel: 'Done' } } } },
       }),
     }))
   } finally { await rm(root, { force: true, recursive: true }) }
