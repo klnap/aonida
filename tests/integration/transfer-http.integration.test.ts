@@ -120,7 +120,18 @@ test('Management transfer jobs use durable private files and current authorizati
           body.set('config', JSON.stringify({ mode: 'create' }))
           return body
         }
-        const submitted = await request(`${modelPath}/import-job`, form('durable-input'))
+        const reviewedForm = async (identifier: string) => {
+          const body = form(identifier)
+          const response = await request(`${modelPath}/validate`, body)
+          expect(response.status).toBe(200)
+          const { reviewId } = await response.json() as { reviewId?: string }
+          if (!reviewId) throw Error('Expected a review reference.')
+          body.set('reviewId', reviewId)
+          return body
+        }
+        const durable = await reviewedForm('durable-input')
+        expect((await request(`${modelPath}/import-job`, durable, 'transfer-peer')).status).toBe(409)
+        const submitted = await request(`${modelPath}/import-job`, durable)
         expect(submitted.status).toBe(202)
         const imported = (await submitted.json() as { job: JobExecution }).job
         await worker.jobs.processBatch({ limit: 1 })
@@ -170,7 +181,7 @@ test('Management transfer jobs use durable private files and current authorizati
         expect(await readJob(runningJob.id)).toMatchObject({ status: 'cancelled', result: { total: 2, processed: 1, created: 1, cancelled: true } })
         expect(await worker.api.count({ model: 'categories', where: { identifier: { eq: 'cancelled-before-second-write' } } })).toBe(0)
 
-        const revoked = await request(`${modelPath}/import-job`, form('revoked-input'))
+        const revoked = await request(`${modelPath}/import-job`, await reviewedForm('revoked-input'))
         expect(revoked.status).toBe(202)
         const revokedJob = (await revoked.json() as { job: JobExecution }).job
         await runtime.accessManagement.assignRoles({ userId: 'transfer-editor', roleIds: [], actorId })
