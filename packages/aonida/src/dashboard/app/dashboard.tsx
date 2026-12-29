@@ -21,7 +21,7 @@ import { Shortcut } from '../components/shortcut.js'
 import { DashboardPrompts } from '../components/dashboard-prompt.js'
 import { isUnavailableResource, modelInPerspective } from '../workspace/workspace-access.js'
 import { I18nextProvider, useTranslation } from 'react-i18next'
-import { createDashboardI18n, registerDashboardResources } from '../i18n/runtime.js'
+import { createDashboardI18n, refreshDashboardResources, registerDashboardResources } from '../i18n/runtime.js'
 import type { i18n } from 'i18next'
 import type { DashboardI18nResources } from '../i18n/types.js'
 
@@ -449,14 +449,19 @@ function LocalizedDashboard({ instance, resources, documentLanguage }: {
   }, [client, instance, initialResources, registerDashboardResources])
   useEffect(() => {
     if (!import.meta.hot) return
+    let active = true
+    let revision = 0
     const update = (next: DashboardI18nResources) => {
-      void registerDashboardResources(instance, client.recoveryEndpoint, next).then(
-        () => setVisibleResources(next),
-        cause => setError(cause instanceof Error ? cause : new Error(String(cause))),
-      )
+      const current = ++revision
+      void refreshDashboardResources(instance, client.recoveryEndpoint, next).then(accepted => {
+        if (active && current === revision && accepted) setVisibleResources(next)
+      })
     }
     import.meta.hot.on('aonida:dashboard-translations', update)
-    return () => import.meta.hot?.off('aonida:dashboard-translations', update)
+    return () => {
+      active = false
+      import.meta.hot?.off('aonida:dashboard-translations', update)
+    }
   }, [client, instance])
   if (error) throw error
   if (!ready) return <BootstrapState error={null} />
