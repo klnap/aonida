@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from 'vite-plus/test'
-import { editorialField, mediaOccurrenceTargetMatches, nearestEditorialField, revealEditorialField } from '../../packages/aonida/src/dashboard/models/components/editorial-navigation.js'
+import { editorialField, mediaOccurrenceTargetMatches, nearestEditorialField, revealEditorialField, scheduleEditorialReveal } from '../../packages/aonida/src/dashboard/models/components/editorial-navigation.js'
 import { editorialItemIdentity } from '../../packages/aonida/src/dashboard/models/components/model-form.js'
 import { mediaOccurrenceDestination } from '../../packages/modules/media/dashboard/media/media-usage-path.js'
 import type { DashboardBootstrap } from 'aonida/contracts/dashboard'
@@ -78,4 +78,63 @@ test('translated gallery links follow the same asset after reorder and fall back
   expect(revealEditorialField(deletedFallback!, 'center', 'container')).toBe(true)
   expect(document.activeElement).toBe(deletedParent)
   root.remove()
+})
+
+test('rich text links follow one localized media node and reject ambiguous or stale targets', () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  const schema = { fields: [{ name: 'body', type: 'richText', localized: true }] } as unknown as DashboardBootstrap['models'][number]
+  const key = JSON.stringify(mediaOccurrenceDestination(schema, 'body{second}.poster', 'pl')?.field)
+  const field = (locale: string) => {
+    const body = document.createElement('div')
+    body.dataset.editorialField = JSON.stringify([locale, 'body'])
+    body.innerHTML = ['first', 'second'].map(id =>
+      `<div tabindex="-1" data-editorial-control data-editorial-node="${id}" data-editorial-poster-model="asset" data-editorial-poster-id="cover"></div>`,
+    ).join('')
+    root.append(body)
+    return body
+  }
+  try {
+    field('en')
+    const body = field('pl')
+    const second = body.lastElementChild as HTMLElement
+    second.scrollIntoView = () => {}
+    body.prepend(second)
+    const target = { model: 'asset', id: 'cover', kind: 'poster' } as const
+    expect(editorialField(root, key)).toBe(second)
+    expect(mediaOccurrenceTargetMatches(second, target)).toBe(true)
+    expect(revealEditorialField(second)).toBe(true)
+    expect(document.activeElement).toBe(second)
+    second.dataset.editorialPosterId = 'replacement'
+    expect(mediaOccurrenceTargetMatches(second, target)).toBe(false)
+    const duplicate = second.cloneNode(true)
+    body.append(duplicate)
+    expect(editorialField(root, key)).toBeUndefined()
+    body.removeChild(duplicate)
+    second.remove()
+    expect(editorialField(root, key)).toBeUndefined()
+    expect(nearestEditorialField(root, key)).toBe(body)
+  } finally { root.remove() }
+})
+
+test('lazy editor navigation waits for readiness and cancels superseded links', async () => {
+  const root = document.createElement('div')
+  const body = document.createElement('div')
+  body.dataset.editorialField = JSON.stringify(['pl', 'body'])
+  root.append(body)
+  const key = JSON.stringify(['pl', 'body', '#media:second'])
+  const calls: string[] = []
+  const cancel = scheduleEditorialReveal(root, key, () => calls.push('old'))
+  cancel()
+  const finish = scheduleEditorialReveal(root, key, () => calls.push('new'))
+  try {
+    await new Promise(requestAnimationFrame)
+    expect(calls).toEqual([])
+    const editor = document.createElement('div')
+    body.append(editor)
+    editor.dataset.editorialRichTextReady = 'true'
+    await Promise.resolve()
+    await new Promise(requestAnimationFrame)
+    expect(calls).toEqual(['new'])
+  } finally { finish() }
 })
