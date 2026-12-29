@@ -70,7 +70,7 @@ import { EditorialGrid, EditorialGridCell } from '../../components/editorial-gri
 import { TranslationCell } from './translation-cell.js'
 import { LocaleLabel, groupedLocales, localeName } from '../../components/locale-label.js'
 import { allLocaleOption } from '../../workspace/locale-scope.js'
-import { DocumentNavigation, EditorialFields, editorialField, mediaOccurrenceTargetMatches, nearestEditorialField, revealEditorialField } from './editorial-navigation.js'
+import { DocumentNavigation, EditorialFields, editorialField, mediaOccurrenceTargetMatches, nearestEditorialField, revealEditorialField, scheduleEditorialReveal } from './editorial-navigation.js'
 import type { EditorialFilter, MediaOccurrenceDestination } from './editorial-navigation.js'
 import type { RevisionChange, RevisionScope } from '@aonida/modules/content/dashboard/revision-review.js'
 import { discardRecovery, listRecovery, recoveryChanges, recoveryScope, storeRecovery } from './draft-recovery.js'
@@ -465,7 +465,7 @@ export function DocumentEditor(props: {
         mediaTarget = { model: target[0] as string, id: target[1] as string, kind: target[2] }
       }
       const key = JSON.stringify(identity)
-      const target = formElement.current && editorialField(formElement.current, key)
+      const target = formElement.current && (editorialField(formElement.current, key) ?? nearestEditorialField(formElement.current, key))
       const tab = target?.closest<HTMLElement>('[data-editorial-tab-panel]')?.dataset.editorialTabPanel
       if (tab) setActiveTab(tab)
       setFieldDestination({ key, ...(mediaTarget ? { mediaTarget } : {}) })
@@ -477,7 +477,7 @@ export function DocumentEditor(props: {
       preferences.setOutlineOpen(false)
       return
     }
-    const frame = requestAnimationFrame(() => {
+    const reveal = () => {
       const root = formElement.current
       const field = root && editorialField(root, fieldDestination.key)
       const mediaMatches = !fieldDestination.mediaTarget || field && mediaOccurrenceTargetMatches(field, fieldDestination.mediaTarget)
@@ -495,8 +495,8 @@ export function DocumentEditor(props: {
         } else if (!fieldDestination.mediaTarget) dashboardToast.info(uiMessage('editor.document.unavailableField'))
       }
       setFieldDestination(undefined)
-    })
-    return () => cancelAnimationFrame(frame)
+    }
+    return scheduleEditorialReveal(formElement.current, fieldDestination.key, reveal)
   }, [fieldDestination, navigationOpen, activeTab])
   const openField = (key: string, keepOutlineOpen = false) => {
     let targetLocale: string | undefined

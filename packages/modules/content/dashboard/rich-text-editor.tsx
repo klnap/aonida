@@ -122,7 +122,10 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
           return ReactNodeViewRenderer(function MediaNodeView(props: NodeViewProps) {
             const { t } = useTranslation('dashboard')
             const usage = asUsage(props.node.attrs.usage)
-            return <NodeViewWrapper className="my-3 rounded-lg border border-ui-border-base p-3" contentEditable={false}>
+            return <NodeViewWrapper className="my-3 rounded-lg border border-ui-border-base p-3" contentEditable={false}
+              tabIndex={-1} data-editorial-control="" data-editorial-node={props.node.attrs.id}
+              data-editorial-media-model={usage?.model} data-editorial-media-id={usage?.assetId}
+              data-editorial-poster-model={usage?.poster?.model} data-editorial-poster-id={usage?.poster?.assetId}>
               {usage ? <AssetUsageControl crossCollection client={client} model={usage.model} kind={kind} usage={usage} disabled={disabledRef.current || !props.editor.isEditable}
                 onChange={next => { if (next) props.updateAttributes({ usage: next }); else props.deleteNode() }} /> : <p>{t('editor.richText.mediaUnavailable')}</p>}
             </NodeViewWrapper>
@@ -542,7 +545,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
       focused ? 'py-6' : 'px-4 py-5 md:px-6',
       !focused && !disabled && 'min-h-70 ps-10 md:ps-10',
     )}>
-      <EditorContent editor={editor} className={clx(
+      <EditorContent editor={editor} data-editorial-rich-text-ready={editorReady || undefined} className={clx(
         'has-[:focus-visible]:outline has-[:focus-visible]:outline-ui-border-interactive has-[:focus-visible]:outline-offset-4',
         '[&_.rich-text-search-match]:rounded-sm [&_.rich-text-search-match]:bg-ui-tag-orange-bg [&_.rich-text-search-match-active]:bg-ui-tag-orange-text [&_.rich-text-search-match-active]:text-ui-fg-base',
         focused && '[&_.tableWrapper]:max-w-full [&_.tableWrapper]:overflow-x-auto [&_.tableWrapper_table]:table-auto [&_pre]:max-w-full [&_pre]:whitespace-pre [&_pre]:wrap-normal',

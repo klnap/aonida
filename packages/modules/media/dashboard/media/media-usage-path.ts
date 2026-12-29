@@ -26,6 +26,11 @@ export function mediaOccurrenceDestination(
       if (!field) return undefined
       localized ||= field.localized === true
       identity.push(field.name)
+      if (field.type === 'richText') {
+        const suffix = path.slice(match.index + match[0].length)
+        const node = /^\{([^{}]+)\}(?:\.poster)?$/.exec(suffix)?.[1]
+        return { field: [localized ? locale : null, ...identity, '#media:' + (node ?? '')], gallery: false, richText: true }
+      }
       fields = field.fields ?? []
       if (galleryDepth !== undefined && identity.length === galleryDepth + 1 &&
           field.name === 'asset' && field.type === 'assetUsage') {
