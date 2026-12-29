@@ -56,7 +56,8 @@ import type { Module, OperationHook, OperationHookContext, OperationName, Public
 import type { FieldRegistry } from 'aonida/models/registry'
 import type { RichTextFeatureRegistry } from '../../../modules/content/rich-text/features.js'
 import { normalizePagination, pageMetadata } from '../models/pagination.js'
-import { measurementOutput, compileSort, compileWhere, includesMissingLocale, validateFindInput } from '../../../modules/content/query.js'
+import { checkPredicateInput, predicateFields } from '../models/predicate-input.js'
+import { measurementOutput, compileSort, compileReadWhere, compileWhere, includesMissingLocale, validateFindInput } from '../../../modules/content/query.js'
 import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
 import { mergePublication } from '../../../modules/content/snapshot.js'
 import { enforceControlledWrite, isBusinessActivity } from '../../../modules/content/controlled.js'
@@ -1481,7 +1482,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const { limit, offset } = plan
     const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale, stage: input.stage }))
     if (access === false) return { results: [], pagination: pageMetadata(plan, 0, { total: 0, prev: false, next: false }) }
-    const callerWhere = compileWhere(model, input.where, input.stage)
+    const callerWhere = compileReadWhere(model, input.where, input.stage)
     const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, input.stage)
     const where = combinePredicates(callerWhere, accessWhere)
     const sort = compileSort(model, input.sort)
@@ -1567,9 +1568,9 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     }
     if (!transaction && input.where) {
       const adapter = requireDatabase()
-      const requested = (where: import('../../../modules/content/types.js').Where): boolean => Boolean(coverageCondition(fieldRecord(where.$translation).eq)) ||
-        [where.and, where.or].some(items => Array.isArray(items) && items.some(item => item && requested(item)))
-      if (adapter.readDocumentSnapshot && requested(input.where)) return adapter.readDocumentSnapshot(db => count(input, db))
+      checkPredicateInput(input.where)
+      const fields = predicateFields(input.where, resolveModel(input.model).fields.some(field => field.name === 'not'))
+      if (adapter.readDocumentSnapshot && [...fields].some(([key, value]) => key === '$translation' && coverageCondition(fieldRecord(value).eq))) return adapter.readDocumentSnapshot(db => count(input, db))
     }
     const connection = transaction ?? requireDatabase().documents
     const model = resolveModel(input.model)
@@ -1578,7 +1579,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const locale = await resolveLocale(model, input.locale, connection)
     const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale, stage: input.stage }))
     if (access === false) return 0
-    const callerWhere = compileWhere(model, input.where, input.stage)
+    const callerWhere = compileReadWhere(model, input.where, input.stage)
     const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, input.stage)
     const where = combinePredicates(callerWhere, accessWhere)
     const stage = resolveStage(model, input.stage)

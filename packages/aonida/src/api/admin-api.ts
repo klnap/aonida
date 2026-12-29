@@ -1783,7 +1783,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         const readable = new Set(roleReadFields)
         const requested = selectedFields ?? roleReadFields
         if (requested.some(field => !readable.has(field))) return errorResponse(context, 403, 'FORBIDDEN', 'The user cannot read one or more requested fields.')
-        if (where && [...whereFieldNames(where)].some(path => !isRoleQueryablePath(model.id, compiledModel.fields, path, fieldPermissions!))) {
+        if (where && [...whereFieldNames(where, compiledModel.fields)].some(path => !isRoleQueryablePath(model.id, compiledModel.fields, path, fieldPermissions!))) {
           return errorResponse(context, 403, 'FORBIDDEN', 'The query filters on a field the user cannot read.')
         }
         if (sort?.some(value => {
@@ -2296,7 +2296,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const compiled = runtime.schema.models.find(candidate => candidate.id === model.id)!
       const grants = actorFieldPermissions(currentActor(), model.id, compiled, runtime.schema.models)
       if (grants) {
-        const queryPaths = [...(input.scope === 'filtered' && input.where ? whereFieldNames(input.where) : []),
+        const queryPaths = [...(input.scope === 'filtered' && input.where ? whereFieldNames(input.where, compiled.fields) : []),
           ...(input.sort ?? []).map(path => path.replace(/^-/, ''))]
         if (queryPaths.some(path => !['id', 'createdAt', 'updatedAt'].includes(path) && !isRoleQueryablePath(model.id, compiled.fields, path, grants))) {
           throw new OperationError('TRANSFER_ACCESS_DENIED', 'The export filters or sorts by an unavailable field.')
