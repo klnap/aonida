@@ -84,23 +84,31 @@ test('field rule traces are opt-in and released when the Inspector closes', asyn
 })
 
 test('editor rule inspection preserves the required control state, saved payload and write count', async () => {
-  type Result = { visible: boolean; required: boolean[]; writes: number; payloads: unknown[] }
-  async function run(inspect: boolean): Promise<Result> {
+  type Result = { visible: boolean; required: boolean[]; writes: number; payloads: unknown[]; invalidFields: string[] }
+  async function run(inspect: boolean, title = 'Ready'): Promise<Result> {
     const element = document.createElement('div')
     const root = createRoot(element)
     const trace = ruleObservations()
     const payloads: unknown[] = []
     let writes = 0
+    let invalidFields: string[] = []
     let submit!: () => Promise<void>
     let enableRequirement!: () => void
     function Editor() {
-      const form = useForm({ defaultValues: { enabled: false, title: 'Ready' } })
+      const form = useForm({
+        defaultValues: { enabled: false, title },
+        resolver: values => values.enabled && !values.title
+          ? { values: {}, errors: { title: { type: 'required' } } }
+          : { values, errors: {} },
+      })
       const register = use(EditorRuleInspector!)
       useEffect(() => register?.(trace), [register])
       enableRequirement = () => form.setValue('enabled', true, { shouldValidate: true })
       submit = form.handleSubmit(async values => {
         writes++
         payloads.push(structuredClone(values))
+      }, errors => {
+        invalidFields = Object.keys(errors)
       })
       return <EditorRuleTrace.Provider value={trace}><FormProvider {...form}>
         <FieldRenderer field={{
@@ -128,7 +136,7 @@ test('editor rule inspection preserves the required control state, saved payload
       } else expect(trace.snapshot()).toEqual([])
       required.push(control()?.getAttribute('aria-required') === 'true')
       await act(async () => { await submit() })
-      return { visible, required, writes, payloads }
+      return { visible, required, writes, payloads, invalidFields }
     } finally {
       await act(async () => root.unmount())
     }
@@ -137,5 +145,10 @@ test('editor rule inspection preserves the required control state, saved payload
   const inspected = await run(true)
   const uninspected = await run(false)
   expect(inspected).toEqual(uninspected)
-  expect(inspected).toEqual({ visible: true, required: [false, true], writes: 1, payloads: [{ enabled: true, title: 'Ready' }] })
+  expect(inspected).toEqual({ visible: true, required: [false, true], writes: 1, payloads: [{ enabled: true, title: 'Ready' }], invalidFields: [] })
+
+  const inspectedInvalid = await run(true, '')
+  const uninspectedInvalid = await run(false, '')
+  expect(inspectedInvalid).toEqual(uninspectedInvalid)
+  expect(inspectedInvalid).toEqual({ visible: true, required: [false, true], writes: 0, payloads: [], invalidFields: ['title'] })
 })
