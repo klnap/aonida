@@ -24,6 +24,7 @@ async function registeredModules(version: string | null) {
   }
   const info = JSON.parse(payload)
   if (typeof info?.version !== 'string' || !Array.isArray(info.modules) || !info.modules.every((name: unknown) => typeof name === 'string')) return null
+  if (info.truncated !== undefined && info.truncated !== false) return null
   if (info.kind !== undefined || info.formatVersion !== undefined) {
     if (info.kind !== 'module-registration' || info.formatVersion !== 1 ||
         Object.keys(info).some(key => !['version', 'formatVersion', 'kind', 'modules'].includes(key))) return null
