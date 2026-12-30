@@ -125,6 +125,8 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
   const id = useId()
   const searchInput = useRef<HTMLInputElement>(null)
   const related = useContext(RelatedDocuments)
+  const relatedRef = useRef(related)
+  relatedRef.current = related
   const bootstrap = useBootstrap().data
   const target = bootstrap?.models.find(candidate => candidate.id === model)
   const accessScope = bootstrap ? dashboardAccessScope(bootstrap) : undefined
@@ -410,7 +412,11 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
             <DropdownMenu.Content align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
               {canPeek && <DropdownMenu.Item onSelect={() => {
                 const opener = list.current?.querySelectorAll<HTMLElement>('[data-list-item-action]')[position]
-                if (opener) requestAnimationFrame(() => related?.open({ kind: 'peek', model, id: recordId, locale: targetLocale, opener }))
+                if (opener) requestAnimationFrame(() => {
+                  if (!opener.isConnected || !list.current?.contains(opener) || !currentIds().includes(recordId)) return
+                  if (relatedRef.current?.canPeek?.(model, recordId) === false) return
+                  relatedRef.current?.open({ kind: 'peek', model, id: recordId, locale: targetLocale, opener })
+                })
               }}><Icon icon={icons.action.preview} />{t('common.actions.peek')}</DropdownMenu.Item>}
               {!disabled && selected.length > 1 && <>
                 {canPeek && <DropdownMenu.Separator />}

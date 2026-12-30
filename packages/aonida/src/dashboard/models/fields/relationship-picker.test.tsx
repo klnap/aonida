@@ -3,14 +3,14 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { expect, test, vi } from 'vite-plus/test'
-import { RelationshipPicker } from './relationship-picker.js'
+import { RelatedDocuments, RelationshipPicker } from './relationship-picker.js'
 
 const fixtures = vi.hoisted(() => ({
   client: { listDocuments: vi.fn(), resolveSearchReferences: vi.fn() },
   bootstrap: { accessScope: 'first', locales: ['en'], defaultLocale: 'en', models: [{ id: 'authors', label: 'Author', titleField: 'name', fields: [], searchable: true }] },
 }))
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('react-i18next', async importOriginal => ({ ...await importOriginal<typeof import('react-i18next')>(), useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('../../extensions/model-contributions.js', () => ({ useModelContributions: () => ({}) }))
 vi.mock('../../api/dashboard-queries.js', () => ({
   useDashboardClient: () => fixtures.client,
@@ -134,5 +134,70 @@ test('relationship search ignores a delayed result from the previous access scop
     await act(async () => root.unmount())
     queryClient.clear()
     fixtures.bootstrap.accessScope = 'first'
+  }
+})
+
+test('relationship preview rechecks permission after its action menu opens', async () => {
+  const element = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(element)
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  let peekPermission = () => true
+  const open = vi.fn()
+  fixtures.client.listDocuments.mockReset().mockResolvedValue({ results: [], pagination: false })
+  fixtures.client.resolveSearchReferences.mockReset().mockResolvedValue({
+    references: [{ model: 'authors', id: 'author-1', available: true, title: 'Ada' }],
+  })
+  const render = () => root.render(
+    <QueryClientProvider client={queryClient}>
+      <RelatedDocuments.Provider value={{
+        canCreate: () => false,
+        canEdit: () => false,
+        canPeek: peekPermission,
+        open,
+      }}>
+        <RelationshipPicker client={fixtures.client as never} model="authors" label={fixtures.bootstrap.models[0]!.label}
+          multiple ordered value={['author-1']} onChange={vi.fn()} />
+      </RelatedDocuments.Provider>
+    </QueryClientProvider>,
+  )
+  try {
+    await act(async () => render())
+    await expect.poll(() => element.textContent).toContain('Ada')
+    await act(async () => element.querySelector<HTMLElement>('[data-list-item-action]')!.click())
+    await expect.poll(() => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .some(item => item.textContent?.includes('common.actions.peek'))).toBe(true)
+    const menuItem = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find(item => item.textContent?.includes('common.actions.peek'))!
+
+    const pendingFrames: FrameRequestCallback[] = []
+    const requestFrame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+      pendingFrames.push(callback)
+      return pendingFrames.length
+    })
+    try {
+      await act(async () => {
+        menuItem.click()
+        await Promise.resolve()
+      })
+      pendingFrames.splice(0).forEach(callback => callback(performance.now()))
+      expect(open).toHaveBeenCalledTimes(1)
+
+      await act(async () => element.querySelector<HTMLElement>('[data-list-item-action]')!.click())
+      await expect.poll(() => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+        .some(item => item.textContent?.includes('common.actions.peek'))).toBe(true)
+      const secondMenuItem = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+        .find(item => item.textContent?.includes('common.actions.peek'))!
+      secondMenuItem.click()
+      peekPermission = () => false
+      await act(async () => render())
+      pendingFrames.splice(0).forEach(callback => callback(performance.now()))
+      expect(open).toHaveBeenCalledTimes(1)
+    } finally {
+      requestFrame.mockRestore()
+    }
+  } finally {
+    await act(async () => root.unmount())
+    queryClient.clear()
+    element.remove()
   }
 })
