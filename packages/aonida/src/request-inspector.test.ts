@@ -85,6 +85,39 @@ test('bounds traces to one development session and clears them when the session 
   expect(inspector.traces()).toEqual([])
 })
 
+test('isolates concurrent app instances and reports bounded sampling after session changes', () => {
+  let firstNow = 10
+  let secondNow = 20
+  const first = createRequestInspector({
+    development: true,
+    sessionId: 'session-one',
+    capacity: 1,
+    now: () => firstNow++,
+  })
+  const second = createRequestInspector({
+    development: true,
+    sessionId: 'session-one',
+    capacity: 1,
+    now: () => secondNow++,
+  })
+
+  first.record({ ...span('request-1', 'content', 5), message: 'first-instance-secret' })
+  second.record({ ...span('request-1', 'database', 7), query: 'second-instance-secret' })
+  expect(first.traces()[0]?.spans.map(({ component }) => component)).toEqual(['content'])
+  expect(second.traces()[0]?.spans.map(({ component }) => component)).toEqual(['database'])
+  expect(JSON.stringify([...first.traces(), ...second.traces()])).not.toContain('secret')
+
+  first.record(span('request-2', 'cache', 2))
+  expect(first.stats()).toMatchObject({ spanCount: 1, dropped: 1 })
+  expect(first.traces().map(({ requestId }) => requestId)).toEqual(['request-2'])
+  expect(second.stats()).toMatchObject({ spanCount: 1, dropped: 0 })
+
+  second.setSession('session-two')
+  expect(second.stats()).toMatchObject({ enabled: true, spanCount: 0, dropped: 0 })
+  expect(second.traces()).toEqual([])
+  expect(first.traces().map(({ requestId }) => requestId)).toEqual(['request-2'])
+})
+
 test('disabled inspection records no events', () => {
   const inspector = createRequestInspector({ development: false, sessionId: 'session-one' })
   inspector.record(span(firstRequest, 'content', 10))
