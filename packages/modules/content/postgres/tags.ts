@@ -6,6 +6,7 @@ import { timestampValue } from 'aonida/database/postgres/result'
 import { OperationError } from 'aonida/errors'
 import { createDocumentId } from 'aonida/models/identity'
 import type { Tag, TagCommand, TagResult } from 'aonida/contracts/dashboard'
+import { tagOperations, type TagRequest } from './tag-operations.js'
 
 type Assignment = Extract<TagCommand, { model: string }>
 const invalid = (message: string): never => { throw new OperationError('INVALID_OPERATION', message) }
@@ -20,7 +21,7 @@ function metadata(rows: readonly Record<string, unknown>[], changed = 0): TagRes
   return { ...result(changed), tags, total: tags.length }
 }
 
-export function postgresTags(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>) {
+export function postgresTags(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, receiptScope?: string) {
   async function requireTags(ids: readonly string[], exclusive = false) {
     if (!ids.length) return
     const rows = await db.execute(sql`SELECT id FROM public.aonida_tags WHERE id IN (${sql.join(ids)})
@@ -53,7 +54,8 @@ export function postgresTags(db: Executor, models: ReadonlyMap<string, PostgresM
       })
       return { results: metadata(rows).tags, pagination }
     },
-    async manage(command: Exclude<TagCommand, Assignment | { action: 'list' }>): Promise<TagResult> {
+    ...tagOperations(db, receiptScope),
+    async manage(command: Exclude<TagCommand, Assignment | { action: 'list' | 'undo' }>): Promise<TagResult> {
       if (command.action === 'read') {
         const rows = await db.execute(sql`SELECT * FROM public.aonida_tags WHERE id=${command.id}`)
         if (!rows.length) invalid('Tag does not exist.')
@@ -85,6 +87,7 @@ export function postgresTags(db: Executor, models: ReadonlyMap<string, PostgresM
           SELECT DISTINCT model,document_id,${command.targetId} FROM public.aonida_tag_assignments WHERE tag_id IN ${sources}
           ORDER BY model,document_id ON CONFLICT DO NOTHING`)
         await db.execute(sql`DELETE FROM public.aonida_tags WHERE id IN ${sources}`)
+        await db.execute(sql`UPDATE public.aonida_tags SET merge_version=merge_version+1 WHERE id=${command.targetId}`)
         return result(ids.length)
       }
       await requireTags([command.id], true)
@@ -115,10 +118,11 @@ export function postgresTags(db: Executor, models: ReadonlyMap<string, PostgresM
         ORDER BY id ${write ? sql`FOR UPDATE` : sql`FOR SHARE`}`)
       if (locked.length !== documents.length) throw new OperationError('RECORD_ACCESS_DENIED', 'Tag operation or resource unavailable.')
     },
-    async assignments(command: Assignment, documents: string[]): Promise<TagResult> {
+    async assignments(command: Assignment, documents: string[], request?: TagRequest): Promise<TagResult> {
       const model = command.model
       const scope = sql`model=${model} AND document_id IN (${sql.join(documents)})`
       const response = result()
+      let instances: Record<string, string> = {}
       if (command.action !== 'assigned') {
         const ids = [...new Set(command.ids)].sort()
         const replace = command.action === 'replace'
@@ -132,9 +136,17 @@ export function postgresTags(db: Executor, models: ReadonlyMap<string, PostgresM
         const remove = replace ? expected.filter(id => !ids.includes(id)) : command.action === 'remove' ? ids : []
         if (remove.length) response.changed += (await db.execute(sql`DELETE FROM public.aonida_tag_assignments WHERE ${scope}
           AND tag_id IN (${sql.join(remove)}) RETURNING 1`)).length
-        if (ids.length && command.action !== 'remove') response.changed += (await db.execute(sql`INSERT INTO public.aonida_tag_assignments(model,document_id,tag_id)
-          SELECT ${model},d,t FROM unnest(ARRAY[${sql.join(documents)}]::text[]) d CROSS JOIN unnest(ARRAY[${sql.join(ids)}]::text[]) t
-          ORDER BY d,t ON CONFLICT DO NOTHING RETURNING 1`)).length
+        if (ids.length && command.action !== 'remove') {
+          const inserted = await db.execute(sql`INSERT INTO public.aonida_tag_assignments(model,document_id,tag_id)
+            SELECT ${model},d,t FROM unnest(ARRAY[${sql.join(documents)}]::text[]) d CROSS JOIN unnest(ARRAY[${sql.join(ids)}]::text[]) t
+            ORDER BY d,t ON CONFLICT DO NOTHING RETURNING document_id,instance_id`)
+          response.changed += inserted.length
+          if (command.action === 'assign' && ids.length === 1) {
+            response.added = inserted.length
+            response.unchanged = documents.length - inserted.length
+            if (request) instances = Object.fromEntries(inserted.map(row => [row.document_id, row.instance_id]))
+          }
+        }
       }
       response.assignments = Object.fromEntries(documents.map(id => [id, []]))
       for (const row of await db.execute(sql`SELECT document_id,tag_id FROM public.aonida_tag_assignments WHERE ${scope} ORDER BY tag_id`)) {
@@ -149,7 +161,7 @@ export function postgresTags(db: Executor, models: ReadonlyMap<string, PostgresM
           UNION SELECT parent.* FROM public.aonida_tags parent JOIN visible ON visible.parent_id = parent.id
         ) SELECT * FROM visible ORDER BY id`)).tags
       }
-      return response
+      return request ? tagOperations(db, receiptScope).save(request, response, instances) : response
     },
   }
 }
