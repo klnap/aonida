@@ -13,6 +13,7 @@ import type { AssetUsage } from '@aonida/modules/browser'
 import type { DashboardClient } from 'aonida/dashboard/api/client.js'
 import type { DashboardBootstrap, DashboardDocument, DashboardMediaMetadata } from 'aonida/contracts/dashboard'
 import { mediaQueryKey, mediaUsageKey, posterTarget } from 'aonida/dashboard/api/media-state.js'
+import { assessMediaRetirement } from '../../retirement-impact.js'
 import { formatDuration, formatFileSize } from 'aonida/dashboard/components/dashboard-format.js'
 import { assetMetadataOptions, AssetUsagePreview, MediaThumbnail, asUsage } from './media-preview.js'
 import { MediaPlayer } from '@aonida/modules/media/ui'
@@ -192,6 +193,7 @@ export function MediaReferences({ client, asset, bootstrap, suspended = false }:
   const query = useQuery({ queryKey: [...mediaUsageKey, asset.model, asset.id, page],
     queryFn: ({ signal }) => client.mediaUsage(asset, page, signal), enabled: !suspended })
   const data = query.isError || suspended ? undefined : query.data
+  const assessment = data?.ready ? assessMediaRetirement(data) : undefined
   useEffect(() => {
     if (!returnTo || usageReturns.get(returnTo.entry) !== returnTo || suspended || query.isFetching || query.isPending) return
     usageReturns.delete(returnTo.entry)
@@ -206,6 +208,7 @@ export function MediaReferences({ client, asset, bootstrap, suspended = false }:
     </div>}
     {data && <>
       {!data.ready ? <p role="status">{t('media.usageBlocked')}</p> : <>
+      {assessment && <p role={assessment.status === 'blocked' ? 'alert' : 'status'}>{t(assessment.message)}</p>}
       <div className="flex flex-wrap gap-x-3 gap-y-1"><span>{t('media.documentCount', { count: data.documents })}</span><span>{t('media.referenceCount', { count: data.total })}</span></div>
       <dl className="grid grid-cols-[1fr_1.5fr] gap-x-2.5 gap-y-1 text-sm [&_dt]:text-ui-fg-subtle [&_dd]:wrap-anywhere">
         <dt>{t('media.working')}</dt><dd>{data.working}</dd>

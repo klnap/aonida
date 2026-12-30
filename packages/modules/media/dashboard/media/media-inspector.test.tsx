@@ -52,6 +52,29 @@ test('usage links distinguish repeated occurrences by authorized path, locale an
   } finally { cache.clear() }
 })
 
+test('usage panel describes visible blockers and leaves an empty result unconfirmed', () => {
+  const asset = { model: 'image', id: 'hero' }
+  const render = (usage: object) => {
+    const cache = new QueryClient()
+    cache.setQueryData([...mediaUsageKey, asset.model, asset.id, 1], usage)
+    try {
+      return renderToStaticMarkup(
+        <QueryClientProvider client={cache}>
+          <MediaReferences asset={asset as never} client={{} as never} bootstrap={{ models: [] } as never} />
+        </QueryClientProvider>,
+      )
+    } finally { cache.clear() }
+  }
+  const summary = { ready: true, total: 0, documents: 0, working: 0, published: 0, historical: 0, posters: 0, docs: [] }
+
+  expect(render({ ...summary, total: 1, documents: 1, working: 1 })).toContain('media.retirementActiveUse')
+  expect(render({ ...summary, total: 1, documents: 1, historical: 1 })).toContain('media.retirementHistoricalUse')
+  const empty = render(summary)
+  expect(empty).toContain('media.retirementNoVisibleUse')
+  expect(empty).not.toContain('deletion is safe')
+  expect(render({ ...summary, ready: false })).toContain('media.usageBlocked')
+})
+
 test('Back from a document restores each nested asset’s usage page and authorized occurrence', async () => {
   const cache = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
   const asset = { model: 'image', id: 'hero' }
