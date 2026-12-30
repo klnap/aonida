@@ -281,3 +281,39 @@ test('Dashboard editors share fenced leases across sessions and release after a 
     } finally { await first.close(); await second.close() }
   })
 }, 30000)
+
+test('releasing one field with a complete proof leaves the sibling renewable', async () => {
+  await scenario(async ({ dashboard, sql }) => {
+    const first = await dashboard()
+    const second = await dashboard()
+    const { id } = await create(first)
+    const clientId = crypto.randomUUID()
+    const other = crypto.randomUUID()
+    const acquired = await first.coordinateDocument(model, id, {
+      clientId, locale, action: 'acquire', paths: [['name'], ['slug']],
+    })
+    const fences = Object.fromEntries(acquired.leases.map(lease => [lease.key, lease.fence]))
+    const slug = acquired.leases.find(lease => lease.path[0] === 'slug')
+    expect(Object.keys(fences)).toHaveLength(2)
+    const release = () => first.coordinateDocument(model, id, {
+      clientId, locale, action: 'release', paths: [['name']], fences,
+    })
+    await release()
+    const stored = () => sql`SELECT path, client_id::text AS client, fence::text AS proof
+      FROM public.field_leases WHERE model=${model} AND document_id=${id} ORDER BY path`
+    expect(await stored()).toEqual([{ path: slug.key, client: clientId, proof: slug.fence }])
+    const next = await second.coordinateDocument(model, id, {
+      clientId: other, locale, action: 'acquire', paths: [['name']],
+    })
+    const name = next.leases.find(lease => lease.mine)
+    expect(name.fence).not.toBe(fences[name.key])
+    await release()
+    await first.coordinateDocument(model, id, {
+      clientId, locale, action: 'sync', fences: { [slug.key]: slug.fence },
+    })
+    expect(await stored()).toEqual([
+      { path: name.key, client: other, proof: name.fence },
+      { path: slug.key, client: clientId, proof: slug.fence },
+    ])
+  })
+}, 30000)
