@@ -384,11 +384,48 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     writeFileSync(join(cwd, 'app.config.ts'), 'throw new Error("unexpected import")')
     expect(invoke('commands', '--json').stdout).toBe(index.stdout)
     const describe = (name: string) => JSON.parse(invoke('commands', 'describe', name, '--json').stdout).commands[0]
-    expect(describe('models:list')).toMatchObject({ name: 'models', json: 'supported', effects: 'unclassified' })
+    expect(describe('models:list')).toMatchObject({
+      name: 'models', json: 'supported', effects: { classification: 'read-only', applicationConfig: 'loads' },
+    })
     expect(describe('search status').name).toBe('search:status')
     expect(describe('agents:update').json).toBe('unsupported')
     expect(describe('types:generate').json).toBe('check-only')
     expect(describe('docs').help).toHaveLength(2)
+    expect(describe('model:create')).toMatchObject({
+      name: 'model:create',
+      outputFormat: 'framework.declaration-plan.v1',
+      mutuallyExclusive: [],
+    })
+    expect(describe('migration:adopt')).toMatchObject({
+      name: 'migration:adopt',
+      mutuallyExclusive: [['--dry-run', '--baseline']],
+    })
+    const check = (name: string, ...args: string[]) =>
+      JSON.parse(invoke('commands', 'check', name, ...args, '--json').stdout)
+    expect(check('models:list')).toMatchObject({ command: 'models', valid: true, executed: false })
+    expect(check('docs', 'search', 'one', 'two')).toMatchObject({ valid: false })
+    expect(check('migration:adopt', 'catalog')).toMatchObject({ effects: { database: 'reads-writes', classification: 'write' } })
+    expect(check('migration:adopt', 'catalog', '--dry-run')).toMatchObject({ effects: { database: 'reads', localWrites: [] } })
+    expect(check('model:create', 'Post', '--apply', 'revision')).toMatchObject({ effects: { classification: 'write' } })
+    expect(check('model:create', 'Post')).toMatchObject({ effects: { localWrites: [], classification: 'read-only' } })
+    expect(check('docs', 'search')).toMatchObject({ valid: false })
+    expect(check('docs', 'search', 'offline')).toMatchObject({ valid: true, executed: false })
+    expect(check('agents:update', '--check')).toMatchObject({ valid: true })
+    expect(check('agents:update', '--check', '--check')).toMatchObject({ valid: false })
+    expect(check('types:generate', 'content.ts', '--check')).toMatchObject({ valid: true })
+    expect(check('types:generate')).toMatchObject({ valid: true })
+    expect(check('model:create', 'Post')).toMatchObject({ valid: true })
+    expect(check('model:create')).toMatchObject({ valid: false })
+    expect(check('migration:adopt', 'catalog', '--dry-run', '--baseline')).toMatchObject({ valid: false })
+    expect(check('migration:review', '--database')).toMatchObject({ valid: false })
+    expect(check('migration:review', 'baseline.json', '--database')).toMatchObject({ valid: true })
+    expect(check('types:generate', '--check', 'content.ts')).toMatchObject({ valid: false })
+    expect(check('model:create', 'Post', '--apply')).toMatchObject({ valid: false })
+    expect(check('models', 'unexpected')).toMatchObject({ valid: false })
+    expect(check('dev')).toMatchObject({ valid: false, executed: false })
+    const management = JSON.parse(invoke('commands', 'management', '--json').stdout)
+    expect(management.namespace).toBe('management')
+    expect(management.commands.length).toBeGreaterThan(0)
     for (const args of [['describe'], ['describe', 'private-input'], ['--json']]) {
       const bad = invoke('commands', ...args, '--json')
       expect(bad.status).toBe(1)
