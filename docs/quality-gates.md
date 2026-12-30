@@ -119,6 +119,8 @@ The denominator includes production sources without test imports. The [coverage 
 
 ## Hosted execution
 
+Follow the [integration coordinator procedure](maintenance.md#private-integration) for stale branches, failures and acceptance. Compare queue delay, duration, distinct head SHAs and run attempts separately. Preserve Nx affected selection and local caching.
+
 The workflow keeps the `quality.yml` identity, `Quality gates` name and required `quality` job. Only a newer revision of the same PR cancels obsolete work. Every push to main runs independently. The final job requires success from all dependencies and accepts a skipped consumer job only after an explicit negative scope decision.
 
 - The dependency audit runs independently. The build checks Git whitespace and introduced secrets with checksum-verified Gitleaks. `typecheck:prepare` builds the workspace once and generates Playground types before uploading the artifact. Each downstream job installs the frozen graph. Only the main build saves Bun downloads. Prefer the exact lock key and reuse downloads across lock revisions only for the same OS, architecture, root manifest and Bun configuration. Never cache installed workspaces. The build shares compiled packages and generated Playground inputs by same-run artifact for two days. Never promote PR artifacts into privileged jobs.
@@ -172,6 +174,7 @@ Only individually reviewed, digest-pinned render wrappers in tooling/testing/beh
 
 ## Ownership and isolation
 
+- Run service suites with Bun and Node 26 on local Docker with Ryuk enabled. The Vite+ global setup starts PostgreSQL 18 once per Vitest invocation or shard. `bun run test:runtime` and BullMQ also start Redis 7. The PostgreSQL shards and source coverage add Valkey 8. Workers inherit dynamic URLs, each database has a UUID and cache and queue tests use distinct namespaces. Teardown stops the containers, including on partial startup. For focused runs prefix the root `vp test` command with `AONIDA_TEST_SERVICES=postgres`, `redis` or `cache`. These profiles override external service URLs for their lifetime. Offline tests need no Docker.
 - Local Playground commands target the dedicated labeled PostgreSQL container. PostgreSQL suites may use `AONIDA_TEST_POSTGRES_ADMIN_URL` only for an explicitly disposable loopback cluster whose admin URL targets `postgres` or `template1`; the harness creates and drops only UUID-named test databases. Run checks against disposable fixtures and preserve existing running services and the working database. The production framework listener binds to loopback behind an HTTPS proxy with explicit origin and authentication configuration.
 - Consumer-facing test helpers must remain runner-independent. Use `createTestDatabase()` with an explicit disposable PostgreSQL admin URL for real database tests; always close test apps before disposing the generated database. Fakes capture provider-boundary calls and do not stand in for PostgreSQL or BullMQ guarantees.
 - Place each test with the narrowest implementation owner. Keep unit and local integration tests near their implementation; functional modules own domain tests and providers own implementation-specific tests.
