@@ -1526,7 +1526,7 @@ export function DocumentEditor(props: {
       saveState={!editingDisabled && <>
         <ExtensionPoint name="editor.status" context={zoneContext}>
           <Text as="span" size="xsmall" role="status" data-state={saveStatus}
-            className="text-ui-fg-subtle data-[state=conflict]:text-ui-fg-error data-[state=failed]:text-ui-fg-error data-[state=saving]:text-ui-fg-interactive">{statusText}</Text>
+            className="min-h-10 @xl:min-h-0 text-ui-fg-subtle data-[state=conflict]:text-ui-fg-error data-[state=failed]:text-ui-fg-error data-[state=saving]:text-ui-fg-interactive">{statusText}</Text>
         </ExtensionPoint>
         {state === 'failed' && <Button type="button" size="sm" variant="ghost" disabled={unparsed || publishing}
           onClick={() => {
