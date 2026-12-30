@@ -222,13 +222,29 @@ export function createPlan({
   }
   const checks = fastChecks(paths, selected.graph.nodes, taskIds)
   const services = []
-  if (
-    taskIds.has('@aonida/modules:test') ||
-    paths.some((path) => path.endsWith('.integration.test.ts'))
+  const bullmq = taskIds.has('@aonida/jobs-bullmq:test')
+  // Focused tests run before Nx, outside the package scripts that set the profile.
+  const focused = checks.find(({ args }) => args[1] === 'test')
+  const files = focused?.args ?? []
+  if (files.some((path) => path.startsWith('packages/aonida/postgres-test/')))
+    focused.serviceProfile = 'cache'
+  else if (
+    files.some(
+      (path) =>
+        path.startsWith('tests/integration/') ||
+        (path.startsWith('packages/providers/jobs/bullmq/') && path.includes('.integration.')),
+    )
   )
+    focused.serviceProfile = 'redis'
+  else if (
+    files.some((path) => path.startsWith('tests/migrations/') || path.includes('.integration.'))
+  )
+    focused.serviceProfile = 'postgres'
+  const profile = focused?.serviceProfile
+  if (profile || bullmq || taskIds.has('@aonida/modules:test'))
     services.push('disposable PostgreSQL')
-  if (taskIds.has('@aonida/jobs-bullmq:test'))
-    services.push('Redis or Valkey for BullMQ integration')
+  if (bullmq || profile === 'redis' || profile === 'cache') services.push('Redis')
+  if (profile === 'cache') services.push('Valkey')
   if (reason)
     checks.unshift({
       args: ['bun', 'run', 'check:tooling'],
@@ -256,7 +272,9 @@ function execute(plan) {
   for (const check of plan.checks) {
     const result = spawnSync(check.args[0], check.args.slice(1), {
       cwd: root,
-      env: process.env,
+      env: check.serviceProfile
+        ? { ...process.env, AONIDA_TEST_SERVICES: check.serviceProfile }
+        : process.env,
       stdio: 'inherit',
     })
     if (result.error) throw result.error
