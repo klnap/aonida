@@ -199,7 +199,7 @@ function hasAnyRoleRead(modelId: string, field: CompiledField, grants: readonly 
   return true
 }
 
-export function isRoleQueryablePath(modelId: string, fields: readonly CompiledField[], path: string, grants: readonly string[]): boolean {
+export function isRoleQueryablePath(modelId: string, fields: readonly CompiledField[], path: string, grants: readonly string[], reference = false): boolean {
   const segments = path.split('.')
   let candidates = fields
   let prefix = ''
@@ -208,7 +208,7 @@ export function isRoleQueryablePath(modelId: string, fields: readonly CompiledFi
     if (!field) return false
     prefix = prefix ? `${prefix}.${segment}` : segment
     if (!roleReadPermission(modelId, prefix, grants)) return false
-    if (index === segments.length - 1) return roleScalarTypes.has(field.type)
+    if (index === segments.length - 1) return roleScalarTypes.has(field.type) || reference && field.type === 'relationship' && !!field.relationTo
     if (field.type !== 'group') return false
     candidates = field.fields ?? []
   }

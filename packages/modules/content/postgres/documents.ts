@@ -67,6 +67,7 @@ function containsLocalizedPredicate(predicate: DatabasePredicate): boolean {
 }
 
 function trashRecordPredicateExpression(predicate: DatabasePredicate, model: PostgresModelSchema): SQL {
+  if (predicate.kind === 'reference') throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Reference filters require document reads.')
   if ('predicates' in predicate) {
     if (!predicate.predicates.length) throw new OperationError('DATABASE_OPERATION_ERROR', 'Empty record authorization predicate.')
     return sql`(${sql.join(predicate.predicates.map(child => trashRecordPredicateExpression(child, model)), sql.raw(predicate.kind === 'and' ? ' AND ' : ' OR '))})`
@@ -1115,19 +1116,11 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
 
   const includeMissing = localized && (input.allLocales || input.translation === 'missing' || input.translation === 'unpublished' || includesMissingLocale(input.where))
   const join = includeMissing ? sql`LEFT JOIN` : sql`INNER JOIN`
-  const parents = input.preview?.length ? releaseSource(model, false, input.preview) : documentSource(model, locale, input.stage)
-  const translations = localized && (input.preview?.length ? releaseSource(model, true, input.preview) : localizedSource(model, input.stage))
-  const chain = input.previewChain
-  const from = !translations ? sql` FROM ${parents} AS p` : chain && chain.length > 1
-    ? sql` FROM ${parents} AS p INNER JOIN LATERAL (
-        SELECT candidate.* FROM ${translations} candidate WHERE candidate.parent_id = p.id AND candidate.locale = ANY(${textArray(chain)})
-        ORDER BY array_position(${textArray(chain)}, candidate.locale) LIMIT 1
-      ) AS l ON TRUE`
-    : sql` FROM ${parents} AS p ${join} ${translations} AS l ON l.parent_id = p.id AND l.locale = ${locale}`
+  const from = filterSource(model, input, includeMissing)
   const predicates: SQL[] = [activeContent(input.model, sql`p.id`)]
   const statuses = (field: '$translation' | '$publication', value: unknown) => statusPredicate(source, input, field, value)
   if (input.tags) predicates.push(tagPredicate(input.tags, input.model, sql`p.id`))
-  if (input.where) predicates.push(predicateSql(input.where, model, statuses))
+  if (input.where) predicates.push(predicateSql(input.where, model, statuses, models, input))
   if (input.translation) predicates.push(statuses('$translation', input.translation))
   if (input.stage === 'published' && localized && includeMissing && source.localized) {
     predicates.push(sql`EXISTS (SELECT 1 FROM ${localizedSource(source, 'published')} AS published WHERE published.parent_id = p.id AND published.locale IN (${sql.join(locales.map(code => sql`${code}`), sql`, `)}))`)
@@ -1252,6 +1245,7 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   const working = model.model.publishing && input.stage !== 'published'
   const metadata = (path: readonly string[]) => path.length === 1 && ['id', 'createdAt', 'updatedAt'].includes(path[0]!)
   function needsShared(predicate: DatabasePredicate): boolean {
+    if (predicate.kind === 'reference') return true
     if ('predicates' in predicate) return predicate.predicates.some(needsShared)
     return !predicate.localized && !metadata(predicate.path)
   }
@@ -1423,11 +1417,58 @@ function statusPredicate(source: PostgresModelSchema, input: Parameters<Database
     AND ${value === 'modified' ? changed : sql`NOT ${changed}`})`
 }
 
+type FilterView = Pick<Parameters<DatabaseOperations['findDocuments']>[0], 'locale' | 'stage' | 'preview' | 'previewChain'>
+
+function filterSource(model: PostgresModelSchema, input: FilterView, includeMissing = false): SQL {
+  const localized = !!model.localized
+  const locale = input.locale
+  const join = includeMissing ? sql`LEFT JOIN` : sql`INNER JOIN`
+  const parents = input.preview?.length ? releaseSource(model, false, input.preview) : documentSource(model, locale, input.stage)
+  const translations = localized && (input.preview?.length ? releaseSource(model, true, input.preview) : localizedSource(model, input.stage))
+  const chain = input.previewChain
+  return !translations ? sql` FROM ${parents} AS p` : chain && chain.length > 1
+    ? sql` FROM ${parents} AS p INNER JOIN LATERAL (
+        SELECT candidate.* FROM ${translations} candidate WHERE candidate.parent_id = p.id AND candidate.locale = ANY(${textArray(chain)})
+        ORDER BY array_position(${textArray(chain)}, candidate.locale) LIMIT 1
+      ) AS l ON TRUE`
+    : sql` FROM ${parents} AS p ${join} ${translations} AS l ON l.parent_id = p.id AND l.locale = ${locale}`
+}
+
+function referenceSql(test: Extract<DatabasePredicate, { kind: 'reference' }>, owner: PostgresModelSchema,
+  models: ModelMap, view: FilterView): SQL {
+  const target = getModel(models, test.target)
+  const { visibility } = test
+  let edges: SQL
+  if (test.many) {
+    const relation = owner.relations.find(item => item.field.path === test.field)
+    if (!relation) throw new OperationError('DATABASE_OPERATION_ERROR', 'Missing relationship mapping.')
+    const row = test.localized ? sql`l` : sql`p`
+    const links = owner.model.publishing && owner.revisionTable && (view.stage !== 'published' || view.preview?.length)
+      ? sql`(${row}.__draft_links -> ${test.field}::text)` : sql`NULL::jsonb`
+    edges = sql`SELECT target_id FROM ${sql.identifier(relation.name)} WHERE source_id = ${row}.id AND ${links} IS NULL
+      UNION ALL SELECT jsonb_array_elements_text(${links})`
+  } else {
+    edges = sql`SELECT ${queryColumn(owner, test.field.split('.'), test.localized)} AS target_id`
+  }
+  // Resolve the outer edge before binding p/l again for the target, including self-references.
+  const nested = (node: DatabasePredicate) => predicateSql(node, target, () => {
+    throw new OperationError('QUERY_VALIDATION_ERROR', 'Unsupported reference status predicate.')
+  }, models, visibility)
+  const access = visibility.access === false ? sql`FALSE` : visibility.access ? nested(visibility.access) : sql`TRUE`
+  const inner = nested(test.predicates[0])
+  const match = test.quantifier === 'every' ? sql`(${inner}) IS NOT TRUE` : inner
+  const exists = sql`EXISTS (SELECT 1 FROM (${edges}) edge WHERE EXISTS (
+    SELECT 1 ${filterSource(target, visibility)} WHERE p.id = edge.target_id AND ${activeContent(test.target, sql`p.id`)}
+      AND (${access}) AND (${match})))`
+  return test.quantifier === 'some' ? exists : sql`NOT ${exists}`
+}
+
 function predicateSql(predicate: DatabasePredicate, model: PostgresModelSchema,
-  status: (field: '$publication' | '$translation', value: unknown) => SQL): SQL {
+  status: (field: '$publication' | '$translation', value: unknown) => SQL, models: ModelMap, view: FilterView): SQL {
+  if (predicate.kind === 'reference') return referenceSql(predicate, model, models, view)
   if ('predicates' in predicate) {
-    if (predicate.kind === 'not') return sql`NOT (${predicateSql(predicate.predicates[0], model, status)})`
-    const children = predicate.predicates.map(child => predicateSql(child, model, status))
+    if (predicate.kind === 'not') return sql`NOT (${predicateSql(predicate.predicates[0], model, status, models, view)})`
+    const children = predicate.predicates.map(child => predicateSql(child, model, status, models, view))
     if (children.length === 0) throw new OperationError('DATABASE_OPERATION_ERROR', `Empty ${predicate.kind.toUpperCase()} query group.`)
     return sql`(${sql.join(children, sql.raw(predicate.kind === 'and' ? ' AND ' : ' OR '))})`
   }

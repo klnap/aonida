@@ -29,6 +29,8 @@ export interface OperationContext {
     readonly superAdmin: boolean
     readonly models?: '*' | readonly string[]
     readonly locales?: '*' | readonly string[]
+    /** Legacy Secret Keys without field restrictions still respect model and locale scopes. */
+    readonly unrestrictedSecretFields?: true
   }
 }
 
@@ -78,10 +80,15 @@ export interface FieldCondition {
   readonly isNull?: boolean
 }
 
+export type ReferenceFilter =
+  | { readonly some: Where; readonly none?: never; readonly every?: never }
+  | { readonly none: Where; readonly some?: never; readonly every?: never }
+  | { readonly every: Where; readonly some?: never; readonly none?: never }
+
 export interface Where {
   readonly and?: readonly Where[]
   readonly or?: readonly Where[]
-  readonly [field: string]: FieldCondition | Where | readonly Where[] | undefined
+  readonly [field: string]: FieldCondition | ReferenceFilter | Where | readonly Where[] | undefined
 }
 
 export type TranslationFilter = 'missing' | 'exists' | 'published' | 'unpublished'

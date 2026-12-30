@@ -1,4 +1,13 @@
+import type { CompiledModel } from 'aonida/models/schema'
+import { isRoleQueryablePath, roleFieldScope } from './field-access.js'
 import type { FieldCondition, LocalDocument, OperationContext, Where } from '../content/types.js'
+
+// Human target filters inherit the model's field scope. Machine grants are already scoped.
+export function canQueryRecordField(model: CompiledModel, path: string, permissions: readonly string[],
+  reference: boolean, roleModels?: readonly CompiledModel[]): boolean {
+  const grants = roleModels ? roleFieldScope(model, roleModels, permissions) : permissions
+  return isRoleQueryablePath(model.id, model.fields, path, grants, reference)
+}
 
 export type RecordAccessOperation = 'read' | 'create' | 'update' | 'delete' | 'restore' | 'publish' | 'unpublish' | 'revision'
 
