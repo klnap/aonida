@@ -282,6 +282,54 @@ test('Dashboard editors share fenced leases across sessions and release after a 
   })
 }, 30000)
 
+test('a localized lease survives intermediate saves until its editor finishes', async () => {
+  const { FieldEditing } = await import('../src/dashboard/models/components/field-editing.js')
+  await scenario(async ({ dashboard, sql }) => {
+    const a = await dashboard(), b = await dashboard()
+    const created = await create(a)
+    const localized = await a.createLocale(model, created.id, {
+      locale: 'pl', expectedVersion: created.version, data: { name: 'Miasto', slug: 'miasto' },
+    })
+    const { id, version } = localized.document
+    const first = new FieldEditing(a, model, id, 'pl')
+    const second = new FieldEditing(b, model, id, 'pl')
+    try {
+      const edit = await first.proof([['name']])
+      const stored = () => sql`SELECT path, client_id::text AS client, fence::text AS proof
+        FROM public.field_leases WHERE model=${model} AND document_id=${id} ORDER BY path`
+      const key = JSON.stringify(['pl', 'name'])
+      expect(Object.keys(edit.fences)).toEqual([key])
+      const proof = edit.fences[key]
+      expect(proof).toBeTruthy()
+      expect(await stored()).toEqual([{ path: key, client: edit.clientId, proof }])
+
+      await expect(second.proof([['name']])).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      const firstSave = await a.updateDocument(model, id, { locale: 'pl', expectedVersion: version,
+        scope: 'localized', data: { name: 'Pierwszy zapis' }, edit })
+      expect(firstSave.document.name).toBe('Pierwszy zapis')
+      expect(await stored()).toEqual([{ path: key, client: edit.clientId, proof }])
+      await expect(second.proof([['name']])).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+
+      const secondSave = await a.updateDocument(model, id, { locale: 'pl', expectedVersion: firstSave.document.version,
+        scope: 'localized', data: { name: 'Drugi zapis' }, edit })
+      expect(secondSave.document.name).toBe('Drugi zapis')
+      expect(await stored()).toEqual([{ path: key, client: edit.clientId, proof }])
+      await expect(second.proof([['name']])).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+
+      await first.close()
+      expect(await stored()).toEqual([])
+      const fresh = new FieldEditing(b, model, id, 'pl')
+      try {
+        const acquired = await fresh.proof([['name']])
+        expect(Object.keys(acquired.fences)).toEqual([key])
+        expect(acquired.fences[key]).toBeTruthy()
+        expect(acquired.fences[key]).not.toBe(proof)
+        expect(await stored()).toEqual([{ path: key, client: acquired.clientId, proof: acquired.fences[key] }])
+      } finally { await fresh.close() }
+    } finally { await first.close(); await second.close() }
+  })
+}, 30000)
+
 test('coordination labels visible lease holders and omits fields outside current grants', async () => {
   await scenario(async ({ dashboard, request, anonymous, deliveries, login, password }) => {
     const owner = await dashboard()
