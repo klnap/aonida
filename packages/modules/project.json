@@ -1,6 +1,12 @@
 {
   "tags": ["type:package"],
   "targets": {
+    "build": {
+      "dependsOn": [
+        { "target": "build:contracts", "projects": ["aonida"] },
+        { "target": "build", "projects": ["@aonida/storage-local"] }
+      ]
+    },
     "lint": {},
     "test:auth": {
       "command": "bun run vp test --config coverage.config.ts --maxWorkers=2 --exclude \"**/*.integration.test.ts\" packages/modules/auth/"
