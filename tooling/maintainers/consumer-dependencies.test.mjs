@@ -73,8 +73,18 @@ test('blocks a known high nested version and reports only its affected path', ()
     const result = npmAudit(graph, { domutils: knownAdvisories.map(item => advisory(item.advisory)) })
     expect(result.decision).toBe('blocked')
     expect(result.findings).toHaveLength(2)
-    expect(result.findings.every(item => item.paths.length === 1 && item.paths[0].endsWith('/node_modules/domutils'))).toBe(true)
-    expect(result.findings.every(item => Array.isArray(item.versions) && item.versions.length === 1)).toBe(true)
+    expect(result.findings.map(({ versions, paths, roles }) => ({ versions, paths, roles }))).toEqual([
+      {
+        versions: ['3.2.2'],
+        paths: ['node_modules/react-email/node_modules/@react-email/render/node_modules/html-to-text/node_modules/htmlparser2/node_modules/domutils'],
+        roles: ['runtime'],
+      },
+      {
+        versions: ['3.2.2'],
+        paths: ['node_modules/react-email/node_modules/@react-email/render/node_modules/html-to-text/node_modules/htmlparser2/node_modules/domutils'],
+        roles: ['runtime'],
+      },
+    ])
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
