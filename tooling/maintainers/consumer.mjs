@@ -424,8 +424,54 @@ createClient({})
         Boolean(JSON.parse(error.stdout).diagnostic.code),
     )
     await writeFile(config, source)
+    const appInfoStarted = process.hrtime.bigint()
     const result = await run(cli, ['app:info', '--json'], options)
     const info = JSON.parse(result.stdout)
+    const smallFull = {
+      value: info,
+      bytes: Buffer.byteLength(result.stdout),
+      elapsedMs: Number(process.hrtime.bigint() - appInfoStarted) / 1e6,
+    }
+    if (manager === 'bun') {
+      const measureAppInfo = async (args) => {
+        const started = process.hrtime.bigint()
+        const output = await run(cli, args, { ...options, maxBuffer: 16 * 1024 * 1024 })
+        return {
+          value: JSON.parse(output.stdout),
+          bytes: Buffer.byteLength(output.stdout),
+          elapsedMs: Number(process.hrtime.bigint() - started) / 1e6,
+        }
+      }
+      const smallCompact = await measureAppInfo(['app:info', '--only', 'modules', '--json'])
+      const registration = (full, compact) => {
+        assert.deepEqual(compact.value, {
+          version: full.value.version,
+          kind: 'module-registration',
+          formatVersion: 1,
+          modules: full.value.modules,
+        })
+        assert.ok(compact.bytes < 1024 * 1024)
+        return { fullBytes: full.bytes, compactBytes: compact.bytes, fullMs: full.elapsedMs, compactMs: compact.elapsedMs }
+      }
+      const measurements = { small: registration(smallFull, smallCompact) }
+      const scaled = `import { Config, Model, Module } from 'aonida'
+import { text } from 'aonida/fields'
+const unrelated = Array.from({ length: 1000 }, (_, i) => Model({
+  name: 'record' + String.fromCharCode(97 + Math.floor(i / 676), 97 + Math.floor(i / 26) % 26, 97 + i % 26),
+  schema: Object.fromEntries(Array.from({ length: 16 }, (_, field) => ['field' + field, text({ required: false })])),
+}))
+export default Config({ models: unrelated, modules: [Module({ name: 'blog' })] })
+`
+      await writeFile(config, scaled)
+      const largeFull = await measureAppInfo(['app:info', '--json'])
+      const largeCompact = await measureAppInfo(['app:info', '--only', 'modules', '--json'])
+      assert.equal(largeFull.value.models.length, 1000)
+      assert.deepEqual(largeCompact.value.modules, ['blog'])
+      measurements.large = registration(largeFull, largeCompact)
+      assert.equal(largeCompact.bytes, smallCompact.bytes)
+      console.log(JSON.stringify({ kind: 'packed-app-info-registration-measurement', version, manager, measurements }))
+      await writeFile(config, source)
+    }
     assert.equal(info.version, version)
     assert.deepEqual(info.models, ['article', 'author', 'category'])
     assert.deepEqual(info.modules, ['blog'])

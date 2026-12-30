@@ -41,13 +41,14 @@ const commands = [
   'docs search <term>  Search installed guidance.',
   'docs route "<task>" [paths...] [--expand=id]  Route application work offline.',
   'examples search <term>  Search public examples.',
-  'app:info            Inspect configured models, modules, and provider capabilities.',
+  'app:info            Inspect declarations and providers. Use --only modules --json for registration.',
   'model:create <name> [--apply revision]  Preview or create a model.',
   'module:create <name> [--move model] [--apply revision]  Preview or create a module.',
   'seed [--list] | seed <name> --plan [--seed integer]  List or preview local fixture scenarios without writing.',
   'models              List compiled models.',
   'models:list         Alias for models.',
   'models:inspect <model> [--field path|--storage|--indexes|--relationships|--encryption|--database]  Inspect compiled storage.',
+  'app:contract <model> [--baseline file]  Snapshot or compare public query capabilities offline.',
   'models:audit        Check all configured models against PostgreSQL.',
   'migration:adopt <module> [--dry-run|--baseline]  Transfer reviewed application storage.',
   'migration:review [baseline.json] [--database]  Compare schema impact without applying migrations.',
@@ -86,7 +87,7 @@ const reloadFacades = 76
 const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
 const offlineCommands = ['capabilities', 'components', 'docs', 'examples']
-const jsonCommands = new Set([...offlineCommands, 'seed', 'model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
+const jsonCommands = new Set([...offlineCommands, 'seed', 'model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'app:contract', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
 const jsonOutput = !watchWorker && argv[0] !== 'management' && (checkingTypes || Boolean(suggestedCommand) || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
 const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
@@ -174,7 +175,7 @@ async function run(): Promise<number> {
   const localPreview = command === 'dev' && argument === '--built'
   const unnamedReview = command === 'migration:create' && argument === '--baseline' && extra.length === 1 && !!extra[0]
   if (!unnamedReview && (command === 'migration:create' || command === 'types:generate') && argument?.startsWith('-')) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
-  const acceptsArgument = command === 'auth:reset-password' || command === 'references:reindex' || command === 'migration:create' || command === 'migration:recover' || command === 'types:generate' || command === 'jobs:process' || localPreview
+  const acceptsArgument = command === 'auth:reset-password' || command === 'references:reindex' || command === 'app:contract' || command === 'migration:create' || command === 'migration:recover' || command === 'types:generate' || command === 'jobs:process' || localPreview
   const searchModel = command === 'search:reindex' && extra.length === 1 && argument === '--model' ? extra[0] : undefined
   if ((command === 'search:status' && (argument || extra.length)) || (command === 'search:reindex' && ((argument !== undefined || extra.length) && !searchModel))) {
     throw commandFailure('Use search:status or search:reindex [--model model-id].')
@@ -187,6 +188,7 @@ async function run(): Promise<number> {
   if (maintenance ? !argument || (command === 'encryption:convert' ?
       !extra[0] || !['protect','disclose'].includes(extra[1] ?? '') || extra.length > 3 || extra.length === 3 && extra[2] !== '--apply' :
       extra.length > 0 && (command !== 'encryption:rotate' || extra.length !== 1 || extra[0] !== '--apply')) :
+      command === 'app:info' ? args.length > 1 && (!jsonOutput || argument !== '--only' || extra.length !== 1 || extra[0] !== 'modules') :
       command === 'models:inspect' ? !argument || !fieldPath && (extra.length > 1 || extra.length === 1 && !['--storage','--encryption','--indexes','--relationships','--database'].includes(extra[0]!)) :
       command === 'migration:review' ? argument?.startsWith('-') || extra.length > 1 || extra.length === 1 && extra[0] !== '--database' :
       command === 'migration:adopt' ? !argument || extra.length > 1 || extra.length === 1 && !['--dry-run','--baseline'].includes(extra[0]!) :
@@ -194,6 +196,7 @@ async function run(): Promise<number> {
       moduleName || impactFile ? false :
       command === 'migration:rollback' ? (!argument || extra.length !== 1) :
       command === 'search:reindex' ? false :
+      command === 'app:contract' ? !argument || extra.length > 2 || extra.length === 1 || extra.length === 2 && extra[0] !== '--baseline' :
         (extra.length || argument && !acceptsArgument)) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
   if (command === 'dev' && process.env.NODE_ENV === 'production') throw commandFailure('aonida dev requires a development environment.')
   const sourceRuntime = 'Run bun run aonida <command> from the project root for app.config.ts and its source imports. Use node node_modules/.bin/aonida start after bun run build.'
@@ -205,7 +208,7 @@ async function run(): Promise<number> {
   }
   const original = checkingTypes && argument ? await inspectArtifact(resolve(root, argument)) : undefined
   const { Config, migrationOptions, requireProductionLogin } = await import('./application/config.js')
-  const [{ compileAppSchema }, { generateContentTypes }, { migrate, postgres }] = await Promise.all([
+  const [{ compileAppSchema, publicQuerySchema }, { generateContentTypes }, { migrate, postgres }] = await Promise.all([
     import('aonida/internal'),
     import('./typegen/typegen.js'),
     import('aonida/database/postgres'),
@@ -222,7 +225,8 @@ async function run(): Promise<number> {
   if (mapped && typeof Bun === 'undefined') throw commandFailure(sourceRuntime)
   const bindings = generating || mapped ? await import('./application/generate-facades.js') : undefined
   const imports = mapped ? await (await import('./application/facade-imports.js')).facadeImports(root, filename) : []
-  if (checkingTypes && imports.length) throw commandFailure('Cannot check types: configuration requires temporary facade bindings.')
+  if ((checkingTypes || command === 'app:contract') && imports.length)
+    throw commandFailure(`Cannot ${checkingTypes ? 'check types' : 'inspect the public contract'}: configuration requires temporary facade bindings.`)
   const restore = bindings && imports.length ? await bindings.linkFacades(root, imports) : undefined
   let changed = false
   const config = await (async () => {
@@ -387,6 +391,15 @@ async function run(): Promise<number> {
   }
   if (command === 'app:info') {
     const schema = compileAppSchema(config)
+    const modules = activeModules.map(module => module.name).sort()
+    if (argument === '--only') {
+      const snapshot = { version: await installedVersion(), formatVersion: 1, kind: 'module-registration', modules }
+      // Include the line terminator in the offline reader's byte budget. Never truncate names.
+      if (Buffer.byteLength(JSON.stringify(snapshot)) + 1 > 1024 * 1024)
+        throw commandFailure('Module registration exceeds the 1 MiB snapshot limit.')
+      present(snapshot, 'Module registration')
+      return 0
+    }
     const email = config.providers?.email
     const emailAdapter = email ? ('send' in email ? email : email.adapter) : undefined
     const storageProviders = storageInventory(config.providers?.storage)
@@ -401,7 +414,7 @@ async function run(): Promise<number> {
       dependencies: activeModules.map(module => ({ name: module.name, required: module.modules?.required ?? [], optional: module.modules?.optional ?? [] })),
       checks: [...authChecks, ...moduleDependencyChecks(diagnosticModules), ...declaredStorageChecks(storageProviders)],
       owners: schema.owners?.map(entry => entry.owner) ?? [],
-      modules: activeModules.map(module => module.name).sort(),
+      modules,
       eventSchemas: activeModules.flatMap(module => (module.events ?? []).map(event => ({
         module: module.name, name: event.name, durable: event.durable === true, payload: describeParser(event.schema, 'input'),
       }))),
@@ -431,6 +444,31 @@ async function run(): Promise<number> {
       },
     }, 'Application')
     return 0
+  }
+
+  if (command === 'app:contract') {
+    if (!argument || extra.length > 2 || extra.length === 1 || extra.length === 2 && extra[0] !== '--baseline')
+      throw commandFailure('Use app:contract <model> [--baseline file].')
+    const schema = compileAppSchema(config)
+    const projectManifest = JSON.parse(await readFile(manifest, 'utf8')) as { name?: unknown }
+    if (typeof projectManifest.name !== 'string' || !projectManifest.name.trim()) throw commandFailure('Project package.json must declare a name for contract identity.')
+    const { createPublicContractBaseline, comparePublicContracts, parsePublicContractBaseline, renderPublicContractReport } =
+      await import('./application/public-contract.js')
+    const candidate = createPublicContractBaseline({ project: projectManifest.name, frameworkVersion: await installedVersion(), model: argument,
+      schema: publicQuerySchema(schema, Boolean(config.contentAPI?.cursorSecret)) })
+    if (!extra.length) {
+      if (jsonOutput) present(candidate, 'Public contract baseline')
+      else console.log(`Public contract baseline for ${candidate.model} (${candidate.capabilities.length} public fields). Save the JSON with --json to compare it later.`)
+      return 0
+    }
+    const baselinePath = extra[1]!
+    const baselineInfo = await stat(baselinePath).catch(() => undefined)
+    if (!baselineInfo?.isFile() || baselineInfo.size > 128 * 1024) throw commandFailure('Baseline must be a readable JSON file no larger than 128 KiB.')
+    const baseline = parsePublicContractBaseline(await readFile(baselinePath, 'utf8'))
+    const report = comparePublicContracts(baseline, candidate)
+    if (jsonOutput) present(report, 'Public contract comparison')
+    else console.log(renderPublicContractReport(report))
+    return report.changes.some(change => change.change === 'breaking' || change.change === 'unknown') ? 1 : 0
   }
 
   if (command === 'references:reindex') {
@@ -1010,7 +1048,7 @@ try {
   const modelInspection = command === 'models:inspect' || command === 'models' || command === 'models:audit'
   const help = argument === '--help' || argument === '-h'
   const isolated = (modelInspection || command === 'doctor') && (jsonOutput || !help) ||
-    jsonOutput && ['config:validate', 'app:info', 'migration:status', 'migration:adopt', 'migration:review'].includes(command ?? '')
+    jsonOutput && ['config:validate', 'app:info', 'app:contract', 'migration:status', 'migration:adopt', 'migration:review'].includes(command ?? '')
   const exitCode = isolated && !resultFile ? await isolatedInspection() : await run()
   // Bun's watch loop remains active after the application has closed its resources.
   if (watchWorker) process.exit(exitCode)
