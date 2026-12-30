@@ -1,8 +1,16 @@
-import { readFile } from 'node:fs/promises'
+import { lstat, readFile } from 'node:fs/promises'
 import { catalogue } from './offline-catalogue.js'
 
 interface GuideImport { entry: string; symbol: string; local: string; typeOnly: boolean; line: number }
-interface Guide { name: string; headings: string[]; imports: GuideImport[] }
+interface Guide { name: string; headings: string[]; imports: GuideImport[]; sha256?: string }
+export async function installedIndex(version: string | null, file = new URL('./guidance.json', import.meta.url)) {
+  if (!version || !(await lstat(file)).isFile()) return
+  const index: { formatVersion: number; version: string; documents: Guide[]; developmentSkillSha256?: string; catalogueSha256?: string } = JSON.parse(await readFile(file, 'utf8'))
+  if (index.formatVersion === 2 && index.version === version && Array.isArray(index.documents) &&
+    index.documents.every(doc => typeof doc?.name === 'string' && Array.isArray(doc.headings) &&
+      Array.isArray(doc.imports) && doc.imports.every(item => typeof item?.typeOnly === 'boolean')))
+    return index
+}
 interface Result { id: string; title: string; guidance: string; summary: string; example?: string; source?: GuideImport; availability?: { installed: boolean; registration: string; readiness: string; reason: string } }
 
 async function registeredModules(version: string | null) {
@@ -16,6 +24,10 @@ async function registeredModules(version: string | null) {
   }
   const info = JSON.parse(payload)
   if (typeof info?.version !== 'string' || !Array.isArray(info.modules) || !info.modules.every((name: unknown) => typeof name === 'string')) return null
+  if (info.kind !== undefined || info.formatVersion !== undefined) {
+    if (info.kind !== 'module-registration' || info.formatVersion !== 1 ||
+        Object.keys(info).some(key => !['version', 'formatVersion', 'kind', 'modules'].includes(key))) return null
+  }
   return info.version === version ? new Set<string>(info.modules) : 'version_mismatch'
 }
 
@@ -33,11 +45,11 @@ export async function discoverOffline(command: string, args: string[], version: 
   if (modules === 'version_mismatch') return report(modules)
   const results: Result[] = []
   if (import.meta.url.endsWith('.js')) {
-    const index: { formatVersion: number; version: string; documents: Guide[] } = JSON.parse(await readFile(new URL('./guidance.json', import.meta.url), 'utf8'))
-    if (index.formatVersion !== 2 || index.version !== version) return report('version_mismatch')
+    const documents = (await installedIndex(version))?.documents
+    if (!documents) return report('version_mismatch')
     if (command === 'docs') {
       const seen = new Set<string>()
-      for (const { name, headings, imports } of index.documents) for (const source of imports) {
+      for (const { name, headings, imports } of documents) for (const source of imports) {
         const { entry, symbol, local, typeOnly } = source
         if (symbol.toLowerCase() !== query && local.toLowerCase() !== query) continue
         const id = entry + '#' + symbol + (local === symbol ? '' : ':' + local)
@@ -48,7 +60,7 @@ export async function discoverOffline(command: string, args: string[], version: 
           summary: headings[0] ?? name, example: `import ${typeOnly ? 'type ' : ''}{ ${binding} } from '${entry}'` })
       }
     }
-    if (command === 'docs') for (const { name, headings } of index.documents) {
+    if (command === 'docs') for (const { name, headings } of documents) {
       const match = headings.find(heading => heading.toLowerCase().includes(query))
       if (match || name.includes(query)) results.push({ id: name, title: headings[0] ?? name, guidance: 'dist/docs/' + name, summary: match ?? '' })
     }
@@ -59,6 +71,7 @@ export async function discoverOffline(command: string, args: string[], version: 
     const missing = entry.modules.filter(name => !modules?.has(name))
     const registration = !entry.modules.length ? 'not_required' : !modules ? 'unknown' : missing.length ? 'disabled' : 'registered'
     const availability = { installed: true, registration, readiness: 'unknown',
+      ...(modules && { evidence: 'unverified_snapshot', contribution: 'unknown' }),
       reason: registration === 'disabled' ? 'Enable required modules: ' + missing.join(', ') : 'Use app:info for declarations and doctor for readiness.' }
     results.push({ ...entry, availability })
   }

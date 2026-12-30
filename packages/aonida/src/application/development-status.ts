@@ -73,7 +73,9 @@ export async function recordDevelopment(attempt: DevelopmentAttempt, root?: stri
     if (attempt.revision !== undefined && previousRevision !== undefined && attempt.revision < previousRevision) return
     const recovered = previous.status === 'failed' || previous.status === 'starting' && previous.recovering
     const { diagnostic, ...state } = attempt
-    await writeFile(temp, JSON.stringify({ ...state, dependencyChain: dependencyPath(state.code, diagnostic?.dependencyChain), pid: Number(process.env.AONIDA_DEV_SUPERVISOR ?? process.pid), time: Date.now(), recovering: recovered }),
+    await writeFile(temp, JSON.stringify({ ...state, dependencyChain: dependencyPath(state.code, diagnostic?.dependencyChain),
+      location: state.code ? sourcePosition(diagnostic?.location) : undefined,
+      pid: Number(process.env.AONIDA_DEV_SUPERVISOR ?? process.pid), time: Date.now(), recovering: recovered }),
       { flag: 'wx', mode: 0o600 })
     await rename(temp, filename)
   } catch {
@@ -91,7 +93,7 @@ export async function developmentStatus(root?: string) {
     const info = await lstat(filename)
     if (!info.isFile() || info.size > 4096 || (info.mode & 0o077) !== 0 ||
         (process.getuid && info.uid !== process.getuid())) return unavailable
-    const { phase, code, pid, time, recovering, revision, activeRevision, workerPid, dependencyChain } = JSON.parse(await readFile(filename, 'utf8'))
+    const { phase, code, pid, time, recovering, revision, activeRevision, workerPid, dependencyChain, location } = JSON.parse(await readFile(filename, 'utf8'))
     if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(time) || time > Date.now() ||
         !['configuration', 'startup', 'dashboard', 'ready'].includes(phase) ||
         code !== undefined && (typeof code !== 'string' || !/^[A-Z][A-Z0-9_]{0,79}$/.test(code))) return unavailable
@@ -107,12 +109,24 @@ export async function developmentStatus(root?: string) {
       }
     }
     const status = code ? 'failed' : phase !== 'ready' ? 'starting' : recovering ? 'resolved' : 'current'
-    const diagnostic = startupDiagnostic(code, phase, dependencyChain)
+    const failure = startupDiagnostic(code, phase, dependencyChain)
+    const position = sourcePosition(location)
+    const diagnostic = failure && position ? { ...failure, location: position } : failure
     return { status, phase, time, recovering: recovering === true, ...(code ? { code } : {}), ...(diagnostic ? { diagnostic } : {}),
       ...(revision === undefined ? {} : { revision }),
       ...(activeRevision === undefined ? {} : { activeRevision, workerPid }),
       runtime: activeRevision !== undefined || status === 'current' || status === 'resolved' ? 'last_started' : 'unknown' }
   } catch { return unavailable }
+}
+
+function sourcePosition(value: unknown): DiagnosticCheck['location'] {
+  if (!value || typeof value !== 'object' || !('file' in value && 'line' in value && 'column' in value)) return
+  const { file, line, column } = value
+  if (typeof file !== 'string' || file.startsWith('/') || !/^[\w./ -]{1,240}\.[cm]?[jt]sx?$/.test(file) ||
+      /(^|\/)(\.\.|node_modules|\.aonida)\//.test(file) ||
+      typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1 ||
+      typeof column !== 'number' || !Number.isSafeInteger(column) || column < 1) return
+  return { file, line, column }
 }
 
 function dependencyPath(code: string | undefined, value: unknown): string[] | undefined {

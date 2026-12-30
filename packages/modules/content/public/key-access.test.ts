@@ -2,21 +2,22 @@ import { describe, expect, test } from 'vite-plus/test'
 import type { CompiledField, CompiledSchema } from "aonida/models/schema"
 import { createContentAPI } from './index.js'
 import { ContentError } from './types.js'
-import type { ContentExecutionContext, ContentQueryRequest } from './types.js'
+import type { ContentExecutionContext, ContentFieldAccess, ContentQueryRequest } from './types.js'
 
-const field = (name: string, access: { public: boolean; filter?: readonly string[]; sort?: boolean; search?: boolean }): CompiledField => ({
+const field = (name: string, access: ContentFieldAccess): CompiledField => ({
   name, path: name, type: 'text', dataType: 'string', localized: false, required: false, unique: false, trackChanges: true,
   content: access,
 })
+const lifecycle = { drafts: { autosave: false }, revisions: false } as const
 const schema: CompiledSchema = { version: 1, models: [
-  { id: 'articles', singleton: false, publishing: true, contentPublic: true, localization: 'none', fields: [
+  { id: 'articles', idPrefix: 'art', lifecycle, singleton: false, publishing: true, contentPublic: true, localization: 'none', fields: [
     field('title', { public: true, filter: ['equals'], sort: true, search: true }),
     field('summary', { public: true, filter: ['equals'], sort: true, search: true }),
     field('internalNote', { public: false }),
   ] },
-  { id: 'privateRecords', singleton: false, publishing: true, contentPublic: false, localization: 'none', fields: [field('title', { public: true })] },
+  { id: 'privateRecords', idPrefix: 'prv', lifecycle, singleton: false, publishing: true, contentPublic: false, localization: 'none', fields: [field('title', { public: true })] },
 ] }
-const keyGrant = [{ model: 'articles', locales: '*', operations: ['find'] as const, fields: [
+const keyGrant: ContentExecutionContext['publishableGrants'] = [{ model: 'articles', locales: '*', operations: ['find'], fields: [
   { path: 'title', read: true, filter: false, sort: false, search: false },
 ] }]
 

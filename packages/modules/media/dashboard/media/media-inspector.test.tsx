@@ -1,4 +1,7 @@
+// @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createRoot } from 'react-dom/client'
+import { flushSync } from 'react-dom'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test, vi } from 'vite-plus/test'
 import { mediaUsageKey } from 'aonida/dashboard/api/media-state.js'
@@ -7,6 +10,102 @@ import { MediaReferences } from './media-inspector.js'
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
+
+vi.mock('@tanstack/react-router', async importOriginal => ({
+  ...await importOriginal<typeof import('@tanstack/react-router')>(),
+  Link: ({ children, 'aria-label': label, hash, search }: React.ComponentProps<'a'> & {
+    hash: string; search: Record<string, string>
+  }) => <a href={`/?${new URLSearchParams(search)}#${hash}`} aria-label={label}>{children}</a>,
+}))
+
+test('usage links distinguish repeated occurrences by authorized path, locale and stage', () => {
+  const cache = new QueryClient()
+  const asset = { model: 'image', id: 'hero' }
+  const docs = ['en', 'pl'].flatMap(locale => ['a', 'b'].map(row => ({
+    occurrenceId: `${locale}-${row}`, model: 'article', id: 'item', title: 'Story',
+    path: `gallery[${row}].image`, locale, scope: 'working', poster: false,
+  })))
+  docs.push({ ...docs[0]!, occurrenceId: 'published-en-a', scope: 'published' })
+  cache.setQueryData([...mediaUsageKey, asset.model, asset.id, 1], {
+    ready: true, total: 5, documents: 1, working: 4, historical: 0, published: 1, posters: 0, docs,
+  })
+  const bootstrap = { models: [{ id: 'article', label: 'Article', fields: [
+    { name: 'gallery', type: 'array', localized: true, fields: [{ name: 'image', type: 'assetUsage' }] },
+  ] }] }
+  try {
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={cache}>
+        <MediaReferences asset={asset as never} client={{} as never} bootstrap={bootstrap as never} suspended={false} />
+      </QueryClientProvider>,
+    )
+    const links = new DOMParser().parseFromString(html, 'text/html').links
+    expect(links).toHaveLength(docs.length)
+    for (const [index, { locale, path, scope }] of docs.entries()) {
+      expect(html).toContain(`aria-label="Story · Article · ${locale.toUpperCase()} · media.scopes.${scope} · ${path}">Story</a>`)
+      const url = new URL(links[index]!.href)
+      expect(url.searchParams.get('locale')).toBe(locale)
+      expect(url.searchParams.get('stage')).toBe(scope === 'working' ? 'draft' : 'published')
+      const hash = new URLSearchParams(url.hash.slice(1))
+      expect(hash.get('field')).toBe(JSON.stringify([locale, 'gallery', index % 2 ? '@b' : '@a', 'image']))
+      expect(hash.get('media')).toBe(JSON.stringify(['image', 'hero', 'asset']))
+    }
+  } finally { cache.clear() }
+})
+
+test('Back from a document restores each nested asset’s usage page and authorized occurrence', async () => {
+  const cache = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+  const asset = { model: 'image', id: 'hero' }
+  const docs = ['a', 'b'].map(id => ({
+    occurrenceId: id, model: 'article', id: 'item', title: 'Story',
+    path: `body{${id}}`, locale: 'en', scope: 'working', poster: false,
+  }))
+  const nested = { model: 'video', id: 'clip' }
+  const bootstrap = { models: [{ id: 'article', fields: [{ name: 'body', type: 'richText' }] },
+    { id: 'video', upload: true, fields: [{ name: 'poster', type: 'assetUsage' }] }] }
+  const assetQuery = [...mediaUsageKey, asset.model, asset.id]
+  cache.setQueryData([...assetQuery, 1], { ready: true, total: 12, docs: [] })
+  cache.setQueryData([...assetQuery, 2], { ready: true, total: 12, docs: [docs[0],
+    { ...docs[1], ...nested, occurrenceId: 'clip-poster', path: 'poster', title: 'Clip' }] })
+  cache.setQueryData([...mediaUsageKey, nested.model, nested.id, 1], { ready: true, total: 2, docs })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const mount = (current = asset) => flushSync(() => root.render(<QueryClientProvider client={cache}>
+    <MediaReferences asset={current as never} client={{} as never} bootstrap={bootstrap as never} />
+  </QueryClientProvider>))
+  const leave = () => {
+    const link = host.querySelectorAll('a')[1]!
+    link.addEventListener('click', event => event.preventDefault())
+    link.click()
+    flushSync(() => root.render(null))
+  }
+  const previous = history.state
+  try {
+    history.replaceState({ __TSR_key: 'asset-entry' }, '')
+    mount()
+    flushSync(() => host.querySelector<HTMLButtonElement>('button:not(:disabled)')!.click())
+    await vi.waitFor(() => expect(host.querySelectorAll('a')).toHaveLength(2))
+    leave()
+    history.replaceState({ __TSR_key: 'clip-entry' }, '')
+    mount(nested)
+    leave()
+    mount(nested)
+    expect(document.activeElement?.getAttribute('aria-label')).toContain('body{b}')
+    flushSync(() => root.render(null))
+    history.replaceState({ __TSR_key: 'asset-entry' }, '')
+    mount()
+    expect(document.activeElement?.getAttribute('aria-label')).toContain('Clip ·')
+    leave()
+    cache.setQueryData([...assetQuery, 2], { ready: true, total: 11, docs: docs.slice(0, 1) })
+    mount()
+    expect(host.querySelectorAll('a')).toHaveLength(1)
+    expect(document.activeElement).toBe(document.body)
+  } finally {
+    root.unmount()
+    host.remove()
+    history.replaceState(previous, '')
+    cache.clear()
+  }
+})
 
 test('a denied usage refresh hides cached occurrence details and totals', async () => {
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } })

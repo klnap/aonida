@@ -246,6 +246,7 @@ test('media reads keep the recorded provider after the default changes across re
         { actor },
       )
       expect(migrated.status).toBe('migrated')
+      expect(nextBacking.calls.all.filter(call => call.method === 'put' && call.key === migrated.destinationKey)).toHaveLength(1)
       const [migratedRecord] =
         await sql`SELECT storage, object_key FROM public.media WHERE model = 'asset' AND id = ${id}`
       expect(migratedRecord).toEqual({
@@ -415,6 +416,36 @@ test('media reads keep the recorded provider after the default changes across re
       )
     } finally {
       await unavailable.close()
+    }
+
+    const replacementHost = await open(retryableNext, { original })
+    try {
+      const actor = await signIn(replacementHost)
+      const replacementKeyRecord = await sql`SELECT object_key FROM public.media WHERE model = 'asset' AND id = ${unmigratedId}`
+      const replacementKey = replacementKeyRecord[0]?.object_key
+      if (typeof replacementKey !== 'string') throw new Error('Missing current replacement object key.')
+      const replacementMetadata = await original.stat(replacementKey)
+      if (!replacementMetadata) throw new Error('Missing current replacement source metadata.')
+      const migratedReplacement = await replacementHost.app.media.migrateStorage({
+        model: 'asset', id: unmigratedId!, destination: 'storage-next',
+        sourceStorage: 'storage-original', sourceKey: replacementKey,
+        expectedSourceVersion: mediaSourceVersion(replacementMetadata),
+      }, { actor })
+      expect(migratedReplacement.status).toBe('migrated')
+      const currentReplacement = await replacementHost.app.media.get({ model: 'asset', id: unmigratedId! }, { actor })
+      expect(currentReplacement).not.toBeNull()
+      expect(Buffer.from(await new Response(currentReplacement!.body).arrayBuffer())).toEqual(
+        Buffer.from('concurrent replacement bytes'),
+      )
+      const retainedRevision = await replacementHost.app.media.get({
+        model: 'asset', id: unmigratedId!, sourceVersion: replacedSourceVersion!,
+      }, { actor })
+      expect(retainedRevision).not.toBeNull()
+      expect(Buffer.from(await new Response(retainedRevision!.body).arrayBuffer())).toEqual(
+        Buffer.from('unmigrated original bytes'),
+      )
+    } finally {
+      await replacementHost.close()
     }
   })
 }, 30_000)

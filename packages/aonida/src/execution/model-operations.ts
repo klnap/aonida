@@ -1,6 +1,7 @@
 import {
   applyLifecycleMetadata,
   assertExistingStructureIds,
+  preserveRevisionFields,
   assertNoGeneratedInput,
   assertReadonlyFields,
   cloneData,
@@ -46,7 +47,7 @@ import { inspectReferences, hasOpaqueReferences, referenceKey } from '../../../m
 import { documentTitle, indexedReferences, verifyReindexPage, inspectIncoming, integrityScanLimit, referenceIndexFingerprint, referenceIssues, referenceProjections, requireIntegrity } from '../../../modules/content/integrity.js'
 import type { Dependency } from '../../../modules/content/integrity.js'
 import type { ImpactInput, ImpactResult, IntegrityIssue, IntegrityTarget, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '../../../modules/content/integrity-types.js'
-import { ModelNotFoundError, OperationError, isValidOperationMessage } from "aonida/errors"
+import { ModelNotFoundError, OperationError, isOperationError, isValidOperationMessage } from "aonida/errors"
 import { createDocumentId, createLocalizedDocumentId, createOperationId, createOperationRecordId, isDocumentId } from 'aonida/models/identity'
 import type { CompiledField, CompiledModel, CompiledSchema } from "aonida/models/schema"
 import type { DatabaseAdapter, DatabaseOperations, DatabaseTransaction } from "aonida/database"
@@ -58,7 +59,7 @@ import type { RichTextFeatureRegistry } from '../../../modules/content/rich-text
 import { normalizePagination, pageMetadata } from '../models/pagination.js'
 import { checkPredicateInput, predicateFields } from '../models/predicate-input.js'
 import { measurementOutput, compileSort, compileReadWhere, compileWhere, includesMissingLocale, validateFindInput } from '../../../modules/content/query.js'
-import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
+import { canQueryRecordField, matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
 import { mergePublication } from '../../../modules/content/snapshot.js'
 import { enforceControlledWrite, isBusinessActivity } from '../../../modules/content/controlled.js'
 import { diffContent } from '../../../modules/content/diff.js'
@@ -107,6 +108,7 @@ type RunLocalTransaction = LocalAPI['transaction']
 
 type PublicSnapshot = ReadonlyMap<string | null, JsonValue>
 interface ModelOperationServices {
+  storedSourceVersion(provider: string, key: string): Promise<string | undefined>
   readonly trace?: import('../logging.js').Logger
   hookJobs(store: DatabaseTransaction['jobs'], after: AfterCommit[]): OperationHookContext['jobs']
   persistRedirects(db: DatabaseTransaction, model: string, transitions: readonly RedirectPathTransition[]): Promise<void>
@@ -642,7 +644,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const beforePublished = action === 'content.publish' || action === 'content.unpublish' ? await read(identity, 'published') : null
     const trackPublic = emitOutbox && db.outbox && model.contentPublic && (model.publishing
       ? action === 'content.publish' || action === 'content.unpublish'
-      : ['content.create', 'content.createLocale', 'content.update', 'content.delete', 'content.deleteLocale'].includes(action))
+      : ['content.create', 'content.createLocale', 'content.update', 'content.restoreRevision', 'content.delete', 'content.deleteLocale'].includes(action))
     const publicBefore = trackPublic ? await publicChanges().snapshot(db, model, identity) : undefined
     const result = await work(db, after, trackedInput)
     if (result === false) return result
@@ -661,7 +663,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       const old = new Set(analyze(model, before ? contentData(model, before) : {}).references.map(referenceKey))
       const next = analyze(model, contentData(model, afterDocument)).references.filter(ref => !old.has(referenceKey(ref)))
       if (next.length) {
-        await assertRelationshipTargetsVisible(db, next, context)
+        if (context.actor?.type === 'user') await assertRelationshipTargetsVisible(db, next, context, locale)
         await enforceReferences(db, model, resourceId, { references: next, unsupported: [] }, 'draft', locale)
       }
     }
@@ -783,6 +785,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     await validateCandidate(model, candidate, 'create', locale, undefined, validationRuntime(input.context))
     requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
     const id = 'id' in target ? target.id : createDocumentId(model.idPrefix)
+    if (model.publishing) await checkRevisionKeys(connection, model, id, locale, candidate, false, true)
     await connection.createDocument({ model: model.id, id, data: model.publishing ? {} : split.document })
     if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: model.publishing ? {} : localized })
     if (model.publishing || model.lifecycle.revisions) await recordRevision(connection, model, id, locale, 'create', 1, candidate, input.context?.operationId)
@@ -824,6 +827,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       throw new OperationError('INVALID_OPERATION', 'Enter localized content before starting a translation.', { errorReason: 'translationContentRequired' })
     }
     requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
+    if (model.publishing) await checkRevisionKeys(connection, model, input.id, locale, candidate, true, true)
     await connection.createLocalizedDocument({ model: model.id, parentId: input.id, id: createLocalizedDocumentId(), locale, data: model.publishing ? {} : split.locale })
     const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
     if (nextVersion !== undefined) await recordRevision(connection, model, input.id, locale, 'createLocale', nextVersion, candidate, input.context?.operationId)
@@ -899,6 +903,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     } else if (!model.upload) await connection.leases?.guard({ model: model.id, id: input.id }, paths)
     if (stale && paths?.some(path => !requested.includes(path))) await checkPaths(paths)
     if (isPatchNoop(currentData, materialized)) return composeDocument(model, current, version)
+    if (model.publishing) await checkRevisionKeys(connection, model, input.id, locale, candidate, scope === 'localized', true, currentData)
     if (Object.keys(split.locale).length && (!locale || !current.localeDocument)) throw new OperationError('OPERATION_NOT_FOUND', 'Create the translation before editing it.')
     const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version, ...(merge && paths && { paths }) })
     if ((model.publishing || model.lifecycle.revisions) && nextVersion !== undefined) {
@@ -1269,15 +1274,16 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     return composeDocument(model, reread, nextVersion)
   }
 
-  const restoreInternal = async (connection: DatabaseTransaction, after: AfterCommit[], input: RestoreRevisionInput): Promise<LocalDocument> => {
+  const prepareRestore = async (connection: DatabaseTransaction, input: RestoreRevisionInput, after?: AfterCommit[], lock = Boolean(after)) => {
     const model = requireHistory(input.model)
+    requireLifecycleAction(model, 'restore')
     assertTypeId(input.id, 'doc')
     assertRevisionId(input.revisionId)
     const locale = await resolveLocale(model, input.locale, connection)
-    const version = await lockVersion(connection, model.id, input.id, input.expectedVersion)
+    const locked = lock ? await lockVersion(connection, model.id, input.id, input.expectedVersion) : undefined
     const revision = await authorizedRevision(connection, model, input)
     if (!revision) throw new OperationError('REVISION_NOT_FOUND', `Revision "${input.revisionId}" does not belong to "${input.model}/${input.id}".`)
-    if (revision.locale && revision.locale !== locale) throw new OperationError('INVALID_REVISION', `Revision "${revision.id}" belongs to locale "${revision.locale}", not "${locale}".`, { errorReason: 'revisionLocaleMismatch' })
+    if (revision.locale !== locale) throw new OperationError('INVALID_REVISION', 'Revision does not belong to the selected locale.', { errorReason: 'revisionLocaleMismatch' })
     const isLocale = model.localization !== 'none' && Boolean(locale)
     const current: StoredDocumentResult | null = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale, stage: 'draft' })
@@ -1285,44 +1291,204 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (!current || (locale && !current.localeDocument)) throw new OperationError('OPERATION_NOT_FOUND', 'The selected working document does not exist.')
     const currentRecord = contentData(model, composeDocument(model, current))
     requireRecordAccess(model, 'restore', input.context, currentRecord, undefined, locale)
+    requireUpdateRecordAccess(model, input.context, currentRecord, currentRecord, locale)
+    const version = locked ?? current.document.version
+    if (!version || version !== input.expectedVersion) throw new OperationError('CONCURRENCY_CONFLICT', 'Reload the document before restoring.')
+    if (revision.version > version) throw new OperationError('INVALID_REVISION', 'Revision is newer than the current document.')
     // A snapshot predating a field leaves that current value intact. An explicitly
     // stored null or empty list in the snapshot still replaces the current value.
-    splitAndValidateDocument(model.fields, revision.snapshot, {
-      complete: false, defaults: false, allowGenerated: true, richText, validateCustomField, normalizeRichTextIds: false, normalizeRichTextAnchors: true,
-    })
-    const recorded = isLocale && !input.includeShared ? projectFieldScope(model.fields, revision.snapshot, 'localized') : revision.snapshot
-    const selected = model.publishing ? recorded : await runHooks(after, model.id, 'update', 'before', {
+    const localizedOnly = isLocale && !input.includeShared
+    const validation = {
+      defaults: false, allowGenerated: true, richText, validateCustomField, requireRowIds: true,
+      normalizeRichTextIds: false, normalizeRichTextAnchors: true,
+      ...(localizedOnly ? { scopes: ['localized'] as const } : {}),
+    }
+    const recordedFields = { ...structuredClone(revision.snapshot) }
+    if (input.keepCurrent !== undefined && (!Array.isArray(input.keepCurrent) || input.keepCurrent.some(name => typeof name !== 'string')) ||
+        input.replacements !== undefined && !isRecord(input.replacements))
+      throw new OperationError('INVALID_REVISION', 'Invalid revision restore options.')
+    for (const name of input.keepCurrent ?? []) {
+      if (input.replacements && Object.hasOwn(input.replacements, name))
+        throw new OperationError('INVALID_REVISION', 'A field cannot be kept and replaced in the same restore.')
+      if (!Object.hasOwn(recordedFields, name)) throw new OperationError('INVALID_REVISION', 'Select a field from this revision.')
+      delete recordedFields[name]
+    }
+    if (input.replacements) {
+      assertNoGeneratedInput(model.fields, input.replacements)
+      if (localizedOnly) assertInputScope(model.fields, input.replacements, 'localized')
+      assertExistingStructureIds(model.fields, input.replacements, recordedFields, model.id)
+    }
+    const resolved = mergeFieldInput(model.fields, recordedFields, structuredClone(input.replacements ?? {}))
+    preserveRevisionFields(model.fields, resolved, currentRecord)
+    splitAndValidateDocument(model.fields, resolved, { ...validation, complete: false })
+    const recorded = localizedOnly ? projectFieldScope(model.fields, resolved, 'localized') : resolved
+    const selected = !after ? recorded : await runHooks(after, model.id, 'update', 'before', {
       operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), data: recorded,
     }, connection)
-    if (!model.publishing) {
-      if (isLocale && !input.includeShared) assertInputScope(model.fields, selected, 'localized')
-      assertReadonlyFields(model.fields, selected, currentRecord)
-    }
-    const generatedSource = await withGenerated(model, mergeFieldInput(model.fields, currentRecord, selected), locale, connection, isLocale && !input.includeShared ? 'localized' : undefined, input.context)
+    if (localizedOnly) assertInputScope(model.fields, selected, 'localized')
+    assertReadonlyFields(model.fields, selected, currentRecord)
+    const generatedSource = await withGenerated(model, mergeFieldInput(model.fields, currentRecord, selected), locale, connection, localizedOnly ? 'localized' : undefined, input.context)
     const restored = { ...selected }
-    mergeGenerated(model.fields, restored, generatedSource, isLocale && !input.includeShared ? 'localized' : undefined)
-    const restoredData = isLocale && !input.includeShared ? mergeFieldInput(model.fields, currentRecord, restored) : restored
-    const restoredSplit = splitAndValidateDocument(model.fields, restoredData, { complete: false, defaults: false, allowGenerated: true, richText, validateCustomField, normalizeRichTextIds: false, normalizeRichTextAnchors: true })
-    requireUpdateRecordAccess(model, input.context, currentRecord, mergeRecordPatch(currentRecord, restoredData), locale)
+    mergeGenerated(model.fields, restored, generatedSource, localizedOnly ? 'localized' : undefined)
+    const restoredData = mergeFieldInput(model.fields, currentRecord, restored)
+    const restoredSplit = splitAndValidateDocument(model.fields, restoredData, { ...validation, complete: true, publication: true, respectConditions: true })
     const restoredCandidate = mergeFieldInput(model.fields, currentRecord, mergeFieldData(model.fields, restoredSplit.document, restoredSplit.locale))
+    if (input.keepCurrent?.some(name => !equalContent(currentRecord[name], restoredCandidate[name])))
+      throw new OperationError('IMPACT_CHANGED', 'A field selected to keep changed during restore.')
+    requireUpdateRecordAccess(model, input.context, currentRecord, restoredCandidate, locale)
     assertImmutable(model.fields, currentRecord, restoredCandidate)
     await validateCandidate(model, restoredCandidate, 'restore', locale, currentRecord, validationRuntime(input.context))
-    await enforceReferences(connection, model, input.id, analyze(model, restoredData), 'draft', locale)
+    const before = composeDocument(model, current)
+    enforceControlledWrite(model, input, before, { ...before, ...restoredCandidate }, false)
+    await validateNativeUserReferences(model.fields, currentRecord, restoredCandidate, connection)
+    const sources = new Map<string, string>()
+    const storedVersions = new Map<string, string | undefined>()
+    const historicalMedia = new Set(analyze(model, revision.snapshot).references.filter(ref => ref.kind === 'media').map(referenceKey))
+    const dependencies: string[] = []
+    const checked = new Map<string, boolean>()
+    for (const scope of ['shared', 'localized'] as const) {
+      if (scope === 'shared' ? localizedOnly : !locale) continue
+      const references = analyze(model, scope === 'shared' ? restoredSplit.document : restoredSplit.locale)
+      if (input.context) await assertRelationshipTargetsVisible(connection, references.references, input.context, locale)
+      const issues = await referenceIssues(connection, schema, model, input.id, references, {
+        stage: 'draft', lock, requireMedia: true, scope, ...(locale ? { locale } : {}),
+        async verifyMedia(ref, object) {
+          const key = JSON.stringify([object.storage, object.objectKey])
+          if (!storedVersions.has(key)) {
+            const version = await services?.storedSourceVersion(object.storage, object.objectKey).catch(() => undefined)
+            storedVersions.set(key, version)
+          }
+          const version = storedVersions.get(key)
+          if (!version || object.file?.inspection && object.file.inspection.sourceVersion !== version) return false
+          sources.set(referenceKey(ref), version)
+          return true
+        },
+      })
+      // Older usage snapshots contain only logical asset IDs. A replaced source is ambiguous.
+      for (const ref of references.references) {
+        dependencies.push(JSON.stringify([scope, referenceKey(ref), sources.get(referenceKey(ref))]))
+        if (!historicalMedia.has(referenceKey(ref)) || !connection.media || !sources.has(referenceKey(ref)) ||
+            input.keepCurrent?.includes(ref.path.split(/[.[{]/)[0]!)) continue
+        const key = `${ref.model}/${ref.id}`
+        if (!checked.has(key)) checked.set(key, (await connection.media.retainedSources({ model: ref.model, id: ref.id })).length > 0)
+        if (checked.get(key)) issues.push({ documentId: input.id, field: ref.path, scope,
+          ...(scope === 'localized' && locale ? { locale } : {}), code: 'MEDIA_UNAVAILABLE',
+          message: 'The historical file version cannot be verified. Keep the current field or choose another file.' })
+      }
+      if (issues.length) throw new OperationError('RELATIONSHIP_CONFLICT', issues[0]!.message, { issues, errorReason: 'referenceIntegrityBlocked' })
+    }
+    await checkRevisionKeys(connection, model, input.id, locale, restoredCandidate, localizedOnly, lock)
+    // Compiled conditional requirements and resolvers are non-enumerable, including in block children.
+    const constraints = JSON.stringify([model.localization, model.fields, model.indexes], (_key, value) => {
+      if (typeof value === 'function') return String(value)
+      if (value && typeof value === 'object' && Object.hasOwn(value, 'dataType') && Object.hasOwn(value, 'path')) {
+        const field: CompiledField = value
+        return { ...field, requiredWhen: field.requiredWhen, resolveOptions: field.resolveOptions, normalize: field.normalize }
+      }
+      return value
+    })
+    const impactToken = createHash('sha256').update(JSON.stringify([model.id, input.id, revision.id, version, locale,
+      localizedOnly, model.publishing, constraints, restoredCandidate, [...sources]])).digest('hex')
+    if (input.impactToken !== undefined && input.impactToken !== impactToken)
+      throw new OperationError('IMPACT_CHANGED', 'Review the revised restore before confirming.')
+    return { model, locale, version, current, currentRecord, restoredSplit, restoredCandidate, impactToken, dependencies }
+  }
+
+  async function checkRevisionKeys(connection: DatabaseTransaction, model: CompiledModel, id: string, locale: string | undefined,
+    candidate: Readonly<Record<string, JsonValue>>, localizedOnly: boolean, lock: boolean, previous?: Readonly<Record<string, JsonValue>>) {
+    const fields = flattenFields(model.fields)
+    const keys: { fields: readonly string[]; localized: boolean; where?: { field: string; exists: boolean } }[] = [
+      ...fields.filter(field => field.unique).map(field => ({ fields: [field.path], localized: field.localized })),
+      ...(model.indexes ?? []).filter(index => index.unique),
+    ]
+    for (const key of keys) {
+      if (localizedOnly && !key.localized || key.localized && !locale) continue
+      if (key.where && (getPath(candidate, key.where.field.split('.')) != null) !== key.where.exists) continue
+      if (previous && [...key.fields, ...(key.where ? [key.where.field] : [])].every(path =>
+        equalContent(getPath(candidate, path.split('.')), getPath(previous, path.split('.'))))) continue
+      const conditions = key.fields.flatMap(path => {
+        const value = getPath(candidate, path.split('.'))
+        return value == null ? [] : [{ [path]: { eq: value } }]
+      })
+      if (conditions.length !== key.fields.length) continue
+      if (lock && model.publishing) await connection.lockDraftKey?.(createHash('sha256')
+        .update(JSON.stringify([model.id, key.localized ? locale : null, conditions])).digest('hex'))
+      const queryLocale = locale ?? (model.localization !== 'none' ? (await modelLocales(model, connection))[0] : undefined)
+      for (const stage of model.publishing ? ['draft', 'published'] as const : ['draft'] as const) {
+        const where = compileWhere(model, { and: [{ id: { ne: id } }, ...conditions,
+          ...(key.where ? [{ [key.where.field]: { isNull: !key.where.exists } }] : [])] }, stage)
+        const matches = await connection.findDocuments({ model: model.id, stage, where: where!, includeTrash: true,
+          ...(queryLocale ? { locale: queryLocale, allLocales: !key.localized } : {}),
+          sort: [{ path: ['id'], localized: false, direction: 'asc' }], limit: 1, offset: 0 })
+        if (matches.records.length) {
+          const message = 'This value is reserved. Choose another value or keep the current one.'
+          throw new OperationError('UNIQUE_CONFLICT', message, { issues: key.fields.map(field => ({
+            documentId: id, field, scope: key.localized ? 'localized' : 'shared', ...(key.localized && locale ? { locale } : {}),
+            code: 'INVALID_FIELD', message,
+          })) })
+        }
+      }
+    }
+  }
+
+  function restoreChanges({ model, locale, currentRecord, restoredCandidate }: Awaited<ReturnType<typeof prepareRestore>>, includeShared?: boolean) {
+    return (locale && includeShared ? [false, true] : [false]).flatMap(shared =>
+      diffContent(model, currentRecord, restoredCandidate, { stage: 'draft', shared, ...(locale ? { locale } : {}) })
+        .changes.map(({ path, kind, scope }) => ({ path, kind, scope })))
+  }
+
+  async function previewRevisionRestore(connection: DatabaseTransaction, input: RestoreRevisionInput): ReturnType<LocalTransactionAPI['previewRevisionRestore']> {
+    const model = requireHistory(input.model)
+    const effect = model.publishing ? 'draft' : 'immediate'
+    try {
+      const prepared = await prepareRestore(connection, input)
+      return { effect, changes: restoreChanges(prepared, input.includeShared), issues: [], impactToken: prepared.impactToken }
+    } catch (error) {
+      if (!isOperationError(error)) throw error
+      if (error.issues?.length && (error.code === 'RELATIONSHIP_CONFLICT' || error.code === 'UNIQUE_CONFLICT'))
+        return { effect, changes: [], issues: error.issues }
+      if (!['INVALID_OPERATION', 'VALIDATION_FAILED', 'RESERVED_FIELD'].includes(error.code)) throw error
+      const path = (error.validation?.path ?? error.validationIssues?.[0]?.path ?? '').replace(/^(?:document|Document data)\./, '')
+      const revision = await authorizedRevision(connection, model, input)
+      const data = mergeFieldInput(model.fields, revision?.snapshot ?? {}, input.replacements ?? {})
+      const field = stableFieldPath(data, path)
+      const localized = localizedFields(model.fields).some(f => field === f.path || field.startsWith(`${f.path}[`) || field.startsWith(`${f.path}.`))
+      const required = error.validation?.reason === 'required'
+      return { effect, changes: [], issues: [{ documentId: input.id, field, scope: localized ? 'localized' : 'shared',
+        ...(localized && revision?.locale ? { locale: revision.locale } : {}), code: required ? 'REQUIRED_FIELD' : 'INVALID_FIELD',
+        message: required ? 'Supply a required value.' : 'The revision is incompatible with the current schema. Keep the current value or supply a replacement.' }] }
+    }
+  }
+
+  const restoreInternal = async (connection: DatabaseTransaction, after: AfterCommit[], input: RestoreRevisionInput): Promise<LocalDocument> => {
+    // Confirm the reviewed input under lock before running any transforming hooks.
+    // The resulting hook output still goes through every write-time check.
+    const { impactToken, ...unconfirmed } = input
+    const transforming = impactToken !== undefined && hooks.some(hook => hook.model === input.model && hook.beforeUpdate)
+    const reviewed = transforming ? await prepareRestore(connection, input, undefined, true) : undefined
+    const prepared = await prepareRestore(connection, transforming ? unconfirmed : input, after)
+    const { model, locale, current, version, restoredSplit, restoredCandidate } = prepared
+    if (reviewed) {
+      const allowed = new Set(restoreChanges(reviewed, input.includeShared).map(change => JSON.stringify(change)))
+      const visible = structuredClone(restoredCandidate)
+      preserveRevisionFields(model.fields, visible, reviewed.restoredCandidate)
+      if (!equalContent(reviewed.dependencies, prepared.dependencies) || !equalContent(visible, restoredCandidate) ||
+          restoreChanges(prepared, input.includeShared).some(change => !allowed.has(JSON.stringify(change))))
+        throw new OperationError('IMPACT_CHANGED', 'The update hook changed fields outside the reviewed restore.')
+    }
     if (!model.publishing) {
-      const merged = mergeFieldInput(model.fields, currentRecord, restoredData)
-      splitAndValidateDocument(model.fields, merged, { complete: true, defaults: false, allowGenerated: true, richText, validateCustomField })
       if (Object.keys(restoredSplit.document).length) await connection.updateDocument({ model: model.id, id: input.id, data: restoredSplit.document })
       if (locale && current.localeDocument) await connection.updateLocalizedDocument({ model: model.id, id: current.localeDocument.id, locale, data: restoredSplit.locale })
     }
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
     await recordRevision(connection, model, input.id, locale, 'restoreRevision', nextVersion, restoredCandidate, input.context?.operationId)
-    const reread = isLocale && locale
+    const reread = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale,
         ...(!input.includeShared ? { stage: 'draft' as const } : {}) })
       : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!reread) throw new OperationError('DATABASE_OPERATION_ERROR', 'Restored content could not be read back.')
     const result = composeDocument(model, reread, nextVersion)
-    if (!model.publishing) await runAfterHooks(after, connection, model.id, 'update', {
+    await runAfterHooks(after, connection, model.id, 'update', {
       operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), data: contentData(model, result),
     })
     return result
@@ -1377,6 +1543,8 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     },
     assertRecordAccess: input => assertRecordAccess(input, connection),
     previewImpact: input => previewImpact(input, connection),
+    previewRevisionRestore: input => connection ? previewRevisionRestore(connection, input)
+      : readDocuments((_tx, db) => previewRevisionRestore(db, input)),
     inspectDependencies: input => inspectDependencies(input, connection),
     inspectQuality: input => inspectQuality(input, connection),
     listTrash: input => listTrash(input, connection),
@@ -1499,6 +1667,72 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     return { search: { query: input.search, fields: administrativeFields(model, schema.models, input.context), relevance: !input.sort?.length } }
   }
 
+  async function readPredicate(model: CompiledModel, input: FindInput, connection: DatabaseOperations,
+    locale: string | undefined, manifest?: Awaited<ReturnType<typeof previewPlan>>) {
+    const auth = input.context?.authorization
+    const human = input.context?.actor?.type === 'user'
+    const targets = new Map<CompiledModel, { stage: 'draft' | 'published'; locale?: string; access?: DatabasePredicate | false;
+      preview?: NonNullable<Parameters<DatabaseOperations['findDocuments']>[0]['preview']>; previewChain?: readonly string[] }>()
+    function denied(): never {
+      throw new OperationError('RECORD_ACCESS_DENIED', 'The reference filter requires read access to every model and field.')
+    }
+    const predicate = compileReadWhere(model, input.where, input.stage, (owner, field) => {
+      if (input.allLocales) throw new OperationError('QUERY_VALIDATION_ERROR', 'Reference filters require a single locale.')
+      const target = resolveModel(field.relationTo!)
+      if (target.upload || target.singleton) denied()
+      const stage = resolveStage(target, input.stage)
+      if (manifest) previewAccess(target, schema.models, input.context)
+      if (input.context?.actor && !auth) denied()
+      if (auth && !auth.superAdmin) {
+        const resource = 'model.' + permissionSegment(target.id)
+        const has = (grant: string) => auth.permissions.includes(grant)
+        if (!has('documents:read') || !has(resource + ':read') ||
+          auth.models && auth.models !== '*' && !auth.models.includes(target.id) ||
+          human && stage === 'published' && (!has('publication:publish') || !has(resource + ':publish')) ||
+          !human && !auth.unrestrictedSecretFields && stage === 'draft' && !has('content:draft')) denied()
+        if (!auth.unrestrictedSecretFields && !canQueryRecordField(owner, field.path, auth.permissions, true)) denied()
+      }
+      const visibility = targets.get(target) ?? { stage }
+      targets.set(target, visibility)
+      return { model: target, visibility }
+    })
+    // A grant to traverse an edge does not grant comparison of raw IDs on hidden targets.
+    if (predicate && auth && !auth.superAdmin && !auth.unrestrictedSecretFields) {
+      const checkFields = (owner: CompiledModel, node: DatabasePredicate, nested: boolean) => {
+        if (node.kind === 'reference') return checkFields(resolveModel(node.target), node.predicates[0], true)
+        if ('predicates' in node) {
+          for (const child of node.predicates) checkFields(owner, child, nested)
+          return
+        }
+        const path = node.path.join('.')
+        if (fieldAtPath(owner.fields, path)?.type === 'relationship') denied()
+        if (!nested || ['id', 'createdAt', 'updatedAt'].includes(path)) return
+        if (!canQueryRecordField(owner, path, auth.permissions, false, human ? schema.models : undefined)) denied()
+      }
+      checkFields(model, predicate, false)
+    }
+    // Resolve each distinct target once, before SQL or cursor binding, even under NOT.
+    for (const [target, visibility] of targets) {
+      const code = target.localization === 'none' ? undefined : await resolveLocale(target, locale, connection)
+      if (auth?.locales && auth.locales !== '*' && (!code || !auth.locales.includes(code))) denied()
+      if (code) visibility.locale = code
+      if (manifest) {
+        visibility.preview = manifest.byModel.get(target.id) ?? []
+        visibility.previewChain = manifest.chain(target, code)
+      }
+      const access = resolveRecordAccessRule(target.access?.read, recordAccessContext({ operation: 'read', model: target.id,
+        context: input.context, locale: code, stage: visibility.stage }))
+      if (access === false) visibility.access = false
+      else if (access !== true) {
+        checkPredicateInput(access)
+        const compiled = compileWhere(target, access, visibility.stage)
+        if (!compiled) denied()
+        visibility.access = compiled
+      }
+    }
+    return predicate
+  }
+
   async function findInSnapshot(model: CompiledModel, input: FindInput, connection: DatabaseOperations,
     manifest?: Awaited<ReturnType<typeof previewPlan>>, budget = { remaining: 300 }): Promise<FindResult> {
     if (input.perspective !== undefined && !manifest) {
@@ -1508,9 +1742,9 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const locale = await resolveLocale(model, input.locale, connection)
     const plan = normalizePagination(input.pagination, contentOptions?.pagination)
     const { limit, offset } = plan
+    const callerWhere = await readPredicate(model, input, connection, locale, manifest)
     const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale, stage: input.stage }))
     if (access === false) return { results: [], pagination: pageMetadata(plan, 0, { total: 0, prev: false, next: false }) }
-    const callerWhere = compileReadWhere(model, input.where, input.stage)
     const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, input.stage)
     const where = combinePredicates(callerWhere, accessWhere)
     const sort = compileSort(model, input.sort)
@@ -1620,12 +1854,12 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const manifest = input.perspective === undefined ? undefined : await previewPlan(connection, schema.models, input, model)
     if (manifest) input = { ...input, stage: 'published' }
     const locale = await resolveLocale(model, input.locale, connection)
+    const callerWhere = await readPredicate(model, input, connection, locale, manifest)
     const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale, stage: input.stage }))
     if (access === false) {
       if (measure?.dimension) return []
       return !measure || measure.aggregate === 'count' || measure.aggregate === 'countDistinct' ? 0 : null
     }
-    const callerWhere = compileReadWhere(model, input.where, input.stage)
     const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, input.stage)
     const where = combinePredicates(callerWhere, accessWhere)
     const stage = resolveStage(model, input.stage)
@@ -1761,7 +1995,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
   async function coveragePlan(model: CompiledModel, where: ReturnType<typeof compileWhere>, connection: DatabaseOperations) {
     const requested = new Map<string, NonNullable<ReturnType<typeof coverageCondition>>>()
     function inspect(node: typeof where) {
-      if (!node) return
+      if (!node || node.kind === 'reference') return
       if ('predicates' in node) return node.predicates.forEach(inspect)
       if (node.path[0] !== '$translation' || typeof node.value !== 'string') return
       const condition = coverageCondition(node.value)
@@ -2090,20 +2324,18 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (issues.length) throw new OperationError(stage === 'published' ? 'PUBLICATION_VALIDATION_ERROR' : 'RELATIONSHIP_CONFLICT', issues[0]!.message, { issues, errorReason: stage === 'published' ? 'publicationValidation' : 'referenceIntegrityBlocked' })
   }
 
-  async function assertRelationshipTargetsVisible(db: DatabaseTransaction, references: readonly import('../../../modules/content/references.js').ContentReference[], context: OperationContext): Promise<void> {
-    if (context.actor?.type !== 'user' || context.authorization?.superAdmin) return
-    const permissions = new Set(context.authorization?.permissions ?? [])
+  async function assertRelationshipTargetsVisible(db: DatabaseTransaction, references: readonly import('../../../modules/content/references.js').ContentReference[], context: OperationContext, locale?: string): Promise<void> {
+    const auth = context.authorization
+    if (auth?.superAdmin || (!auth && (!context.actor || context.actor.type === 'system'))) return
     for (const reference of references) {
       const target = schema.models.find(model => model.id === reference.model)
-      let segment = reference.model.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
-      if (!/^[a-z]/.test(segment)) segment = `x-${segment}`
-      if (!permissions.has(`model.${segment}:read`)) {
+      if (!auth || !target || !canReadComputedModel(target, context) || !canReadComputedLocale(target, locale, context) ||
+          (context.actor?.type === 'integration' && (!auth.permissions.includes('documents:read') ||
+            !auth.unrestrictedSecretFields && !auth.permissions.includes('content:draft')))) {
         throw new OperationError('RECORD_ACCESS_DENIED', 'Relationship targets must be readable before they can be assigned.')
       }
-      if (!target) {
-        throw new OperationError('RELATIONSHIP_CONFLICT', 'The referenced model is unavailable.')
-      }
-      await assertRecordAccess({ operation: 'read', model: target.id, id: reference.id, context }, db)
+      await assertRecordAccess({ operation: 'read', model: target.id, id: reference.id, context,
+        ...(locale && target.localization !== 'none' ? { locale } : {}) }, db)
     }
   }
 

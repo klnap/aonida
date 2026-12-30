@@ -1,3 +1,4 @@
+import { createContentQueryPlan } from './public/plan.js'
 import { expect, test } from 'vite-plus/test'
 import { whereFieldNames } from '../auth/field-access.js'
 import { compileReadWhere, compileWhere, includesMissingLocale } from './query.js'
@@ -65,4 +66,35 @@ test('negating translation existence includes absent locales only at odd depth',
   }
   expect(() => compileReadWhere(model, { or: [{ not: { removed: { eq: 0 } } }] }))
     .toThrow('where.or[0].not.removed')
+})
+
+const visible = { public: true, filter: ['equals'] }
+const reference = (name, hasMany) => ({ ...field(name, 'relationship'), hasMany, relationTo: 'item', content: visible })
+const related = { ...model, singleton: false, contentPublic: true, fields: [
+  { ...field('title', 'string'), content: visible }, reference('children', true), reference('parent', false),
+  { ...reference('mixed', true), type: 'polymorphicRelationship', targets: ['item', 'other'] },
+] }
+const compile = where => compileReadWhere(related, where, 'draft', () => ({ model: related, visibility: { stage: 'draft' } }))
+
+test('document and public planners retain the same quantified boundaries', () => {
+  for (const quantifier of ['some', 'none', 'every']) {
+    const where = { children: { [quantifier]: { title: { eq: 'Gold' } } } }
+    const plan = createContentQueryPlan({ version: 1, models: [related] }, { model: 'item', where })
+    expect(plan.queries[0].where).toMatchObject({ kind: 'quantifier', quantifier })
+    expect(compile(where)).toMatchObject({ kind: 'reference', quantifier, field: 'children', predicates: [{ path: ['title'], value: 'Gold' }] })
+  }
+  expect(compile({ parent: { eq: 'doc_01arz3ndektsv4rrffq69g5fav' } })).toMatchObject({ kind: 'condition' })
+  expect(compile({ children: { some: { parent: { title: { eq: 'Gold' } } } } })).toMatchObject({ predicates: [{ field: 'parent' }] })
+})
+
+test('rejects invalid reference inputs and keeps record grants closed', () => {
+  const match = { title: { eq: 'Gold' } }
+  for (const value of [{}, match, { some: match, none: match }, { every: {} }, { some: [] }])
+    expect(() => compile({ children: value })).toThrow(/where.children/)
+  expect(() => compile({ mixed: { some: match } })).toThrow(/Polymorphic/)
+  expect(() => compile({ parent: { parent: { parent: { parent: match } } } })).toThrow(/depth/)
+  const cycle = { children: {} }
+  cycle.children.some = cycle
+  expect(() => compile(cycle)).toThrow(/bounded/)
+  expect(() => compileWhere(related, { children: { some: match } })).toThrow()
 })

@@ -2,11 +2,12 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { collectChangedPaths, checksForPaths } from './check-fast.mjs'
+import { spawnCheck } from './fast-evidence.mjs'
 import { parseArgs } from 'node:util'
 
 const root = resolve(import.meta.dirname, '../..')
 const nx = resolve(root, 'node_modules/.bin/nx')
-const fullTargets = ['build', 'test', 'lint', 'typecheck', 'test:workflows']
+const fullTargets = ['build', 'test', 'lint', 'typecheck']
 const moduleTestAreas = ['auth', 'content', 'jobs', 'notifications', 'workflows']
 
 function git(args, trim = true) {
@@ -155,7 +156,7 @@ function tasksFrom(graph) {
     }))
 }
 
-function fastChecks(paths, nodes, taskIds) {
+function fastChecks(paths, nodes, taskIds, full) {
   if (!paths.length) return []
   const checks = checksForPaths(
     paths,
@@ -163,6 +164,15 @@ function fastChecks(paths, nodes, taskIds) {
   )
   return checks.filter((check) => {
     const command = check.args[1]
+    if (command === 'fmt' && full) return false
+    if (command === 'lint') {
+      check.args = check.args.filter((path, index) => {
+        if (index < 2) return true
+        const project = owner(path, nodes)
+        return !project || !taskIds.has(project.name + ':lint')
+      })
+      return check.args.length > 2
+    }
     const files = check.args
       .slice(2)
       .filter(
@@ -181,11 +191,10 @@ function fastChecks(paths, nodes, taskIds) {
       )
     )
       return true
-    if (command !== 'test' && command !== 'lint') return true
+    if (command !== 'test') return true
     return !files.every((path) => {
       const project = owner(path, nodes)
       if (!project) return false
-      if (command === 'lint') return taskIds.has(project.name + ':lint')
       return !path.includes('.integration.')
     })
   })
@@ -220,15 +229,14 @@ export function createPlan({
         ? 'changed project'
         : 'Nx dependency closure'
   }
-  const checks = fastChecks(paths, selected.graph.nodes, taskIds)
+  const checks = fastChecks(paths, selected.graph.nodes, taskIds, !!reason)
   const services = []
-  if (
-    taskIds.has('@aonida/modules:test') ||
-    paths.some((path) => path.endsWith('.integration.test.ts'))
-  )
+  const bullmq = taskIds.has('@aonida/jobs-bullmq:test')
+  const profile = checks.find(({ serviceProfile }) => serviceProfile)?.serviceProfile
+  if (profile || bullmq || taskIds.has('@aonida/modules:test'))
     services.push('disposable PostgreSQL')
-  if (taskIds.has('@aonida/jobs-bullmq:test'))
-    services.push('Redis or Valkey for BullMQ integration')
+  if (bullmq || profile === 'redis' || profile === 'cache') services.push('Redis')
+  if (profile === 'cache') services.push('Valkey')
   if (reason)
     checks.unshift({
       args: ['bun', 'run', 'check:tooling'],
@@ -253,16 +261,20 @@ export function createPlan({
 }
 
 function execute(plan) {
+  // Service suites import built workspace packages even on a fresh checkout.
+  const buildFirst = plan.checks.some((check) => check.serviceProfile)
+  if (buildFirst) executeNx(plan)
   for (const check of plan.checks) {
-    const result = spawnSync(check.args[0], check.args.slice(1), {
-      cwd: root,
-      env: process.env,
-      stdio: 'inherit',
-    })
+    if (check.serviceProfile) console.info(`Focused service profile: ${check.serviceProfile}`)
+    const result = spawnCheck(check)
     if (result.error) throw result.error
     if (result.status !== 0)
       throw Error(`${check.reason} failed (${result.status ?? result.signal}).`)
   }
+  if (!buildFirst) executeNx(plan)
+}
+
+function executeNx(plan) {
   const args = nxArgs(plan._execution.targets, plan._execution.all)
   const commandArgs = [resolve(root, 'tooling/maintainers/workspace-build.mjs'), ...args]
   const result = spawnSync(process.execPath, commandArgs, {

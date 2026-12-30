@@ -2,9 +2,20 @@ import { describe, expect, test } from 'vite-plus/test'
 import { createAppHost } from '../src/application/instance.js'
 import { createAdminAPI } from '../src/api/admin-api.js'
 import { createDocumentId } from '../src/models/identity.js'
-import Categories from '../../../apps/playground/models/categories.js'
+import { Model, identifier, text } from '../src/models/declarations.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { aonidaRepositoryRoot, playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
+
+const Categories = Model({
+  name: 'categories',
+  lifecycle: { drafts: true, revisions: true },
+  localization: 'field',
+  schema: {
+    identifier: identifier({ from: 'name' }),
+    name: text({ required: false, localized: true }),
+    slug: text({ required: false, localized: true }),
+  },
+})
 
 describe('editor presence Admin API', () => {
   test('uses authenticated session identity and enforces document read and write permissions', async () => {

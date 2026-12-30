@@ -80,6 +80,16 @@ test('read-only JSON inspections withhold import output and exceptions even for 
       })
     }
     expect(readdirSync(cwd)).toEqual(['app.config.ts'])
+    mkdirSync(join(cwd, '.aonida'))
+    writeFileSync(join(cwd, '.aonida', 'development.json'), JSON.stringify({
+      pid: process.pid, time: Date.now(), phase: 'startup', code: 'MODULE_CYCLE',
+      dependencyChain: ['catalog', 'pricing', 'catalog'],
+    }), { mode: 0o600 })
+    const text = spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'doctor'], { cwd, encoding: 'utf8' })
+    expect(text.status).toBe(1)
+    expect(text.stdout + text.stderr).not.toContain('synthetic-sentinel')
+    expect(text.stdout).toContain('Phase: configuration')
+    expect(text.stdout).toContain('MODULE_CYCLE')
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 30000)
 
@@ -115,6 +125,8 @@ test('dev surfaces a sanitized registration failure before startup and clears it
     })
     expect(failed).not.toHaveProperty('activeRevision')
 
+    // One save can emit several file events before validation starts.
+    writeFileSync(join(cwd, 'settings.ts'), 'export const enabled = true\n')
     writeFileSync(config, `export default { modules: '${sentinel}' }\n`)
     const cliResult = spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'config:validate', '--json'], {
       cwd, encoding: 'utf8',
@@ -128,8 +140,9 @@ test('dev surfaces a sanitized registration failure before startup and clears it
     expect(cliResult.stdout).not.toContain(sentinel)
 
     const rejectedRegistration = await waitForStatus(
-      (value) => value.revision === 2 && value.code === cliDiagnostic.diagnostic.code,
+      (value) => value.code === cliDiagnostic.diagnostic.code,
     )
+    expect(rejectedRegistration.revision).toBe(2)
     expect(JSON.stringify(rejectedRegistration)).not.toContain(sentinel)
     const failedStatus = await developmentStatus(cwd)
     expect(failedStatus).toMatchObject({
@@ -169,32 +182,85 @@ test('dev surfaces a sanitized registration failure before startup and clears it
   }
 }, 35000)
 
+test('doctor reports unattempted probes when database initialization rejects', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-doctor-init-'))
+  try {
+    writeFileSync(join(cwd, 'bunfig.toml'), 'preload = ["./reject.ts"]\n')
+    writeFileSync(join(cwd, 'reject.ts'), `
+      import { mock } from 'bun:test'
+      mock.module(${JSON.stringify(join(import.meta.dirname, 'database/postgres/index.ts'))}, () => ({
+        postgres: () => ({ initialize: async () => {
+          throw Object.assign(new Error('init-secret-sentinel'), { code: 'ECONNREFUSED' })
+        } }),
+      }))
+    `)
+    writeFileSync(join(cwd, 'app.config.ts'), "export default { database: { url: 'postgres://127.0.0.1:1/aonida_test' } }")
+    const result = spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'doctor', '--json'], { cwd, encoding: 'utf8', timeout: 15000 })
+    expect(result.status).toBe(1)
+    expect(result.stdout + result.stderr).not.toContain('init-secret-sentinel')
+    const { checks, diagnostic } = JSON.parse(result.stdout)
+    expect(diagnostic.code).toBe('CONNECTION_UNAVAILABLE')
+    const text = spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'doctor'], { cwd, encoding: 'utf8', timeout: 15000 })
+    expect(text.status).toBe(1)
+    expect(text.stdout + text.stderr).not.toContain('init-secret-sentinel')
+    expect(text.stdout).toContain('CONNECTION_UNAVAILABLE')
+    expect(text.stdout).toContain('Evidence: not-probed')
+    for (const capability of ['schema', 'migrations', 'queue', 'references', 'search', 'scheduling', 'worker', 'outbox']) {
+      expect(checks).toContainEqual(expect.objectContaining({
+        capability, status: 'unknown', severity: 'info', evidence: 'not-probed',
+      }))
+    }
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 20000)
+
 test('doctor reports a sanitized provider failure and recovers after an explicit CLI repair', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'aonida-doctor-provider-repair-'))
   const sentinel = 'provider-probe-secret-sentinel'
   const writeConfig = (probe: string) => writeFileSync(join(cwd, 'app.config.ts'), [
+    "import { appendFileSync } from 'node:fs'",
+    `console.error('${sentinel}')`,
     "export default { database: { url: 'postgres://127.0.0.1:1/aonida_test' },",
+    "modules: [{ name: 'catalog', modules: { optional: ['reviews'] } }],",
     'providers: { storage: { media: {',
     "id: 'media-probe', capabilities: { rangeReads: false, directUpload: false, imageTransformations: false, videoTransformations: false, signedDelivery: false },",
     `probe: ${probe}, put: async () => { throw Error('unused') }, get: async () => null, stat: async () => null, delete: async () => {},`,
     '} } } }',
   ].join('\n'))
-  const doctor = () => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'doctor', '--json'], {
+  const doctor = (json = true) => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'doctor', ...(json ? ['--json'] : [])], {
     cwd, encoding: 'utf8', timeout: 15000,
   })
   try {
-    writeConfig(`async () => { throw new Error('${sentinel}') }`)
+    writeConfig(`async () => { appendFileSync('probes', 'x'); throw new Error('${sentinel}') }`)
+    mkdirSync(join(cwd, '.aonida'))
+    writeFileSync(join(cwd, '.aonida', 'development.json'), JSON.stringify({
+      pid: process.pid, time: Date.now(), phase: 'startup', code: 'MODULE_CYCLE',
+      dependencyChain: ['catalog', 'pricing', 'catalog'],
+    }), { mode: 0o600 })
     const failed = doctor()
     expect(failed.status).toBe(1)
     expect(failed.stderr).toBe('')
     expect(failed.stdout).not.toContain(sentinel)
     const unavailable = JSON.parse(failed.stdout)
+    const startup = unavailable.development.diagnostic
+    expect(startup).toMatchObject({ code: 'MODULE_CYCLE', dependencyChain: ['catalog', 'pricing', 'catalog'] })
     expect(unavailable.checks).toContainEqual(expect.objectContaining({
       capability: 'storage.media', status: 'unavailable', evidence: 'probed',
     }))
     expect(unavailable.checks).toContainEqual(expect.objectContaining({
       capability: 'database', status: 'unavailable',
     }))
+
+    const text = doctor(false)
+    expect(text.status).toBe(1)
+    expect(text.stdout + text.stderr).not.toContain(sentinel)
+    expect(text.stdout).not.toContain(cwd)
+    const output = text.stdout.replace(/[│\s]+/gu, ' ')
+    for (const detail of [startup.code, startup.message, startup.remediation, startup.dependencyChain.join(' → '),
+      'REFERENCES_UNKNOWN', 'SEARCH_UNKNOWN', 'Evidence: not-probed', 'Evidence: probed',
+      'Owner: catalog', 'Declaration: modules.optional', 'Dependency: catalog → reviews', 'Next: Check provider credentials']) {
+      expect(output).toContain(detail)
+    }
+    expect(readFileSync(join(cwd, 'probes'), 'utf8')).toBe('xx')
 
     writeConfig('async () => {}')
     const repaired = doctor()
@@ -206,6 +272,18 @@ test('doctor reports a sanitized provider failure and recovers after an explicit
     }))
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 35000)
+
+test('static task routing never imports application configuration without a staged index', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-route-'))
+  try {
+    writeFileSync(join(cwd, 'app.config.ts'), `import { writeFileSync } from 'node:fs'; writeFileSync('sentinel', 'loaded')`)
+    const result = spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'docs', 'route', 'add a model', '--json'], { cwd, encoding: 'utf8' })
+    expect(readdirSync(cwd)).toEqual(['app.config.ts'])
+    expect(result.status).toBe(1)
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: 'index_unavailable', role: 'application', trustedChecks: [] })
+    expect(result.stdout).not.toContain('bun run')
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+})
 
 test('offline discovery distinguishes missing results, bad flags and incompatible snapshots without importing the project', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'aonida-offline-'))
@@ -289,5 +367,48 @@ test('seed lists local scenarios without importing them and plans only the reque
       expect(invoke(args).status).toBe(1)
     expect(invoke(['blog', '--plan'], 'production').status).toBe(1)
     expect(readdirSync(cwd).sort()).toEqual(['app.config.ts', 'seeds'])
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 30000)
+
+test('compact app info pipes complete registration evidence without implying project freshness', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-registration-'))
+  const invoke = (args: string[], input = '') => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), ...args, '--json'], {
+    cwd, input, encoding: 'utf8',
+  })
+  try {
+    const source = join(cwd, 'app.config.ts')
+    writeFileSync(source, `
+      console.log('private-sentinel')
+      export default { models: [], modules: [{ name: 'review' }, { name: 'disabled', enabled: false }] }
+    `)
+    const compact = invoke(['app:info', '--only', 'modules'])
+    expect(compact.status, compact.stdout).toBe(0)
+    const snapshot = JSON.parse(compact.stdout)
+    const full = JSON.parse(invoke(['app:info']).stdout)
+    expect(full.modules).toEqual(['review'])
+    expect(snapshot).toEqual({ version: full.version, kind: 'module-registration', formatVersion: 1, modules: full.modules })
+    expect(compact.stdout + compact.stderr).not.toContain('private-sentinel')
+    writeFileSync(source, `
+      import { Model, text } from ${JSON.stringify(join(import.meta.dirname, 'models/declarations.ts'))}
+      const models = Array.from({ length: 1000 }, (_, i) => Model({
+        name: 'record' + String.fromCharCode(97 + Math.floor(i / 676), 97 + Math.floor(i / 26) % 26, 97 + i % 26),
+        schema: Object.fromEntries(Array.from({ length: 16 }, (_, j) => ['field' + j, text()])),
+      }))
+      export default { models, modules: [{ name: 'review' }] }
+    `)
+    const large = invoke(['app:info', '--only', 'modules'])
+    expect(large.status, large.stdout).toBe(0)
+    expect(large.stdout).toBe(compact.stdout)
+    expect(invoke(['app:info', '--only', 'unknown']).status).toBe(1)
+    writeFileSync(source, 'throw Error("offline reader executed the app")')
+    const lookup = (input: string) => JSON.parse(invoke(['examples', 'search', 'review.notice', '--app-info'], input).stdout)
+    expect(lookup(compact.stdout).results[0].availability).toMatchObject({
+      registration: 'registered', readiness: 'unknown', contribution: 'unknown', evidence: 'unverified_snapshot',
+    })
+    expect(lookup(JSON.stringify({ ...snapshot, formatVersion: 2 })).status).toBe('invalid_app_info')
+    expect(lookup(JSON.stringify({ ...snapshot, truncated: true })).status).toBe('invalid_app_info')
+    const limit = compact.stdout.padEnd(1024 * 1024)
+    expect(lookup(limit).status).toBe('ok')
+    expect(lookup(limit + ' ').status).toBe('invalid_app_info')
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 30000)

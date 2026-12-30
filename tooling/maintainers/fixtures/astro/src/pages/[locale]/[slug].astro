@@ -1,0 +1,41 @@
+---
+import { localizedStaticPaths } from '@aonida/sdk'
+import { articleFor, pageFor } from '../../content.mjs'
+
+export async function getStaticPaths() {
+  return localizedStaticPaths({
+    model: 'articles',
+    locales: ['en', 'pl'],
+    async *read(locale) {
+      for (let page = 0; ; page++) {
+        const records = pageFor(locale, page * 2, 2)
+        if (records.length === 0) return
+        yield* records
+      }
+    },
+    slug: record => record.slug,
+  })
+}
+
+const { id, locale, slug } = Astro.props
+const article = articleFor(locale, id)
+if (!article || article.slug !== slug) throw new Error(`Missing fixture article ${locale}/${slug}`)
+const enSlug = articleFor('en', id)?.slug
+const plSlug = articleFor('pl', id)?.slug
+---
+<html lang={locale}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="description" content={article.description} />
+    <title>{article.title}</title>
+    <link rel="canonical" href={`https://example.test/${locale}/${slug}/`} />
+    {enSlug && <link rel="alternate" hreflang="en" href={`https://example.test/en/${enSlug}/`} />}
+    {plSlug && <link rel="alternate" hreflang="pl" href={`https://example.test/pl/${plSlug}/`} />}
+  </head>
+  <body>
+    <main data-record-id={id}>
+      <h1>{article.title}</h1>
+      <p>{article.body}</p>
+    </main>
+  </body>
+</html>

@@ -29,6 +29,8 @@ export interface OperationContext {
     readonly superAdmin: boolean
     readonly models?: '*' | readonly string[]
     readonly locales?: '*' | readonly string[]
+    /** Legacy Secret Keys without field restrictions still respect model and locale scopes. */
+    readonly unrestrictedSecretFields?: true
   }
 }
 
@@ -78,10 +80,15 @@ export interface FieldCondition {
   readonly isNull?: boolean
 }
 
+export type ReferenceFilter =
+  | { readonly some: Where; readonly none?: never; readonly every?: never }
+  | { readonly none: Where; readonly some?: never; readonly every?: never }
+  | { readonly every: Where; readonly some?: never; readonly none?: never }
+
 export interface Where {
   readonly and?: readonly Where[]
   readonly or?: readonly Where[]
-  readonly [field: string]: FieldCondition | Where | readonly Where[] | undefined
+  readonly [field: string]: FieldCondition | ReferenceFilter | Where | readonly Where[] | undefined
 }
 
 export type TranslationFilter = 'missing' | 'exists' | 'published' | 'unpublished'
@@ -358,6 +365,17 @@ export type ActivityFindResult = import('@aonida/sdk/contracts').Paginated<Activ
 export interface RestoreRevisionInput extends LifecycleInput {
   readonly revisionId: string
   readonly includeShared?: boolean
+  /** Skip these snapshot fields explicitly, retaining current values where present. */
+  readonly keepCurrent?: readonly string[]
+  /** Explicit current-schema replacements; use null to clear an optional field. */
+  readonly replacements?: Readonly<Record<string, JsonValue>>
+}
+
+export interface RevisionRestorePreview {
+  readonly effect: 'draft' | 'immediate'
+  readonly changes: readonly Pick<import('./diff.js').ContentChange, 'path' | 'kind' | 'scope'>[]
+  readonly issues: readonly import('aonida/errors').FieldIssue[]
+  readonly impactToken?: string
 }
 
 export interface DeleteLocaleInput {
@@ -425,6 +443,7 @@ export interface LocalTransactionAPI {
   findActivity(input: ActivityQueryInput): Promise<ActivityFindResult>
   recordActivity(input: RecordActivityInput): Promise<ActivityRecord>
   restoreRevision(input: RestoreRevisionInput): Promise<LocalDocument>
+  previewRevisionRestore(input: RestoreRevisionInput): Promise<RevisionRestorePreview>
 }
 
 export interface LocalAPI extends LocalTransactionAPI {

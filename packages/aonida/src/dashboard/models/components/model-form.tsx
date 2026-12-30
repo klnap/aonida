@@ -636,7 +636,14 @@ export function DocumentEditor(props: {
     if (active.length && mounted.current) setParticipants([])
     await Promise.all(active.map(item => item.close()))
   }, [])
-  useEffect(() => () => { void releaseEditing() }, [releaseEditing, props.document.id, props.resetKey])
+  useEffect(() => {
+    const leave = () => { void releaseEditing() }
+    window.addEventListener('pagehide', leave)
+    return () => {
+      window.removeEventListener('pagehide', leave)
+      leave()
+    }
+  }, [releaseEditing, props.document.id, props.resetKey])
   const leaseFailure = useCallback((error: unknown) => {
     if (!mounted.current || activeSave.current) return
     conflictDetected.current = true
@@ -1519,7 +1526,7 @@ export function DocumentEditor(props: {
       saveState={!editingDisabled && <>
         <ExtensionPoint name="editor.status" context={zoneContext}>
           <Text as="span" size="xsmall" role="status" data-state={saveStatus}
-            className="text-ui-fg-subtle data-[state=conflict]:text-ui-fg-error data-[state=failed]:text-ui-fg-error data-[state=saving]:text-ui-fg-interactive">{statusText}</Text>
+            className="min-h-10 @xl:min-h-0 text-ui-fg-subtle data-[state=conflict]:text-ui-fg-error data-[state=failed]:text-ui-fg-error data-[state=saving]:text-ui-fg-interactive">{statusText}</Text>
         </ExtensionPoint>
         {state === 'failed' && <Button type="button" size="sm" variant="ghost" disabled={unparsed || publishing}
           onClick={() => {
@@ -2922,7 +2929,9 @@ function ConditionalField(props: FieldRendererProps) {
   const optional = useUnavailableCondition(requirement ? [{ path, condition: requirement }] : [], scope, scope ? 'shared' : undefined)
   const visibilityResult = condition ? unavailable?.condition === condition ? 'hidden' : 'visible' : undefined
   const requiredResult = requirement ? optional ? 'not-required' : 'required' : undefined
-  const readOnlyResult = readOnlyCondition ? unavailable?.condition === readOnlyCondition ? 'read-only' : 'editable' : undefined
+  const readOnlyResult = !readOnlyCondition ? undefined
+    : visibilityResult === 'hidden' ? 'skipped:hidden'
+    : unavailable?.condition === readOnlyCondition ? 'read-only' : 'editable'
   const readOnlyRule = typeof readOnly === 'object' ? readOnly : undefined
   const dependencies = JSON.stringify([condition && comparisons(condition).map(item => item.field), requirement && comparisons(requirement).map(item => item.field), readOnlyRule && comparisons(readOnlyRule).map(item => item.field)])
   useEffect(() => {

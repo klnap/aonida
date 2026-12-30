@@ -102,7 +102,7 @@ try {
   assert.ok((await aside.boundingBox()).x > (await locales.boundingBox()).x)
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.setViewportSize({ width: 390, height: 860 })
-  await page.locator('html.dark').waitFor()
+  await page.locator('.dashboard-theme-root[data-mode="dark"]').waitFor()
   const mobile = await site.boundingBox()
   const next = await locales.boundingBox()
   assert.ok(next.y > mobile.y && (await aside.boundingBox()).y > next.y)

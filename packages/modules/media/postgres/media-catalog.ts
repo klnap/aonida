@@ -185,6 +185,7 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
 }
 
 function recordPredicateSql(predicate: DatabasePredicate, model: PostgresModelSchema, alias = 'asset'): SQL {
+  if (predicate.kind === 'reference') throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Reference filters require document reads.')
   if ('predicates' in predicate) {
     if (!predicate.predicates.length) throw new OperationError('DATABASE_OPERATION_ERROR', 'Empty record authorization predicate.')
     return sql`(${sql.join(predicate.predicates.map(child => recordPredicateSql(child, model, alias)), sql.raw(predicate.kind === 'and' ? ' AND ' : ' OR '))})`

@@ -1,8 +1,26 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vite-plus/test'
-import { qualityRun, watchQuality, verifyAudit, verifyJobs } from './watch-quality.mjs'
+import { qualityRun, watchQuality, verificationBase, verifyAudit, verifyJobs } from './watch-quality.mjs'
 
 const sha = 'a'.repeat(40)
+test('only the exact reviewed squash can use the previous main tip for package scope', () => {
+  const branch = 'test/123-example'
+  const pr = { merged_at: '2026-01-01', merge_commit_sha: 'tip',
+    base: { ref: 'main', sha: 'parent' }, head: { ref: branch, sha } }
+  const git = (command, ref) => {
+    if (command === 'merge-base') return 'parent'
+    if (ref === 'origin/main') return 'tip'
+    if (ref === 'tip^1') return 'parent'
+    return 'same-tree'
+  }
+  expect(verificationBase(branch, sha, git, () => [pr])).toBe('parent')
+  for (const change of [{ merged_at: null }, { merge_commit_sha: 'older' },
+    { head: { ref: branch, sha: 'other' } }, { base: { ref: 'main', sha: 'older' } }]) {
+    expect(() => verificationBase(branch, sha, git, () => [{ ...pr, ...change }])).toThrow()
+  }
+  expect(() => verificationBase(branch, sha, (command, ref) =>
+    ref === 'tip^{tree}' ? 'changed' : git(command, ref), () => [pr])).toThrow()
+})
 const run = {
   headSha: sha,
   headBranch: 'main',
@@ -129,6 +147,7 @@ test('trusted verification rejects a green aggregate with missing or substituted
     'integration',
     'quality',
     'consumers',
+    'browser',
     'postgres (1)',
     'postgres (2)',
     'postgres (3)',
@@ -155,6 +174,9 @@ test('trusted verification rejects a green aggregate with missing or substituted
   jobs[6].conclusion = 'skipped'
   expect(check).toThrow(/consumers/)
   jobs[6].conclusion = 'success'
+  jobs[7].conclusion = 'skipped'
+  expect(check).toThrow(/browser/)
+  jobs[7].conclusion = 'success'
   jobs.pop()
   expect(check).toThrow(/postgres/)
 })

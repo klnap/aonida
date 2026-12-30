@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export PGHOST=127.0.0.1 PGPORT=55443 PGDATABASE=postgres NODE_ENV=production
+export NODE_ENV=production
 : "${ROOT:?}" "${WORKSPACE:?}" "${DATABASE_URL:?}"
-test "$(psql -Atc 'show data_directory')" = "$ROOT/data"
+test "$(psql -XAtc 'show cluster_name')" = "${BENCH_CLUSTER:?}"
 case "$1" in app|stable|beta) ;; *) exit 2;; esac
 case "$2" in writes|native|extra|extended) ;; *) exit 2;; esac
 cd "$ROOT/$1"

@@ -42,7 +42,23 @@ export interface DatabasePredicateGroup {
   readonly kind: 'and' | 'or'
   readonly predicates: readonly DatabasePredicate[]
 }
-export type DatabasePredicate = DatabasePredicateCondition | DatabasePredicateGroup |
+export interface ReferencePredicate {
+  readonly kind: 'reference'
+  readonly field: string
+  readonly target: string
+  readonly many: boolean
+  readonly localized: boolean
+  readonly quantifier: 'some' | 'none' | 'every'
+  readonly predicates: readonly [DatabasePredicate]
+  readonly visibility: {
+    readonly stage: 'draft' | 'published'
+    readonly locale?: string
+    readonly access?: DatabasePredicate | false
+    readonly preview?: readonly import('aonida/database/postgres/document-source').ReleaseRow[]
+    readonly previewChain?: readonly string[]
+  }
+}
+export type DatabasePredicate = ReferencePredicate | DatabasePredicateCondition | DatabasePredicateGroup |
   { readonly kind: 'not'; readonly predicates: readonly [DatabasePredicate] }
 
 export interface DatabaseSort {
@@ -162,7 +178,11 @@ export interface DocumentDatabaseOperations {
   validatePreview?(model: string, rows: readonly (import('aonida/database/postgres/document-source').ReleaseRow & { version: number })[]): Promise<boolean>
   previewManifest?(id: string): Promise<import('./publication/persistence.js').StoredContentRelease | null>
   scheduleFindings?(model: string, ids: readonly string[]): Promise<{ id: string; status: string; locales: string[] }[]>
+  /** Serialize competing working-revision keys that have no physical unique column yet. */
+  lockDraftKey?(key: string): Promise<void>
   findDocuments(input: {
+    /** Internal uniqueness checks must include keys held by Trash. */
+    readonly includeTrash?: boolean
     readonly previewChain?: readonly string[]
     readonly preview?: readonly import('aonida/database/postgres/document-source').ReleaseRow[]
     readonly coverageMatches?: ReadonlyMap<string, readonly string[]>

@@ -45,6 +45,7 @@ export const api: Runtime['api'] = methods(() => resolveApp('api').api, {
   deleteLocale: true,
   restoreTrash: true,
   restoreRevision: true,
+  previewRevisionRestore: true,
   count: true,
   aggregate: true,
   findById: true,
@@ -119,6 +120,7 @@ export const tags: Runtime['tags'] = methods(() => resolveApp('tags').tags, {
   delete: true,
   assigned: true,
   assign: true,
+  undo: true,
   remove: true,
   replace: true,
 })

@@ -1,4 +1,5 @@
 import { installedFacades } from './installed-facades.mjs'
+import { installedTypesCheck } from './installed-types-check.mjs'
 import { installedProjection } from './installed-projection.mjs'
 import { installedExports } from './installed-exports.mjs'
 import { packLoans } from './packed-loans.mjs'
@@ -114,7 +115,9 @@ try {
   assert.equal(registry.address().address, '127.0.0.1')
   origin = 'http://127.0.0.1:' + registry.address().port
   assert.equal((await fetch(origin + '/aonida', { method: 'PUT' })).status, 403)
-  const managers = process.argv.slice(2)
+  const release = process.argv.includes('--release')
+  const managers = process.argv.slice(2).filter(arg => arg !== '--release')
+  const results = new Map()
   for (const manager of managers.length ? managers : ['bun', 'npm', 'pnpm', 'yarn']) {
     assert.ok(['bun', 'npm', 'pnpm', 'yarn'].includes(manager))
     const home = join(root, manager)
@@ -164,6 +167,16 @@ try {
     if (manager === 'pnpm') args.push('--store-dir', join(home, 'store'))
     await run(manager, args, options)
     assert.deepEqual(requests, new Set(packages.keys()))
+    if (release) {
+      const { auditConsumer } = await import('./consumer-audit.mjs')
+      const { installedEmail } = await import('./consumer-email.mjs')
+      const version = (await run(manager, ['--version'], options)).stdout.trim()
+      const audit = await auditConsumer(manager, options, packages, publicNames, version)
+      const email = await installedEmail(cwd)
+      const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+      console.log(JSON.stringify({ revision, manager, version, ...audit, email }))
+      results.set(manager, audit.passed)
+    }
     if (manager === 'bun') await packLoans(options)
     if (manager === 'bun') await installedExports(options)
     if (manager === 'bun') await installedProjection(cwd)
@@ -189,6 +202,9 @@ try {
     const instructions = join(starter, 'AGENTS.md')
     const original = await readFile(instructions, 'utf8')
     const cli = join(cwd, 'node_modules/.bin/aonida')
+    await installedTypesCheck(cli, {
+      ...options, cwd: starter, env: { ...env, DATABASE_URL: 'postgres://localhost:1/offline' },
+    })
     const nodeCli = join(cwd, 'node_modules/aonida', packages.get('aonida').manifest.bin.aonida)
     await assert.rejects(
       run('node', [nodeCli, 'config:validate', '--json'], { ...options, cwd: starter }),
@@ -210,6 +226,79 @@ try {
       const catalogue = JSON.parse((await run(cli, ['capabilities', '--json'], options)).stdout)
       assert.equal(catalogue.packageVersion, version)
       assert.equal(catalogue.status, 'ok')
+      // Observe successful discovery reads in the disposable CLI process, including repeated reads.
+      const trace = join(cwd, 'trace-guidance.mjs')
+      await writeFile(trace, `
+        import fs from 'node:fs/promises'
+        import { syncBuiltinESMExports } from 'node:module'
+        import { dirname, relative, resolve } from 'node:path'
+        import { fileURLToPath } from 'node:url'
+        const root = resolve(dirname(await fs.realpath(process.argv[1])), '../../../..')
+        const read = fs.readFile
+        fs.readFile = async (file, ...args) => {
+          const result = await read(file, ...args)
+          const path = relative(root, file instanceof URL ? fileURLToPath(file) : file)
+          if (!path.startsWith('..')) console.error('guidance-read:' + JSON.stringify(path))
+          return result
+        }
+        syncBuiltinESMExports()
+      `)
+      const reads = new Map()
+      const lookup = async (mode, task) => {
+        const { stdout, stderr } = await run('node', ['--import', trace, nodeCli, 'docs', mode, task, '--json'], { ...options, cwd: starter })
+        const result = JSON.parse(stdout)
+        const opened = stderr.split('\n').filter(line => line.startsWith('guidance-read:'))
+          .map(line => JSON.parse(line.slice('guidance-read:'.length)))
+        assert.ok(opened.includes('package.json'))
+        assert.ok(opened.includes('dist/packages/aonida/src/application/guidance.json'))
+        reads.set(result, opened)
+        return result
+      }
+      const route = task => lookup('route', task)
+      const approval = await route('Add a permission-checked approval action to a list')
+      assert.equal(approval.packageVersion, version)
+      assert.equal(approval.role, 'application')
+      assert.deepEqual(approval.results.map(item => item.publicImport), [
+        "import { Operation } from 'aonida'", "import { ListView } from 'aonida/dashboard'",
+      ])
+      assert.deepEqual(approval.missing, [])
+      assert.doesNotMatch(JSON.stringify(approval), /packages\/|tooling\/|check:fast/)
+      const model = await route('add a model')
+      assert.equal(model.results[0].publicImport, "import { Model } from 'aonida'")
+      const migration = await route('review a migration')
+      assert.ok(migration.trustedChecks.includes('bun run aonida migration:review --json'))
+      for (const [brief, routed, required] of [
+        ['Add a permission-checked approval action to a list', approval, ['business-operations.md', 'views.md']],
+        ['add a model', model, ['models-modules-providers.md']],
+        ['review a migration', migration, ['migrations.md']],
+      ]) {
+        const search = await lookup('search', brief)
+        for (const [mode, response] of [['search', search], ['route', routed]]) {
+          const hits = response.results.map(item => item.guidance?.split('#')[0])
+          const rank = hits.findIndex(hit => required.some(name => hit === 'dist/docs/' + name))
+          const mandatory = ['dist/docs/skills/aonida-development/SKILL.md', ...required.map(name => 'dist/docs/' + name)]
+          const opened = reads.get(response)
+          for (const path of new Set([...(response.mandatory ?? []), ...hits])) {
+            if (!path) continue
+            assert.match(path, /^dist\/docs\/(?:[\w-]+\/)*[\w.-]+\.md$/)
+            if (mode === 'route') assert.ok(opened.includes(path), path)
+            if (opened.includes(path)) continue
+            const text = await readFile(join(cwd, 'node_modules/aonida', path), 'utf8')
+            assert.ok(text.trim(), path)
+            opened.push(path)
+          }
+          const guidanceFilesOpened = [...new Set(opened)]
+          const missing = mandatory.filter(path => !guidanceFilesOpened.includes(path))
+          if (mode === 'route') assert.deepEqual(missing, [])
+          console.log(JSON.stringify({ brief, mode, bytes: Buffer.byteLength(JSON.stringify(response)),
+            firstRelevant: rank < 0 ? null : rank + 1, guidanceFilesOpened, reads: opened.length, missing }))
+        }
+      }
+      const help = (await run(cli, ['--help'], options)).stdout
+      for (const command of [...model.trustedChecks, ...migration.trustedChecks])
+        assert.ok(help.includes(command.split(' ')[3]), command)
+      await writeFile(join(cwd, 'catalogue-route.ts'), [...approval.results, ...model.results].map(item => item.publicImport).join('\n'))
+      catalogueFiles.push('catalogue-route.ts')
       for (const id of ['media.upload', 'operations.protected-mutation', 'dashboard.data-table'])
         assert.ok(catalogue.results.some(entry => entry.id === id), id)
       for (const entry of catalogue.results) {
@@ -272,6 +361,8 @@ try {
         }
         assert.equal('checkbox' in fields, false)
         assert.equal(fields.boolean().type, 'checkbox')
+        assert.throws(() => root.Config({ authentication: { passwordBlocklistSha256: [] } }), /passwordBlocklistSha256/)
+        assert.doesNotThrow(() => root.Config({ authentication: { blockedPasswordSha256: [] } }))
         assert.equal(typeof root.Model, 'function')
         assert.deepEqual(Object.keys(root.Model), [])
         const model = root.Model({ name: 'invoice', schema: { label: fields.text().trim().min(1) } })
@@ -318,8 +409,54 @@ createClient({})
         Boolean(JSON.parse(error.stdout).diagnostic.code),
     )
     await writeFile(config, source)
+    const appInfoStarted = process.hrtime.bigint()
     const result = await run(cli, ['app:info', '--json'], options)
     const info = JSON.parse(result.stdout)
+    const smallFull = {
+      value: info,
+      bytes: Buffer.byteLength(result.stdout),
+      elapsedMs: Number(process.hrtime.bigint() - appInfoStarted) / 1e6,
+    }
+    if (manager === 'bun') {
+      const measureAppInfo = async (args) => {
+        const started = process.hrtime.bigint()
+        const output = await run(cli, args, { ...options, maxBuffer: 16 * 1024 * 1024 })
+        return {
+          value: JSON.parse(output.stdout),
+          bytes: Buffer.byteLength(output.stdout),
+          elapsedMs: Number(process.hrtime.bigint() - started) / 1e6,
+        }
+      }
+      const smallCompact = await measureAppInfo(['app:info', '--only', 'modules', '--json'])
+      const registration = (full, compact) => {
+        assert.deepEqual(compact.value, {
+          version: full.value.version,
+          kind: 'module-registration',
+          formatVersion: 1,
+          modules: full.value.modules,
+        })
+        assert.ok(compact.bytes < 1024 * 1024)
+        return { fullBytes: full.bytes, compactBytes: compact.bytes, fullMs: full.elapsedMs, compactMs: compact.elapsedMs }
+      }
+      const measurements = { small: registration(smallFull, smallCompact) }
+      const scaled = `import { Config, Model, Module } from 'aonida'
+import { text } from 'aonida/fields'
+const unrelated = Array.from({ length: 1000 }, (_, i) => Model({
+  name: 'record' + String.fromCharCode(97 + Math.floor(i / 676), 97 + Math.floor(i / 26) % 26, 97 + i % 26),
+  schema: Object.fromEntries(Array.from({ length: 16 }, (_, field) => ['field' + field, text({ required: false })])),
+}))
+export default Config({ models: unrelated, modules: [Module({ name: 'blog' })] })
+`
+      await writeFile(config, scaled)
+      const largeFull = await measureAppInfo(['app:info', '--json'])
+      const largeCompact = await measureAppInfo(['app:info', '--only', 'modules', '--json'])
+      assert.equal(largeFull.value.models.length, 1000)
+      assert.deepEqual(largeCompact.value.modules, ['blog'])
+      measurements.large = registration(largeFull, largeCompact)
+      assert.equal(largeCompact.bytes, smallCompact.bytes)
+      console.log(JSON.stringify({ kind: 'packed-app-info-registration-measurement', version, manager, measurements }))
+      await writeFile(config, source)
+    }
     assert.equal(info.version, version)
     assert.deepEqual(info.models, ['article', 'author', 'category'])
     assert.deepEqual(info.modules, ['blog'])
@@ -430,6 +567,7 @@ createClient({})
           'cache.mts',
           'framework.mts',
           'starter/app.config.ts',
+          'frontend/consumer.mts',
           'configuration.mts',
           'module-example.mts',
           'module-contracts.mts',
@@ -446,6 +584,13 @@ createClient({})
     console.log(manager, 'verified', origin)
     // Release the completed installation and its private cache before the next manager.
     await rm(home, { recursive: true, force: true })
+  }
+  if (release) {
+    for (const manager of ['bun', 'npm', 'pnpm', 'yarn']) {
+      if (results.get(manager)) continue
+      console.error(manager, results.has(manager) ? 'release audit blocked' : 'release audit missing')
+      process.exitCode = 1
+    }
   }
 } finally {
   registry.close()

@@ -71,13 +71,13 @@ export default function ColorEditor({
           if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault()
         }}
       >
-        <ColorArea colorSpace="hsb" xChannel="saturation" yChannel="brightness" className="h-36 rounded-md">
+        <ColorArea data-slot="color-area" xName="color-area-x" yName="color-area-y" colorSpace="hsb" xChannel="saturation" yChannel="brightness" className="h-36 rounded-md">
           <ColorThumb className={thumb} />
         </ColorArea>
         {(['hue', 'alpha'] as const).map(
           (channel) =>
             (alpha || channel === 'hue') && (
-              <ColorSlider key={channel} channel={channel} colorSpace="hsb">
+              <ColorSlider key={channel} data-slot={`color-slider-${channel}`} name={`color-${channel}`} channel={channel} colorSpace="hsb">
                 <SliderTrack className="h-3 rounded-full">
                   <ColorThumb className={thumb + ' top-1/2'} />
                 </SliderTrack>

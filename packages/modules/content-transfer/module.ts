@@ -19,7 +19,7 @@ export const importExportModule: Module = {
       ...background, storage,
       authorize: (ownerId, model, locale, stage, operation, grant, queryFields) =>
         currentImportExportAuthorization(accessManagement, api, schema, ownerId, model, locale, stage, operation, grant, queryFields),
-    }, new Set(schema.models.filter(model => model.encryptedPaths).map(model => model.id)))
+    }, schema)
     return { api: transfer, background: { api: jobs.api, jobs: jobs.jobs as readonly JobDefinition[] } }
   },
   permissions: { 'import': 'Import content', 'export': 'Export content' },

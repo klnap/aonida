@@ -1,9 +1,64 @@
-import { checkpointName, compareCheckpoint } from './fast-evidence.mjs'
+import { checkpointName, compareCheckpoint, evidence, spawnCheck } from './fast-evidence.mjs'
 import { expect, test } from 'vite-plus/test'
 import { directImporters } from './fast-types.mjs'
-import { collectChangedPaths, planChecks } from './check-fast.mjs'
+import { checksForPaths, collectChangedPaths, planChecks } from './check-fast.mjs'
 
 const commands = (paths, options) => planChecks(paths, options).map(({ args }) => args.join(' '))
+
+test('only focused service tests select a profile, covering all selected backends', () => {
+  const migration = 'tests/migrations/migration.test.ts'
+  const runtime = 'tests/integration/application-paths.integration.test.ts'
+  const cache = 'packages/aonida/postgres-test/framework-cache.test.ts'
+  const profiles = (...paths) =>
+    checksForPaths(paths)
+      .filter((check) => check.serviceProfile)
+      .map(({ args, serviceProfile }) => [args[1], serviceProfile])
+  expect(profiles('tooling/maintainers/check-fast.test.mjs')).toEqual([])
+  expect(profiles(migration)).toEqual([['test', 'postgres']])
+  expect(profiles(migration, runtime)).toEqual([['test', 'redis']])
+  expect(profiles(migration, runtime, cache)).toEqual([['test', 'cache']])
+})
+
+test('ordinary and JSON execution pass the profile and block on unavailable Docker', () => {
+  const paths = ['tests/migrations/migration.test.ts']
+  const focused = checksForPaths(paths).find(({ args }) => args[1] === 'test')
+  const probe = 'if (process.env.AONIDA_TEST_SERVICES !== "postgres") process.exit(2)'
+  const check = { ...focused, args: [process.execPath, '-e', probe] }
+  expect(spawnCheck(check).status).toBe(0)
+  check.args[2] += '; console.error("Service tests require local Docker"); process.exit(1)'
+  const report = evidence({ paths, base: '', explicit: true, checks: [check] })
+  expect(report.checks[0]).toMatchObject({
+    requires: ['workspace', 'docker'],
+    serviceProfile: 'postgres',
+    status: 'unavailable',
+    failure: 'missing-docker',
+  })
+  expect(report.verification.result).toBe('blocked')
+})
+
+test('only existing tooling entrypoints receive a read-only format check', () => {
+  const paths = ['vite.config.ts', 'packages/sdk/vite.config.ts', 'packages/sdk/src/index.ts']
+  const checks = commands(paths, { existingFiles: new Set(paths.slice(1)) })
+  expect(checks.filter((command) => command.includes('vp fmt'))).toEqual([
+    'node_modules/.bin/vp fmt --check packages/sdk/vite.config.ts',
+  ])
+})
+
+test('focused style checks leave generated files, build output and vendored sources alone', () => {
+  const checks = commands([
+    'apps/web/src/cms/schema.generated.ts',
+    'apps/web/.next/types/routes.ts',
+    '.aonida/client.js',
+    'apps/medusa-reference/src/index.ts',
+    'packages/sdk/dist/index.js',
+    'vendor/example.ts',
+    'packages/sdk/src/index.ts',
+  ])
+  expect(checks.filter((command) => command.includes('vp lint'))).toEqual([
+    'node_modules/.bin/vp lint packages/sdk/src/index.ts',
+  ])
+  expect(checks.some((command) => command.includes('vp fmt'))).toBe(false)
+})
 
 test('changed paths combine committed, tracked, staged and untracked inputs and require a base', () => {
   expect(
@@ -208,4 +263,63 @@ test('checkpoint comparison binds the exact selection without replaying command 
   expect(compareCheckpoint(checkpointName(report, []), report.head, previous)).toBe('stale')
   expect(compareCheckpoint(name, report.base, previous)).toBe('stale')
   expect(() => compareCheckpoint(name, report.head, { ...previous, result: 'unknown' })).toThrow()
+})
+
+test('local checks separate offline cases from every hosted service lane', () => {
+  const unit = 'packages/modules/media/framing.test.ts'
+  const heavy = [
+    'packages/aonida/postgres-test/tag-picker.test.mjs',
+    'tests/integration/transfer-http.integration.test.ts',
+    'tests/migrations/migration.test.ts',
+    'packages/providers/jobs/bullmq/test/jobs.integration.test.ts',
+    'packages/providers/upload/cloudflare/test/worker.test.ts',
+    'tooling/maintainers/astro-consumer.test.mjs',
+    'packages/aonida/src/cli.test.ts',
+  ]
+  const checks = planChecks([unit, ...heavy], { local: true })
+  expect(checks.filter(check => check.serviceProfile)).toEqual([])
+  expect(checks.filter(({ args }) => args[1] === 'test').map(({ args }) => args.slice(-1))).toEqual([[unit]])
+  expect(checks.some(({ args }) => args.some(arg => arg.includes('architecture')))).toBe(false)
+  expect(checks.deferred).toEqual(expect.arrayContaining(['test:migrations', 'test:runtime', 'aonida test:postgres']))
+  expect(planChecks(heavy, { local: true }).some(({ args }) => args[1] === 'test')).toBe(false)
+})
+
+test('offline execution clears inherited Testcontainers setup for ordinary and JSON checks', () => {
+  const previous = process.env.AONIDA_TEST_SERVICES
+  try {
+    process.env.AONIDA_TEST_SERVICES = 'cache'
+    const probe = { args: [process.execPath, '-e', 'if (process.env.AONIDA_TEST_SERVICES) process.exit(1)'] }
+    expect(spawnCheck(probe).status).toBe(0)
+    expect(evidence({ paths: ['nx.json'], base: '', explicit: true, checks: [probe] }).status).toBe('passed')
+  } finally {
+    if (previous === undefined) delete process.env.AONIDA_TEST_SERVICES
+    else process.env.AONIDA_TEST_SERVICES = previous
+  }
+})
+
+test('local Nx selection never schedules the build graph or unrelated package tasks', () => {
+  const sdk = commands(['packages/sdk/src/index.ts'], { local: true })
+  expect(sdk).toContain('node_modules/.bin/nx run @aonida/sdk:lint --excludeTaskDependencies')
+  expect(sdk.filter(line => line.includes('vp lint'))).toEqual([])
+  const config = commands(['nx.json'], { local: true })
+  expect(config).toEqual(['node_modules/.bin/nx show projects --affected --stdin --json'])
+  expect(commands(['docs/notes.md'], { local: true })).toEqual([])
+})
+
+test('fresh SDK check leaves generated Playground consumers to hosted typechecking', () => {
+  const checks = planChecks(['packages/sdk/src/index.ts'], {
+    local: true,
+    importers: ['apps/playground/table-sdk-contract.ts', 'apps/playground/examples/hierarchy.mts'],
+  })
+  expect(checks.find(({ args }) => args.includes('tooling/maintainers/fast-types.mjs')).args.slice(2))
+    .toEqual(['packages/sdk/src/index.ts'])
+  expect(checks.deferred).toContain('typecheck:built')
+  expect(() => planChecks(['package.json', 'one\ntwo'], { local: true })).toThrow(/repository-relative/)
+})
+
+test('offline shell validation checks each changed script without executing it', () => {
+  expect(commands(['tooling/a.sh', 'tooling/b.sh'], { local: true })).toEqual([
+    'bash -n -- tooling/a.sh',
+    'bash -n -- tooling/b.sh',
+  ])
 })

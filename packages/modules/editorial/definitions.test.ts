@@ -52,7 +52,7 @@ test('rejects missing reviewer pools, impossible thresholds, duplicate IDs and i
 test('rejects unknown fields and does not expose reviewer pool membership in diagnostics', async () => {
   const unknown = { ...draft(), privateField: 'sensitive' }
   expect(await validateEditorialDraft(unknown, context())).toEqual([{
-    path: '', code: 'invalid', message: 'Provide a plain editorial definition object with only supported fields.',
+    path: '', code: 'invalid', message: 'Provide a plain review definition object with only supported fields.',
   }])
   const issues = await validateEditorialDraft(draft(), context([model('articles')], {}))
   expect(JSON.stringify(issues)).not.toContain('user:')
@@ -65,6 +65,13 @@ test('allows unbound drafts and real UUID or numeric model references', async ()
   const selector = { type: 'user' as const, id: uuid }
   const value = draft({ modelIds: [uuid], steps: [{ ...draft().steps[0]!, reviewers: [selector], approvalThreshold: 1 }] })
   expect(await validateEditorialDraft(value, context([model(uuid)], { [`user:${uuid}`]: [uuid] }))).toEqual([])
+})
+
+test('allows base64url model and reviewer references beginning with underscore or hyphen', async () => {
+  const value = draft({ modelIds: ['-model'], steps: [{ ...draft().steps[0]!,
+    reviewers: [{ type: 'user', id: '_reviewer' }], approvalThreshold: 1 }] })
+  expect(await validateEditorialDraft(value,
+    context([model('-model')], { 'user:_reviewer': ['_reviewer'] }))).toEqual([])
 })
 
 test('rejects reserved step IDs, empty pools, and excessive bindings without walking them', async () => {

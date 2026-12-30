@@ -15,7 +15,7 @@
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vp test --maxWorkers=1 test"
+    "test": "AONIDA_TEST_SERVICES=redis vp test --config ../../../../vite.config.ts --maxWorkers=1 test"
   },
   "dependencies": {
     "bullmq": "6.7.13",
