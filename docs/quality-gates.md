@@ -187,6 +187,14 @@ Only individually reviewed, digest-pinned render wrappers in tooling/testing/beh
 - Keep system-wide tests in root `tests/`. Use PostgreSQL for PostgreSQL behavior and isolate databases or processes according to the behavior under test; never use the working application database for destructive verification.
 - Keep test files and test fixtures out of runtime builds. Public test utilities belong only to the dedicated `aonida/testing` subpath; never re-export them from the normal `aonida` entrypoint or add test-runner dependencies to production dependencies.
 
+### Test ownership and discovery
+
+Use `node tooling/maintainers/test-ownership.mjs --guide PATH...` for proposed targets and `bun run check:fast --plan` for local placement advice, suites and service profiles. Use application-relative paths such as `modules/article/index.ts` to compare a manual declaration with the generator preview's `placement`. Use repository-relative paths for framework work. Review ambiguous placement, changes to import exceptions and growth of at least 100 lines in an existing 500-line file. The architecture checks still enforce import rules. Review both ends of a move, including imports of local `testing/` helpers, snapshots and runner filters. Regenerate declarations instead of moving build output.
+
+For a move, capture `node_modules/.bin/vp test list --json` in both trusted checkouts using each applicable suite's original filters, configuration and service profile. Keep inventories outside the repository. Compare the full suite, dedicated suite and focused selection separately. For PostgreSQL use the filters from `test:coverage:source`, `aonida test:postgres` and the focused plan. The default offline suite excludes PostgreSQL.
+
+Record each checkout's actual suite and service profile alongside the runner's JSON array, for example `{"suite":"aonida test:postgres","services":"cache","cases":[...]}`. Use `none` for offline runs. Raw arrays lack historical runner information. Run `node tooling/maintainers/test-ownership.mjs BEFORE.json AFTER.json OLD_PATH NEW_PATH` for each suite that previously collected the file. Review removed titles, additions and reassignments. A missing baseline cannot prove preservation. Rerun the affected tests with their actual services to verify behavior.
+
 ## Cold discovery exercises
 
 Use an isolated checkout at a recorded revision. Give a fresh session one task, with no answer key. Score one point only for a verified action and zero for invented APIs, unexpected writes or incorrect scope. Record inputs, tests, time, builds and files consulted separately. Repeat with identical permissions and settings. Static validation is not an agent score.

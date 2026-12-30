@@ -266,6 +266,9 @@
       "aonida/models/kebab-case": [
         "./packages/aonida/src/models/kebab-case.ts"
       ],
+      "aonida/models/predicate-input": [
+        "./packages/aonida/src/models/predicate-input.ts"
+      ],
       "aonida/models/pagination": [
         "./packages/aonida/src/models/pagination.ts"
       ],
