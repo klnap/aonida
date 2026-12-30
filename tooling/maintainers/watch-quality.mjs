@@ -128,6 +128,19 @@ export function verifyJobs(id, sha, event, execute = execFileSync, allowSkip = f
       throw Error('Unconfirmed audit step: ' + name)
 }
 
+export function verificationBase(branch, sha, git, pulls) {
+  const tip = git('rev-parse', 'origin/main').trim()
+  if (branch === 'main') return sha + '^1'
+  if (git('merge-base', tip, sha).trim() === tip) return tip
+  // Auto-merge may have replaced the reviewed head with its squash during the run.
+  const parent = git('rev-parse', tip + '^1').trim()
+  const merged = pulls(sha).some(pr => pr.merged_at && pr.merge_commit_sha === tip &&
+    pr.base.ref === 'main' && pr.base.sha === parent && pr.head.ref === branch && pr.head.sha === sha)
+  if (!merged || git('rev-parse', tip + '^{tree}') !== git('rev-parse', sha + '^{tree}'))
+    throw Error('Reviewed head does not match the integrated revision')
+  return parent
+}
+
 if (import.meta.main) {
   const [, , branch, sha] = process.argv
   const id = await watchQuality(
@@ -139,7 +152,9 @@ if (import.meta.main) {
   )
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' })
   verifyAudit(git('show', sha + ':.github/workflows/quality.yml'))
-  const base = branch === 'main' ? sha + '^1' : 'origin/main'
+  const base = verificationBase(branch, sha, git, head => JSON.parse(execFileSync(
+    'gh', ['api', 'repos/klnap/aonida/commits/' + head + '/pulls'], { encoding: 'utf8' },
+  )))
   git('merge-base', '--is-ancestor', base, sha)
   const affected = git(
     'diff',

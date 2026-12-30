@@ -4,6 +4,11 @@ import type { ModuleRegistry } from '../models/registry.js'
 // browser types. Metadata, server validators and callbacks never cross over.
 interface Wire {
   type?: string
+  format?: string
+  minimum?: number
+  maximum?: number
+  minLength?: number
+  maxLength?: number
   properties?: Record<string, Wire>
   required?: string[]
   items?: Wire
@@ -59,15 +64,48 @@ export function operationPagination(input: Wire, output: Wire): 'page' | 'cursor
     return 'cursor'
 }
 
-function editorHints(input: Wire) {
-  return Object.entries(input.properties ?? {}).flatMap(([name, schema]) => {
-    const type = schema.type === 'integer' ? 'number' : schema.type
+interface EditorHint {
+  name: string
+  type: string
+  required: boolean
+  fields?: EditorHint[]
+  choices?: string[]
+  min?: number
+  max?: number
+  step?: number
+  minLength?: number
+  maxLength?: number
+  format?: 'date'
+}
+
+function editorHints(input: Wire, mutation: boolean): EditorHint[] {
+  const hints: EditorHint[] = []
+  for (const [name, schema] of Object.entries(input.properties ?? {})) {
     if (!/^[a-zA-Z][a-zA-Z0-9_]{0,127}$/.test(name) || name === 'constructor' || name === 'prototype' ||
-        Object.hasOwn(schema, 'const') || !type || !['string', 'number', 'boolean'].includes(type)) return []
-    const choices = schema.enum
-    if (choices && (type !== 'string' || !choices.length || choices.some(value => typeof value !== 'string' || !value))) return []
-    return [{ name, type, required: input.required?.includes(name) ?? false, ...(choices && { choices }) }]
-  })
+        Object.hasOwn(schema, 'const') || !schema.type) continue
+    const type = schema.type === 'integer' ? 'number' : schema.type
+    const hint: EditorHint = { name, type, required: input.required?.includes(name) ?? false }
+    if (type === 'object' && mutation && schema.properties) {
+      hint.fields = editorHints(schema, true)
+      if (!hint.fields.length) continue
+    } else if (!['string', 'number', 'boolean'].includes(type)) continue
+    if (schema.enum) {
+      if (type !== 'string' || !schema.enum.length || !schema.enum.every(value => typeof value === 'string' && value.length > 0)) continue
+      hint.choices = schema.enum as string[]
+    }
+    if (mutation && type === 'number') {
+      if (schema.type === 'integer') hint.step = 1
+      if (schema.minimum !== undefined) hint.min = schema.minimum
+      if (schema.maximum !== undefined) hint.max = schema.maximum
+    }
+    if (mutation && type === 'string') {
+      if (schema.format === 'date') hint.format = 'date'
+      if (schema.minLength !== undefined) hint.minLength = schema.minLength
+      if (schema.maxLength !== undefined) hint.maxLength = schema.maxLength
+    }
+    hints.push(hint)
+  }
+  return hints
 }
 
 /** Generation runs against the offline registry, without opening an App. */
@@ -79,7 +117,7 @@ export function managementContracts(registry: ModuleRegistry) {
       const pagination = kind === 'query' && operationPagination(input, output)
       return {
         owner, name, kind, idempotent, ...(pagination && { pagination }),
-        fields: editorHints(input), inputType: wireType(input), outputType: wireType(output),
+        fields: editorHints(input, kind === 'mutation'), inputType: wireType(input), outputType: wireType(output),
       }
     })
 }
