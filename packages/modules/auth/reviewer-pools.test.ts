@@ -54,6 +54,15 @@ test('resolves an active direct user only when the current identity has the perm
   expect(await resolveReviewerPool(store, { type: 'user', id: allowed.userId }, 'content:publish')).toBeUndefined()
 })
 
+test('accepts base64url identities beginning with underscore or hyphen', async () => {
+  for (const userId of ['_reviewer', '-reviewer']) {
+    const active = state(userId, { roles: [role('direct-reviewer', ['content:review'])] })
+    const { store } = storeFor([active])
+    expect(await resolveReviewerPool(store, { type: 'user', id: userId }, 'content:review'))
+      .toEqual({ principalKeys: [userId] })
+  }
+})
+
 test('uses effective inherited role assignments and rechecks active permission grants', async () => {
   const inherited = state('inherited', { roles: [role('reviewer', ['content:review'])] })
   const unrelated = state('unrelated', { roles: [role('other', ['content:review'])] })

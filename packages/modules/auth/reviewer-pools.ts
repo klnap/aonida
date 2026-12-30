@@ -3,7 +3,7 @@ import type { AccessControlDatabaseOperations, AccessUserRecord, AccessUserState
 
 const pageSize = 100
 const maximumCandidates = 10_000
-const identity = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/
+const identity = /^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,159}$/
 
 export type ReviewerSelector = { readonly type: 'team' | 'user' | 'role'; readonly id: string }
 export interface ResolvedReviewerPool { readonly principalKeys: readonly string[] }
@@ -26,7 +26,7 @@ function windowFor(page: number) {
 
 /** Resolve a reviewer selector against live Auth state, returning opaque active principals only. */
 export async function resolveReviewerPool(
-  store: AccessControlDatabaseOperations,
+  store: Pick<AccessControlDatabaseOperations, 'listUsers' | 'getUserAuthorization'>,
   selector: ReviewerSelector,
   permission: string,
 ): Promise<ResolvedReviewerPool | undefined> {
@@ -35,8 +35,10 @@ export async function resolveReviewerPool(
     typeof permission !== 'string' || !identity.test(permission)) return undefined
 
   if (selector.type === 'user') {
-    const state = await store.getUserAuthorization(selector.id)
-    return state && matchesSelector(state, selector) && hasPermission(state, permission)
+    const userId = selector.id.replace(/^user:/, '')
+    if (!identity.test(userId)) return undefined
+    const state = await store.getUserAuthorization(userId)
+    return state && state.userId === userId && hasPermission(state, permission)
       ? { principalKeys: [state.userId] } : undefined
   }
 

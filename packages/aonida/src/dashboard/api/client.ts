@@ -213,7 +213,7 @@ export class DashboardClient {
         Array.isArray(value.leases) && value.leases.every(item => isRecord(item) && isString(item.key) && Array.isArray(item.path) &&
           item.path.every(isString) && typeof item.mine === 'boolean' &&
           (item.fence === undefined || isString(item.fence)) && isString(item.expiresAt)) &&
-        Array.isArray(value.participants) && value.participants.every(item => isRecord(item) && isString(item.id) && isString(item.name)) && isString(value.now), {}, signal)
+        Array.isArray(value.participants) && value.participants.every(item => isRecord(item) && isString(item.id) && isString(item.name)) && isString(value.now), {}, signal, input.action === 'release')
   }
 
   notifications(options: { category?: string; type?: string; unread?: boolean; cursor?: string; limit?: number } = {}, signal?: AbortSignal): Promise<NotificationPage> {
@@ -1344,8 +1344,8 @@ export class DashboardClient {
       isRecord(value) && value.contractVersion === 1 && value.deleted === true && value.id === id)
   }
 
-  #mutation<T>(path: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body: unknown, isResponse: (value: unknown) => value is T, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<T> {
-    return this.#request(path, signal, isResponse, { method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
+  #mutation<T>(path: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body: unknown, isResponse: (value: unknown) => value is T, headers: Record<string, string> = {}, signal?: AbortSignal, keepalive = false): Promise<T> {
+    return this.#request(path, signal, isResponse, { method, ...(keepalive && { keepalive }), headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
   }
 
   async #request<T>(path: string, signal: AbortSignal | undefined, isResponse: (value: unknown) => value is T, init: RequestInit = {}): Promise<T> {

@@ -3,6 +3,30 @@ import { FieldEditing, patchPaths } from './field-editing.js'
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
+test('closing during acquisition releases known fences immediately and late fences on arrival', async () => {
+  const pending = Promise.withResolvers()
+  const firstRelease = Promise.withResolvers()
+  const released = []
+  const lease = key => ({ mine: true, path: [key], key, fence: key, expiresAt: new Date(Date.now() + 60_000).toISOString() })
+  const editing = new FieldEditing({ async coordinateDocument(_model, _id, input) {
+    if (input.action === 'release') released.push(input.fences)
+    if (input.fences.title && input.action === 'release') return firstRelease.promise
+    if (input.paths[0]?.[0] === 'body') return pending.promise
+    return { now: new Date().toISOString(), participants: [], leases: [lease('title')] }
+  } }, 'posts', 'doc')
+  await editing.proof([['title']])
+  const acquiring = editing.proof([['body']])
+  await Promise.resolve()
+  const closed = editing.close()
+  expect(released).toEqual([{ title: 'title' }])
+  pending.resolve({ leases: [lease('body')] })
+  await acquiring
+  await Promise.resolve()
+  expect(released).toEqual([{ title: 'title' }, { body: 'body' }])
+  firstRelease.resolve({ leases: [] })
+  await closed
+})
+
 test('no idle traffic, coalesced edits, visibility pause and fenced release', async () => {
   vi.useFakeTimers()
   const page = Object.assign(new EventTarget(), { visibilityState: 'visible' })

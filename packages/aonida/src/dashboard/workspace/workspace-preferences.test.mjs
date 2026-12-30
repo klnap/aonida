@@ -157,7 +157,7 @@ test('independent form and navigation writers preserve recent documents, outline
 test('changing one collection does not restore stale columns for another model', () => {
   const articles = reopen(alice).preferences
   const books = reopen(alice).preferences
-  const title = { order: ['title'], visibility: { title: true } }
+  const title = { order: ['native:tags', 'title'], visibility: { title: true, 'native:tags': true } }
   const author = { order: ['author'], visibility: { author: false } }
   articles.setCollectionColumnPreference('articles', title)
   books.setCollectionColumnPreference('books', author)

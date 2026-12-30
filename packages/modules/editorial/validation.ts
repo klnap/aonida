@@ -7,7 +7,7 @@ import type {
 } from './definitions.js'
 
 const stableId = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
-const referenceId = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/
+const referenceId = /^[A-Za-z0-9_-][A-Za-z0-9._:-]*$/
 const plainObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype
 const boundedText = (value: unknown, maximum: number, allowEmpty = false): value is string =>

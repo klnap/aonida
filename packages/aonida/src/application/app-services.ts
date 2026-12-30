@@ -162,6 +162,7 @@ interface AppExecution {
   readonly context: OperationContext
   readonly actor?: TrustedActor
   readonly transaction?: LocalTransactionAPI
+  readonly operationDatabase?: import('../database/types.js').DatabaseTransaction
   readonly receipts?: import('../database/types.js').DatabaseTransaction['receipts']
   readonly outbox?: import('../../../modules/content/public/outbox.js').TransactionalOutbox
   readonly isActive?: () => boolean

@@ -18,6 +18,10 @@ export type EditorialWrite =
   | { readonly action: 'clone'; readonly id: string; readonly expectedVersion: number; readonly newId: string; readonly name: string }
   | { readonly action: 'activate' | 'archive'; readonly id: string; readonly expectedVersion: number }
 
+export function cloneDraft(source: EditorialDefinitionDraft, command: Extract<EditorialWrite, { action: 'clone' }>): EditorialDefinitionDraft {
+  return { ...source, id: command.newId, name: command.name, modelIds: [], expectedVersion: 1 }
+}
+
 /** Internal persistence only. Authorization and publication enforcement belong to the calling service. */
 export interface EditorialStore {
   list(after?: string): Promise<readonly {

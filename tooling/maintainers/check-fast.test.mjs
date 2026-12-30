@@ -264,3 +264,62 @@ test('checkpoint comparison binds the exact selection without replaying command 
   expect(compareCheckpoint(name, report.base, previous)).toBe('stale')
   expect(() => compareCheckpoint(name, report.head, { ...previous, result: 'unknown' })).toThrow()
 })
+
+test('local checks separate offline cases from every hosted service lane', () => {
+  const unit = 'packages/modules/media/framing.test.ts'
+  const heavy = [
+    'packages/aonida/postgres-test/tag-picker.test.mjs',
+    'tests/integration/transfer-http.integration.test.ts',
+    'tests/migrations/migration.test.ts',
+    'packages/providers/jobs/bullmq/test/jobs.integration.test.ts',
+    'packages/providers/upload/cloudflare/test/worker.test.ts',
+    'tooling/maintainers/astro-consumer.test.mjs',
+    'packages/aonida/src/cli.test.ts',
+  ]
+  const checks = planChecks([unit, ...heavy], { local: true })
+  expect(checks.filter(check => check.serviceProfile)).toEqual([])
+  expect(checks.filter(({ args }) => args[1] === 'test').map(({ args }) => args.slice(-1))).toEqual([[unit]])
+  expect(checks.some(({ args }) => args.some(arg => arg.includes('architecture')))).toBe(false)
+  expect(checks.deferred).toEqual(expect.arrayContaining(['test:migrations', 'test:runtime', 'aonida test:postgres']))
+  expect(planChecks(heavy, { local: true }).some(({ args }) => args[1] === 'test')).toBe(false)
+})
+
+test('offline execution clears inherited Testcontainers setup for ordinary and JSON checks', () => {
+  const previous = process.env.AONIDA_TEST_SERVICES
+  try {
+    process.env.AONIDA_TEST_SERVICES = 'cache'
+    const probe = { args: [process.execPath, '-e', 'if (process.env.AONIDA_TEST_SERVICES) process.exit(1)'] }
+    expect(spawnCheck(probe).status).toBe(0)
+    expect(evidence({ paths: ['nx.json'], base: '', explicit: true, checks: [probe] }).status).toBe('passed')
+  } finally {
+    if (previous === undefined) delete process.env.AONIDA_TEST_SERVICES
+    else process.env.AONIDA_TEST_SERVICES = previous
+  }
+})
+
+test('local Nx selection never schedules the build graph or unrelated package tasks', () => {
+  const sdk = commands(['packages/sdk/src/index.ts'], { local: true })
+  expect(sdk).toContain('node_modules/.bin/nx run @aonida/sdk:lint --excludeTaskDependencies')
+  expect(sdk.filter(line => line.includes('vp lint'))).toEqual([])
+  const config = commands(['nx.json'], { local: true })
+  expect(config).toEqual(['node_modules/.bin/nx show projects --affected --stdin --json'])
+  expect(commands(['docs/notes.md'], { local: true })).toEqual([])
+})
+
+test('fresh SDK check leaves generated Playground consumers to hosted typechecking', () => {
+  const checks = planChecks(['packages/sdk/src/index.ts'], {
+    local: true,
+    importers: ['apps/playground/table-sdk-contract.ts', 'apps/playground/examples/hierarchy.mts'],
+  })
+  expect(checks.find(({ args }) => args.includes('tooling/maintainers/fast-types.mjs')).args.slice(2))
+    .toEqual(['packages/sdk/src/index.ts'])
+  expect(checks.deferred).toContain('typecheck:built')
+  expect(() => planChecks(['package.json', 'one\ntwo'], { local: true })).toThrow(/repository-relative/)
+})
+
+test('offline shell validation checks each changed script without executing it', () => {
+  expect(commands(['tooling/a.sh', 'tooling/b.sh'], { local: true })).toEqual([
+    'bash -n -- tooling/a.sh',
+    'bash -n -- tooling/b.sh',
+  ])
+})
