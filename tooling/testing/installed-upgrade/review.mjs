@@ -53,7 +53,12 @@ export async function history(consumer) {
 
 // Compare the full schema, journals and stored rows, including data hidden by API projections.
 function disposableDatabase(databaseUrl) {
-  const url = new URL(databaseUrl)
+  let url
+  try {
+    url = new URL(databaseUrl)
+  } catch {
+    throw new Error('Expected a disposable local PostgreSQL database')
+  }
   assert.ok(
     ['postgres:', 'postgresql:'].includes(url.protocol) &&
       !url.search &&
