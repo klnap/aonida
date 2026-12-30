@@ -149,6 +149,20 @@ test('integration checks the standalone PostgreSQL runner after workspace setup'
   })
 })
 
+test('Dashboard checks receive browser prerequisites and a disposable PostgreSQL profile', () => {
+  const { steps } = jobs.integration
+  const index = steps.findIndex(step => step.id === 'browser')
+  expect(index).toBeGreaterThan(0)
+  for (const key of ['CHROME', 'AONIDA_BROWSER_TOOLS', 'AONIDA_BROWSER_BUILD', 'AONIDA_DASHBOARD_CHROMIUM', 'AONIDA_DASHBOARD_PLAYWRIGHT_MODULE'])
+    expect(steps[index].run).toContain(`"${key}=`)
+  expect(steps[index].run).toContain('>> "$GITHUB_ENV"')
+  expect(steps[index + 1].run).toContain('AONIDA_TEST_SERVICES=postgres node_modules/.bin/vp test')
+  for (const suite of ['dashboard-fields', 'search-palette', 'tag-picker', 'reviewed-import-browser'])
+    expect(steps[index + 1].run).toContain(suite)
+  expect(steps[index + 2].run).toBe('bun run --filter @aonida/playground dashboard:regression')
+  expect(steps[index + 3].run).toBe('bun run --filter @aonida/playground dashboard:regression --editorial')
+})
+
 test('required delivery runs exercise both Auth and queued notifications against Mailpit', () => {
   const { services, env, steps } = jobs.integration
   expect(services.mailpit.image).toMatch(/^axllent\/mailpit:/)

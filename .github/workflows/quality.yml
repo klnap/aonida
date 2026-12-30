@@ -214,6 +214,38 @@ jobs:
         run: bun run test:runtime
       - if: "!cancelled() && steps.prepared.outcome == 'success'"
         run: bun run --filter @aonida/cloudflare-upload test
+      - name: Prepare Dashboard browser checks
+        id: browser
+        if: "!cancelled() && steps.prepared.outcome == 'success'"
+        run: |
+          docker info >/dev/null
+          tools="$RUNNER_TEMP/browser"
+          cp -R .github/clients "$tools"
+          (cd "$tools" && bun install --frozen-lockfile --ignore-scripts)
+          "$tools/node_modules/.bin/playwright" install chromium
+          chrome="$(cd "$tools" && node -p "require('playwright').chromium.executablePath()")"
+          test -x "$chrome"
+          build="$GITHUB_WORKSPACE/apps/playground/.aonida/build/dashboard"
+          test -f "$build/index.html"
+          test -d "$build/_assets"
+          {
+            echo "CHROME=$chrome"
+            echo "AONIDA_BROWSER_TOOLS=$tools"
+            echo "AONIDA_BROWSER_BUILD=$build"
+            echo "AONIDA_DASHBOARD_CHROMIUM=$chrome"
+            echo "AONIDA_DASHBOARD_PLAYWRIGHT_MODULE=$tools/node_modules/playwright/index.mjs"
+          } >> "$GITHUB_ENV"
+      - name: Verify fields, search, tags and import in Chromium
+        if: "!cancelled() && steps.browser.outcome == 'success'"
+        run: |
+          AONIDA_TEST_SERVICES=postgres node_modules/.bin/vp test \
+            packages/aonida/postgres-test/{dashboard-fields,search-palette,tag-picker,reviewed-import-browser}.test.mjs
+      - name: Verify the full Dashboard journey
+        if: "!cancelled() && steps.browser.outcome == 'success'"
+        run: bun run --filter @aonida/playground dashboard:regression
+      - name: Verify editorial collaboration in Chromium
+        if: "!cancelled() && steps.browser.outcome == 'success'"
+        run: bun run --filter @aonida/playground dashboard:regression --editorial
 
   consumers:
     needs: build
