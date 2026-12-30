@@ -9,12 +9,14 @@ import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
 import type { Tag, TagCommand, TagFilter } from 'aonida/contracts/dashboard'
 import { useBootstrap, useDashboardClient } from '../api/dashboard-queries.js'
+import { message } from '../i18n/errors.js'
 import { defaultModelLocale } from '../workspace/locale-scope.js'
 import { dashboardRoutes } from '../navigation/dashboard-routes.js'
 import { DashboardRequestError } from 'aonida/contracts/dashboard'
 import { Button } from './ui/button.js'
 import { Input } from './ui/input.js'
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from './ui/dialog.js'
+import { useDashboardToast } from './dashboard-toast.js'
 
 const tagKey = ['dashboard','native-tags'] as const
 const control = 'w-full rounded-md border border-ui-border-base bg-ui-bg-base p-2 text-sm'
@@ -189,6 +191,7 @@ export function useTagColumn({ model,documentIds,locale }: Scope, visible: boole
 function Assignments({ model, documentIds, locale }: Scope) {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
+  const toast = useDashboardToast()
   const catalog = useCatalog(true)
   const change = useChange()
   const access = useTagAccess()
@@ -199,7 +202,22 @@ function Assignments({ model, documentIds, locale }: Scope) {
   if (query.error || catalog.error) return <p role="alert">{t('nativeTags.failed')}</p>
   if (!query.data || !catalog.data) return <p role="status">{t('nativeTags.loading')}</p>
   const assigned = [...new Set(Object.values(query.data.assignments).flat())]
-  const run = (action:'assign'|'remove', selected = ids) => change.mutate({ action,...scope,ids:selected }, { onSuccess:() => set([]) })
+  const run = (action:'assign'|'remove', selected = ids) => {
+    const command: TagCommand = {
+      action, ...scope, ids:selected,
+      ...(action === 'assign' && selected.length === 1 ? { requestId:`${Date.now()}:${crypto.randomUUID()}` } : {}),
+    }
+    change.mutate(command, { onSuccess:result => {
+      set([])
+      if (command.action !== 'assign' || !('undo' in result) || !result.undo) return
+      const receipt = result.undo.receipt
+      toast.success(message('nativeTags.changed'), { contextAction: {
+        label:message('common.actions.undo'), success:message('nativeTags.undone'),
+        error:message('nativeTags.undoUnavailable'),
+        run:async () => { await change.mutateAsync({ action:'undo', receipt }) },
+      } })
+    } })
+  }
   return <div className="grid gap-3">
     <strong>{assigned.length ? t('nativeTags.selected') : t('nativeTags.noSelection')}</strong>
     <div className="flex flex-wrap gap-1">{catalog.data.filter(tag => assigned.includes(tag.id)).map(tag =>

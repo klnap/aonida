@@ -132,6 +132,30 @@ async function contrast(locator) {
 }
 
 try {
+  const tagName = `browser-undo-${Date.now()}`
+  const tagEndpoint = '/api/admin/management/v1/tags'
+  const createdTag = await request(tagEndpoint, 'POST', { action: 'create', name: tagName, color: '#2563eb' })
+  assert.equal(createdTag.status, 200, 'The regression tag should be created through the management API.')
+  const tagId = createdTag.data.tags[0]?.id
+  assert(tagId, 'The management API should return the created tag.')
+  await open()
+  await button('Resource tags').click()
+  const tagDialog = page.getByRole('dialog', { name: 'Resource tags', exact: true })
+  await tagDialog.getByText(tagName, { exact: true }).locator('..').getByRole('checkbox').check()
+  const assignedTag = page.waitForResponse(response => response.url().includes(tagEndpoint) && response.request().method() === 'POST' && response.ok())
+  await tagDialog.getByRole('button', { name: 'Assign tags', exact: true }).click()
+  const assignmentResponse = await assignedTag
+  const assignment = await assignmentResponse.json()
+  assert(assignment.undo?.receipt, 'A single new assignment should return an Undo receipt.')
+  await button('Undo').click()
+  await page.getByText('Tag assignments undone.', { exact: true }).waitFor()
+  const afterUndo = await request(tagEndpoint, 'POST', { action: 'assigned', model: 'articles', documentIds: [ids.draft], locale: 'pl' })
+  assert.equal(afterUndo.status, 200)
+  assert.equal(afterUndo.data.assignments[ids.draft]?.includes(tagId), false, 'Undo should remove the assignment created by the UI.')
+  const deletedTag = await request(tagEndpoint, 'POST', { action: 'delete', id: tagId })
+  assert.equal(deletedTag.status, 200, 'The regression tag should be removed after the Undo check.')
+  console.log('Passed single-tag assignment and Dashboard Undo receipt flow.')
+
   const followUsage = async (name, id, locale, stage, tab, target) => {
     const link = page.getByRole('link', { name })
     await link.press('Enter')
