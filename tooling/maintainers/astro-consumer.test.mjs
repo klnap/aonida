@@ -51,6 +51,7 @@ test.skipIf(process.env.AONIDA_ASTRO_INSTALLED_CONSUMER !== '1')('packed SDK reb
     const runtimeDependencies = Object.keys({
       ...installedManifest.dependencies,
       ...installedManifest.optionalDependencies,
+      ...installedManifest.peerDependencies,
     })
     expect(runtimeDependencies).not.toContain('next')
     expect(await readFile(join(installedSdk, 'dist/index.js'), 'utf8')).toContain('localizedStaticPaths')
