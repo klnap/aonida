@@ -402,3 +402,40 @@ test('releasing one field with a complete proof leaves the sibling renewable', a
     ])
   })
 }, 30000)
+
+test('an expired tab cannot renew, save or release its replacement lease', async () => {
+  await scenario(async ({ dashboard, sql }) => {
+    const client = await dashboard()
+    const { id, version } = await create(client)
+    const acquire = async () => {
+      const clientId = crypto.randomUUID()
+      const { leases } = await client.coordinateDocument(model, id, {
+        clientId, locale, action: 'acquire', paths: [['name']],
+      })
+      expect(leases).toHaveLength(1)
+      const [lease] = leases
+      expect(lease.fence).toBeTruthy()
+      return { clientId, fences: { [lease.key]: lease.fence } }
+    }
+    const stale = await acquire()
+    await sql`UPDATE public.field_leases SET expires_at = clock_timestamp() - interval '1 second'
+      WHERE model=${model} AND document_id=${id} AND client_id=${stale.clientId}`
+    const current = await acquire()
+    expect(current.fences).not.toEqual(stale.fences)
+    const stored = () => sql`SELECT client_id::text AS client, fence::text AS proof, expires_at
+      FROM public.field_leases WHERE model=${model} AND document_id=${id}`
+    const replacement = await stored()
+    expect(replacement).toMatchObject([{ client: current.clientId, proof: Object.values(current.fences)[0] }])
+    await expect(client.coordinateDocument(model, id, { ...stale, locale, action: 'sync' }))
+      .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    await expect(client.updateDocument(model, id, { locale, expectedVersion: version,
+      scope: 'localized', data: { name: 'Late save' }, edit: { ...stale, releaseOnSave: true } }))
+      .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    await client.coordinateDocument(model, id, { ...stale, locale, action: 'release', paths: [['name']] })
+    expect(await stored()).toEqual(replacement)
+    const saved = await client.updateDocument(model, id, { locale, expectedVersion: version,
+      scope: 'localized', data: { name: 'Current tab' }, edit: { ...current, releaseOnSave: true } })
+    expect(saved.document.name).toBe('Current tab')
+    expect(await stored()).toEqual([])
+  })
+}, 30000)
