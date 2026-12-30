@@ -124,6 +124,12 @@ export interface MediaAPI {
   inspect(input: { readonly model: string; readonly id: string; readonly context?: import('../content/types.js').OperationContext }): Promise<import('./metadata.js').MediaInspection | null>
 }
 
+export async function storedSourceVersion(storage: Readonly<Record<string, StorageAdapter>>, provider: string, key: string) {
+  const adapter = Object.values(storage).find(candidate => candidate.id === provider)
+  const metadata = await adapter?.stat(key)
+  return metadata?.key === key ? mediaSourceVersion(metadata) : undefined
+}
+
 export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: Readonly<Record<string, StorageAdapter>>, transaction: LocalAPI['transaction'],
   readAccess: (model: CompiledModel, context: OperationContext | undefined) => boolean | Where,
   database?: DatabaseAdapter, contentOptions?: ContentAPIOptions, serverProcessor?: import('./processor.js').ServerMediaProcessor,

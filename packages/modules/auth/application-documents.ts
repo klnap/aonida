@@ -58,6 +58,10 @@ export function authorizeApplicationDocument(
   operation?: string,
 ): ((result: unknown) => unknown) | undefined {
   if (actor.type === 'user' && actor.superAdmin) return
+  if (method === 'previewRevisionRestore') {
+    authorizeApplicationDocument('restoreRevision', input, actor, models, operation)
+    return
+  }
   if (actor.type === 'machine' && actor.kind === 'publishable') {
     deny('This actor cannot use the managed document service.')
   }

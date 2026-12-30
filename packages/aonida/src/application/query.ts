@@ -10,7 +10,7 @@ export const queryViolation = () => new OperationError('INVALID_OPERATION', 'A r
 
 export const documentReads = new Set([
   'find', 'findOne', 'count', 'aggregate', 'findById', 'get', 'getSingletonIdentity', 'getTranslationCounts',
-  'getLocalization', 'getTranslations', 'getLifecycleMetadata', 'findRevisions', 'findRevision',
+  'getLocalization', 'getTranslations', 'getLifecycleMetadata', 'findRevisions', 'findRevision', 'previewRevisionRestore',
 ])
 
 // Restrict effects even through an explicitly held application. Only wrap methods

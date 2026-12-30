@@ -1496,6 +1496,28 @@ test(
   30000,
 )
 
+test('revision restore rejects missing storage bytes even when the media journal remains ready', () => {
+  const model = 'story'
+  const story = Model({ name: model, localization: 'field', lifecycle: { drafts: true, revisions: true },
+    schema: { cover: mediaField({ required: true, localized: true }) } })
+  return library(async ({ host, upload, storage }) => {
+    const api = host.services.api
+    const original = await upload('original.png', 'Original')
+    const { key } = storage.calls.all.find(call => call.method === 'put')
+    const created = await api.create({ model, locale: 'en', data: { cover: { model: original.model, assetId: original.id } } })
+    const target = { model, id: created.id, locale: 'en' }
+    const [revision] = (await api.findRevisions(target)).results
+    const input = { ...target, revisionId: revision.id, expectedVersion: created.version }
+    const { impactToken } = await api.previewRevisionRestore(input)
+    expect(impactToken).toBeTruthy()
+    await storage.adapter.delete(key)
+    const issues = [{ field: 'cover', code: 'MEDIA_UNAVAILABLE' }]
+    expect((await api.previewRevisionRestore(input)).issues).toMatchObject(issues)
+    await expect(api.restoreRevision({ ...input, impactToken })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT', issues })
+    expect((await api.findRevisions(target)).results).toHaveLength(1)
+  }, undefined, [story])
+}, 60000)
+
 test('withdrawal retains rich content and media identifiers independently of newer draft links', () => {
   const story = Model({
     name: 'story',

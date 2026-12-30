@@ -365,6 +365,17 @@ export type ActivityFindResult = import('@aonida/sdk/contracts').Paginated<Activ
 export interface RestoreRevisionInput extends LifecycleInput {
   readonly revisionId: string
   readonly includeShared?: boolean
+  /** Skip these snapshot fields explicitly, retaining current values where present. */
+  readonly keepCurrent?: readonly string[]
+  /** Explicit current-schema replacements; use null to clear an optional field. */
+  readonly replacements?: Readonly<Record<string, JsonValue>>
+}
+
+export interface RevisionRestorePreview {
+  readonly effect: 'draft' | 'immediate'
+  readonly changes: readonly Pick<import('./diff.js').ContentChange, 'path' | 'kind' | 'scope'>[]
+  readonly issues: readonly import('aonida/errors').FieldIssue[]
+  readonly impactToken?: string
 }
 
 export interface DeleteLocaleInput {
@@ -432,6 +443,7 @@ export interface LocalTransactionAPI {
   findActivity(input: ActivityQueryInput): Promise<ActivityFindResult>
   recordActivity(input: RecordActivityInput): Promise<ActivityRecord>
   restoreRevision(input: RestoreRevisionInput): Promise<LocalDocument>
+  previewRevisionRestore(input: RestoreRevisionInput): Promise<RevisionRestorePreview>
 }
 
 export interface LocalAPI extends LocalTransactionAPI {
