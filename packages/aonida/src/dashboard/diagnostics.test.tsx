@@ -11,13 +11,43 @@ vi.mock('@tanstack/react-query', async importOriginal => ({
   ...await importOriginal<typeof import('@tanstack/react-query')>(),
   useQuery: vi.fn(),
 }))
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => ({
-    'settings.diagnostics.lastSuccessfulRefresh': 'Last successful refresh:',
-    'settings.diagnostics.evidence.not-probed': 'No live probe performed',
-  }[key] ?? key) }),
-}))
+vi.mock('react-i18next', async () => {
+  const { en } = await import('./i18n/translations/en.js')
+  return { useTranslation: () => ({ t: (key: string) => key.split('.').reduce<unknown>((node, part) =>
+    node && typeof node === 'object' ? Reflect.get(node, part) : undefined, en) ?? key }) }
+})
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+test('shows only safe source positions and clears startup evidence on recovery', async () => {
+  const query = vi.mocked(useQuery)
+  const element = document.createElement('div')
+  const root = createRoot(element)
+  const render = async (file?: string) => {
+    const diagnostic = { capability: 'application', status: 'misconfigured', severity: 'error',
+      code: 'INVALID_CONFIG', message: 'Configuration failed.', location: { file: file ?? '', line: 12, column: 3 } } as const
+    const development = file ? { status: 'failed', phase: 'configuration', diagnostic } : { status: 'resolved' }
+    const data = { development, checks: file
+      ? [{ ...diagnostic, severity: 'warning', location: { file: '/home/secret-sentinel/config.ts', line: 1, column: 1 } }]
+      : [] }
+    query.mockReturnValue({ isPending: false, error: null, data } as never)
+    await act(async () => root.render(h(DashboardClientContext.Provider, { value: {} as never }, h(diagnosticsDashboardPage.component))))
+    expect(element.innerHTML).not.toContain('secret-sentinel')
+  }
+  try {
+    await render('src/app.config.ts')
+    for (const detail of ['Phase: Configuration', 'Severity: Error', 'Severity: Warning', 'src/app.config.ts:12:3']) {
+      expect(element.textContent).toContain(detail)
+    }
+    await render()
+    for (const detail of ['INVALID_CONFIG', 'Phase:', 'Severity:', 'src/app.config.ts']) expect(element.textContent).not.toContain(detail)
+    for (const file of ['/home/secret-sentinel/config.ts', 'C:\\secret-sentinel\\config.ts', '../secret-sentinel.ts', 'config.ts?token=secret-sentinel']) {
+      await render(file)
+    }
+  } finally {
+    await act(async () => root.unmount())
+    query.mockReset()
+  }
+})
 
 test('shows localized successful refresh time and hides stale protected diagnostics after an error', async () => {
   const updatedAt = Date.UTC(2026, 11, 29, 13, 30, 45)
