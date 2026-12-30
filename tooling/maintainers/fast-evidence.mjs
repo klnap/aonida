@@ -55,12 +55,13 @@ function snapshot(paths) {
   return { checkout: digest(root), head, fingerprint: hash.digest('hex') }
 }
 
-export function spawnCheck({ args, serviceProfile }, options = {}) {
+export function spawnCheck({ args, serviceProfile, input }, options = {}) {
   return spawnSync(args[0], args.slice(1), {
     cwd: root,
     stdio: 'inherit',
     ...options,
-    env: serviceProfile ? { ...process.env, AONIDA_TEST_SERVICES: serviceProfile } : process.env,
+    ...(input !== undefined ? { input, stdio: ['pipe', options.stdio?.[1] ?? 'inherit', options.stdio?.[2] ?? 'inherit'] } : {}),
+    env: { ...process.env, AONIDA_TEST_SERVICES: serviceProfile ?? '', NX_TUI: 'false' },
   })
 }
 
@@ -72,7 +73,7 @@ function describe({ args, reason, serviceProfile }) {
         ? args[1].includes('architecture')
           ? 'architecture'
           : 'types'
-        : args[1]
+        : args[1] === 'run' && args[2]?.endsWith(':lint') ? 'lint' : args[1]
   return {
     id,
     reason,
@@ -149,6 +150,7 @@ export function evidence({ paths, base, explicit, planOnly, checks, previous }) 
     status: !paths.length ? 'no-changes' : !checks.length ? 'unclassified' : 'selected',
     checks: records,
     unverified,
+    ...(checks.deferred?.length ? { deferred: checks.deferred } : {}),
   }
   const name = checkpointName(report, checks)
   if (previous !== undefined) report.previous = compareCheckpoint(name, report.head, previous)

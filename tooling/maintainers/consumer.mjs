@@ -361,6 +361,8 @@ try {
         }
         assert.equal('checkbox' in fields, false)
         assert.equal(fields.boolean().type, 'checkbox')
+        assert.throws(() => root.Config({ authentication: { passwordBlocklistSha256: [] } }), /passwordBlocklistSha256/)
+        assert.doesNotThrow(() => root.Config({ authentication: { blockedPasswordSha256: [] } }))
         assert.equal(typeof root.Model, 'function')
         assert.deepEqual(Object.keys(root.Model), [])
         const model = root.Model({ name: 'invoice', schema: { label: fields.text().trim().min(1) } })

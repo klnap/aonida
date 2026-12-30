@@ -28,7 +28,7 @@ describe('native access-control persistence', () => {
         const hidden = await runtime.api.create({ model: 'articles', data: { visibility: false, category: category.id } })
         await runtime.api.reindexReferences({ model: 'articles', context: { source: 'system', actor: { type: 'system' } } })
         const context = (permissions: string[]) => ({ actor: { type: 'user' as const, id: 'editor' }, authorization: {
-          roles: ['editor'], superAdmin: false, models: '*', permissions,
+          roles: ['editor'], superAdmin: false, models: '*' as const, permissions,
         } })
         const result = await runtime.api.inspectDependencies({ model: 'categories', id: category.id, direction: 'incoming', stage: 'draft', context: context([
           'model.categories:read', 'model.articles:read', 'field.articles.category:read',
@@ -182,6 +182,7 @@ describe('native access-control persistence', () => {
           expect((await access.getUserProfile('team-user-three'))).toMatchObject({ roles: [], teamMemberships: [], effectiveRoleAssignments: [] })
 
           const updatedRole = await access.updateRole({ id: readRole.id, expectedVersion: 1, name: 'Content Reader', description: '', permissions: ['documents:read', 'documents:write'], actorId: 'team-owner' })
+          if (typeof updatedRole !== 'object' || !updatedRole) throw new Error('Expected successful updatedRole result')
           expect((await access.getUserAuthorization('team-user-two'))?.effectiveRoleAssignments[0]?.role).toMatchObject({ permissions: ['documents:read', 'documents:write'], version: updatedRole.version })
           expect(await access.changeTeamRoles({ teamId: marketing.id, addRoleIds: [], removeRoleIds: [readRole.id], ...change('team-owner') })).toBe('updated')
           expect((await access.getUserAuthorization('team-user-one'))?.effectiveRoleAssignments[0]?.teams).toEqual([{ id: design.id, name: design.name }])
@@ -295,13 +296,14 @@ describe('native access-control persistence', () => {
           } })
 
           const rotated = await auth.rotateCredential(keyId)
-          expect(rotated?.secret).toMatch(/^sk_/)
+          if (typeof rotated !== 'object' || !rotated) throw new Error('Expected successful rotated result')
+          expect(rotated.secret).toMatch(/^sk_/)
           expect(await actorFor(original.secret)).toMatchObject({ status: 'unauthenticated' })
-          expect(await actorFor(rotated!.secret)).toMatchObject({ status: 'ok', actor: {
+          expect(await actorFor(rotated.secret)).toMatchObject({ status: 'ok', actor: {
             access: { permissions: ['documents:read', 'documents:write'], fields: [{ model: 'articles', fields: [{ path: 'profile', read: true, write: true }, { path: 'profile.name', read: true, write: false }] }] },
           } })
-          expect(await auth.revokeCredential(rotated!.id)).toBe(true)
-          expect(await actorFor(rotated!.secret)).toMatchObject({ status: 'unauthenticated' })
+          expect(await auth.revokeCredential(rotated.id)).toBe(true)
+          expect(await actorFor(rotated.secret)).toMatchObject({ status: 'unauthenticated' })
 
           const concurrent = await auth.createCredential('key-owner', { kind: 'secret', name: 'concurrent', expiresInDays: 1,
             permissions: ['documents:read'], models: ['articles'], locales: ['en'], fieldGrants: grants })
@@ -317,10 +319,11 @@ describe('native access-control persistence', () => {
             permissions: ['documents:read'], models: ['articles'], locales: ['en'], fieldGrants: grants })
           await sql`UPDATE public.apikey SET "expiresAt" = now() + interval '12 hours' WHERE id = ${shortLived.id}`
           const shortRotation = await auth.rotateCredential(shortLived.id)
-          expect(shortRotation?.secret).toMatch(/^sk_/)
+          if (typeof shortRotation !== 'object' || !shortRotation) throw new Error('Expected successful shortRotation result')
+          expect(shortRotation.secret).toMatch(/^sk_/)
           expect(await actorFor(shortLived.secret)).toMatchObject({ status: 'unauthenticated' })
-          expect(await actorFor(shortRotation!.secret)).toMatchObject({ status: 'ok', actor: { access: { permissions: ['documents:read'] } } })
-          const [shortExpiry] = await sql`SELECT "expiresAt" FROM public.apikey WHERE id = ${shortRotation!.id}`
+          expect(await actorFor(shortRotation.secret)).toMatchObject({ status: 'ok', actor: { access: { permissions: ['documents:read'] } } })
+          const [shortExpiry] = await sql`SELECT "expiresAt" FROM public.apikey WHERE id = ${shortRotation.id}`
           expect(new Date(String(shortExpiry?.expiresAt)).getTime() - Date.now()).toBeGreaterThan(11 * 60 * 60 * 1000)
           expect(new Date(String(shortExpiry?.expiresAt)).getTime() - Date.now()).toBeLessThanOrEqual(12 * 60 * 60 * 1000)
 
