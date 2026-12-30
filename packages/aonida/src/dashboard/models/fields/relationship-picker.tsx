@@ -125,8 +125,6 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
   const id = useId()
   const searchInput = useRef<HTMLInputElement>(null)
   const related = useContext(RelatedDocuments)
-  const relatedRef = useRef(related)
-  relatedRef.current = related
   const bootstrap = useBootstrap().data
   const target = bootstrap?.models.find(candidate => candidate.id === model)
   const accessScope = bootstrap ? dashboardAccessScope(bootstrap) : undefined
@@ -200,6 +198,8 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
     queryFn: ({ signal }) => client.hierarchy(model, { locale: targetLocale, stage }, signal),
   })
   const available = Boolean(target) && !isUnavailableResource(results.error)
+  const preview = useRef({ related, scopeKey, available })
+  preview.current = { related, scopeKey, available }
   const docs = available ? results.data?.results ?? [] : []
   const name = (record: DashboardDocument) => {
     const title = (target?.titleField ? record[target.titleField] : undefined) ?? record.title ?? record.name ?? record.label
@@ -414,8 +414,10 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
                 const opener = list.current?.querySelectorAll<HTMLElement>('[data-list-item-action]')[position]
                 if (opener) requestAnimationFrame(() => {
                   if (!opener.isConnected || !list.current?.contains(opener) || !currentIds().includes(recordId)) return
-                  if (relatedRef.current?.canPeek?.(model, recordId) === false) return
-                  relatedRef.current?.open({ kind: 'peek', model, id: recordId, locale: targetLocale, opener })
+                  const current = preview.current
+                  if (!current.available || current.scopeKey !== scopeKey) return
+                  if (current.related?.canPeek?.(model, recordId) === false) return
+                  current.related?.open({ kind: 'peek', model, id: recordId, locale: targetLocale, opener })
                 })
               }}><Icon icon={icons.action.preview} />{t('common.actions.peek')}</DropdownMenu.Item>}
               {!disabled && selected.length > 1 && <>

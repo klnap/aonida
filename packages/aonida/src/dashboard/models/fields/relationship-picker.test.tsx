@@ -137,7 +137,7 @@ test('relationship search ignores a delayed result from the previous access scop
   }
 })
 
-test('relationship preview rechecks permission after its action menu opens', async () => {
+test.each(['permission', 'scope'])('relationship preview rechecks %s after its action menu opens', async change => {
   const element = document.body.appendChild(document.createElement('div'))
   const root = createRoot(element)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -188,12 +188,14 @@ test('relationship preview rechecks permission after its action menu opens', asy
       const secondMenuItem = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
         .find(item => item.textContent?.includes('common.actions.peek'))!
       secondMenuItem.click()
-      peekPermission = () => false
+      if (change === 'permission') peekPermission = () => false
+      else fixtures.bootstrap.accessScope = 'second'
       await act(async () => render())
       pendingFrames.splice(0).forEach(callback => callback(performance.now()))
       expect(open).toHaveBeenCalledTimes(1)
     } finally {
       requestFrame.mockRestore()
+      fixtures.bootstrap.accessScope = 'first'
     }
   } finally {
     await act(async () => root.unmount())
