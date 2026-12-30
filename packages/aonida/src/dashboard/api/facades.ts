@@ -46,9 +46,23 @@ export const api = Object.freeze({
   useFindById(input: ById) { return useQuery(findById(useDashboardClient(), input)) },
 })
 
+interface OperationField {
+  readonly name: string
+  readonly type: string
+  readonly required: boolean
+  readonly choices?: readonly string[]
+  readonly fields?: readonly OperationField[]
+  readonly format?: 'date'
+  readonly min?: number
+  readonly max?: number
+  readonly step?: number
+  readonly minLength?: number
+  readonly maxLength?: number
+}
+
 interface Metadata {
   readonly name: string
-  readonly fields: readonly { readonly name: string; readonly type: string; readonly required: boolean; readonly choices?: readonly string[] }[]
+  readonly fields: readonly OperationField[]
 }
 
 export function bindQuery<Input, Output>(metadata: Metadata) {

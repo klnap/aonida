@@ -2,10 +2,24 @@ import { createHash } from 'node:crypto'
 import type { StorageAdapter } from 'aonida/storage'
 import type { DatabaseMediaOperations } from './persistence.js'
 import type { MediaIdentity } from './catalog.js'
+import { mediaSourceVersion } from './source-version.js'
 
 type Reader = Pick<DatabaseMediaOperations, 'listObjects' | 'listAssets' | 'listAllRenditions' | 'retainedSources'>
 type StorageReader = Pick<StorageAdapter, 'id' | 'stat' | 'get' | 'listKeys'>
 type Identity = MediaIdentity & { readonly storage: string }
+type RetainedSource = MediaIdentity & {
+  readonly storage: string
+  readonly objectKey: string
+  readonly version: string
+  readonly status: 'verified' | 'missing' | 'version-mismatch' | 'storage-unavailable'
+}
+type Derivative = MediaIdentity & {
+  readonly renditionId: string
+  readonly storage: string
+  readonly objectKey: string
+  readonly state: 'ready' | 'pending' | 'staged'
+  readonly status: 'ready' | 'missing' | 'pending' | 'staged' | 'storage-unavailable'
+}
 type Issue = {
   readonly model?: string
   readonly id: string
@@ -52,15 +66,40 @@ export async function inspectMediaInventory(
   const physicalKey = (storage: string, key: string) => JSON.stringify([storage, key])
   const known = new Set(entries.map(entry => physicalKey(entry.storage, entry.objectKey)))
   const protectedKeys = new Set<string>()
+  const retainedSources: RetainedSource[] = []
   for (const source of await media.retainedSources()) {
     const key = physicalKey(source.storage, source.objectKey)
     known.add(key)
     protectedKeys.add(key)
+    const adapter = adapters.find(candidate => candidate.id === source.storage)
+    if (!adapter) {
+      retainedSources.push({ ...source, status: 'storage-unavailable' })
+      continue
+    }
+    try {
+      const metadata = await adapter.stat(source.objectKey)
+      retainedSources.push({ ...source, status: !metadata ? 'missing'
+        : mediaSourceVersion(metadata) === source.version ? 'verified' : 'version-mismatch' })
+    } catch { retainedSources.push({ ...source, status: 'storage-unavailable' }) }
   }
   const detached = (entry: typeof entries[number]) => entry.state === 'ready' &&
     !documents.has(identity(entry)) && !active.has(entry.id) && Date.parse(entry.createdAt) <= cutoff
   for (const entry of entries) {
     if (!detached(entry)) protectedKeys.add(physicalKey(entry.storage, entry.objectKey))
+  }
+  const derivatives: Derivative[] = []
+  for (const rendition of renditions) {
+    const base = { model: rendition.model, id: rendition.id, renditionId: rendition.renditionId,
+      storage: rendition.storage, objectKey: rendition.objectKey, state: rendition.state }
+    if (rendition.state !== 'ready') {
+      derivatives.push({ ...base, status: rendition.state })
+      continue
+    }
+    const adapter = adapters.find(candidate => candidate.id === rendition.storage)
+    if (!adapter) { derivatives.push({ ...base, status: 'storage-unavailable' }); continue }
+    try {
+      derivatives.push({ ...base, status: await adapter.stat(rendition.objectKey) ? 'ready' : 'missing' })
+    } catch { derivatives.push({ ...base, status: 'storage-unavailable' }) }
   }
   const groups = new Map<string, Identity[]>()
   const compared = new Set<string>()
@@ -124,5 +163,5 @@ export async function inspectMediaInventory(
       }
     } catch { issues.push({ storage, id: storage, status: 'storage-unavailable' }) }
   }
-  return { indexed: 0, cleaned: [], issues, ...(compareBytes && { duplicates: [...groups.values()].filter(group => group.length > 1) }) }
+  return { indexed: 0, cleaned: [], issues, retainedSources, derivatives, ...(compareBytes && { duplicates: [...groups.values()].filter(group => group.length > 1) }) }
 }

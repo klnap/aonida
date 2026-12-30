@@ -54,3 +54,20 @@ test('operation editors consume the generated descriptor after separating the ho
     options: [{ label: 'courier', value: 'courier' }, { label: 'collection', value: 'collection' }],
   })
 })
+
+test('operation groups retain nested inputs and shipment constraints', () => {
+  const operation = bindMutation({ name: 'orders.dispatch', idempotent: true, fields: [
+    { name: 'packages', type: 'number', required: true, min: 1, max: 100, step: 1 },
+    { name: 'date', type: 'string', required: true, format: 'date' },
+    { name: 'carrier', type: 'object', required: true, fields: [
+      { name: 'reference', type: 'string', required: true, minLength: 4, maxLength: 32 },
+    ] },
+  ] })
+  expect(operationSchema(operation).fields).toMatchObject([
+    { name: 'packages', type: 'number', min: 1, max: 100, step: 1 },
+    { name: 'date', type: 'date', dataType: 'string' },
+    { name: 'carrier', type: 'group', fields: [
+      { name: 'reference', path: 'reference', type: 'text', minLength: 4, maxLength: 32 },
+    ] },
+  ])
+})
