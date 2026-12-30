@@ -38,6 +38,37 @@ jobs:
             docker network ls -q | sort
           }
           inventory > "$RUNNER_TEMP/baseline"
+          cat >"$RUNNER_TEMP/sample.py" <<'PY'
+          import sys, time
+          from pathlib import Path
+          roots = [int(pid) for pid in sys.argv[1:]]
+          peak = workers = service_peak = 0
+          while any(Path(f'/proc/{pid}').exists() for pid in roots):
+              todo = roots.copy()
+              clients = count = 0
+              while todo:
+                  proc = Path(f'/proc/{todo.pop()}')
+                  try:
+                      for listing in proc.glob('task/*/children'):
+                          todo.extend(map(int, listing.read_text().split()))
+                      clients += int(next(line.split()[1] for line in (proc/'smaps_rollup').read_text().splitlines() if line.startswith('Pss:')))
+                      args = (proc/'cmdline').read_bytes()
+                      count += int(b'workers/forks' in args or b'vitest ' in args or b'pool-entry' in args)
+                  except (OSError, StopIteration):
+                      continue
+              services = 0
+              for file in Path('/sys/fs/cgroup/system.slice').glob('docker-*.scope/memory.current'):
+                  try:
+                      services += int(file.read_text()) // 1024
+                  except FileNotFoundError:
+                      continue
+              peak = max(peak, clients + services)
+              service_peak = max(service_peak, services)
+              workers = max(workers, count)
+              time.sleep(0.1)
+          print(f'combined_kib={peak} workers={workers} service_kib={service_peak}')
+          assert workers > 0 and service_peak > 0
+          PY
           for trees in 1 2; do
             for sample in 1 2 3; do
               echo "trees=$trees sample=$sample"
@@ -58,8 +89,11 @@ jobs:
                 pids+=("$!")
                 if [[ ${#pids[@]} == "$trees" ]]; then break; fi
               done
+              python3 "$RUNNER_TEMP/sample.py" "${pids[@]}" &
+              monitor=$!
               for pid in "${pids[@]}"; do wait "$pid"; done
               echo "wall_ms=$(($(date +%s%3N) - start))"
+              wait "$monitor"
               kill "$sampler"
               wait "$sampler" || test "$?" = 143
               grep -E '^pswp(in|out)' /proc/vmstat
