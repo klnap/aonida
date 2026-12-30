@@ -12,7 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          ref: 7f00738a87100da523c4ef24ec888cf0027f6384
+          ref: 7d179e3337873337ecf809d67b3089b16bbb20ac
+          fetch-depth: 0
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
@@ -159,3 +160,24 @@ jobs:
             wait "$peer"
             restored "$RUNNER_TEMP/baseline" "$mode and peer"
           done
+      - name: Smoke test the CMS benchmark on disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/18/bin:$PATH"
+          psql --version
+          ROOT="$(mktemp -d)"
+          export ROOT
+          export WORKSPACE="$ROOT/source"
+          mkdir "$WORKSPACE"
+          git archive f1f561c3931d59b674c5a9d00b8364f482fa251e | tar -xf - -C "$WORKSPACE"
+          (cd "$WORKSPACE"; unset DATABASE_URL; bun install --ignore-scripts --frozen-lockfile; bun run build)
+          cat >"$ROOT/smoke.sh" <<'SMOKE'
+            set -euo pipefail
+            bash benchmarks/cms/prepare.sh
+            source "$ROOT/env"
+            cd "$ROOT/app"
+            export NODE_ENV=production
+            node runner.mjs load 1000 0
+            node runner.mjs check 1000 1
+          SMOKE
+          node benchmarks/cms/session.mjs "$ROOT/smoke.sh"
