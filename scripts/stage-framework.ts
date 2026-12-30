@@ -79,7 +79,11 @@ for (const entry of await readdir(dist, { recursive: true, withFileTypes: true }
   // Keep the private execution barrel relative inside the tarball. Otherwise
   // downstream declaration emit can select it as an author-facing specifier.
   const declaration = path.endsWith('.d.ts')
-  if (!source.includes('@aonida/') && !(declaration && [...privateDeclarations.keys()].some(key => source.includes(key)))) continue
+  if (
+    !source.includes('@aonida/') &&
+    !(declaration && [...privateDeclarations.keys()].some((key) => source.includes(key)))
+  )
+    continue
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true)
   const edits: { start: number; end: number; value: string }[] = []
   function visit(node: ts.Node) {
