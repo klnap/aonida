@@ -2,7 +2,9 @@
 
 ## Delivery standard
 
-Use GitHub Project #3 as the only MVP queue. Update [the board](https://github.com/users/klnap/projects/3) at each transition. No claims or custom coordination branches, commits, registers, schedulers or daemons.
+Use GitHub Project #3 as the only MVP queue. Update [the board](https://github.com/users/klnap/projects/3) at each transition. No claims or custom coordination mechanisms.
+
+Follow [continuous improvement](docs/maintenance.md#continuous-improvement). Fix small defects immediately. Track larger findings on GitHub through Done.
 
 ### Continuous Integration & Merge Management
 
@@ -11,11 +13,11 @@ Assign one [integration coordinator](docs/maintenance.md#private-integration) pe
 Prioritize dependency unlocks and complete PRs. Handle Required to update one candidate at a time. Refresh against main, resolve conflicts and reviews, retest, monitor and fix failures. Merge promptly after independent review and required gates. Use native auto-merge for reviewed heads awaiting only enforced checks. Assess Merge Queue support.
 
 Own every started issue through Done.
-- **Backlog** until Epic and child approval and specification.
-- **Ready** when unblocked. Follow Epic priority, Dashboard UI/UX last.
+- **Backlog** until specified and any new product scope approved.
+- **Ready** when unblocked. Break ties by Epic priority, Dashboard UI/UX last.
 - **In Progress** for implementation. Check assignments and assign first. Return idle work to Ready with notes.
 - **In Review** during PRs, CI and integration.
-- **Blocked** for real obstacles. Record privately and recheck.
+- **Blocked** for real obstacles. Link and recheck.
 - **Done** after full acceptance, tests, review, merge, verification on main and issue closure. Resume incomplete work and reassess dependents.
 
 Use one isolated worktree per issue and `<type>/<number>-<description>` branches (feat, fix, refactor, test, docs, ci, chore). Group edits. Use Conventional Commits and descriptive PR titles.
