@@ -273,6 +273,18 @@ test('doctor reports a sanitized provider failure and recovers after an explicit
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 35000)
 
+test('static task routing never imports application configuration without a staged index', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-route-'))
+  try {
+    writeFileSync(join(cwd, 'app.config.ts'), `import { writeFileSync } from 'node:fs'; writeFileSync('sentinel', 'loaded')`)
+    const result = spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'docs', 'route', 'add a model', '--json'], { cwd, encoding: 'utf8' })
+    expect(readdirSync(cwd)).toEqual(['app.config.ts'])
+    expect(result.status).toBe(1)
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: 'index_unavailable', role: 'application', trustedChecks: [] })
+    expect(result.stdout).not.toContain('bun run')
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+})
+
 test('offline discovery distinguishes missing results, bad flags and incompatible snapshots without importing the project', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'aonida-offline-'))
   try {

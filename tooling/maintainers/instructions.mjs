@@ -11,6 +11,8 @@ function regular(path, root) {
       throw Error('Unsafe path ' + path)
     current = resolve(current, part)
     const stat = lstatSync(current)
+    if (index < parts.length - 1 && stat.isFile())
+      throw Object.assign(Error('Not a directory'), { code: 'ENOTDIR' })
     if (index === parts.length - 1 ? !stat.isFile() : !stat.isDirectory())
       throw Error('Unsafe guidance path ' + path)
   }
@@ -61,7 +63,7 @@ export function checkChains(files, fallback = [], limit = 32768) {
   return selected
 }
 
-const navigation = [
+export const navigation = [
   '.agents/skills/aonida-verify/SKILL.md',
   'docs/maintainer-framework.md',
   'docs/maintainer-interfaces.md',
@@ -78,7 +80,8 @@ export function guidanceInput(path) {
   return agentGuide(path) || skillGuide(path) || installedGuide(path) || navigation.includes(path) ||
     path.startsWith('.agents/') || [
       'CLAUDE.md', 'package.json', 'tooling/maintainers/instructions.mjs',
-      'tooling/maintainers/instructions.test.mjs', 'packages/aonida/src/application/agent-rules.ts',
+      'tooling/maintainers/instructions.test.mjs', 'tooling/maintainers/route.mjs',
+      'packages/aonida/src/application/task-route.ts', 'packages/aonida/src/application/agent-rules.ts',
     ].includes(path)
 }
 

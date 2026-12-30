@@ -222,6 +222,79 @@ try {
       const catalogue = JSON.parse((await run(cli, ['capabilities', '--json'], options)).stdout)
       assert.equal(catalogue.packageVersion, version)
       assert.equal(catalogue.status, 'ok')
+      // Observe successful discovery reads in the disposable CLI process, including repeated reads.
+      const trace = join(cwd, 'trace-guidance.mjs')
+      await writeFile(trace, `
+        import fs from 'node:fs/promises'
+        import { syncBuiltinESMExports } from 'node:module'
+        import { dirname, relative, resolve } from 'node:path'
+        import { fileURLToPath } from 'node:url'
+        const root = resolve(dirname(await fs.realpath(process.argv[1])), '../../../..')
+        const read = fs.readFile
+        fs.readFile = async (file, ...args) => {
+          const result = await read(file, ...args)
+          const path = relative(root, file instanceof URL ? fileURLToPath(file) : file)
+          if (!path.startsWith('..')) console.error('guidance-read:' + JSON.stringify(path))
+          return result
+        }
+        syncBuiltinESMExports()
+      `)
+      const reads = new Map()
+      const lookup = async (mode, task) => {
+        const { stdout, stderr } = await run('node', ['--import', trace, nodeCli, 'docs', mode, task, '--json'], { ...options, cwd: starter })
+        const result = JSON.parse(stdout)
+        const opened = stderr.split('\n').filter(line => line.startsWith('guidance-read:'))
+          .map(line => JSON.parse(line.slice('guidance-read:'.length)))
+        assert.ok(opened.includes('package.json'))
+        assert.ok(opened.includes('dist/packages/aonida/src/application/guidance.json'))
+        reads.set(result, opened)
+        return result
+      }
+      const route = task => lookup('route', task)
+      const approval = await route('Add a permission-checked approval action to a list')
+      assert.equal(approval.packageVersion, version)
+      assert.equal(approval.role, 'application')
+      assert.deepEqual(approval.results.map(item => item.publicImport), [
+        "import { Operation } from 'aonida'", "import { ListView } from 'aonida/dashboard'",
+      ])
+      assert.deepEqual(approval.missing, [])
+      assert.doesNotMatch(JSON.stringify(approval), /packages\/|tooling\/|check:fast/)
+      const model = await route('add a model')
+      assert.equal(model.results[0].publicImport, "import { Model } from 'aonida'")
+      const migration = await route('review a migration')
+      assert.ok(migration.trustedChecks.includes('bun run aonida migration:review --json'))
+      for (const [brief, routed, required] of [
+        ['Add a permission-checked approval action to a list', approval, ['business-operations.md', 'views.md']],
+        ['add a model', model, ['models-modules-providers.md']],
+        ['review a migration', migration, ['migrations.md']],
+      ]) {
+        const search = await lookup('search', brief)
+        for (const [mode, response] of [['search', search], ['route', routed]]) {
+          const hits = response.results.map(item => item.guidance?.split('#')[0])
+          const rank = hits.findIndex(hit => required.some(name => hit === 'dist/docs/' + name))
+          const mandatory = ['dist/docs/skills/aonida-development/SKILL.md', ...required.map(name => 'dist/docs/' + name)]
+          const opened = reads.get(response)
+          for (const path of new Set([...(response.mandatory ?? []), ...hits])) {
+            if (!path) continue
+            assert.match(path, /^dist\/docs\/(?:[\w-]+\/)*[\w.-]+\.md$/)
+            if (mode === 'route') assert.ok(opened.includes(path), path)
+            if (opened.includes(path)) continue
+            const text = await readFile(join(cwd, 'node_modules/aonida', path), 'utf8')
+            assert.ok(text.trim(), path)
+            opened.push(path)
+          }
+          const guidanceFilesOpened = [...new Set(opened)]
+          const missing = mandatory.filter(path => !guidanceFilesOpened.includes(path))
+          if (mode === 'route') assert.deepEqual(missing, [])
+          console.log(JSON.stringify({ brief, mode, bytes: Buffer.byteLength(JSON.stringify(response)),
+            firstRelevant: rank < 0 ? null : rank + 1, guidanceFilesOpened, reads: opened.length, missing }))
+        }
+      }
+      const help = (await run(cli, ['--help'], options)).stdout
+      for (const command of [...model.trustedChecks, ...migration.trustedChecks])
+        assert.ok(help.includes(command.split(' ')[3]), command)
+      await writeFile(join(cwd, 'catalogue-route.ts'), [...approval.results, ...model.results].map(item => item.publicImport).join('\n'))
+      catalogueFiles.push('catalogue-route.ts')
       for (const id of ['media.upload', 'operations.protected-mutation', 'dashboard.data-table'])
         assert.ok(catalogue.results.some(entry => entry.id === id), id)
       for (const entry of catalogue.results) {
