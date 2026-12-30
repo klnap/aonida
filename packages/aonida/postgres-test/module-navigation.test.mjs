@@ -51,7 +51,7 @@ test.runIf(tools && process.env.AONIDA_MODULE_BROWSER_BUILD)(
             })
 
             await page.goto(origin + '/dashboard/extensions/example/reference')
-            await page.getByRole('tab', { name: 'Browse' }).waitFor()
+            await page.getByRole('main').waitFor()
             const heading = page.getByText(
               /^(Example module reference|developer\.navigationExample\.moduleReference)$/,
             )

@@ -753,7 +753,7 @@ try {
 
   const nativeRoutes = [
     '/dashboard/inbox', '/dashboard/content-calendar', '/dashboard/releases',
-    '/dashboard/extensions/redirects/rules', '/dashboard/settings', '/dashboard/settings/jobs',
+    '/dashboard/extensions/example/reference', '/dashboard/settings', '/dashboard/settings/jobs',
     '/dashboard/settings/schedules', '/dashboard/settings/scheduling', '/dashboard/settings/publication-schedules',
     '/dashboard/settings/access/teams', '/dashboard/settings/access/api-keys', '/dashboard/access-management',
   ]
