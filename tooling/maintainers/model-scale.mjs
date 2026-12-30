@@ -57,8 +57,11 @@ if (legacySize) {
             kind,
             size,
             run,
+            sample: run,
+            processIdentity: { pid: child.pid ?? null, state: 'cold' },
             export: mode,
             schemaHash: 'unavailable',
+            fixtureHash: 'unavailable',
             inputHash: 'unavailable',
             toolchain: { node: process.version, typescript: ts.version },
             sampleCount: 0,
@@ -66,7 +69,7 @@ if (legacySize) {
             moduleImportMs: null,
             modelConstructionMs: null,
             phasesMs: {},
-            memory: null,
+            memory: { rssBytes: null, heapUsedBytes: null, peakRssBytes: null },
             artifactBytes: null,
             compressedArtifactBytes: null,
             compilerStatus: 'failed',
@@ -94,7 +97,11 @@ if (legacySize) {
           try { return JSON.parse(line) } catch { return undefined }
         }).findLast(value => value && value.status)
         const result = row ?? {
-          revision, profile: 'api-host', kind, size, run, status: 'failed', failedPhase: 'child-process',
+          revision, profile: 'api-host', kind, size, run, sample: run, sampleCount: 0,
+          processIdentity: { pid: child.pid ?? null, state: 'cold' },
+          fixtureHash: 'unavailable', inputHash: 'unavailable',
+          memory: { rssBytes: null, heapUsedBytes: null, peakRssBytes: null },
+          status: 'failed', failedPhase: 'child-process',
           error: child.error ? `spawn-error-${child.error.code ?? 'unknown'}` : `exit-${child.status ?? child.signal ?? 'unknown'}`,
         }
         result.profile = 'api-host'
@@ -242,6 +249,7 @@ if (legacySize) {
   const failedSamples = []
   let publicDiagnostics = []
   let schemaHash = 'unavailable'
+  let fixtureHash = 'unavailable'
   const phasesMs = {}
   let artifactBytes = null
   let compressedArtifactBytes = null
@@ -309,6 +317,9 @@ row.notADeclaredField
       .update(JSON.stringify(options))
       .update(ts.version)
       .digest('hex')
+    fixtureHash = createHash('sha256')
+      .update(JSON.stringify({ kind, size, names: shapes.map(shape => shape.name), schema }))
+      .digest('hex')
     service = ts.createLanguageService({
       ...ts.sys,
       getCompilationSettings: () => options,
@@ -375,8 +386,11 @@ row.notADeclaredField
       kind,
       size,
       run,
+      sample: run,
+      processIdentity: { pid: process.pid, state: 'cold' },
       export: exportMode,
       schemaHash,
+      fixtureHash,
       inputHash: schemaHash,
       toolchain: { node: process.version, typescript: ts.version },
       sampleCount: 1,
@@ -412,8 +426,11 @@ row.notADeclaredField
       kind,
       size,
       run,
+      sample: run,
+      processIdentity: { pid: process.pid, state: 'cold' },
       export: exportMode,
       schemaHash,
+      fixtureHash,
       inputHash: schemaHash,
       toolchain: { node: process.version, typescript: ts.version },
       sampleCount: 1,
