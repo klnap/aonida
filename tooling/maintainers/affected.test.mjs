@@ -1,6 +1,12 @@
 import { expect, test } from 'vite-plus/test'
 import { discover, parseArguments, resolveChangedPaths, targetsFor } from './affected.mjs'
 
+test('modules compile after the local storage types imported by application composition', () => {
+  const plan = discover({ paths: ['packages/aonida/src/index.ts'] })
+  expect(plan.tasks.find(task => task.id === '@aonida/modules:build')?.prerequisites)
+    .toContain('@aonida/storage-local:build')
+}, 30000)
+
 test('explicit ranges reject ambiguous arguments and an empty diff has no tasks', () => {
   for (const args of [
     ['--head', 'HEAD'],
