@@ -87,6 +87,9 @@
       "aonida/models/types": [
         "../aonida/src/models/types.ts"
       ],
+      "@aonida/modules/*": [
+        "./*"
+      ],
       "@aonida/modules/browser": [
         "./browser.ts"
       ],

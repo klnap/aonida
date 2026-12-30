@@ -61,12 +61,14 @@
     "check:dependencies": "node tooling/maintainers/dependency-policy.ts release",
     "check:integration-audit": "node tooling/maintainers/dependency-policy.ts integration",
     "check:release": "bun run check:dependencies && bun run check:ci && bun run test:migrations && AONIDA_REQUIRE_MAILPIT=1 bun run test:integration && bun run test:consumer --release",
+    "check:full": "bash tooling/maintainers/check-full.sh",
     "check:ci": "bun run check:tooling && bun run typecheck && bun run check:architecture && bun run i18n:check && bun run check:exports && bun run test:coverage",
     "check:tooling": "vp check vite.config.ts packages/sdk/vite.config.ts scripts/stage-framework.ts scripts/stage-bullmq.ts scripts/check-package-exports.ts"
   },
   "devDependencies": {
     "@apidevtools/openapi-schemas": "2.1.0",
     "@aws-sdk/client-s3": "^3.1197.0",
+    "@t3-oss/env-core": "^0.13.10",
     "@testcontainers/postgresql": "12.2.4",
     "@testcontainers/redis": "12.2.4",
     "@types/node": "^26.6.11",
@@ -84,7 +86,8 @@
     "semver": "7.8.6",
     "testcontainers": "12.2.4",
     "typescript": "^5.8.3",
-    "vite-plus": "1.12.0"
+    "vite-plus": "1.12.0",
+    "zod": "^4.6.6"
   },
   "packageManager": "bun@1.4.5",
   "description": "The modern headless CMS for editors, developers, and agents.",

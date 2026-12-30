@@ -35,7 +35,7 @@ function snapshot(paths) {
     .update(index)
     .update(process.version)
     .update(bun ?? 'missing')
-  for (const path of [...inputs].filter(Boolean).sort()) {
+  for (const path of [...inputs].filter(Boolean).sort((a, b) => a < b ? -1 : a > b ? 1 : 0)) {
     const file = resolve(root, path)
     for (let parent = dirname(file); parent !== root; parent = dirname(parent)) {
       if (
@@ -55,21 +55,31 @@ function snapshot(paths) {
   return { checkout: digest(root), head, fingerprint: hash.digest('hex') }
 }
 
-function describe({ args, reason }) {
+export function spawnCheck({ args, serviceProfile, input }, options = {}) {
+  return spawnSync(args[0], args.slice(1), {
+    cwd: root,
+    stdio: 'inherit',
+    ...options,
+    ...(input !== undefined ? { input, stdio: ['pipe', options.stdio?.[1] ?? 'inherit', options.stdio?.[2] ?? 'inherit'] } : {}),
+    env: { ...process.env, AONIDA_TEST_SERVICES: serviceProfile ?? '', NX_TUI: 'false' },
+  })
+}
+
+function describe({ args, reason, serviceProfile }) {
   const id =
     args[0] === 'bun'
-      ? args[2]
+      ? args[2] === '--filter' ? args[4] : args[2]
       : args[0] === 'node'
         ? args[1].includes('architecture')
           ? 'architecture'
           : 'types'
-        : args[1]
-  const postgres = id === 'test' && args.some((path) => path.includes('/postgres-test/'))
+        : args[1] === 'run' && args[2]?.endsWith(':lint') ? 'lint' : args[1]
   return {
     id,
     reason,
     owner: 'maintainer',
-    requires: postgres ? ['workspace', 'local-postgres'] : ['workspace'],
+    requires: serviceProfile ? ['workspace', 'docker'] : ['workspace'],
+    ...(serviceProfile ? { serviceProfile } : {}),
     status: 'selected',
   }
 }
@@ -90,7 +100,9 @@ function failureDetail(result, id) {
 // Only compare local evidence. Never skip checks or import statuses into a new run.
 export function checkpointName(report, checks) {
   const { version, source, base, checkout, head, fingerprint } = report
-  const selection = checks.map(({ args }) => args)
+  const selection = checks.map(({ args, serviceProfile }) =>
+    serviceProfile ? [serviceProfile, ...args] : args,
+  )
   return 'check:fast/' + digest(JSON.stringify([version, source, base, checkout, head, fingerprint, selection]))
 }
 
@@ -113,13 +125,13 @@ export function evidence({ paths, base, explicit, planOnly, checks, previous }) 
   const initial = snapshot(paths)
   const records = checks.map(describe)
   const unverified = ['transitive-effects', 'hosted-pr', 'integrated-main']
-  const tests = checks.find((check) => check.args[1] === 'test')
-  if (paths.length && !tests) unverified.push('affected-tests')
+  const tests = checks.filter((_, index) => records[index].id === 'test').flatMap(({ args }) => args)
+  if (paths.length && !tests.length) unverified.push('affected-tests')
   if (
     paths.some(
       (path) =>
         /\.[cm]?[jt]sx?$/.test(path) &&
-        !tests?.args.some(
+        !tests.some(
           (arg) =>
             arg === path ||
             arg.startsWith(path.replace(/\.[^.]+$/, '.') + 'test.') ||
@@ -138,20 +150,20 @@ export function evidence({ paths, base, explicit, planOnly, checks, previous }) 
     status: !paths.length ? 'no-changes' : !checks.length ? 'unclassified' : 'selected',
     checks: records,
     unverified,
+    ...(checks.deferred?.length ? { deferred: checks.deferred } : {}),
   }
   const name = checkpointName(report, checks)
   if (previous !== undefined) report.previous = compareCheckpoint(name, report.head, previous)
   if (planOnly || !checks.length) return report
   report.status = 'passed'
-  for (const [index, { args }] of checks.entries()) {
+  for (const [index, check] of checks.entries()) {
     const record = records[index]
     if (report.status !== 'passed') {
       record.status = 'skipped'
       continue
     }
     const start = performance.now()
-    const result = spawnSync(args[0], args.slice(1), {
-      cwd: root,
+    const result = spawnCheck(check, {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: 8 * 1024 * 1024,
@@ -159,9 +171,9 @@ export function evidence({ paths, base, explicit, planOnly, checks, previous }) 
     record.durationMs = Math.round(performance.now() - start)
     record.exitCode = result.status
     const missing =
-      record.requires.includes('local-postgres') &&
+      record.requires.includes('docker') &&
       [result.stdout, result.stderr].some((text) =>
-        text?.includes('Start the labelled local Playground PostgreSQL container'),
+        text?.includes('Service tests require local Docker'),
       )
     record.status =
       result.error?.code === 'ENOENT'
@@ -175,7 +187,7 @@ export function evidence({ paths, base, explicit, planOnly, checks, previous }) 
               : 'failed'
     if (record.status !== 'passed') {
       record.failure = missing
-        ? 'missing-local-postgres'
+        ? 'missing-docker'
         : result.signal
           ? 'interrupted'
           : result.error

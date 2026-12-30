@@ -1,4 +1,4 @@
-import { registerOwnerStores } from '../database/postgres/owner-stores.js'
+import { migrationModuleName, registerOwnerStores } from '../database/postgres/owner-stores.js'
 import { resolveEncryption } from './encryption.js'
 import { imageMapConfig, type ImageMapConfig } from './image-map-config.js'
 import { mediaPolicy, type MediaPolicy } from './media-presets.js'
@@ -17,7 +17,7 @@ import { fail } from '../errors.js'
 import { BlockRegistry, FieldRegistry, ModelRegistry, isJsonValue, registerBuiltinFields } from './registry.js'
 import { compileModelSearch } from "../../../modules/content/search.js"
 import type { CompiledModelSearch } from "../../../modules/content/search.js"
-import type { ArrayField, Block, BlocksField, AppDefinition, Field, GroupField, LocalizationMode, LogicalDataType, Model, RelationshipField, SelectField } from './types.js'
+import type { ArrayField, Block, BlocksField, AppDefinition, Field, GroupField, LocalizationMode, LogicalDataType, Model, Module, RelationshipField, SelectField } from './types.js'
 import { canonicalLocaleCode, prepareContentLocale } from "../../../modules/localization/localization.js"
 import { validateComputationGraph } from "../../../modules/content/computation.js"
 import type { StorageAdapter } from '../providers/storage/types.js'
@@ -162,7 +162,7 @@ export interface CompiledModel {
 }
 
 export interface CompiledSchema {
-  readonly owners?: readonly { readonly owner: string; readonly directory: string; readonly models?: readonly string[] }[]
+  readonly owners?: readonly { readonly owner: string; readonly directory: string; readonly models?: readonly string[]; readonly moduleName?: string }[]
   /** Migration owners retained for disabled modules; never scheduled for runtime migration. */
   readonly retainedOwners?: readonly { readonly owner: string; readonly directory: string; readonly models?: readonly string[] }[]
   /** Persistence-only models for inactive modules, excluded from AppServices runtime registration. */
@@ -415,14 +415,14 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     const slug = model.fields.find(field => field.name === 'slug' && field.type !== 'identifier' && field.dataType === 'string' && !field.hasMany)
     if (!slug) fail('INVALID_MODEL', `Path configuration on "${model.id}" requires a root string field named "slug".`)
   }
-  const owners: { owner: string; directory: string; models?: readonly string[] }[] = []
-  function register(owner: string, directory: string | URL | undefined, models?: readonly string[]) {
+  const owners: { owner: string; directory: string; models?: readonly string[]; moduleName?: string }[] = []
+  function register(owner: string, directory: string | URL | undefined, models?: readonly string[], moduleName?: string) {
     if (directory === undefined) return
     if (directory instanceof URL) {
       if (directory.protocol !== 'file:' || directory.host || directory.search || directory.hash ||
           !directory.pathname.endsWith('/') || owners.some(entry => entry.directory === directory.href))
         fail('INVALID_CONFIG', 'Use a distinct local migration directory URL for ' + owner)
-      owners.push({ owner, directory: directory.href, ...(models?.length && { models }) })
+      owners.push({ owner, directory: directory.href, ...(models?.length && { models }), ...(moduleName && { moduleName }) })
       return
     }
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(owner) || typeof directory !== 'string' ||
@@ -432,16 +432,19 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     owners.push({ owner, directory, ...(models?.length && { models }) })
   }
   for (const model of config.models) register('model:' + model.id, model.migrations)
-  for (const module of config.modules ?? []) {
+  const moduleNames = new Set([...(config.modules ?? []), ...inactiveModules].map(module => module.name))
+  function registerModule(module: Module) {
+    const name = migrationModuleName(module)
+    if (name !== module.name && moduleNames.has(name))
+      fail('DUPLICATE_MODULE', `Module "${module.name}" conflicts with its previous name "${name}". Register only one module.`)
     for (const model of module.models ?? []) register('model:' + model.id, model.migrations)
-    register('module:' + module.name, module.migrations, module.models?.filter(model => !model.migrations).map(model => model.id))
+    register('module:' + name, module.migrations, module.models?.filter(model => !model.migrations).map(model => model.id),
+      name !== module.name ? module.name : undefined)
   }
+  for (const module of config.modules ?? []) registerModule(module)
   const activeOwners = owners.length
-  for (const module of inactiveModules) {
-    for (const model of module.models ?? []) register('model:' + model.id, model.migrations)
-    // Keep ownership for safe physical routing, but do not expose disabled owner migrations as runnable.
-    register('module:' + module.name, module.migrations, module.models?.filter(model => !model.migrations).map(model => model.id))
-  }
+  // Keep ownership for safe physical routing, but do not expose disabled owner migrations as runnable.
+  for (const module of inactiveModules) registerModule(module)
   const retainedOwners = owners.splice(activeOwners)
   const schema: CompiledSchema = {
     ...(owners.length ? { owners } : {}),

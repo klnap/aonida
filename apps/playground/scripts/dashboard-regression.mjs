@@ -132,6 +132,26 @@ async function contrast(locator) {
 }
 
 try {
+  const followUsage = async (name, id, locale, stage, tab, target) => {
+    const link = page.getByRole('link', { name })
+    await link.press('Enter')
+    await page.waitForURL(url => url.pathname === `/dashboard/articles/${id}` &&
+      url.searchParams.get('locale') === locale && url.searchParams.get('stage') === stage)
+    await page.getByRole('tab', { name: tab, exact: true, selected: true }).waitFor()
+    await page.locator(`${target}[data-editorial-media-id="${ids.media}"]:focus-within`).waitFor()
+    await page.goBack()
+    await page.waitForURL(url => url.pathname === mediaRoute)
+    await link.and(page.locator(':focus')).waitFor()
+  }
+  await page.goto(`${origin}${mediaRoute}`)
+  await followUsage(/EN · Draft · richContent\{first-image\}$/, ids.story, 'en', 'draft', 'Story',
+    '[data-editorial-node="first-image"]')
+  await followUsage(/EN · Draft · richContent\{second-image\}$/, ids.story, 'en', 'draft', 'Story',
+    '[data-editorial-node="second-image"]')
+  await followUsage(/PL · Published · illustration$/, ids.draft, 'pl', 'published', 'Details',
+    `[data-editorial-field='["pl","illustration"]']`)
+  console.log('Passed media usage navigation to the second draft image and the published illustration.')
+
   await page.goto(`${origin}/dashboard/media?collection=assets`)
   await button('Upload files').click()
   const queueFile = await page.evaluate(async id => {
@@ -669,7 +689,10 @@ try {
   await history.getByRole('button', { name: 'Revisions', exact: true }).click()
   await history.getByRole('button', { name: 'View revision', exact: true }).last().click()
   await history.getByRole('button', { name: 'Restore as draft', exact: true }).last().click()
+  const restoreRevision = page.waitForResponse(response => response.request().method() === 'POST' &&
+    response.url().includes(`${endpoint}/revisions/`) && response.url().endsWith('/restore'))
   await page.getByRole('alertdialog', { name: 'Restore revision as draft?' }).getByRole('button', { name: 'Restore revision', exact: true }).click()
+  assert.equal((await restoreRevision).status(), 200)
   await history.waitFor({ state: 'hidden' })
   const restored = await read()
   assert.equal(restored.title, 'Original Polish')
@@ -730,7 +753,7 @@ try {
 
   const nativeRoutes = [
     '/dashboard/inbox', '/dashboard/content-calendar', '/dashboard/releases',
-    '/dashboard/extensions/redirects/rules', '/dashboard/settings', '/dashboard/settings/jobs',
+    '/dashboard/extensions/example/reference', '/dashboard/settings', '/dashboard/settings/jobs',
     '/dashboard/settings/schedules', '/dashboard/settings/scheduling', '/dashboard/settings/publication-schedules',
     '/dashboard/settings/access/teams', '/dashboard/settings/access/api-keys', '/dashboard/access-management',
   ]

@@ -2,6 +2,7 @@ import { PostgreSqlContainer } from '@testcontainers/postgresql'
 import { RedisContainer } from '@testcontainers/redis'
 import { afterEach, expect, test, vi } from 'vite-plus/test'
 import setup from '../testing/services.mjs'
+import { verificationAdminUrl } from '../../apps/playground/local-postgres.ts'
 import { LocalPostgres, LocalRedis } from '../testing/local-containers.mjs'
 
 test('dynamic service ports bind only to loopback and reject wildcard publication', async () => {
@@ -17,6 +18,19 @@ test('dynamic service ports bind only to loopback and reject wildcard publicatio
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
+})
+
+test('verification rejects ambient, mismatched and development PostgreSQL endpoints', async () => {
+  for (const [user, host] of [['postgres', undefined], ['postgres', '127.0.0.1:30002'], ['aonida', '127.0.0.1:55432']]) {
+    vi.stubEnv('AONIDA_TEST_POSTGRES_ADMIN_URL', `postgres://${user}:test@127.0.0.1:55432/postgres`)
+    vi.stubEnv('AONIDA_TEST_POSTGRES_HOST', host)
+    expect(verificationAdminUrl).toThrow('Testcontainers')
+    vi.resetModules()
+    await expect(import('../testing/postgres/support.ts')).rejects.toThrow('Testcontainers')
+  }
+  vi.resetModules()
+  vi.stubEnv('AONIDA_TEST_POSTGRES_ADMIN_URL', 'postgres://postgres:test@127.0.0.1:55432/postgres')
+  expect((await import('../testing/postgres/support.ts')).playgroundAdminUrl).toBe(verificationAdminUrl())
 })
 
 test('workers refuse missing or nonlocal endpoints before suites can skip', async () => {
@@ -56,6 +70,7 @@ test('one cache suite publishes shared endpoints and releases them in reverse or
     expect(pg).toHaveBeenCalledTimes(1)
     expect(redis).toHaveBeenCalledTimes(2)
     expect(process.env.AONIDA_TEST_POSTGRES_ADMIN_URL).toBe('postgres://localhost:30001/postgres')
+    expect(process.env.AONIDA_TEST_POSTGRES_HOST).toBe('localhost:30001')
     expect(process.env.AONIDA_CACHE_REDIS_URL).toBe('redis://localhost:30002')
     expect(process.env.AONIDA_JOBS_REDIS_URL).toBe(process.env.AONIDA_CACHE_REDIS_URL)
     expect(process.env.AONIDA_CACHE_VALKEY_URL).toBe('redis://localhost:30003')

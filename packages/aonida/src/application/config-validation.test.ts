@@ -110,6 +110,7 @@ test('rejects malformed screening, legacy deadlines and proxy names before start
   const database = { url: 'postgres://cms@127.0.0.1/cms' }
   const sentinel = 'sensitive-fixture-value'
   for (const [key, values] of Object.entries({
+    passwordBlocklistSha256: [null, {}, [], [sentinel], ['0'.repeat(64)]],
     blockedPasswordSha256: [null, '', {}, [sentinel], ['A'.repeat(64)], ['0'.repeat(63)], [null]],
     legacyPasswordUntil: ['2024-02-31T12:00:00Z', '2020-01-01', null, 0],
     trustedProxyHeader: ['', 'client ip', 'client:ip', 'client\naddress', null],

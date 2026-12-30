@@ -22,6 +22,18 @@ const bytes = Buffer.from(
   'base64',
 )
 const image = (name) => new File([bytes], name, { type: 'image/png' })
+function interruptedImage(size) {
+  return new ReadableStream({
+    start(controller) {
+      const chunk = new Uint8Array(size)
+      chunk.set(bytes.subarray(0, size))
+      controller.enqueue(chunk)
+    },
+    pull() {
+      throw new Error('upstream disconnected')
+    },
+  })
+}
 const recipe = { kind: 'image', output: { format: 'image/png' } }
 
 async function session(host, credentials, apiPath = '/api') {
@@ -975,18 +987,8 @@ test(
       await expect(send(invalid)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       expect(cancelled).toBe(1)
       expect.soft(invalid.locked).toBe(false)
-      const failure = new Error('upstream disconnected')
       for (const size of [32, 256 * 1024]) {
-        const interrupted = new ReadableStream({
-          start(controller) {
-            const chunk = new Uint8Array(size)
-            chunk.set(bytes.subarray(0, size))
-            controller.enqueue(chunk)
-          },
-          pull() {
-            throw failure
-          },
-        })
+        const interrupted = interruptedImage(size)
         await expect(send(interrupted)).rejects.toThrow('upstream disconnected')
         expect.soft(interrupted.locked).toBe(false)
       }
@@ -1218,6 +1220,36 @@ test('asset usage redacts restricted paths and counts only authorized owners bef
     undefined,
     [gallery, localized],
   )
+}, 60000)
+
+test('a sole hidden reference blocks retirement without disclosing the owner or field', () => {
+  const gallery = Model({
+    name: 'gallery',
+    localization: 'none',
+    access: { read: { title: { eq: 'Visible' } } },
+    schema: { title: text({ required: false }), privateCover: mediaField({ required: false }) },
+  })
+  return library(async ({ host, media, options, upload }) => {
+    const asset = await upload('private-cover.png', 'Cover')
+    const owner = await host.services.api.create({
+      model: 'gallery',
+      data: { title: 'Private', privateCover: { model: asset.model, assetId: asset.id } },
+    })
+    expect(await media.usage(asset, options)).toMatchObject({
+      total: 1, docs: [{ id: owner.id, path: 'privateCover' }],
+    })
+    expect((await media.reconcile({}, options)).issues).toEqual([])
+    const restricted = host.services.media
+    expect(await restricted.usage(asset)).toMatchObject({
+      ready: true, total: 0, documents: 0, working: 0, docs: [],
+    })
+    const result = await restricted.deleteMany([asset])
+    expect(result).toEqual([{
+      ...asset, status: 'blocked', reason: 'assetReferenced',
+      errorCode: 'RELATIONSHIP_CONFLICT', errorReason: 'mediaDeleteReferences',
+    }])
+    expect(await media.stat(asset, options)).not.toBeNull()
+  }, undefined, [gallery])
 }, 60000)
 
 test('localized asset usage preserves the same occurrence independently in each stored locale', () => {
@@ -1494,6 +1526,28 @@ test(
   30000,
 )
 
+test('revision restore rejects missing storage bytes even when the media journal remains ready', () => {
+  const model = 'story'
+  const story = Model({ name: model, localization: 'field', lifecycle: { drafts: true, revisions: true },
+    schema: { cover: mediaField({ required: true, localized: true }) } })
+  return library(async ({ host, upload, storage }) => {
+    const api = host.services.api
+    const original = await upload('original.png', 'Original')
+    const { key } = storage.calls.all.find(call => call.method === 'put')
+    const created = await api.create({ model, locale: 'en', data: { cover: { model: original.model, assetId: original.id } } })
+    const target = { model, id: created.id, locale: 'en' }
+    const [revision] = (await api.findRevisions(target)).results
+    const input = { ...target, revisionId: revision.id, expectedVersion: created.version }
+    const { impactToken } = await api.previewRevisionRestore(input)
+    expect(impactToken).toBeTruthy()
+    await storage.adapter.delete(key)
+    const issues = [{ field: 'cover', code: 'MEDIA_UNAVAILABLE' }]
+    expect((await api.previewRevisionRestore(input)).issues).toMatchObject(issues)
+    await expect(api.restoreRevision({ ...input, impactToken })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT', issues })
+    expect((await api.findRevisions(target)).results).toHaveLength(1)
+  }, undefined, [story])
+}, 60000)
+
 test('withdrawal retains rich content and media identifiers independently of newer draft links', () => {
   const story = Model({
     name: 'story',
@@ -1516,10 +1570,23 @@ test('withdrawal retains rich content and media identifiers independently of new
     expect((await api.findById({ ...key, stage: 'published' })).cover).toMatchObject(cover(original))
     await api.unpublish({ ...key, expectedVersion: 3 })
     expect((await api.findById({ ...key, stage: 'draft' })).cover).toMatchObject(cover(replacement))
-    const withdrawn = (await api.findRevisions(key)).results.find(row => row.operation === 'unpublish')
+    const revisions = (await api.findRevisions(key)).results
+    const withdrawn = revisions.find(row => row.operation === 'unpublish')
     const detail = await api.findRevision({ ...key, revisionId: withdrawn.id })
     expect(detail.snapshot).toMatchObject({ cover: cover(original), body: created.body })
     expect(detail.snapshot.cover).not.toHaveProperty('title')
+    const retained = await media.usage(original, options)
+    expect(retained).toMatchObject({ historical: 3, total: 3, documents: 1 })
+    expect(retained.docs).toHaveLength(3)
+    for (const operation of ['create', 'publish', 'unpublish']) {
+      const revision = revisions.find(row => row.operation === operation)
+      expect(retained.docs).toContainEqual(expect.objectContaining({
+        id: created.id, recordId: revision.id, locale: 'en', scope: 'revision', path: 'cover',
+      }))
+    }
+    expect(await media.deleteMany([original], options)).toMatchObject([
+      { status: 'blocked', reason: 'assetReferenced' },
+    ])
     expect(await media.deleteMany([replacement], options)).toMatchObject([
       { status: 'blocked', reason: 'assetReferenced' },
     ])
@@ -1642,6 +1709,100 @@ test('asset retirement waits for an incoming reference and rechecks it after com
     expect(blocked).toBe(true)
     expect((await media.usage(asset, options)).docs).toMatchObject([{ id: owner.id, path: 'cover' }])
     expect(await media.stat(asset, options)).not.toBeNull()
+  }, undefined, [story])
+}, 60000)
+
+test('incomplete media usage projection still protects an active strong reference from retirement', () => {
+  const story = Model({
+    name: 'story',
+    localization: 'none',
+    schema: { cover: mediaField({ required: false }) },
+  })
+  return library(async ({ host, media, options, upload, sql }) => {
+    const asset = await upload('indexed-reference.png', 'Indexed reference')
+    const owner = await host.services.api.create({
+      model: 'story',
+      data: { cover: { model: asset.model, assetId: asset.id } },
+    })
+    const raw = await sql`SELECT owner_model, owner_id, asset_model, asset_id, path
+      FROM public.media_reference WHERE asset_model=${asset.model} AND asset_id=${asset.id}`
+    expect(raw).toMatchObject([{ owner_model: 'story', owner_id: owner.id, path: 'cover' }])
+
+    await sql`DELETE FROM public.media_index_state WHERE id='references'`
+    const usage = await media.usage(asset, options)
+    expect(usage).toMatchObject({ ready: false, total: 1, documents: 1 })
+    expect(usage.docs).toMatchObject([{ model: 'story', id: owner.id, path: 'cover', scope: 'working' }])
+    expect(await media.deleteMany([asset], options)).toMatchObject([
+      { status: 'blocked', reason: 'assetReferenced', errorReason: 'mediaReferenceIndexUnavailable' },
+    ])
+    expect(await media.stat(asset, options)).not.toBeNull()
+  }, undefined, [story])
+}, 60000)
+
+test('replacing source bytes preserves published and draft framing without editing their owner', () => {
+  const story = Model({
+    name: 'story',
+    localization: 'field',
+    lifecycle: { drafts: true, revisions: true },
+    schema: { cover: mediaField({ required: false, localized: true, to: 'asset' }) },
+  })
+  return library(async ({ host, upload, media, options }) => {
+    const api = host.services.api
+    const asset = await upload('original.png', 'Original')
+    const published = { model: asset.model, assetId: asset.id, alt: 'Portrait', caption: 'Print', framing: { aspectRatio: 1 } }
+    const draft = { ...published, alt: 'Landscape', caption: 'Web', framing: { aspectRatio: 16 / 9 } }
+    const created = await api.create({ model: 'story', locale: 'en', data: { cover: published } })
+    const key = { model: 'story', id: created.id, locale: 'en' }
+    await api.publish({ ...key, expectedVersion: 1 })
+    const updated = await api.update({ ...key, expectedVersion: 2, data: { cover: draft } })
+    const revisions = async () => (await api.findRevisions(key)).results.map(row => row.id)
+    const before = await revisions()
+    const expectedSourceVersion = (await media.inspect(asset, options)).sourceVersion
+    const replaced = await media.replace({
+      ...asset, expectedSourceVersion,
+      file: new File([bytes, 'replacement'], 'replacement.png', { type: 'image/png' }),
+    }, options)
+    expect(replaced.sourceVersion).not.toBe(expectedSourceVersion)
+    expect((await api.findById({ ...key, stage: 'published' })).cover).toMatchObject(published)
+    expect(await api.findById({ ...key, stage: 'draft' })).toMatchObject({ version: updated.version, cover: draft })
+    expect(await revisions()).toEqual(before)
+  }, undefined, [story])
+})
+
+test('an interrupted replacement leaves the original readable and a retry preserves the referring document', () => {
+  const story = Model({
+    name: 'story',
+    localization: 'none',
+    schema: { cover: mediaField({ required: false }) },
+  })
+  return library(async ({ host, media, options, upload }) => {
+    const asset = await upload('original.png', 'Original')
+    const cover = { model: asset.model, assetId: asset.id, alt: 'Portrait', caption: 'Author' }
+    const owner = await host.services.api.create({ model: 'story', data: { cover } })
+    const readOwner = () => host.services.api.findById({ model: 'story', id: owner.id })
+    const before = await readOwner()
+    expect(before.cover).toMatchObject(cover)
+    const expectedSourceVersion = (await media.inspect(asset, options)).sourceVersion
+    const replace = file => media.replace({ ...asset, expectedSourceVersion, file }, options)
+    const read = async target => Buffer.from(await new Response((await media.get(target, options)).body).arrayBuffer())
+
+    const interrupted = interruptedImage(256 * 1024)
+    const file = image('interrupted.png')
+    file.stream = () => interrupted
+    await expect(replace(file)).rejects.toThrow('upstream disconnected')
+    expect(interrupted.locked).toBe(false)
+    expect((await media.inspect(asset, options)).sourceVersion).toBe(expectedSourceVersion)
+    expect(await read(asset)).toEqual(bytes)
+    expect(await readOwner()).toEqual(before)
+
+    const next = Buffer.concat([bytes, Buffer.from('retry')])
+    await replace(new File([next], 'retry.png', { type: 'image/png' }))
+    expect(await read(asset)).toEqual(next)
+    expect(await read({ ...asset, sourceVersion: expectedSourceVersion })).toEqual(bytes)
+    expect(await readOwner()).toEqual(before)
+    expect(await media.usage(asset, options)).toMatchObject({
+      total: 1, docs: [{ id: owner.id, path: 'cover' }],
+    })
   }, undefined, [story])
 }, 60000)
 

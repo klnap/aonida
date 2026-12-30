@@ -228,7 +228,9 @@ export async function verifyReindexPage(db: DatabaseOperations, schema: Compiled
 }
 
 export async function referenceIssues(db: DatabaseOperations, schema: CompiledSchema, model: CompiledModel, id: string,
-  analysis: Omit<ReturnType<typeof inspectReferences>, 'invalid'> & { readonly invalid?: readonly string[] }, options: { stage: 'draft' | 'published'; locale?: string; lock?: boolean; requireMedia?: boolean; publicInspection?: boolean; requiredLocales?: readonly string[]; selfPublished?: ReadonlySet<string>; scope?: 'shared' | 'localized'; onTarget?: (ref: ContentReference, available: boolean, snapshot?: LifecycleDocumentSnapshot) => void }): Promise<FieldIssue[]> {
+  analysis: Omit<ReturnType<typeof inspectReferences>, 'invalid'> & { readonly invalid?: readonly string[] }, options: { stage: 'draft' | 'published'; locale?: string; lock?: boolean; requireMedia?: boolean; publicInspection?: boolean; requiredLocales?: readonly string[]; selfPublished?: ReadonlySet<string>; scope?: 'shared' | 'localized'; onTarget?: (ref: ContentReference, available: boolean, snapshot?: LifecycleDocumentSnapshot) => void
+    verifyMedia?: (ref: ContentReference, object: import('../media/persistence.js').MediaObjectRecord) => Promise<boolean>
+  }): Promise<FieldIssue[]> {
   const { stage, locale, lock, selfPublished } = options
   const scope = options.scope ?? (locale ? 'localized' : 'shared')
   const issue = (field: string, code: FieldIssue['code'], message: string): FieldIssue => ({
@@ -283,6 +285,7 @@ export async function referenceIssues(db: DatabaseOperations, schema: CompiledSc
     if (definition.upload && (stage === 'published' || lock || options.requireMedia)) {
       const object = media.get(key)
       const available = object?.state === 'ready' && matchesUsage(object, ref.usage) && (!ref.mediaKind || (ref.mediaKind === 'visual' ? object.kind === 'image' || object.kind === 'video' : object.kind === ref.mediaKind))
+        && (!options.verifyMedia || await options.verifyMedia(ref, object))
       options.onTarget?.(ref, available, snapshot)
       if (!available) {
         issues.push(issue(ref.path, 'MEDIA_UNAVAILABLE', 'The referenced media asset is unavailable or has an incompatible type.'))

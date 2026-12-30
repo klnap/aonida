@@ -10,6 +10,10 @@ import type { CompiledSchema, MigrationStatus } from '../index.js'
 import { runOwner, transitionRegistered, migrationOwnerSchema, readOwnerStatuses, OwnerMigrationError } from './owner-migrations.js'
 import type { PostgresSchema } from './schema.js'
 
+export function moduleOwner(schema: CompiledSchema, name: string) {
+  return schema.owners?.find(entry => entry.moduleName === name)?.owner ?? 'module:' + name
+}
+
 export function registeredOwners(schema: CompiledSchema, options: { url: string; folder: string }) {
   return (schema.owners ?? []).map(({ owner, directory }) => ({
     owner, distributed: directory.startsWith('file:'), url: options.url, folder: directory.startsWith('file:') ? fileURLToPath(directory) : join(options.folder, directory),
@@ -21,7 +25,7 @@ export function registeredOwners(schema: CompiledSchema, options: { url: string;
 export async function createRegisteredMigrations(schema: CompiledSchema, options: { url: string; folder: string; name?: string; module?: string; impactGuards?: ReadonlyMap<string, readonly string[]> }) {
   const owners = registeredOwners(schema, options)
   const physical = compilePostgresSchema(schema, { includeRetainedModels: true })
-  const selected = options.module && 'module:' + options.module
+  const selected = options.module && moduleOwner(schema, options.module)
   if (selected && !owners.some(entry => entry.owner === selected))
     throw new OwnerMigrationError('Unknown independent migration owner ' + selected)
   const targets = owners.filter(entry => selected ? entry.owner === selected : !entry.distributed)

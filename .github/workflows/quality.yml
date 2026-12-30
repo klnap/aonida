@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -30,6 +32,15 @@ jobs:
         with:
           node-version: '26.13.1'
           package-manager-cache: false
+      - name: Enforce the trusted base policy on merge groups
+        if: github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git show "$BASE_SHA:tooling/maintainers/dependency-policy.ts" > "$RUNNER_TEMP/base-policy.mts"
+          node "$RUNNER_TEMP/base-policy.mts" release
       - name: Enforce the trusted base policy on pull requests
         if: github.event_name == 'pull_request'
         env:
@@ -57,7 +68,7 @@ jobs:
       - name: Check Git whitespace, package scope and introduced secrets
         id: range
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           set -euo pipefail
           if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
@@ -74,10 +85,11 @@ jobs:
           fi
           echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
           consumers=true
-          if [[ "$scan_range" != HEAD ]]; then
-            if git diff --quiet "$BASE_SHA" HEAD -- packages scripts docs/aonida docs/third-party skills/aonida apps/playground \
-                .github tooling/maintainers '**/project.json' package.json bun.lock bunfig.toml \
-                'tsconfig*.json' vite.config.ts nx.json; then
+          # Only an unchanged, trusted base scope can omit the installed-client matrix.
+          if [[ "$scan_range" != HEAD ]] && git diff --quiet "$BASE_SHA" HEAD -- .github/consumer-inputs &&
+              scope=$(git show "$BASE_SHA:.github/consumer-inputs" 2>/dev/null) && [[ -n "$scope" ]]; then
+            mapfile -t inputs <<< "$scope"
+            if git diff --no-renames --quiet "$BASE_SHA" HEAD -- "${inputs[@]}"; then
               consumers=false
             else
               [[ $? == 1 ]]
@@ -97,6 +109,32 @@ jobs:
       - uses: ./.github/actions/workspace
         with:
           build: 'false'
+      - name: Check tooling before the workspace build
+        run: bun run check:tooling
+      - name: Lint changed tooling outside Nx projects
+        env:
+          BASE_SHA: ${{ steps.range.outputs.base }}
+        run: |
+          set -euo pipefail
+          changed_file_list="$(mktemp)"
+          trap 'rm -f -- "$changed_file_list"' EXIT
+          if [[ -n "$BASE_SHA" ]]; then
+            git diff --name-only -z "$BASE_SHA" HEAD -- tooling > "$changed_file_list"
+          else
+            git ls-files -z -- tooling > "$changed_file_list"
+          fi
+          mapfile -d '' changed < "$changed_file_list"
+          lint_files=()
+          shell_files=()
+          for path in "${changed[@]}"; do
+            [[ -f "$path" ]] || continue
+            case "$path" in
+              *.ts|*.tsx|*.js|*.jsx|*.mjs|*.cjs) lint_files+=("$path") ;;
+              *.sh) shell_files+=("$path") ;;
+            esac
+          done
+          if ((${#lint_files[@]})); then node_modules/.bin/vp lint "${lint_files[@]}"; fi
+          for path in "${shell_files[@]}"; do bash -n "$path"; done
       - name: Preview affected checks before full verification
         id: impact
         env:
@@ -143,7 +181,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/workspace
-      - run: bun run check:tooling
       - run: bun run check:architecture
       - run: bun run i18n:check
       - run: bun run check:exports
@@ -186,18 +223,26 @@ jobs:
     services:
       mailpit:
         image: axllent/mailpit:v1.27.4
-        ports: ['1025:1025', '8025:8025']
+        ports: ['1025', '8025']
     env:
       AONIDA_REQUIRE_MAILPIT: '1'
       MAILPIT_SMTP_HOST: 127.0.0.1
-      MAILPIT_API_URL: http://127.0.0.1:8025
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
       - uses: ./.github/actions/workspace
         id: prepared
-      - run: bun run test:migrations
+      - name: Export Mailpit endpoints
+        run: |
+          echo "MAILPIT_SMTP_PORT=${{ job.services.mailpit.ports[1025] }}" >> "$GITHUB_ENV"
+          echo "MAILPIT_API_URL=http://127.0.0.1:${{ job.services.mailpit.ports[8025] }}" >> "$GITHUB_ENV"
+      - name: Smoke test the standalone PostgreSQL runner
+        run: |
+          docker info >/dev/null
+          node tooling/testing/run-services.mjs postgres bun apps/playground/scripts/schema-check.ts
+      - if: "!cancelled() && steps.prepared.outcome == 'success'"
+        run: bun run test:migrations
       - if: "!cancelled() && steps.prepared.outcome == 'success'"
         run: bun run --filter @aonida/modules test:integration
       - if: "!cancelled() && steps.prepared.outcome == 'success'"
@@ -206,6 +251,18 @@ jobs:
         run: bun run test:runtime
       - if: "!cancelled() && steps.prepared.outcome == 'success'"
         run: bun run --filter @aonida/cloudflare-upload test
+
+  browser:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/workspace
+      - name: Run the complete Chromium browser gate
+        run: bash tooling/maintainers/browser-checks.sh
 
   consumers:
     needs: build
@@ -226,7 +283,7 @@ jobs:
   # Preserve the required check. Only a deliberate scope decision can skip consumers.
   quality:
     if: always()
-    needs: [audit, build, contracts, unit, postgres, integration, consumers]
+    needs: [audit, build, contracts, unit, postgres, integration, browser, consumers]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -236,6 +293,7 @@ jobs:
         run: |
           jq -e '
             .build.outputs.consumers as $run |
+            (keys == ["audit","browser","build","consumers","contracts","integration","postgres","unit"]) and
             ($run == "true" or $run == "false") and
             (to_entries | all(.value.result ==
               (if .key == "consumers" and $run == "false" then "skipped" else "success" end)))

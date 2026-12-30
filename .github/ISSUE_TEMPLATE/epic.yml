@@ -1,0 +1,25 @@
+name: Epic
+description: Group existing issues and track native sub-issue progress.
+title: "[EPIC-] "
+labels: ["epic"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Enter the planning ID in the title. After creation, link existing issues through Add sub-issue.
+        Add the parent to Project #3 with the epic label and clear any default Status.
+        Track progress in Roadmap / Epics. Only executable issues use workflow columns.
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective
+      description: Describe the outcome, boundaries and exclusions. Omit private information.
+    validations:
+      required: true
+  - type: textarea
+    id: integration
+    attributes:
+      label: Integration criteria
+      description: Describe how to verify the combined outcome without duplicating child task lists.
+    validations:
+      required: true

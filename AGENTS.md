@@ -2,15 +2,15 @@
 
 ## Delivery standard
 
-Use GitHub Project #3 as the only MVP queue. Update [the board](https://github.com/users/klnap/projects/3) at each transition. No claims or custom coordination mechanisms.
+Use GitHub Project #3 as the only MVP queue. [Update](https://github.com/users/klnap/projects/3) each transition. Never dispatch or count epics or parents. No claims or custom coordination.
 
 Follow [continuous improvement](docs/maintenance.md#continuous-improvement). Fix small defects immediately. Track larger findings on GitHub through Done.
 
 ### Continuous Integration & Merge Management
 
-Assign one [integration coordinator](docs/maintenance.md#private-integration) per active session. Others implement in parallel. At session start and end, after each merge, subagent completion or CI result, before new batches and every five minutes when feasible, fetch origin and reconcile all PRs, reviews, worktrees, GitHub Actions and Project #3.
+Use one [integration coordinator](docs/maintenance.md#private-integration) and enforce [global capacity limits](docs/maintenance.md#parallel-development). At session start and end, immediately after each merge, subagent completion or CI result, before new batches and at least every two minutes, reconcile PRs, reviews, worktrees, GitHub Actions and Project #3.
 
-Prioritize dependency unlocks and complete PRs. Handle Required to update one candidate at a time. Refresh against main, resolve conflicts and reviews, retest, monitor and fix failures. Merge promptly after independent review and required gates. Use native auto-merge for reviewed heads awaiting only enforced checks. Assess Merge Queue support.
+Unblock dependencies. Handle Required to update one candidate at a time. Resolve conflicts and reviews. Fix failures and retest. Merge promptly after independent review and gates. Use native auto-merge when only enforced checks remain. Assess Merge Queue support. Count verified merges.
 
 Own every started issue through Done.
 - **Backlog** until specified and any new product scope approved.
@@ -20,17 +20,17 @@ Own every started issue through Done.
 - **Blocked** for real obstacles. Link and recheck.
 - **Done** after full acceptance, tests, review, merge, verification on main and issue closure. Resume incomplete work and reassess dependents.
 
-Use one isolated worktree per issue and `<type>/<number>-<description>` branches (feat, fix, refactor, test, docs, ci, chore). Group edits. Use Conventional Commits and descriptive PR titles.
+Use one isolated worktree per issue with branch names `<type>/<number>-<description>`. Use Conventional Commits.
 
 ## Engineering
 
-Use Bun workspaces. Keep Core domain-neutral and registrations explicit. Preserve public contracts, migration history, authorization, integrity and transactions. Freeze features and `apps/medusa-reference`.
+Use Bun workspaces. Keep Core domain-neutral and registrations explicit. Preserve API, migration, authorization, integrity and transaction contracts. Freeze features and `apps/medusa-reference`.
 
-Write in English, reply to the maintainer briefly in Polish. Deny by default. Resolve identity server-side. Never log secrets. Use disposable infrastructure. Preserve unrelated edits. Reconcile uncertain writes before retry. No deployment, publishing, production Remote MCP, force pushes or gate bypasses.
+Write in English, reply to the maintainer briefly in Polish. Deny by default. Resolve identity server-side. Never log secrets. Preserve unrelated edits. Reconcile uncertain writes before retry. No deployment, publishing, production Remote MCP, force pushes or gate bypasses.
 
-Reuse valid Nx caches. Run `bun run check:affected --plan --json`, `bun run check:fast` and focused checks. For instructions run `bun run check:agents`. Follow [integration](docs/maintenance.md#private-integration). Release qualification requires approval.
+Default: offline `bun run check:fast`; optional `--plan --json` or paths. No services, browsers, builds or architecture. `check:affected` is broad local reproduction; `check:full` is full verification. CI owns heavy checks. Docker/browser absence cannot block work. For service debugging check `docker info` and [Testcontainers](docs/quality-gates.md#ownership-and-isolation). Run `bun run check:agents`. Release needs approval.
 
-[Verify](.agents/skills/aonida-verify/SKILL.md), [framework](docs/maintainer-framework.md), [interfaces](docs/maintainer-interfaces.md), [Dashboard](docs/maintainer-dashboard.md), [maintenance](docs/maintenance.md), [quality gates](docs/quality-gates.md) and [security](SECURITY.md).
+[Verify](.agents/skills/aonida-verify/SKILL.md), [framework](docs/maintainer-framework.md), [interfaces](docs/maintainer-interfaces.md), [Dashboard](docs/maintainer-dashboard.md), [maintenance](docs/maintenance.md), [quality gates](docs/quality-gates.md), [security](SECURITY.md).
 
 <!-- BEGIN:aonida-agent-rules -->
 ## aonida. — Version-matched documentation

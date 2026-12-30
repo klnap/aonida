@@ -20,19 +20,24 @@ export function compileWhere(model: CompiledModel, where?: Where, stage?: FindIn
 
 // Negation is a document query operator. Record grants also have in-memory
 // write evaluators and must not silently acquire different SQL semantics.
-export function compileReadWhere(model: CompiledModel, where?: Where, stage?: FindInput['stage']) {
-  checkPredicateInput(where)
-  return compileGroup(model, where, stage, model.fields.some(field => field.name === 'not') ? 'legacy' : 'read', 'where')
+type ReferenceResolver = (owner: CompiledModel, field: CompiledField) => {
+  model: CompiledModel
+  visibility: import('./persistence.js').ReferencePredicate['visibility']
 }
 
-function compileGroup(model: CompiledModel, where: Where | undefined, stage: FindInput['stage'], mode: 'grant' | 'legacy' | 'read', path: string): DatabasePredicate | undefined {
+export function compileReadWhere(model: CompiledModel, where?: Where, stage?: FindInput['stage'], resolve?: ReferenceResolver) {
+  checkPredicateInput(where)
+  return compileGroup(model, where, stage, model.fields.some(field => field.name === 'not') ? 'legacy' : 'read', 'where', resolve)
+}
+
+function compileGroup(model: CompiledModel, where: Where | undefined, stage: FindInput['stage'], mode: 'grant' | 'legacy' | 'read', path: string, resolve?: ReferenceResolver, depth = 0): DatabasePredicate | undefined {
   if (where === undefined) return undefined
   if (!isRecord(where)) throw queryError('where must be an object')
   const predicates: DatabasePredicate[] = []
   for (const [key, value] of Object.entries(where)) {
     if (key === 'not' && mode === 'read') {
       if (!isRecord(value)) throw queryError(`${path}.not must be an object`)
-      const child = compileGroup(model, value as Where, stage, mode, path + '.not')
+      const child = compileGroup(model, value as Where, stage, mode, path + '.not', resolve, depth)
       if (!child) throw queryError(`${path}.not cannot be empty`)
       predicates.push({ kind: 'not', predicates: [child] })
       continue
@@ -42,7 +47,7 @@ function compileGroup(model: CompiledModel, where: Where | undefined, stage: Fin
       if (value.length > 128 && mode !== 'grant') throw queryError(`${path}.${key} exceeds 128 branches`)
       const nested = value.map((child, index) => {
         if (!isRecord(child)) throw queryError(`${path}.${key}[${index}] must be an object`)
-        const compiled = compileGroup(model, child as Where, stage, mode, `${path}.${key}[${index}]`)
+        const compiled = compileGroup(model, child as Where, stage, mode, `${path}.${key}[${index}]`, resolve, depth)
         if (!compiled) throw queryError(`${path}.${key}[${index}] cannot be empty`)
         return compiled
       })
@@ -51,13 +56,37 @@ function compileGroup(model: CompiledModel, where: Where | undefined, stage: Fin
     }
     if (!isRecord(value)) throw queryError(`${path}.${key} must contain operator conditions`)
     if (key === '$publication' || key === '$translation') {
-      const expected = value.eq
+      if (depth) throw queryError(`Status filters are unavailable at ${path}.${key}`)
+      const expected = 'eq' in value ? value.eq : undefined
       const available = key === '$publication'
         ? model.publishing && stage !== 'published' && ['draft', 'published', 'modified'].includes(String(expected))
         : model.localization !== 'none' && (['missing', 'exists'].includes(String(expected)) ||
           model.publishing && (['published', 'unpublished'].includes(String(expected)) || stage !== 'published' && coverageCondition(expected)))
       if (Object.keys(value).length !== 1 || typeof expected !== 'string' || !available) throw queryError(`Invalid filter for "${key}".`)
       predicates.push({ kind: 'condition', path: [key], localized: false, operator: 'eq', value: expected })
+      continue
+    }
+    const relation = resolve && findField(model.fields, key)
+    if (relation?.type === 'polymorphicRelationship') throw queryError(`Polymorphic reference filters are unsupported at ${path}.${key}`)
+    if (resolve && relation?.type === 'relationship' &&
+      (relation.hasMany || Object.keys(value).some(name => !operators.has(name as QueryOperator)))) {
+      const location = `${path}.${key}`
+      if (depth >= 3) throw queryError(`Reference depth exceeds 3 at ${location}`)
+      if (relation.sensitive || relation.encrypted) throw queryError(`Protected reference at ${location}`)
+      if (!relation.relationTo || relation.targets?.length) throw queryError(`Polymorphic reference filters are unsupported at ${location}`)
+      const keys = Object.keys(value)
+      const quantifier = relation.hasMany ? keys[0] : 'some'
+      if ((relation.hasMany && keys.length !== 1) || (quantifier !== 'some' && quantifier !== 'none' && quantifier !== 'every'))
+        throw queryError(`${location} requires exactly one of some, none or every`)
+      const inner = relation.hasMany ? value[quantifier] : value
+      const innerPath = relation.hasMany ? `${location}.${quantifier}` : location
+      if (!isRecord(inner)) throw queryError(`${innerPath} must be an object`)
+      const target = resolve(model, relation)
+      const child = compileGroup(target.model, inner as Where, target.visibility.stage,
+        target.model.fields.some(field => field.name === 'not') ? 'legacy' : 'read', innerPath, resolve, depth + 1)
+      if (!child) throw queryError(`${innerPath} cannot be empty`)
+      predicates.push({ kind: 'reference', field: key, target: target.model.id, many: !!relation.hasMany,
+        localized: !!relation.localized, quantifier, predicates: [child], visibility: target.visibility })
       continue
     }
     const field = resolveQueryableField(model, key, path)
@@ -95,13 +124,14 @@ function compileGroup(model: CompiledModel, where: Where | undefined, stage: Fin
 }
 
 function hasTranslation(condition: DatabasePredicate): boolean {
+  if (condition.kind === 'reference') return false
   return 'predicates' in condition
     ? condition.predicates.some(hasTranslation)
     : condition.path[0] === '$translation'
 }
 
 export function includesMissingLocale(condition: DatabasePredicate | undefined): boolean {
-  if (!condition) return false
+  if (!condition || condition.kind === 'reference') return false
   if (condition.kind === 'not') {
     const child = condition.predicates[0]
     if (child.kind === 'not') return includesMissingLocale(child.predicates[0])

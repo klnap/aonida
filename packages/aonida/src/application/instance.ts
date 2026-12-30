@@ -30,6 +30,7 @@ import type { StorageAdapter, StorageAPI, StorageInstances } from '../providers/
 import type { EmailService } from '../providers/email/index.js'
 import type { Authentication } from '../../../modules/auth/authentication.js'
 import type { OperationAccess } from '../../../modules/auth/authorization.js'
+import { bindOwnerExecution } from '../database/postgres/owner-stores.js'
 import { authorizeAccess } from '../../../modules/auth/authorization.js'
 import { importExportAuthorization } from '@aonida/modules/content-transfer'
 import type { ImportExportAPI } from '../../../modules/content-transfer/contracts.js'
@@ -168,6 +169,7 @@ interface ModelActions {
   discardDraft(input: Parameters<AppContext['documents']['discardDraft']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['discardDraft']>
   deleteLocale(input: Parameters<AppContext['documents']['deleteLocale']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['deleteLocale']>
   restoreTrash(input: Parameters<AppContext['documents']['restoreTrash']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['restoreTrash']>
+  previewRevisionRestore(input: Parameters<AppContext['documents']['previewRevisionRestore']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['previewRevisionRestore']>
   restoreRevision(input: Parameters<AppContext['documents']['restoreRevision']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['restoreRevision']>
 }
 export interface AppAPI extends ModelActions {
@@ -454,6 +456,10 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       return services.execution.run(scope, async () => {
         const live = () => services.execution.current() === scope && executionView(application) === app && !!parent.isActive?.()
         const ctx = Object.freeze({ ...makeContext(parent.transaction!, parent.context, base.actor, base.locale, live, owner, operation.name), app })
+        if (owner && parent.operationDatabase && (operation.kind === 'query' || parent.tagTransaction)) {
+          bindOwnerExecution(ctx, { owner, operation: operation.name, database: parent.operationDatabase,
+            models: services.schema.models, options: services.modules.get(owner)?.options, live })
+        }
         return executeBusinessOperation(operation, ctx, owner, input, execution.idempotencyKey, services.protection,
           parent.receipts, operation.idempotent ? authentication.sessionId(base.actor) : undefined, () => invokeOperation(operation, { input, app, ctx }))
       })
@@ -484,6 +490,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
           }
           checkCancellation()
           const result = await services.execution.run({ ...services.execution.current(), actor, context, ...(execution.locale && { locale: execution.locale }), transaction,
+            operationDatabase: database,
             ...(!readOnly && { tagTransaction: callback => transaction.participate(() => callback(transaction, database)) }),
             ...(database.receipts && { receipts: database.receipts }), ...(database.outbox && { outbox: database.outbox }), isActive: () => contextActive }, () =>
             transaction.participate(() => work(ctx)))
@@ -730,6 +737,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       discardDraft: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.discardDraft(input)),
       deleteLocale: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.deleteLocale(input)),
       restoreTrash: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.restoreTrash(input)),
+      previewRevisionRestore: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.previewRevisionRestore(input), true),
       restoreRevision: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.restoreRevision(input)),
       count: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.count(input), true),
       aggregate: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.aggregate(input), true),

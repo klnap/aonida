@@ -96,7 +96,7 @@ type Localized<C, M> = M extends { technical: true } | { upload: true | object }
 type LocaleOperation = 'createLocale' | 'deleteLocale' | 'getTranslationCounts' | 'getLocalization' | 'getTranslations' | 'publishAll'
 type OperationAllowed<C, M, K extends string> =
   K extends 'publishAll' ? Allowed<C, M, 'publish'> :
-  K extends 'restoreRevision' | 'restoreTrash' ? Allowed<C, M, 'update'> extends false ? false : Allowed<C, M, 'restore'> :
+  K extends 'restoreRevision' | 'previewRevisionRestore' | 'restoreTrash' ? Allowed<C, M, 'update'> extends false ? false : Allowed<C, M, 'restore'> :
   K extends 'createLocale' ? Allowed<C, M, 'update'> :
   K extends 'deleteLocale' ? Allowed<C, M, 'update'> extends false ? false : Allowed<C, M, 'delete'> :
   // One singleton method initializes a missing record or patches an existing one.
@@ -107,7 +107,7 @@ type Eligible<C, M, K extends string> = M extends { id: infer N extends string }
     : K extends (Localized<C, M> extends false ? LocaleOperation : never) ? never
     : K extends 'publish' | 'publishAll' | 'unpublish' | 'discardDraft' | 'getLifecycleMetadata'
       ? Capability<C, M, 'drafts'> extends false ? never : N
-    : K extends 'findRevision' | 'findRevisions' | 'restoreRevision'
+    : K extends 'findRevision' | 'findRevisions' | 'restoreRevision' | 'previewRevisionRestore'
       ? Capability<C, M, 'revisions'> extends false ? never : N
     : K extends 'get' | 'getSingletonIdentity' ? IsSingleton<C, M> extends true ? N : never
     : K extends 'restoreTrash' ? IsSingleton<C, M> extends true ? never : M extends { upload: true | object } ? never : N
@@ -143,10 +143,19 @@ type Condition<T> = Pick<FieldCondition, 'isNull'> & {
   readonly notIn?: readonly T[]
 } & ([T] extends [boolean] ? {} : { readonly [K in 'gt' | 'gte' | 'lt' | 'lte']?: T }) &
   ([T] extends [string] ? Pick<FieldCondition, 'contains' | 'notContains' | 'startsWith' | 'endsWith' | 'containsInsensitive'> : {})
-type Filter<T> = { readonly [K in keyof T]?: Condition<T[K]> } & {
-  readonly and?: readonly Filter<T>[]
-  readonly or?: readonly Filter<T>[]
-} & ('not' extends keyof T ? {} : { readonly not?: Filter<T> })
+type Quantified<T> = { readonly [K in 'some' | 'none' | 'every']:
+  { readonly [P in K]: T } & { readonly [P in Exclude<'some' | 'none' | 'every', K>]?: never }
+}['some' | 'none' | 'every']
+type Related<C, F, D extends number> = F extends { type: 'relationship'; relationTo: infer N extends string }
+  ? Filter<C, ModelOf<C, N>, D extends 3 ? 2 : D extends 2 ? 1 : 0> : never
+type Filter<C, M, D extends number = 3, T = Queryable<C, M>> = {
+  readonly [K in keyof T]?: Condition<T[K]> | (D extends 0 ? never : Related<C, Extract<Fields<M>, { name: K }>, D>)
+} & { readonly [F in Fields<M> as F extends { name: infer K extends string; type: 'relationship'; hasMany: true } ? K : never]?:
+  D extends 0 ? never : Quantified<Related<C, F, D>>
+} & {
+  readonly and?: readonly Filter<C, M, D>[]
+  readonly or?: readonly Filter<C, M, D>[]
+} & ('not' extends keyof T ? {} : { readonly not?: Filter<C, M, D> })
 // Bound recursive expansion when a caller passes a non-literal, recursive Field union.
 type QueryPath<C, F, Prefix extends string = '', Depth extends 0[] = []> = Depth['length'] extends 8 ? never : F extends { name: infer K extends string }
   ? F extends { type: 'group' } ? QueryPath<C, Fields<F>, `${Prefix}${K}.`, [...Depth, 0]>
@@ -181,12 +190,12 @@ type GroupPage<Q, P> = Q extends { pagination: infer Override } ? Override : P
 type GroupFields<Q> = Q extends { select: infer Selection } ? Selection : {}
 type ReadFilter<C, N> = Omit<FindInput, 'context' | 'model' | 'pagination' | 'sort' | 'where' | 'perspective'> & {
   readonly model: N
-  readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
+  readonly where?: Filter<C, ModelOf<C, NoInfer<N>>>
 }
 type AggregateScope<C, N> = Omit<AggregateInput, 'context' | 'model' | 'where' | 'field' | 'dimension'> & {
   readonly context?: never
   readonly model: N
-  readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
+  readonly where?: Filter<C, ModelOf<C, NoInfer<N>>>
 }
 type ConfiguredAggregateInput<C, N> =
   | (AggregateScope<C, N> & { readonly aggregate: 'count'; readonly field?: never; readonly dimension?: ScalarAggregatePath<C, ModelOf<C, NoInfer<N>>> })
@@ -228,7 +237,7 @@ export type ConfiguredDocuments<C> = {
       readonly perspective: FindInput['perspective'] & { readonly depth: D }
       readonly pagination?: P
       readonly model: N
-      readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
+      readonly where?: Filter<C, ModelOf<C, NoInfer<N>>>
       readonly sort?: Ordering<C, ModelOf<C, NoInfer<N>>> | readonly Ordering<C, ModelOf<C, NoInfer<N>>>[]
       readonly select?: S & Record<Exclude<keyof S, keyof DocumentOf<C, N>>, never>
     }, options?: Options,
@@ -237,7 +246,7 @@ export type ConfiguredDocuments<C> = {
     input: Omit<FindInput, 'context' | 'model' | 'where' | 'sort' | 'pagination'> & {
       readonly pagination?: P
       readonly model: N
-      readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
+      readonly where?: Filter<C, ModelOf<C, NoInfer<N>>>
       readonly sort?: Ordering<C, ModelOf<C, NoInfer<N>>> | readonly Ordering<C, ModelOf<C, NoInfer<N>>>[]
       readonly select?: S & Record<Exclude<keyof S, keyof DocumentOf<C, N>>, never>
     }, options?: Options,
@@ -247,7 +256,7 @@ export type ConfiguredDocuments<C> = {
       readonly perspective: FindInput['perspective'] & { readonly depth: D }
       readonly pagination?: P
       readonly model: N
-      readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
+      readonly where?: Filter<C, ModelOf<C, NoInfer<N>>>
       readonly sort?: Ordering<C, ModelOf<C, NoInfer<N>>> | readonly Ordering<C, ModelOf<C, NoInfer<N>>>[]
       readonly select?: S & Record<Exclude<keyof S, keyof DocumentOf<C, N>>, never>
     }, options?: Options & import('@aonida/sdk').PaginationIterationOptions,
@@ -256,7 +265,7 @@ export type ConfiguredDocuments<C> = {
     input: Omit<FindInput, 'context' | 'model' | 'where' | 'sort' | 'pagination'> & {
       readonly pagination?: P
       readonly model: N
-      readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
+      readonly where?: Filter<C, ModelOf<C, NoInfer<N>>>
       readonly sort?: Ordering<C, ModelOf<C, NoInfer<N>>> | readonly Ordering<C, ModelOf<C, NoInfer<N>>>[]
       readonly select?: S & Record<Exclude<keyof S, keyof DocumentOf<C, N>>, never>
     }, options?: Options & import('@aonida/sdk').PaginationIterationOptions,
@@ -279,7 +288,7 @@ export type DocumentMethods<C, Base> = [Registered<C>] extends [never] ? Base :
 type RegisteredConfig = import('./facades.js').RegisteredApplication extends { readonly config: infer C } ? C : never
 
 /** A model-specific local predicate accepted by the configured Local API. */
-export type ModelPredicate<C, N extends Names<C>> = Filter<Queryable<C, ModelOf<C, N>>>
+export type ModelPredicate<C, N extends Names<C>> = Filter<C, ModelOf<C, N>>
 
 /** Pure composition helpers for predicates on one registered model. */
 export type ModelPredicateBuilder<C, N extends Names<C>> = {

@@ -15,6 +15,10 @@ if (process.env.TBD_CMS_LOCAL_MUTATIONS !== undefined && String(Number(mutations
 }
 const ids = process.env.DASHBOARD_PUBLIC_MEDIA_IDS?.trim()
 const verificationMailpit = process.env.AONIDA_VERIFICATION_MAILPIT === '1'
+const smtpPort = Number(process.env.MAILPIT_SMTP_PORT)
+if (verificationMailpit && (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535)) {
+  throw new Error('Provide the dynamically mapped MAILPIT_SMTP_PORT for verification.')
+}
 if (verificationMailpit && process.env.AONIDA_VERIFICATION_DATABASE !== '1') {
   throw new Error('AONIDA_VERIFICATION_MAILPIT is available only with the isolated verification database.')
 }
@@ -62,7 +66,7 @@ export default Config({
   database: { url: migration.url },
   ...(verificationMailpit ? { providers: {
     ...config.providers,
-    email: smtpAdapter({ host: '127.0.0.1', port: 1025, requireTLS: false, from: { name: 'Aonida verification', address: 'aonida@example.test' } }),
+    email: smtpAdapter({ host: '127.0.0.1', port: smtpPort, requireTLS: false, from: { name: 'Aonida verification', address: 'aonida@example.test' } }),
   } } : {}),
   dashboard: { ...config.dashboard, entry: 'dashboard/config.tsx', developerTools: { search: setting('DASHBOARD_LOCAL_SEARCH', '0') } },
   administration: { readOnly: !mutations },
