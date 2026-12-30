@@ -444,6 +444,19 @@ test('query:check validates one public Content query offline with bounded, sanit
     })
     expect(invoke(request).stdout).toBe(valid.stdout)
 
+    for (const sort of [
+      'title:nulls-first', 'title:nulls-last', '-title:nulls-first', '-title:nulls-last',
+    ]) {
+      const checkedSort = invoke(JSON.stringify({ model: 'articles', sort }))
+      expect(checkedSort.status, checkedSort.stderr + checkedSort.stdout).toBe(0)
+      expect(JSON.parse(checkedSort.stdout)).toMatchObject({ status: 'valid', code: 'QUERY_VALID' })
+    }
+    for (const sort of ['title:nulls-middle', 'title:nulls-first:nulls-last']) {
+      const rejectedSort = invoke(JSON.stringify({ model: 'articles', sort }))
+      expect(rejectedSort.status).toBe(1)
+      expect(JSON.parse(rejectedSort.stdout)).toMatchObject({ status: 'invalid', code: 'INVALID_SORT' })
+    }
+
     for (const args of [
       ['query:check', '--json', 'extra'],
       ['query:check', '--json', '--extra'],
