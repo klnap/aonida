@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util'
 
 const root = resolve(import.meta.dirname, '../..')
 const nx = resolve(root, 'node_modules/.bin/nx')
-const fullTargets = ['build', 'test', 'lint', 'typecheck', 'test:workflows']
+const fullTargets = ['build', 'test', 'lint', 'typecheck']
 const moduleTestAreas = ['auth', 'content', 'jobs', 'notifications', 'workflows']
 
 function git(args, trim = true) {
