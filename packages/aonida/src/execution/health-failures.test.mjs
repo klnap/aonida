@@ -96,3 +96,41 @@ test('search requires a ready marker even with zero pending sources and isolates
   expect(failed.status).toBe('unavailable')
   expect(JSON.stringify(failed)).not.toContain('private provider details')
 })
+
+test('a stalled search probe preserves reference evidence and the next read recovers without writes', async () => {
+  const searchStatus = vi.fn()
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValueOnce({ prepared: true, ready: false, pending: 0, model: 'article' })
+    .mockResolvedValueOnce({ prepared: true, ready: true, pending: 0 })
+  const transaction = vi.fn()
+  const dependencies = {
+    database: { operations: { ping: async () => {}, searchStatus }, transaction },
+    searchRequested: true,
+    referenceIndexes: async () => ({ status: 'healthy' }),
+  }
+  vi.useFakeTimers()
+  try {
+    const stalled = collectDiagnostics(dependencies)
+    await vi.runAllTimersAsync()
+    const report = await stalled
+    expect(report.database).toBe('available')
+    expect(report.checks).toContainEqual(expect.objectContaining({
+      capability: 'references', status: 'healthy',
+    }))
+    expect(report.checks).toContainEqual(expect.objectContaining({
+      capability: 'search', status: 'unavailable', severity: 'error',
+    }))
+    const incomplete = await collectDiagnostics(dependencies)
+    expect(incomplete.checks).toContainEqual(expect.objectContaining({
+      capability: 'search', status: 'degraded', message: expect.stringContaining('article'),
+      remediation: expect.stringContaining('search:status'),
+    }))
+    const recovered = await collectDiagnostics(dependencies)
+    expect(recovered.checks).toContainEqual(expect.objectContaining({
+      capability: 'search', status: 'healthy',
+    }))
+    expect(searchStatus.mock.calls).toEqual([[true], [true], [true]])
+    expect(transaction).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally { vi.useRealTimers() }
+})
