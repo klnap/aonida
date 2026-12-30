@@ -943,7 +943,9 @@ function showModels(report: Awaited<ReturnType<typeof import('./database/postgre
 
 function showDoctor(checks: ReturnType<typeof diagnosticCheck>[], development?: Awaited<ReturnType<typeof developmentStatus>>) {
   if (development?.status === 'failed' || development?.status === 'starting') p.log.warn(`Development ${development.status}: ${development.phase}`)
-  p.note(checks.map(item => [
+  const startup = development?.status === 'failed' && development.diagnostic
+  const diagnostics = startup ? [startup, ...checks] : checks
+  p.note(diagnostics.map(item => [
     `${item.status.padEnd(14)} ${item.severity.toUpperCase().padEnd(7)} ${item.code} ${item.capability}: ${item.message}`,
     item.phase && `Phase: ${item.phase}`,
     item.owner && `Owner: ${item.owner}`,

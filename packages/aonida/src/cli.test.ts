@@ -221,11 +221,18 @@ test('doctor reports a sanitized provider failure and recovers after an explicit
   })
   try {
     writeConfig(`async () => { appendFileSync('probes', 'x'); throw new Error('${sentinel}') }`)
+    mkdirSync(join(cwd, '.aonida'))
+    writeFileSync(join(cwd, '.aonida', 'development.json'), JSON.stringify({
+      pid: process.pid, time: Date.now(), phase: 'startup', code: 'MODULE_CYCLE',
+      dependencyChain: ['catalog', 'pricing', 'catalog'],
+    }), { mode: 0o600 })
     const failed = doctor()
     expect(failed.status).toBe(1)
     expect(failed.stderr).toBe('')
     expect(failed.stdout).not.toContain(sentinel)
     const unavailable = JSON.parse(failed.stdout)
+    const startup = unavailable.development.diagnostic
+    expect(startup).toMatchObject({ code: 'MODULE_CYCLE', dependencyChain: ['catalog', 'pricing', 'catalog'] })
     expect(unavailable.checks).toContainEqual(expect.objectContaining({
       capability: 'storage.media', status: 'unavailable', evidence: 'probed',
     }))
@@ -237,9 +244,11 @@ test('doctor reports a sanitized provider failure and recovers after an explicit
     expect(text.status).toBe(1)
     expect(text.stdout + text.stderr).not.toContain(sentinel)
     expect(text.stdout).not.toContain(cwd)
-    for (const detail of ['REFERENCES_UNKNOWN', 'SEARCH_UNKNOWN', 'Evidence: not-probed', 'Evidence: probed',
+    const output = text.stdout.replace(/[│\s]+/gu, ' ')
+    for (const detail of [startup.code, startup.message, startup.remediation, startup.dependencyChain.join(' → '),
+      'REFERENCES_UNKNOWN', 'SEARCH_UNKNOWN', 'Evidence: not-probed', 'Evidence: probed',
       'Owner: catalog', 'Declaration: modules.optional', 'Dependency: catalog → reviews', 'Next: Check provider credentials']) {
-      expect(text.stdout).toContain(detail)
+      expect(output).toContain(detail)
     }
     expect(readFileSync(join(cwd, 'probes'), 'utf8')).toBe('xx')
 
