@@ -369,3 +369,31 @@ test('seed lists local scenarios without importing them and plans only the reque
     expect(readdirSync(cwd).sort()).toEqual(['app.config.ts', 'seeds'])
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 30000)
+
+test('static discovery mirrors help and normalizes aliases without importing a project', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-commands-'))
+  const invoke = (...args: string[]) => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), ...args], { cwd, encoding: 'utf8' })
+  try {
+    const index = invoke('commands', '--json')
+    expect(index.status).toBe(0)
+    const report = JSON.parse(index.stdout)
+    expect(report).toMatchObject({ schemaVersion: 1, namespace: 'framework' })
+    const names = report.commands.flatMap((entry: { name: string, aliases: string[] }) => [entry.name, ...entry.aliases])
+    const help = invoke('--help').stdout.split('\n\n')[2]!
+    expect(new Set(names.filter((name: string) => !name.includes(' ')))).toEqual(new Set(help.split('\n').map(line => line.split(' ')[0])))
+    writeFileSync(join(cwd, 'app.config.ts'), 'throw new Error("unexpected import")')
+    expect(invoke('commands', '--json').stdout).toBe(index.stdout)
+    const describe = (name: string) => JSON.parse(invoke('commands', 'describe', name, '--json').stdout).commands[0]
+    expect(describe('models:list')).toMatchObject({ name: 'models', json: 'supported', effects: 'unclassified' })
+    expect(describe('search status').name).toBe('search:status')
+    expect(describe('agents:update').json).toBe('unsupported')
+    expect(describe('types:generate').json).toBe('check-only')
+    expect(describe('docs').help).toHaveLength(2)
+    for (const args of [['describe'], ['describe', 'private-input'], ['--json']]) {
+      const bad = invoke('commands', ...args, '--json')
+      expect(bad.status).toBe(1)
+      expect(bad.stdout + bad.stderr).not.toContain('private-input')
+    }
+    expect(readdirSync(cwd)).toEqual(['app.config.ts'])
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 15000)

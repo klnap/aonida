@@ -36,6 +36,7 @@ const commands = [
   'start               Start the built application behind an HTTPS reverse proxy.',
   'config:validate    Validate app.config.ts without connecting to PostgreSQL.',
   'auth:reset-password <email>  Recover a credential locally using password input on stdin.',
+  'commands [describe <command>] --json  Inspect installed framework help without loading a project.',
   'capabilities        List installed capabilities and examples.',
   'components list     List reusable controls.',
   'docs search <term>  Search installed guidance.',
@@ -73,8 +74,15 @@ const source = resolve(root, 'app.config.ts')
 const state = resolve(root, '.aonida')
 const built = resolve(state, 'build')
 const argv = process.argv.slice(2)
-if (argv[0] === 'models:list') argv[0] = 'models'
-if (argv[0] === 'search' && ['status', 'reindex'].includes(argv[1] ?? '')) argv.splice(0, 2, 'search:' + argv[1])
+const aliases = new Map([
+  ['models:list', 'models'],
+  ['search status', 'search:status'],
+  ['search reindex', 'search:reindex'],
+])
+for (const [alias, name] of aliases) {
+  const tokens = alias.split(' ')
+  if (tokens.every((token, index) => token === argv[index])) argv.splice(0, tokens.length, name)
+}
 const checkingTypes = argv[0] === 'types:generate' && argv.includes('--check')
 const resultFile = checkingTypes ? undefined : process.env.AONIDA_CLI_RESULT
 delete process.env.AONIDA_CLI_RESULT
@@ -86,7 +94,7 @@ const reloadFacades = 76
 const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
 const offlineCommands = ['capabilities', 'components', 'docs', 'examples']
-const jsonCommands = new Set([...offlineCommands, 'seed', 'model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
+const jsonCommands = new Set([...offlineCommands, 'commands', 'seed', 'model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
 const jsonOutput = !watchWorker && argv[0] !== 'management' && (checkingTypes || Boolean(suggestedCommand) || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
 const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
@@ -113,6 +121,26 @@ async function run(): Promise<number> {
     return 0
   }
   if (suggestedCommand) throw commandFailure(`Unknown command. Did you mean "${suggestedCommand}"?`)
+  if (command === 'commands') {
+    if (!jsonOutput || argv.filter(value => value === '--json').length !== 1 ||
+      (argument !== undefined && (argument !== 'describe' || extra.length !== 1))) {
+      throw commandFailure('Expected commands [describe <command>] --json.')
+    }
+    const requested = extra[0]
+    const target = requested === undefined ? undefined : aliases.get(requested) ?? requested
+    const entries = [...new Set(commandNames)]
+      .filter(name => !aliases.has(name) && (target === undefined || name === target))
+      .map(name => ({
+        name,
+        aliases: [...aliases].filter(([, canonical]) => canonical === name).map(([alias]) => alias),
+        json: name === 'types:generate' ? 'check-only' : jsonCommands.has(name) ? 'supported' : 'unsupported',
+        effects: name === 'commands' ? 'static' : 'unclassified',
+        ...(target === undefined ? {} : { help: commands.filter(line => line.startsWith(name + ' ')) }),
+      }))
+    if (!entries.length) throw commandFailure('Unknown framework command.')
+    console.log(JSON.stringify({ schemaVersion: 1, namespace: 'framework', commands: entries }))
+    return 0
+  }
   if (offlineCommands.includes(command)) {
     if (command === 'docs' && argument === 'route') {
       const { applicationRoute, printRoute } = await import('./application/task-route.js')
