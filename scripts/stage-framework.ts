@@ -65,6 +65,12 @@ function isModuleSpecifier(node: ts.StringLiteral): boolean {
   )
 }
 
+// Declaration emit can reference private helpers behind public module factories.
+const privateDeclarations = new Map([
+  ['aonida/internal', 'execution/internal.js'],
+  ['aonida/models/module-definition.js', 'models/module-definition.js'],
+])
+
 /** Link workspace imports within the installed framework without copying workspace package manifests. */
 for (const entry of await readdir(dist, { recursive: true, withFileTypes: true })) {
   if (!entry.isFile() || !/\.(?:js|d\.ts)$/.test(entry.name)) continue
@@ -73,14 +79,19 @@ for (const entry of await readdir(dist, { recursive: true, withFileTypes: true }
   // Keep the private execution barrel relative inside the tarball. Otherwise
   // downstream declaration emit can select it as an author-facing specifier.
   const declaration = path.endsWith('.d.ts')
-  if (!source.includes('@aonida/') && !(declaration && source.includes('aonida/internal'))) continue
+  if (
+    !source.includes('@aonida/') &&
+    !(declaration && [...privateDeclarations.keys()].some((key) => source.includes(key)))
+  )
+    continue
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true)
   const edits: { start: number; end: number; value: string }[] = []
   function visit(node: ts.Node) {
     if (ts.isStringLiteral(node) && isModuleSpecifier(node)) {
+      const helper = declaration && privateDeclarations.get(node.text)
       const match =
-        (declaration && node.text === 'aonida/internal'
-          ? { import: join(dist, 'packages/aonida/src/execution/internal.js'), types: undefined }
+        (helper
+          ? { import: join(dist, 'packages/aonida/src', helper), types: undefined }
           : internal.get(node.text)) ??
         [...internal].flatMap(([key, target]) => {
           const [prefix, suffix] = key.split('*')
@@ -206,6 +217,7 @@ await writeFile(
 
 await Promise.all([
   cp(join(root, 'docs/aonida'), join(dist, 'docs'), { recursive: true }),
+  cp(join(root, 'docs/third-party/pwdb-MIT.txt'), join(dist, 'third-party/pwdb-MIT.txt')),
   cp(
     join(root, 'docs/third-party/payload-redirect-MIT.txt'),
     join(dist, 'third-party/payload-redirect-MIT.txt'),

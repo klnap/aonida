@@ -197,6 +197,14 @@ Import `reviewsModule` from `aonida` and register it once in `modules`. Omit it 
 
 When upgrading, replace the deprecated `editorialModule` import with `reviewsModule` and change module dependencies from `editorial` to `reviews`. The exports refer to the same module. If your application declares its own `reviews` or `editorial` module, resolve that naming conflict before adding Reviews. Do not rename stored grants or replay migrations. The owner remains `module:editorial`, and `editorial:administer` and `editorial:participate` remain separate permissions.
 
+Use `reviewsModule({ allowedModelIds: ['articles', 'products'] })` to restrict the eligible models. Each model must already support drafts, publishing, and the create, update and publish actions. Reviews does not enable lifecycle features. Choose `independent` or `joint` language review when any selected model uses localization.
+
+An authenticated human with `editorial:administer` can use `reviews.list`, `reviews.read` and `reviews.validate`. Use `reviews.create` with `expectedVersion: 1` to seed a draft. Use `reviews.saveDraft` and `reviews.setBindings` with the current draft version. Omitting `languageReview` from `setBindings` keeps the current choice. Pass `null` to clear it explicitly. On conflict, read the latest version and reconcile local edits before retrying. Reviewer selectors resolve against active users with `editorial:participate`. Validation counts distinct eligible users across teams, roles and direct selections.
+
+`reviews.clone` creates an unbound draft. `reviews.archive` requires both draft and active bindings to be clear. Binding edits affect only the draft. `reviews.activate` rejects even administrators until publication enforcement is available. Registration starts no review workers.
+
+If an existing active binding cannot resolve, suspend publication for the affected model. Restore the module registration, model identity and reviewer access, then validate the definition again. Preserve the active version and its history. Do not delete binding rows or treat an unresolved binding as approval.
+
 ### Resolution and ownership
 
 Required edges determine initialization order. Missing or disabled requirements, duplicate names or edges, self-dependencies and required cycles fail startup. Optional edges apply at runtime only. This permits mutual optional dependencies and a required edge with an optional return edge. During startup only already initialized direct requirements can be looked up. Call public methods after startup. Optional lookups during setup fail explicitly, even if registration order happens to put the target first.

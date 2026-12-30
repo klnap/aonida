@@ -54,6 +54,8 @@ function read(scope: string | undefined, fallback = empty): Preferences {
   }
 }
 
+const validColumnId = (id: string) => id === 'native:tags' || /^[A-Za-z0-9_$-]{1,128}$/.test(id)
+
 function decodeCollectionColumns(value: unknown): Preferences['collectionColumns'] {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const result: Record<string, { visibility: Record<string, boolean>; order: string[] }> = Object.create(null)
@@ -63,10 +65,10 @@ function decodeCollectionColumns(value: unknown): Preferences['collectionColumns
     const visibility: Record<string, boolean> = Object.create(null)
     if (raw.visibility && typeof raw.visibility === 'object' && !Array.isArray(raw.visibility)) {
       for (const [id, visible] of Object.entries(raw.visibility).slice(0, 64)) {
-        if (/^[A-Za-z0-9_$-]{1,128}$/.test(id) && typeof visible === 'boolean') visibility[id] = visible
+        if (validColumnId(id) && typeof visible === 'boolean') visibility[id] = visible
       }
     }
-    const order = Array.isArray(raw.order) ? [...new Set(raw.order.filter((id): id is string => typeof id === 'string' && /^[A-Za-z0-9_$-]{1,128}$/.test(id)))].slice(0, 64) : []
+    const order = Array.isArray(raw.order) ? [...new Set(raw.order.filter((id): id is string => typeof id === 'string' && validColumnId(id)))].slice(0, 64) : []
     result[model] = { visibility, order }
   }
   return result

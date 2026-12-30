@@ -660,3 +660,56 @@ test(
     }),
   120000,
 )
+
+test('locale omission preserves published and draft translations and a stale exclusion cannot remove them', () =>
+  scenario(async ({ request, dashboard }) => {
+    const client = await dashboard()
+    const model = 'categories'
+    const current = async () => (await request('configuration')).configuration
+    const plan = async configuration => (await request('configuration/plan', 'POST', { configuration })).plan
+    const initial = await current()
+    const change = {
+      version: 1,
+      localization: { locales: [{ code: 'nl', label: 'Dutch' }] },
+      models: { categories: { locales: { mode: 'selected', locales: ['en'] } } },
+    }
+    const before = await plan(change)
+    expect(before.eligible).toBe(true)
+    const { document } = await client.createDocument(model, {
+      locale: 'en', data: { name: 'City', slug: 'city', identifier: 'stable' },
+    })
+    const { id } = document
+    const translation = await client.createLocale(model, id, {
+      locale: 'pl', expectedVersion: document.version, data: { name: 'Miasto', slug: 'miasto' },
+    })
+    await client.publishAll(model, id, translation.document.version, true)
+    const live = (await client.getDocument(model, id, 'pl')).document
+    await client.updateDocument(model, id, {
+      locale: 'pl', scope: 'localized', expectedVersion: live.version, data: { name: 'Projekt' },
+    })
+    const snapshot = async () => {
+      const read = async (locale, stage) => (await client.getDocument(model, id, locale, undefined, stage)).document
+      const revisions = await request('models/categories/documents/' + id + '/revisions?locale=pl')
+      return {
+        english: await read('en', 'published'),
+        live: await read('pl', 'published'),
+        draft: await read('pl', 'draft'),
+        history: revisions.result,
+      }
+    }
+    const saved = await snapshot()
+    expect(saved).toMatchObject({
+      english: { id, name: 'City', slug: 'city' },
+      live: { id, name: 'Miasto', slug: 'miasto' },
+      draft: { id, name: 'Projekt', slug: 'miasto' },
+    })
+    const omitted = await plan({ version: 1, localization: { locales: [{ code: 'en' }] } })
+    expect((await request('configuration/apply', 'POST', { plan: omitted })).result.status).toBe('no-op')
+    expect(await current()).toEqual(initial)
+    expect(await snapshot()).toEqual(saved)
+    const denied = await request('configuration/apply', 'POST', { plan: before }, 409)
+    expect(denied.error.code).toBe('LOCALE_IN_USE')
+    expect((await plan(change)).blockers).toContainEqual(expect.objectContaining({ code: 'LOCALE_IN_USE' }))
+    expect(await current()).toEqual(initial)
+    expect(await snapshot()).toEqual(saved)
+  }), 60000)
