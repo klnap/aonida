@@ -40,6 +40,19 @@ test('uses typed published SDK pagination and returns stable routes across local
     },
   })
 
+  // Keep the SDK's public sort type aligned with the server's null ordering forms.
+  const typedSorts = () => {
+    client.find({ model: 'article', sort: 'slug:nulls-first' })
+    client.find({ model: 'article', sort: 'slug:nulls-last' })
+    client.find({ model: 'article', sort: '-slug:nulls-first' })
+    client.find({ model: 'article', sort: '-slug:nulls-last' })
+    // @ts-expect-error null ordering only accepts first or last
+    client.find({ model: 'article', sort: 'slug:nulls-middle' })
+    // @ts-expect-error unknown and non-sortable fields are excluded
+    client.find({ model: 'article', sort: 'missing:nulls-first' })
+  }
+  void typedSorts
+
   const paths = await localizedStaticPaths({
     model: 'article',
     locales: ['fr', 'en'],
