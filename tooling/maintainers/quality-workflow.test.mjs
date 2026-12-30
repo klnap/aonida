@@ -20,6 +20,9 @@ test('the monitored check requires every job and retains the offline gates on PR
   expect(workflow.name).toBe('Quality gates')
   for (const event of ['push', 'pull_request'])
     expect(workflow.on[event].branches).toEqual(['main'])
+  expect(workflow.on.merge_group.types).toEqual(['checks_requested'])
+  expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}")
+  expect(workflow.concurrency.group).toContain('github.event.pull_request.number || github.run_id')
   expect(quality.if).toBe('always()')
   expect(quality.needs.toSorted()).toEqual(Object.keys(jobs).sort())
   const scripts = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url))).scripts
@@ -117,6 +120,10 @@ test('the aggregate check rejects failed, skipped, cancelled and unconfirmed res
   results.build.outputs = { consumers: 'true' }
   expect(accepted()).toBe(true)
   for (const job of quality.needs) {
+    const saved = results[job]
+    delete results[job]
+    expect(accepted()).toBe(false)
+    results[job] = saved
     results[job].result = 'failure'
     expect(accepted()).toBe(false)
     results[job].result = 'success'
@@ -288,6 +295,10 @@ test('the isolated audit runs directly with read-only permissions and cannot ign
   expect(trusted.run).toContain('git show "$BASE_SHA:tooling/maintainers/dependency-policy.ts"')
   expect(trusted.run).toContain('node "$RUNNER_TEMP/base-policy.mts" release')
   expect(workflow.permissions).toEqual({ contents: 'read' })
+  const group = jobs.audit.steps.at(-3)
+  expect(group.if).toBe("github.event_name == 'merge_group'")
+  expect(group.env.BASE_SHA).toBe('${{ github.event.merge_group.base_sha }}')
+  expect(group.run).toBe(trusted.run)
   const gate = jobs.audit.steps.at(-1)
   expect(gate.env).toBeUndefined()
   expect(jobs.audit.permissions).toBeUndefined()
@@ -305,7 +316,7 @@ test('range discovery widens unknown bases and includes Nx controls in consumer 
   expect(lint.run).toContain('nx run-many -t lint')
   expect(lint.env.FULL).toBe('${{ steps.impact.outputs.full }}')
   expect(preview.env.BASE_SHA).toBe('${{ steps.range.outputs.base }}')
-  const run = (base, file) =>
+  const run = (base, file, fixture = '') =>
     execFileSync(
       'bash',
       [
@@ -314,12 +325,22 @@ test('range discovery widens unknown bases and includes Nx controls in consumer 
     set -eu
     dir=$(mktemp -d)
     trap 'rm -rf -- "$dir"' EXIT
+    mkdir -p "$dir/.github"
+    cp .github/consumer-inputs "$dir/.github/"
     cd "$dir"
     git init -q
+    if [[ "$FIXTURE" != missing ]]; then git add -- .github/consumer-inputs; fi
+    if [[ "$FIXTURE" == rename ]]; then
+      mkdir -p packages/aonida/src
+      echo change > packages/aonida/src/runtime.ts
+      git add -- packages/aonida/src/runtime.ts
+    fi
     git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm base --allow-empty
     mkdir -p "$(dirname "$FILE")"
     echo change > "$FILE"
     git add -- "$FILE"
+    if [[ "$FIXTURE" == rename ]]; then git rm -q packages/aonida/src/runtime.ts; fi
+    if [[ "$FIXTURE" == mixed ]]; then echo change > bun.lock; git add -- bun.lock; fi
     git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm change
     if [[ "$BASE_SHA" == valid ]]; then BASE_SHA=$(git rev-parse HEAD^); fi
     ${range}
@@ -328,11 +349,20 @@ test('range discovery widens unknown bases and includes Nx controls in consumer 
       ],
       {
         encoding: 'utf8',
-        env: { PATH: process.env.PATH, GITHUB_OUTPUT: 'result', BASE_SHA: base, FILE: file },
+        env: { PATH: process.env.PATH, GITHUB_OUTPUT: 'result', BASE_SHA: base, FILE: file, FIXTURE: fixture },
       },
     )
+  for (const fixture of ['missing', 'mixed', 'rename'])
+    expect(run('valid', 'packages/aonida/postgres-test/example.test.ts', fixture)).toContain('consumers=true')
+  for (const suffix of ['ts', 'mjs'])
+    expect(run('valid', 'packages/aonida/postgres-test/example.test.' + suffix)).toContain('consumers=false')
   expect(run('valid', 'README.md')).toContain('consumers=false')
   for (const file of [
+    'packages/aonida/postgres-test/example.ts',
+    'packages/aonida/postgres-test/sub/example.test.ts',
+    'packages/aonida/src/example.test.ts',
+    'packages/aonida/consumer-test/example.test.ts',
+    '.github/consumer-inputs',
     'apps/web/project.json',
     'nx.json',
     'tooling/maintainers/workspace-build.mjs',
