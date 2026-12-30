@@ -191,6 +191,12 @@ For separate files, use ordinary imports such as `import inventory from './modul
 
 Use a unique camelCase name. Metadata strings other than the name are optional. A license can be proprietary. Keep secrets in server options. The framework reserves `enabled`, rejects unknown options and validates active registrations with a synchronous Zod object. Supply plain data, including any environment values, and use Zod defaults or transforms for the factory's parsed options. The input type controls configuration calls. With defaults, `inventory`, `inventory()` and `inventory({ enabled: true })` are equivalent. A required key must be supplied for an active registration. Disabling skips operational option parsing, so it needs no live credentials.
 
+### Reviews
+
+Import `reviewsModule` from `aonida` and register it once in `modules`. Omit it to leave Reviews inactive. Registration alone does not enforce approval before publication.
+
+When upgrading, replace the deprecated `editorialModule` import with `reviewsModule` and change module dependencies from `editorial` to `reviews`. The exports refer to the same module. If your application declares its own `reviews` or `editorial` module, resolve that naming conflict before adding Reviews. Do not rename stored grants or replay migrations. The owner remains `module:editorial`, and `editorial:administer` and `editorial:participate` remain separate permissions.
+
 ### Resolution and ownership
 
 Required edges determine initialization order. Missing or disabled requirements, duplicate names or edges, self-dependencies and required cycles fail startup. Optional edges apply at runtime only. This permits mutual optional dependencies and a required edge with an optional return edge. During startup only already initialized direct requirements can be looked up. Call public methods after startup. Optional lookups during setup fail explicitly, even if registration order happens to put the target first.
