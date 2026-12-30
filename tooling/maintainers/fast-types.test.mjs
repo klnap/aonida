@@ -3,6 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vite-plus/test'
 import { checkFiles, directImporters } from './fast-types.mjs'
+import starter from '../../packages/create-aonida/starter/package.json' with { type: 'json' }
+import loans from './fixtures/loans/package.json' with { type: 'json' }
+import catalog from '../testing/installed-upgrade/catalog/package.json' with { type: 'json' }
 
 const temporary = []
 afterEach(() => {
@@ -36,8 +39,12 @@ test('resolves direct source importers', () => {
   expect(importers).toContain('packages/aonida/src/contracts/management/management-operations.ts')
 })
 
-test('uninstalled consumer fixtures resolve their declared Zod peer', () => {
+test('standalone consumers resolve their declared validation dependencies', () => {
+  // Workspace resolution alone cannot prove these packages declare their own dependencies.
+  expect(starter.dependencies).toMatchObject({ zod: expect.any(String), '@t3-oss/env-core': expect.any(String) })
+  for (const fixture of [loans, catalog]) expect(fixture.peerDependencies.zod).toEqual(expect.any(String))
   const diagnostics = checkFiles([
+    'packages/create-aonida/starter/src/env.server.ts',
     'packages/create-aonida/starter/src/models/article.many.ts',
     'tooling/maintainers/fixtures/loans/index.ts',
   ])
