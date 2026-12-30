@@ -16,7 +16,7 @@ test('source coverage remains scoped to product source and excludes the tooling 
 })
 
 function discover(script, cwd = process.cwd()) {
-  const args = script.split(/\s+/).slice(2).map(arg => arg.replaceAll('"', ''))
+  const args = script.split('vp test ')[1].split(/\s+/).map(arg => arg.replaceAll('"', ''))
   const output = execFileSync(new URL('../../node_modules/.bin/vp', import.meta.url).pathname, ['test', 'list', '--filesOnly',
     ...args.filter(arg => !arg.startsWith('--coverage'))], { cwd, encoding: 'utf8' })
   return output.trim().split(/\r?\n/)
