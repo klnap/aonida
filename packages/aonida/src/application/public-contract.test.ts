@@ -87,6 +87,17 @@ describe('public model contract comparison', () => {
     expect(() => parsePublicContractBaseline(JSON.stringify({ ...baseline(), modelAvailable: false }))).toThrow('incompatible')
   })
 
+  test('bounds the human summary and keeps breaking changes ahead of new exposure', () => {
+    const fields = Array.from({ length: 15 }, (_, index) => title({ name: 'added' + index }))
+    const report = comparePublicContracts(baseline(), baseline(fields))
+    const snapshot = JSON.stringify(report)
+    const summary = renderPublicContractReport(report)
+    expect(summary.split('\n')).toHaveLength(15)
+    expect(summary.split('\n')[1]).toContain('breaking: title (selection)')
+    expect(summary).toContain(`${report.changes.length - 12} more changes. Use --json`)
+    expect(JSON.stringify(report)).toBe(snapshot)
+  })
+
   test('bounds serialized snapshots before accepting them', () => {
     expect(() => parsePublicContractBaseline(' '.repeat(128 * 1024 + 1))).toThrow('supported size')
   })

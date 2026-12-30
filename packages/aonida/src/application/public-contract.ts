@@ -183,6 +183,12 @@ export function parsePublicContractBaseline(text: string): PublicContractBaselin
 
 export function renderPublicContractReport(report: PublicContractReport): string {
   if (report.status === 'unchanged') return `Public contract for ${report.model} is unchanged. Authorization, storage and downstream consumers are unassessed.`
-  const lines = report.changes.map(change => `${change.change}: ${change.path} (${change.operation}) — ${change.reason} ${change.nextStep}`)
+  const limit = 12
+  const lines = (['breaking', 'unknown', 'exposure', 'additive'] as const)
+    .flatMap(kind => report.changes.filter(change => change.change === kind))
+    .slice(0, limit)
+    .map(change => `${change.change}: ${change.path} (${change.operation}) — ${change.reason} ${change.nextStep}`)
+  if (report.changes.length > limit)
+    lines.push(`${report.changes.length - limit} more changes. Use --json for the complete comparison.`)
   return [`Public contract changes for ${report.model}:`, ...lines, 'Authorization, storage and downstream consumers are unassessed.'].join('\n')
 }
