@@ -950,7 +950,12 @@ function RootRoute(): UI {
     <Toaster theme={theme} />
   </TooltipProvider>
   return import.meta.env?.DEV && providedPlan ? <SaveInspectorScope><DashboardInspector plan={providedPlan} extensions={sourceExtensions} enabled={extensions}
-    runtime={InspectorRuntime ? <InspectorRuntime resources={inspectorLanguages} /> : undefined}>{dashboardLayout}</DashboardInspector></SaveInspectorScope> : dashboardLayout
+    runtime={InspectorRuntime ? <InspectorRuntime resources={inspectorLanguages}
+      registrations={bootstrap.data?.jobs}
+      jobsScope={!bootstrap.error && bootstrap.data?.administrator && bootstrap.data.workspaceIdentity && bootstrap.data.jobStorage !== undefined
+        ? bootstrap.data.jobStorage && JSON.stringify([client.recoveryEndpoint, bootstrap.data.workspaceIdentity,
+          bootstrap.data.sessionRow, bootstrap.data.accessScope]) : undefined}
+    /> : undefined}>{dashboardLayout}</DashboardInspector></SaveInspectorScope> : dashboardLayout
 }
 
 function destinationTarget(destination: WorkspaceDestination, search: Pick<SearchState, 'stage' | 'locale'>, collectionNavigation?: CollectionNavigation) {

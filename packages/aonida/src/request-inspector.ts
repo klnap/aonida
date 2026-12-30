@@ -98,7 +98,6 @@ export function createRequestInspector(options: {
         const intervals = observed
           .map((item) => [item.startedAt, item.endedAt] as const)
           .sort((a, b) => a[0] - b[0])
-        const wallMs = intervals.at(-1)![1] - intervals[0]![0]
         let unionMs = 0,
           start = intervals[0]![0],
           end = intervals[0]![1]
@@ -110,6 +109,7 @@ export function createRequestInspector(options: {
           } else end = Math.max(end, interval[1])
         }
         unionMs += end - start
+        const wallMs = end - intervals[0]![0]
         const summedMs = observed.reduce((sum, item) => sum + item.span.durationMs, 0)
         return {
           requestId,

@@ -541,9 +541,12 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       permissions: administrator ? runtime.permissions.all().map(permission => permission.id) : actor.permissions,
       dashboardSearch: canSearchDashboard(actor),
       ...(administrator ? { dashboardEditorialFeed: Boolean(editorialFeed),
+        jobStorage: Boolean(runtime.database?.jobs),
         serverMediaProcessing: Boolean(runtime.config.media?.serverProcessor),
         ...(runtime.config.providers?.upload ? { uploadTransport: { id: runtime.config.providers?.upload.id } } : {}),
-        jobs: runtime.modules.ordered.flatMap(module => module.jobs ?? []).map(job => ({ name: job.name, adminInput: job.dashboard?.input === true })),
+        jobs: runtime.modules.ordered.flatMap(module => (module.jobs ?? []).map(job => ({
+          name: job.name, owner: module.name, adminInput: job.dashboard?.input === true,
+        }))),
       } : {}),
       ...(administrator && queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(administrator && (originPolicy || !production) ? {
       workspaceIdentity: actor.id, dashboardModules: runtime.modules.ordered.map(module => module.name),

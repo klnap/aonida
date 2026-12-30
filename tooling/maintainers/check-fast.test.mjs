@@ -5,6 +5,30 @@ import { collectChangedPaths, planChecks } from './check-fast.mjs'
 
 const commands = (paths, options) => planChecks(paths, options).map(({ args }) => args.join(' '))
 
+test('only existing tooling entrypoints receive a read-only format check', () => {
+  const paths = ['vite.config.ts', 'packages/sdk/vite.config.ts', 'packages/sdk/src/index.ts']
+  const checks = commands(paths, { existingFiles: new Set(paths.slice(1)) })
+  expect(checks.filter((command) => command.includes('vp fmt'))).toEqual([
+    'node_modules/.bin/vp fmt --check packages/sdk/vite.config.ts',
+  ])
+})
+
+test('focused style checks leave generated files, build output and vendored sources alone', () => {
+  const checks = commands([
+    'apps/web/src/cms/schema.generated.ts',
+    'apps/web/.next/types/routes.ts',
+    '.aonida/client.js',
+    'apps/medusa-reference/src/index.ts',
+    'packages/sdk/dist/index.js',
+    'vendor/example.ts',
+    'packages/sdk/src/index.ts',
+  ])
+  expect(checks.filter((command) => command.includes('vp lint'))).toEqual([
+    'node_modules/.bin/vp lint packages/sdk/src/index.ts',
+  ])
+  expect(checks.some((command) => command.includes('vp fmt'))).toBe(false)
+})
+
 test('changed paths combine committed, tracked, staged and untracked inputs and require a base', () => {
   expect(
     collectChangedPaths({

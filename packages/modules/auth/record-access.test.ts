@@ -9,6 +9,7 @@ import type { EmailService } from 'aonida/email'
 import { FieldRegistry, registerBuiltinFields } from 'aonida/models/registry'
 
 const model: CompiledModel = {
+  idPrefix: 'doc',
   id: 'articles', singleton: false, publishing: false, lifecycle: { drafts: false, revisions: false }, contentPublic: false, localization: 'none',
   fields: [
     { name: 'owner', path: 'owner', type: 'text', dataType: 'string', localized: false, required: true, unique: false, trackChanges: true },
@@ -117,7 +118,7 @@ describe('native record access', () => {
     const denied = createModelOperations({ version: 1, models: [deniedModel] }, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
     expect(await denied.count({ model: 'articles', context })).toBe(0)
     expect(queries).toBe(0)
-    const unrestricted = { ...model, access: undefined }
+    const { access: _access, ...unrestricted } = model
     const open = createModelOperations({ version: 1, models: [unrestricted] }, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
     await open.count({ model: 'articles', context })
     expect(queries).toBe(1)
@@ -180,7 +181,7 @@ describe('native record access', () => {
     const targetId = 'doc_01arz3ndektsv4rrffq69g5faw'
     const article = { ...model, fields: model.fields.map(field => field.name === 'assignee' ? { ...field, relationTo: 'users' } : field) }
     const users: CompiledModel = { ...model, id: 'users', fields: [model.fields[0]!], access: { read: ({ user }) => user ? { owner: { eq: user.id } } : false } }
-    const relatedSchema = { version: 1, models: [article, users] }
+    const relatedSchema: CompiledSchema = { version: 1, models: [article, users] }
     let data: Record<string, unknown> = { owner: 'alice', status: 'draft', assignee: null }
     const record = () => ({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data, createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z' })
     const connection = {
