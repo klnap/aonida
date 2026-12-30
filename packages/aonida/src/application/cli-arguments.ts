@@ -1,3 +1,5 @@
+import { declarationName } from './declaration-name.js'
+
 export interface CommandEffects {
   applicationConfig: 'none' | 'loads' | 'unknown'
   localWrites: readonly string[]
@@ -53,16 +55,12 @@ export function checkCommandArguments(
       }
       break
     case 'model:create': {
-      const flags = args.slice(1)
-      let apply = false
-      if (flags[0] === '--apply') {
-        apply = true
-        flags.splice(0, 2)
-      }
-      if (!first || first.startsWith('-') || flags.length || (apply && args.at(-1) === '--apply')) issue = invalid()
+      const apply = second === '--apply'
+      if (!first || !declarationName.test(first) ||
+        (second !== undefined && (!apply || rest.length !== 1 || !/^[a-f0-9]{64}$/.test(rest[0]!)))) issue = invalid()
       effects = {
-        applicationConfig: 'loads', localWrites: apply ? ['model source file'] : [], database: 'none',
-        externalCalls: 'none', classification: apply ? 'write' : 'read-only',
+        applicationConfig: 'none', localWrites: apply ? ['model source file', 'app.config.ts'] : [],
+        database: 'none', externalCalls: 'none', classification: apply ? 'write' : 'read-only',
       }
       break
     }
