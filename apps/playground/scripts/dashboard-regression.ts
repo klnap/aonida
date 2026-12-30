@@ -89,6 +89,13 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     console.log('Media reference lifecycle passed: fail closed, reconcile, retained history, and unreferenced physical deletion.')
 
     const fixtureMedia = await upload('browser-fixture.png')
+    const usage = { model: 'assets', assetId: fixtureMedia.document.id, framing: {} }
+    const story = await runtime.api.create({ model: 'articles', locale: 'en', data: {
+      title: 'Repeated image',
+      richContent: { type: 'doc', content: ['first-image', 'second-image'].map(id => ({
+        type: 'mediaImage', attrs: { id, usage },
+      })) },
+    } })
     if (editorial) await runtime.api.update({ model: 'site-settings', data: { siteName: 'Editorial fixture' } })
     const category = await runtime.api.create({ model: 'categories', data: { identifier: 'browser' } })
     await runtime.api.update({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: category.version!, data: { name: 'Browser category' } })
@@ -166,7 +173,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     try {
       const job = Bun.spawn([process.execPath, join(import.meta.dir, editorial ? 'dashboard-editorial.mjs' : 'dashboard-regression.mjs')], {
         stdout: 'inherit', stderr: 'inherit',
-        env: { ...process.env, AONIDA_DASHBOARD_FIXTURE_ORIGIN: server.url.origin, AONIDA_DASHBOARD_FIXTURE_IDS: JSON.stringify({ draft: draft.id, other: other.id, category: category.id, keyboardPublish: keyboardPublish.id, media: fixtureMedia.document.id }) },
+        env: { ...process.env, AONIDA_DASHBOARD_FIXTURE_ORIGIN: server.url.origin, AONIDA_DASHBOARD_FIXTURE_IDS: JSON.stringify({ draft: draft.id, story: story.id, other: other.id, category: category.id, keyboardPublish: keyboardPublish.id, media: fixtureMedia.document.id }) },
       })
       assert.equal(await job.exited, 0, 'Dashboard browser regression scenarios failed.')
     } finally { server.stop(true) }
