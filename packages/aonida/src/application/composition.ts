@@ -32,6 +32,7 @@ export function createAppServicesFromConfig(config: AppConfig, options: { readon
     database: postgres({
       url, deliverEvent: options.deliverEvent, migrations: { folder },
       ...(config.database.maxConnections !== undefined && { maxConnections: config.database.maxConnections }),
+      ...(config.database.receiptScope !== undefined && { receiptScope: config.database.receiptScope }),
       ...(outbox ? { outbox: { ...outbox, logger: operationalLogger(native.logger) } } : {}),
     }),
   }, options.getApp, options.root, developmentChecks)

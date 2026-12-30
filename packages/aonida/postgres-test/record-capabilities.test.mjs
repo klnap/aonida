@@ -292,7 +292,7 @@ test('media metadata requires both media and model writes even with global docum
 }, 60000)
 
 test('tag grants never imply resource reads, bulk access or content writes and revocation reaches an existing session', async () => {
-  await customScenario([reports], async context => {
+  await scenario(async context => {
     const { editor,grant } = await invite(context, ['tags:read','tags:assignments-read'], ['tags:assign'])
     const { api } = context.services
     const doc = await api.create({ model,data:{ details:{title:'Private'} } })
@@ -305,13 +305,23 @@ test('tag grants never imply resource reads, bulk access or content writes and r
     await grant([...read,...allRead,'tags:assign'])
     await editor('tags','POST',{ ...assignment,documentIds:[doc.id,other.id] },403)
     expect(await context.sql`SELECT * FROM public.aonida_tag_assignments`).toEqual([])
-    expect((await editor('tags','POST',assignment)).changed).toBe(1)
+    const assigned = await editor('tags','POST',{ ...assignment, requestId:`${Date.now()}:${crypto.randomUUID()}` })
+    expect(assigned.changed).toBe(1)
+    expect(assigned.undo).toBeUndefined()
+    await grant([...read,...allRead,'tags:assign','tags:remove','tags:bulk'])
+    const tracked = await editor('tags','POST',{ ...assignment,documentIds:[doc.id,other.id],requestId:`${Date.now()}:${crypto.randomUUID()}` })
+    const undo = { action:'undo',receipt:tracked.undo.receipt }
+    await context.request('tags','POST',undo,409)
+    await grant([...read,...allRead,'tags:remove'])
+    await editor('tags','POST',undo,409)
     await grant([...read,...allRead])
+    await editor('tags','POST',undo,409)
+    expect(await context.sql`SELECT tag_id FROM public.aonida_tag_assignments`).toHaveLength(2)
     await editor('tags','POST',{ ...assignment,documentIds:[other.id] },403)
     await grant([])
     await editor('tags','POST',{ action:'assigned',model,documentIds:[doc.id] },403)
     expect(await context.sql`SELECT action FROM public.operation_logs WHERE action LIKE 'tags.%' ORDER BY created_at`).toEqual([
-      { action:'tags.create' },{ action:'tags.assign' },
+      { action:'tags.create' },{ action:'tags.assign' },{ action:'tags.assign' },
     ])
-  })
+  }, [], undefined, undefined, undefined, { models:[reports], receiptScope:'tag-grants-test' })
 },60000)

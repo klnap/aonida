@@ -56,6 +56,8 @@ type SortPaths<F extends Fields, D extends readonly unknown[] = []> = D['length'
     : Field<F, K> extends { sort: true } ? K : never
 }[F[number]['name']]
 type SortKey<F extends Fields> = SortPaths<F> | `-${SortPaths<F>}`
+  | `${SortPaths<F>}:nulls-first` | `${SortPaths<F>}:nulls-last`
+  | `-${SortPaths<F>}:nulls-first` | `-${SortPaths<F>}:nulls-last`
 type Sort<F extends Fields> = SortKey<F> | readonly [SortKey<F>, ...SortKey<F>[]]
 
 type Scalar<F> = F extends { resultType: 'money' } ? { readonly amount: string; readonly currency: string }

@@ -23,7 +23,8 @@ export function fieldLeases(db: Executor): LeaseStore {
       if (!row) conflict()
     },
     async coordinate(ref, editor, action, paths) {
-      const proof = JSON.stringify(editor.fences)
+      // Clients send all held fences. A targeted release must retain sibling leases.
+      const proof = JSON.stringify(editor.fences, action === 'release' && paths.length ? [...paths] : undefined)
       if (action === 'acquire') {
         const acquired = await db.execute(sql`INSERT INTO public.field_leases AS held
           (model, document_id, path, user_id, session_id, client_id, expires_at)
