@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url'
 
 const { chromium } = await import(pathToFileURL(process.env.AONIDA_DASHBOARD_PLAYWRIGHT_MODULE).href)
 const browser = await chromium.launch({ executablePath: process.env.AONIDA_DASHBOARD_CHROMIUM })
-const page = await browser.newPage({ viewport: { width: 1440, height: 940 } })
+const context = await browser.newContext({ viewport: { width: 1440, height: 940 } })
+const page = await context.newPage()
 await page.addInitScript(() => {
   const clipboard = { fail: false, text: '' }
   Object.defineProperty(window, '__editorUtilitiesClipboard', { value: clipboard })
@@ -794,7 +795,7 @@ try {
     await page.unroute('**/api/admin/bootstrap', rejectBootstrap)
   }
 
-  const secondTab = await page.context().newPage()
+  const secondTab = await context.newPage()
   try {
     await secondTab.goto(`${origin}/dashboard/media?collection=assets`)
     await secondTab.goto(`${origin}${route}?locale=pl&stage=draft`)
