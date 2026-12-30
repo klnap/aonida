@@ -282,6 +282,43 @@ test('Dashboard editors share fenced leases across sessions and release after a 
   })
 }, 30000)
 
+test('coordination labels visible lease holders and omits fields outside current grants', async () => {
+  await scenario(async ({ dashboard, request, anonymous, deliveries, login, password }) => {
+    const owner = await dashboard()
+    const { id } = await create(owner)
+    const clientId = crypto.randomUUID()
+    const acquired = await owner.coordinateDocument(model, id, {
+      clientId, locale, action: 'acquire', paths: [['name'], ['slug']],
+    })
+    const ownerLeases = await owner.coordinateDocument(model, id, {
+      clientId: crypto.randomUUID(), locale, action: 'sync',
+    })
+    expect(ownerLeases.leases.find(item => item.path[0] === 'name')).toMatchObject({
+      mine: false, holder: { sameAccount: true },
+    })
+    expect(ownerLeases.leases.find(item => item.path[0] === 'name').holder).not.toHaveProperty('name')
+
+    const role = await request('access/roles', 'POST', { name: 'Name editor', permissions: [
+      'schema:read', 'documents:read', 'documents:write', `model.${model}:read`, `model.${model}:update`,
+      `field.${model}.name:read`, `field.${model}.name:write`,
+    ] }, 201)
+    const email = 'field-editor@example.test'
+    await request('access/invitations', 'POST', { email, roleIds: [role.role.id], expiresInDays: 1 }, 201)
+    await anonymous('/api/invitations/accept', 'POST', {
+      token: deliveries[0].token, password, firstName: 'Desk', lastName: 'Staff',
+    }, 201)
+    const editor = await login(email, true)
+    const visible = await editor.coordinateDocument(model, id, {
+      clientId: crypto.randomUUID(), locale, action: 'sync',
+    })
+    expect(visible.leases.map(item => item.path)).toEqual([['name']])
+    expect(visible.leases[0]).toMatchObject({ mine: false, holder: { sameAccount: false, name: 'Owner' } })
+    expect(visible.leases[0]).not.toHaveProperty('fence')
+    expect(visible.participants).toEqual([{ id: expect.any(String), name: 'Owner' }])
+    expect(visible.leases.some(item => item.key === acquired.leases.find(lease => lease.path[0] === 'slug').key)).toBe(false)
+  })
+}, 30000)
+
 test('releasing one field with a complete proof leaves the sibling renewable', async () => {
   await scenario(async ({ dashboard, sql }) => {
     const first = await dashboard()
