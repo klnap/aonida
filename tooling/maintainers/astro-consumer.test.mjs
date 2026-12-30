@@ -89,7 +89,7 @@ test.skipIf(process.env.AONIDA_ASTRO_INSTALLED_CONSUMER !== '1')('packed SDK reb
       expect(html).toMatch(new RegExp(`<meta name="description" content="${description}"`))
       expect(html).toMatch(new RegExp(`<main data-record-id="${id}"`))
       expect(html).toContain(body)
-      expect(html).toContain(`href="https://example.test/${locale}/${slug}/"`)
+      expect(html).toContain(`rel="canonical" href="https://example.test/${locale}/${slug}/"`)
       expect(html).toContain('rel="alternate" hreflang="en"')
       expect(html).toContain('rel="alternate" hreflang="pl"')
     }
@@ -128,7 +128,7 @@ test.skipIf(process.env.AONIDA_ASTRO_INSTALLED_CONSUMER !== '1')('packed SDK reb
     expect(changed.has('en/first/index.html')).toBe(false)
     expect(changed.has('pl/drugi/index.html')).toBe(false)
     expect(changed.get('en/renamed/index.html')).toContain('First body text.')
-    expect(changed.get('en/renamed/index.html')).toContain('href="https://example.test/en/renamed/"')
+    expect(changed.get('en/renamed/index.html')).toContain('rel="canonical" href="https://example.test/en/renamed/"')
     const changedSitemap = changed.get('sitemap.xml')
     expect(changedSitemap).not.toContain('/en/first/')
     expect(changedSitemap).not.toContain('/pl/drugi/')
