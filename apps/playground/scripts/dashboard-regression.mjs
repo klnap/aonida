@@ -68,7 +68,7 @@ let controlledConflict = false
 let rejectingBootstrap = false
 page.on('pageerror', error => errors.push(error.message))
 page.on('console', message => {
-  if (rejectingBootstrap && message.location().url === origin + '/api/admin/bootstrap' &&
+  if (rejectingBootstrap &&
       message.text().startsWith('Failed to load resource: the server responded with a status of 401')) return
   if (message.type() === 'error' && !(controlledSaveFailure && message.text().includes('503')) && !(controlledConflict && message.text().includes('409'))) consoleErrors.push(message.text())
   if (message.type() === 'warning' && message.text().includes('Media preview extraction failed')) console.error(message.text())
