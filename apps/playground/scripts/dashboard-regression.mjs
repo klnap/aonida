@@ -64,6 +64,7 @@ const failedResponses = []
 const forbiddenResponses = []
 let controlledSaveFailure = false
 let controlledConflict = false
+let undoTestTagId
 page.on('pageerror', error => errors.push(error.message))
 page.on('console', message => {
   if (message.type() === 'error' && !(controlledSaveFailure && message.text().includes('503')) && !(controlledConflict && message.text().includes('409'))) consoleErrors.push(message.text())
@@ -138,6 +139,7 @@ try {
   assert.equal(createdTag.status, 200, 'The regression tag should be created through the management API.')
   const tagId = createdTag.data.tags[0]?.id
   assert(tagId, 'The management API should return the created tag.')
+  undoTestTagId = tagId
   await open()
   await button('Resource tags').click()
   const tagDialog = page.getByRole('dialog', { name: 'Resource tags', exact: true })
@@ -154,6 +156,7 @@ try {
   assert.equal(afterUndo.data.assignments[ids.draft]?.includes(tagId), false, 'Undo should remove the assignment created by the UI.')
   const deletedTag = await request(tagEndpoint, 'POST', { action: 'delete', id: tagId })
   assert.equal(deletedTag.status, 200, 'The regression tag should be removed after the Undo check.')
+  undoTestTagId = undefined
   console.log('Passed single-tag assignment and Dashboard Undo receipt flow.')
 
   const followUsage = async (name, id, locale, stage, tab, target) => {
@@ -804,4 +807,7 @@ try {
     console.error('Alerts:', await page.getByRole('alert').allTextContents())
   } catch (diagnosticError) { console.error('Could not collect page diagnostics:', diagnosticError.message) }
   throw error
-} finally { await browser.close() }
+} finally {
+  if (undoTestTagId) await request('/api/admin/management/v1/tags', 'POST', { action: 'delete', id: undoTestTagId }).catch(() => {})
+  await browser.close()
+}
