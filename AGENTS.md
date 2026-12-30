@@ -2,7 +2,7 @@
 
 ## Delivery standard
 
-Use GitHub Project #3 as the only MVP queue. Update [the board](https://github.com/users/klnap/projects/3) at each transition. No claims or custom coordination mechanisms.
+Use GitHub Project #3 as the only MVP queue. [Update](https://github.com/users/klnap/projects/3) each transition. Never dispatch or count epics or parents. No claims or custom coordination.
 
 Follow [continuous improvement](docs/maintenance.md#continuous-improvement). Fix small defects immediately. Track larger findings on GitHub through Done.
 
@@ -10,7 +10,7 @@ Follow [continuous improvement](docs/maintenance.md#continuous-improvement). Fix
 
 Assign one [integration coordinator](docs/maintenance.md#private-integration). [Check capacity](docs/maintenance.md#parallel-development). At session start and end, immediately after each merge, subagent completion or CI result, before new batches and at least every two minutes, fetch origin and reconcile PRs, reviews, worktrees, GitHub Actions and Project #3.
 
-Prioritize dependency unlocks and complete PRs. Handle Required to update one candidate at a time. Refresh against main, resolve conflicts and reviews, retest, monitor and fix failures. Merge promptly after independent review and required gates. Use native auto-merge for reviewed heads awaiting only enforced checks. Assess Merge Queue support.
+Unblock dependencies. Handle Required to update one candidate at a time. Refresh, resolve conflicts and reviews, retest and fix failures. Merge promptly after independent review and gates. Use native auto-merge when only enforced checks remain. Assess Merge Queue support.
 
 Own every started issue through Done.
 - **Backlog** until specified and any new product scope approved.
@@ -26,11 +26,13 @@ Use one isolated worktree per issue and `<type>/<number>-<description>` branches
 
 Use Bun workspaces. Keep Core domain-neutral and registrations explicit. Preserve public contracts, migration history, authorization, integrity and transactions. Freeze features and `apps/medusa-reference`.
 
-Write in English, reply to the maintainer briefly in Polish. Deny by default. Resolve identity server-side. Never log secrets. Use disposable infrastructure. Preserve unrelated edits. Reconcile uncertain writes before retry. No deployment, publishing, production Remote MCP, force pushes or gate bypasses.
+Write in English, reply to the maintainer briefly in Polish. Deny by default. Resolve identity server-side. Never log secrets. Preserve unrelated edits. Reconcile uncertain writes before retry. No deployment, publishing, production Remote MCP, force pushes or gate bypasses.
 
-Reuse valid Nx caches. Run `bun run check:affected --plan --json`, `bun run check:fast` and focused checks. For instructions run `bun run check:agents`. Follow [integration](docs/maintenance.md#private-integration). Release qualification requires approval.
+Check `docker info`. [Testcontainers](docs/quality-gates.md#ownership-and-isolation) only. No manual DB binaries, processes or fixed test ports. Report failures.
 
-[Verify](.agents/skills/aonida-verify/SKILL.md), [framework](docs/maintainer-framework.md), [interfaces](docs/maintainer-interfaces.md), [Dashboard](docs/maintainer-dashboard.md), [maintenance](docs/maintenance.md), [quality gates](docs/quality-gates.md) and [security](SECURITY.md).
+Reuse Nx caches. Run `bun run check:affected --plan --json`, `bun run check:fast` and focused checks. For instructions run `bun run check:agents`. Release qualification requires approval.
+
+[Verify](.agents/skills/aonida-verify/SKILL.md), [framework](docs/maintainer-framework.md), [interfaces](docs/maintainer-interfaces.md), [Dashboard](docs/maintainer-dashboard.md), [maintenance](docs/maintenance.md), [quality gates](docs/quality-gates.md), [security](SECURITY.md).
 
 <!-- BEGIN:aonida-agent-rules -->
 ## aonida. — Version-matched documentation

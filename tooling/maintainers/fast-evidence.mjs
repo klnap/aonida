@@ -55,7 +55,16 @@ function snapshot(paths) {
   return { checkout: digest(root), head, fingerprint: hash.digest('hex') }
 }
 
-function describe({ args, reason }) {
+export function spawnCheck({ args, serviceProfile }, options = {}) {
+  return spawnSync(args[0], args.slice(1), {
+    cwd: root,
+    stdio: 'inherit',
+    ...options,
+    env: serviceProfile ? { ...process.env, AONIDA_TEST_SERVICES: serviceProfile } : process.env,
+  })
+}
+
+function describe({ args, reason, serviceProfile }) {
   const id =
     args[0] === 'bun'
       ? args[2]
@@ -64,12 +73,12 @@ function describe({ args, reason }) {
           ? 'architecture'
           : 'types'
         : args[1]
-  const postgres = id === 'test' && args.some((path) => path.includes('/postgres-test/'))
   return {
     id,
     reason,
     owner: 'maintainer',
-    requires: postgres ? ['workspace', 'local-postgres'] : ['workspace'],
+    requires: serviceProfile ? ['workspace', 'docker'] : ['workspace'],
+    ...(serviceProfile ? { serviceProfile } : {}),
     status: 'selected',
   }
 }
@@ -90,7 +99,9 @@ function failureDetail(result, id) {
 // Only compare local evidence. Never skip checks or import statuses into a new run.
 export function checkpointName(report, checks) {
   const { version, source, base, checkout, head, fingerprint } = report
-  const selection = checks.map(({ args }) => args)
+  const selection = checks.map(({ args, serviceProfile }) =>
+    serviceProfile ? [serviceProfile, ...args] : args,
+  )
   return 'check:fast/' + digest(JSON.stringify([version, source, base, checkout, head, fingerprint, selection]))
 }
 
@@ -143,15 +154,14 @@ export function evidence({ paths, base, explicit, planOnly, checks, previous }) 
   if (previous !== undefined) report.previous = compareCheckpoint(name, report.head, previous)
   if (planOnly || !checks.length) return report
   report.status = 'passed'
-  for (const [index, { args }] of checks.entries()) {
+  for (const [index, check] of checks.entries()) {
     const record = records[index]
     if (report.status !== 'passed') {
       record.status = 'skipped'
       continue
     }
     const start = performance.now()
-    const result = spawnSync(args[0], args.slice(1), {
-      cwd: root,
+    const result = spawnCheck(check, {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: 8 * 1024 * 1024,
@@ -159,9 +169,9 @@ export function evidence({ paths, base, explicit, planOnly, checks, previous }) 
     record.durationMs = Math.round(performance.now() - start)
     record.exitCode = result.status
     const missing =
-      record.requires.includes('local-postgres') &&
+      record.requires.includes('docker') &&
       [result.stdout, result.stderr].some((text) =>
-        text?.includes('Start the labelled local Playground PostgreSQL container'),
+        text?.includes('Service tests require local Docker'),
       )
     record.status =
       result.error?.code === 'ENOENT'
@@ -175,7 +185,7 @@ export function evidence({ paths, base, explicit, planOnly, checks, previous }) 
               : 'failed'
     if (record.status !== 'passed') {
       record.failure = missing
-        ? 'missing-local-postgres'
+        ? 'missing-docker'
         : result.signal
           ? 'interrupted'
           : result.error

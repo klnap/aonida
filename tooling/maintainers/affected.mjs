@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { collectChangedPaths, checksForPaths } from './check-fast.mjs'
+import { spawnCheck } from './fast-evidence.mjs'
 import { parseArgs } from 'node:util'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -231,24 +232,7 @@ export function createPlan({
   const checks = fastChecks(paths, selected.graph.nodes, taskIds, !!reason)
   const services = []
   const bullmq = taskIds.has('@aonida/jobs-bullmq:test')
-  // Focused tests run outside the package scripts that set the profile.
-  const focused = checks.find(({ args }) => args[1] === 'test')
-  const files = focused?.args ?? []
-  if (files.some((path) => path.startsWith('packages/aonida/postgres-test/')))
-    focused.serviceProfile = 'cache'
-  else if (
-    files.some(
-      (path) =>
-        path.startsWith('tests/integration/') ||
-        (path.startsWith('packages/providers/jobs/bullmq/') && path.includes('.integration.')),
-    )
-  )
-    focused.serviceProfile = 'redis'
-  else if (
-    files.some((path) => path.startsWith('tests/migrations/') || path.includes('.integration.'))
-  )
-    focused.serviceProfile = 'postgres'
-  const profile = focused?.serviceProfile
+  const profile = checks.find(({ serviceProfile }) => serviceProfile)?.serviceProfile
   if (profile || bullmq || taskIds.has('@aonida/modules:test'))
     services.push('disposable PostgreSQL')
   if (bullmq || profile === 'redis' || profile === 'cache') services.push('Redis')
@@ -282,13 +266,7 @@ function execute(plan) {
   if (buildFirst) executeNx(plan)
   for (const check of plan.checks) {
     if (check.serviceProfile) console.info(`Focused service profile: ${check.serviceProfile}`)
-    const result = spawnSync(check.args[0], check.args.slice(1), {
-      cwd: root,
-      env: check.serviceProfile
-        ? { ...process.env, AONIDA_TEST_SERVICES: check.serviceProfile }
-        : process.env,
-      stdio: 'inherit',
-    })
+    const result = spawnCheck(check)
     if (result.error) throw result.error
     if (result.status !== 0)
       throw Error(`${check.reason} failed (${result.status ?? result.signal}).`)

@@ -1,6 +1,6 @@
-import { evidence } from './fast-evidence.mjs'
+import { evidence, spawnCheck } from './fast-evidence.mjs'
 import { guidanceInput } from './instructions.mjs'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, resolve, sep } from 'node:path'
 import { directImporters } from './fast-types.mjs'
@@ -208,15 +208,35 @@ export function checksForPaths(paths, dependencyChange = paths.some(dependencyMa
   const existingFiles = new Set(paths.filter((path) => existsSync(resolve(rootPath, path))))
   const sourcePaths = paths.filter((path) => sourcePath(path) && existingFiles.has(path))
   const importers = sourcePaths.length ? directImporters(sourcePaths) : []
-  return planChecks(paths, {
+  const checks = planChecks(paths, {
     dependencyChange,
     existingFiles,
     importers,
   })
+  // Focused tests run outside the package scripts that set the profile.
+  const focused = checks.find(({ args }) => args[1] === 'test')
+  if (!focused) return checks
+  const files = focused.args
+  if (files.some((path) => path.startsWith('packages/aonida/postgres-test/')))
+    focused.serviceProfile = 'cache'
+  else if (
+    files.some(
+      (path) =>
+        path.startsWith('tests/integration/') ||
+        (path.startsWith('packages/providers/jobs/bullmq/') && path.includes('.integration.')),
+    )
+  )
+    focused.serviceProfile = 'redis'
+  else if (
+    files.some((path) => path.startsWith('tests/migrations/') || path.includes('.integration.'))
+  )
+    focused.serviceProfile = 'postgres'
+  return checks
 }
 
-function run({ args, reason }) {
-  const result = spawnSync(args[0], args.slice(1), { cwd: rootPath, stdio: 'inherit' })
+function run(check) {
+  const { args, reason } = check
+  const result = spawnCheck(check)
   if (result.error) throw result.error
   if (result.status !== 0)
     throw new Error(`${reason} failed (${result.status ?? result.signal}): ${display(args)}`)

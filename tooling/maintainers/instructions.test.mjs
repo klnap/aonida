@@ -264,6 +264,13 @@ test('repository routing resolves the import and actual maintainer skill from th
   expect(files.has('.agents/skills/aonida-verify/SKILL.md')).toBe(true)
 })
 
+test('the Epic form excludes new parents from execution views', async () => {
+  const form = await readFile('.github/ISSUE_TEMPLATE/epic.yml', 'utf8')
+  expect(form).toMatch(/^labels: \["epic"\]$/m)
+  expect(form).toContain('Add sub-issue')
+  expect(form).toContain('clear any default Status')
+})
+
 test('root guidance and maintenance keep startup, ownership and delivery concise', () => {
   const files = repositoryInstructions()
   const root = files.get('AGENTS.md')
@@ -272,6 +279,9 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   const quality = files.get('docs/quality-gates.md')
   expect(root).toContain('reply to the maintainer briefly in Polish')
   expect(root).toContain('Use GitHub Project #3 as the only MVP queue')
+  expect(root).toContain('Never dispatch or count epics or parents')
+  expect(maintenance).toContain('is:issue -label:epic')
+  expect(maintenance).toContain('sub_issues_summary.total')
   for (const status of ['Backlog', 'Ready', 'In Progress', 'In Review', 'Blocked', 'Done'])
     expect(root).toContain('**' + status + '**')
   expect(root).toContain('https://github.com/users/klnap/projects/3')
@@ -286,6 +296,9 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   expect(maintenance).toContain('oldest eligible PR first')
   expect(maintenance).toContain('verified on main per hour')
   expect(root).toContain('integration coordinator')
+  expect(root).toContain('docker info')
+  expect(root).toContain('[Testcontainers](docs/quality-gates.md#ownership-and-isolation)')
+  expect(quality).toContain('node tooling/testing/run-services.mjs')
   expect(root).toContain('Required to update one candidate at a time')
   for (const command of ['gh pr update-branch', 'gh pr checks', 'gh run view', 'gh pr merge NUMBER --auto --squash'])
     expect(maintenance).toContain(command)
