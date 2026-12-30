@@ -22,10 +22,10 @@ import { retainPermissionNamespace } from '../../modules/auth/permission-owners.
 import { resolveReviewerPool } from '../../modules/auth/reviewer-pools.js'
 
 const reviewsNamespace = 'editorial'
-export const reviewsModule = nativeModule(createReviewsModule(ownerExecution, resolveReviewerPool), bindEditorialStore, reviewsNamespace)
+export const reviewsModule: ReturnType<typeof createReviewsModule> = nativeModule(createReviewsModule(ownerExecution, resolveReviewerPool), bindEditorialStore, reviewsNamespace)
 retainPermissionNamespace(reviewsModule, reviewsNamespace)
 /** @deprecated Register reviewsModule instead. Both exports share the same registration. */
-export const editorialModule = reviewsModule
+export const editorialModule: typeof reviewsModule = reviewsModule
 
 export { Config, prepareContentCache } from './application/config.js'
 export { translationGlossary } from './models/translation-glossary.js'
