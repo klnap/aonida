@@ -1,3 +1,5 @@
+import { inspectAccess, readPolicy, replaceIntegration } from './credential-policy.mjs'
+import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -380,6 +382,27 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
       expect(versionKey).toMatch(/^[a-f0-9]{64}$/)
       const expectedSchema = await schemaSignature(source, 'public')
       const expectedMigrations = (await source.query('SELECT name FROM public.mikro_orm_migrations ORDER BY id')).rows.map(row => row.name)
+      const grant = {
+        name: 'Recovery integration', kind: 'secret', expiresInDays: 1,
+        permissions: ['content:read', 'content:draft', 'documents:read'],
+        locales: ['pl'], models: ['story'],
+        fieldGrants: [{ model: 'story', fields: [{ path: 'title', read: true, write: false }] }],
+      }
+      const originalKey = await sourceHost.authentication.createCredential(userId, grant)
+      const decision = {
+        installation: sourceName,
+        snapshot: { id: story.id, version: draftPl.version },
+        sessions: [userId],
+        integration: { retiredId: originalKey.id, grant },
+      }
+      const titles = 'models/story/documents?locale=pl&fields=title'
+      const verifyTitles = async (host, key) => {
+        const response = await inspectAccess(host, baseURL, key, titles)
+        expect(response.status).toBe(200)
+        expect(response.results).toMatchObject([{ title: 'Polish draft' }])
+        expect(response.results[0]).not.toHaveProperty('gallery')
+      }
+      await verifyTitles(sourceHost, originalKey)
       const result = await withPairedRestore({
         adminUrl,
         sourceUrl,
@@ -397,7 +420,8 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
             const newerFile = await sourceHost.app.media.get(asset, access)
             expect(Buffer.from(await new Response(newerFile.body).arrayBuffer())).toEqual(changed)
             await sourceHost.authentication.revokeUserSessions(userId)
-            await writeFile(revocations, JSON.stringify([userId]), { flag: 'wx', mode: 0o600 })
+            expect(await sourceHost.authentication.revokeCredential(originalKey.id)).toBe(true)
+            await writeFile(revocations, JSON.stringify(decision), { flag: 'wx', mode: 0o600 })
             dispatchPhase = 'source'
             const delivered = await sourceHost.app.processOutbox({ limit: 10 })
             expect(delivered).toMatchObject({ accepted: 1, retrying: 1 })
@@ -429,11 +453,23 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
             restoredHost = await createAppHost(targetConfig, { root: aonidaRepositoryRoot, production: false })
             // No listener is exposed until the external revocation ledger has been replayed.
             expect(await restoredHost.authentication.listUserSessions(userId)).toHaveLength(1)
-            for (const revoked of JSON.parse(await readFile(revocations, 'utf8')))
+            const policy = readPolicy(await readFile(revocations, 'utf8'), decision)
+            const snapshot = await restoredHost.services.api.findById({
+              model: 'story', id: policy.snapshot.id, locale: 'pl',
+            })
+            expect(snapshot.version).toBe(policy.snapshot.version)
+            for (const revoked of policy.sessions)
               await restoredHost.authentication.revokeUserSessions(revoked)
             expect(await restoredHost.authentication.listUserSessions(userId)).toHaveLength(0)
             expect((await restoredHost.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie } }))).status)
               .not.toBe('ok')
+            const replacement = await replaceIntegration(restoredHost.authentication, userId, policy.integration)
+            await restoredHost.close()
+            restoredHost = await createAppHost(targetConfig, { root: aonidaRepositoryRoot, production: false })
+            await replaceIntegration(restoredHost.authentication, userId, policy.integration, replacement)
+            expect(await inspectAccess(restoredHost, baseURL, originalKey, titles)).toEqual({ status: 401 })
+            await verifyTitles(restoredHost, replacement)
+            expect(await inspectAccess(restoredHost, baseURL, replacement, 'project')).toEqual({ status: 403 })
             const freshResponse = await signIn(restoredHost)
             const freshCookie = freshResponse.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
             const freshAuth = await restoredHost.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie: freshCookie } }))
@@ -538,7 +574,11 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
             expect(dispatchCalls.filter(call => call.target === 'accepted-target')).toHaveLength(1)
             expect(jobSink).toEqual(['safe-pending-job'])
             expect(await storageManifest(restored.storageDirectory)).toEqual(restored.manifest)
-            return { snapshotElapsedMs: restored.snapshotElapsedMs, restoreElapsedMs: restored.restoreElapsedMs }
+            return {
+              snapshotElapsedMs: restored.snapshotElapsedMs, restoreElapsedMs: restored.restoreElapsedMs,
+              revision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: aonidaRepositoryRoot, encoding: 'utf8' }).trim(),
+              integration: { retired: 401, titleRead: 200, projectRead: 403, activeReplacements: 1 },
+            }
           } finally {
             await restoredHost?.close()
             await targetPool.end()
@@ -698,3 +738,13 @@ test.skipIf(!adminUrl)('restore rotates the persisted Content cache epoch and re
     }
   }
 }, 60_000)
+
+test('the recovery policy rejects missing categories, mismatched snapshots and unexpected material', () => {
+  const policy = { installation: 'source', snapshot: { version: 3 }, sessions: ['owner'], integration: { retiredId: 'old' } }
+  for (const key of Object.keys(policy)) {
+    const incomplete = { ...policy, [key]: undefined }
+    expect(() => readPolicy(JSON.stringify(incomplete), policy)).toThrow(key)
+  }
+  expect(() => readPolicy(JSON.stringify({ ...policy, snapshot: { version: 4 } }), policy)).toThrow('snapshot')
+  expect(() => readPolicy(JSON.stringify({ ...policy, extra: true }), policy)).toThrow('Unexpected')
+})

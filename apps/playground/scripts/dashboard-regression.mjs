@@ -689,7 +689,10 @@ try {
   await history.getByRole('button', { name: 'Revisions', exact: true }).click()
   await history.getByRole('button', { name: 'View revision', exact: true }).last().click()
   await history.getByRole('button', { name: 'Restore as draft', exact: true }).last().click()
+  const restoreRevision = page.waitForResponse(response => response.request().method() === 'POST' &&
+    response.url().includes(`${endpoint}/revisions/`) && response.url().endsWith('/restore'))
   await page.getByRole('alertdialog', { name: 'Restore revision as draft?' }).getByRole('button', { name: 'Restore revision', exact: true }).click()
+  assert.equal((await restoreRevision).status(), 200)
   await history.waitFor({ state: 'hidden' })
   const restored = await read()
   assert.equal(restored.title, 'Original Polish')
@@ -750,7 +753,7 @@ try {
 
   const nativeRoutes = [
     '/dashboard/inbox', '/dashboard/content-calendar', '/dashboard/releases',
-    '/dashboard/extensions/redirects/rules', '/dashboard/settings', '/dashboard/settings/jobs',
+    '/dashboard/extensions/example/reference', '/dashboard/settings', '/dashboard/settings/jobs',
     '/dashboard/settings/schedules', '/dashboard/settings/scheduling', '/dashboard/settings/publication-schedules',
     '/dashboard/settings/access/teams', '/dashboard/settings/access/api-keys', '/dashboard/access-management',
   ]
