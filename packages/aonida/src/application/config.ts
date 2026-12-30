@@ -14,6 +14,8 @@ import { ConfigurationError } from '../errors.js'
 export interface AppConfig extends Omit<AppDefinition, 'database' | 'dashboard' | 'inactiveModules'> {
   readonly database: {
     readonly url: string
+    /** Stable private scope for tracked tag-assignment receipts. Unique per App sharing a database and identical across its replicas. */
+    readonly receiptScope?: string
     /** Maximum connections in this application instance’s PostgreSQL pool. Defaults to five. */
     readonly maxConnections?: number
     /** Application-owned migration directory, relative to the project root. */
@@ -129,7 +131,7 @@ export function Config(input: ConfigInput) {
   })
   if (input.telemetry !== undefined && typeof input.telemetry !== 'function')
     throw new ConfigurationError('Configure telemetry as an event export function.')
-  if (input.database !== undefined) checkKeys(input.database, 'database', { url: true, migrations: true, maxConnections: true })
+  if (input.database !== undefined) checkKeys(input.database, 'database', { url: true, migrations: true, maxConnections: true, receiptScope: true })
   if (input.authentication !== undefined) checkKeys(input.authentication, 'authentication', {
     baseURL: true, trustedOrigins: true, secret: true, email: true,
     passwordRecovery: true, blockedPasswordSha256: true, checkBreachedPasswords: true, legacyPasswordUntil: true,
@@ -224,6 +226,10 @@ export function migrationOptions(config: AppConfig, root: string) {
   }
   if (config.database.migrations !== undefined && (typeof config.database.migrations !== 'string' || !config.database.migrations.trim())) {
     throw new ConfigurationError('database.migrations must be a non-empty directory path.')
+  }
+  if (config.database.receiptScope !== undefined && (typeof config.database.receiptScope !== 'string' ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(config.database.receiptScope))) {
+    throw new ConfigurationError('database.receiptScope must be a non-empty stable identifier of at most 128 characters.')
   }
   let protocol: string
   try { protocol = new URL(config.database.url).protocol }

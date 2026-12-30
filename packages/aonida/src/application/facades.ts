@@ -120,6 +120,7 @@ export const tags: Runtime['tags'] = methods(() => resolveApp('tags').tags, {
   delete: true,
   assigned: true,
   assign: true,
+  undo: true,
   remove: true,
   replace: true,
 })

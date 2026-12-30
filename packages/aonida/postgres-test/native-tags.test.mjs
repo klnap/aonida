@@ -1,7 +1,197 @@
 import { Model, text } from '../src/models/declarations.js'
+import Categories from '../../../apps/playground/models/categories.js'
+import { createAppServices } from '../src/application/app-services.js'
+import { postgres } from '../src/database/postgres/index.js'
 import { fakeStorage } from '../src/testing/fakes.js'
 import { test, expect } from 'vite-plus/test'
 import { scenario } from './testing/management.mjs'
+
+const requestId = () => `${Date.now()}:${crypto.randomUUID()}`
+
+test('single-tag assignment reports only new rows in a deduplicated selection', async () => {
+  await scenario(async ({ dashboard, sql, request }) => {
+    const client = await dashboard()
+    const model = 'categories', locale = 'en'
+    const [tag] = (await client.tags({ action:'create', name:'Review', color:'#aabbcc' })).tags
+    const documents = []
+    for (let i = 0; i < 20; i++) {
+      const slug = `review-${i}`
+      documents.push((await client.createDocument(model, { locale, data:{ name:slug, slug, identifier:slug } })).document.id)
+    }
+    const persisted = async () => (await sql`SELECT document_id FROM public.aonida_tag_assignments
+      WHERE model=${model} AND tag_id=${tag.id}`).map(row => row.document_id).sort()
+    const command = { action:'assign', model, locale, ids:[tag.id,tag.id], documentIds:[...documents,documents[0]] }
+    await client.tags({ ...command, documentIds:documents.slice(0,8) })
+    expect(await persisted()).toEqual(documents.slice(0,8).sort())
+    const tracked = { ...command, requestId:requestId() }
+    const result = await client.tags(tracked)
+    expect(result).toMatchObject({ changed:12, added:12, unchanged:8 })
+    expect(await client.tags({ ...tracked, documentIds:[...documents].reverse(), ids:[tag.id] })).toEqual(result)
+    await request('tags','POST',{ ...tracked, documentIds:documents.slice(1) },409)
+    expect(await persisted()).toEqual([...documents].sort())
+    const noop = await client.tags({ ...command, requestId:requestId() })
+    expect(noop).toMatchObject({ changed:0, added:0, unchanged:20 })
+    expect(noop.undo).toBeUndefined()
+    expect(await persisted()).toEqual([...documents].sort())
+    const undo = { action:'undo', receipt:result.undo.receipt }
+    expect(await client.tags(undo)).toMatchObject({ changed:12, undone:12 })
+    expect(await persisted()).toEqual(documents.slice(0,8).sort())
+    expect(await client.tags(undo)).toMatchObject({ changed:0, undone:12 })
+    expect(await client.tags(tracked)).toMatchObject({ undone:12 })
+    expect(await persisted()).toEqual(documents.slice(0,8).sort())
+    expect(await sql`SELECT action FROM public.operation_logs WHERE action IN ('tags.assign','tags.undo') ORDER BY created_at`)
+      .toEqual([{ action:'tags.assign' },{ action:'tags.assign' },{ action:'tags.undo' }])
+  }, [], undefined, undefined, undefined, { receiptScope:'native-tags-test' })
+},60000)
+
+test('Undo preserves unrelated inserts and rejects replaced, merged, expired and missing instances atomically', async () => {
+  await scenario(async ({ dashboard, services:{ api }, request, sql }) => {
+    const client = await dashboard(), peer = await dashboard()
+    const model = 'categories', locale = 'en'
+    const create = async slug => api.create({ model, locale, data:{ name:slug, slug, identifier:slug } })
+    const a = await create('first'), b = await create('last')
+    const documentIds = [a.id,b.id].sort()
+    const tag = async name => (await client.tags({ action:'create', name, color:'#123456' })).tags[0].id
+    const target = await tag('Target'), other = await tag('Other')
+    const assign = { action:'assign', model, locale, documentIds, ids:[target] }
+    const track = async () => ({ action:'undo', receipt:(await client.tags({ ...assign, requestId:requestId() })).undo.receipt })
+    const persisted = () => sql`SELECT document_id,tag_id,instance_id FROM public.aonida_tag_assignments ORDER BY document_id,tag_id`
+    const conflict = async command => {
+      const before = await persisted()
+      const response = await request('tags','POST',command,409)
+      for (const id of documentIds) expect(JSON.stringify(response)).not.toContain(id)
+      expect(await persisted()).toEqual(before)
+    }
+    const first = await track()
+    await peer.tags({ ...assign, ids:[other] })
+    await conflict({ action:'undo', receipt:crypto.randomUUID() })
+    const results = await Promise.all([peer.tags(first),client.tags(first)])
+    expect(results.map(r => r.changed).sort()).toEqual([0,2])
+    expect((await persisted()).map(row => row.tag_id)).toEqual([other,other])
+    const replaced = await track()
+    await peer.tags({ ...assign, action:'remove', documentIds:[b.id] })
+    await peer.tags({ ...assign, documentIds:[b.id] })
+    await conflict(replaced)
+    const reset = async () => {
+      await peer.tags({ ...assign, action:'remove' })
+      return track()
+    }
+    const expired = await reset()
+    await sql`UPDATE public.aonida_tag_operations SET expires_at=now()-interval '1 second' WHERE receipt=${expired.receipt}`
+    await conflict(expired)
+    await sql`UPDATE public.aonida_tag_operations SET purge_at=now()-interval '1 second' WHERE receipt=${expired.receipt}`
+    const merged = await reset()
+    expect(await sql`SELECT receipt FROM public.aonida_tag_operations WHERE receipt=${expired.receipt}`).toEqual([])
+    await peer.tags({ action:'merge', ids:[other], targetId:target })
+    await conflict(merged)
+    const deleted = await reset()
+    await peer.tags({ action:'delete', id:target })
+    await conflict(deleted)
+    const final = await tag('Final')
+    assign.ids = [final]
+    const missing = await track()
+    await client.moveToTrash(model,b.id,b.version)
+    await conflict(missing)
+    expect(await sql`SELECT action FROM public.operation_logs WHERE action='tags.undo'`).toHaveLength(1)
+  }, [], undefined, undefined, undefined, { receiptScope:'native-tags-test' })
+},60000)
+
+test('capacity on the final resource rolls back all inserts, the receipt and activity', async () => {
+  await scenario(async ({ dashboard, services:{ api }, request, sql }) => {
+    const client = await dashboard()
+    const model = 'categories', locale = 'en'
+    const documentIds = []
+    for (const slug of ['capacity-first','capacity-last'])
+      documentIds.push((await api.create({ model,locale,data:{ name:slug,slug,identifier:slug } })).id)
+    documentIds.sort()
+    const ids = []
+    for (let i=0;i<51;i++) ids.push((await client.tags({ action:'create', name:`Tag ${i}`, color:'#123456' })).tags[0].id)
+    const assign = { action:'assign', model, locale, documentIds, ids:ids.slice(50), requestId:requestId() }
+    await client.tags({ action:'assign', model, locale, documentIds:documentIds.slice(1), ids:ids.slice(0,50) })
+    await request('tags','POST',assign,400)
+    expect(await sql`SELECT tag_id FROM public.aonida_tag_assignments WHERE tag_id=${ids[50]}`).toEqual([])
+    expect(await sql`SELECT receipt FROM public.aonida_tag_operations`).toEqual([])
+    expect(await sql`SELECT action FROM public.operation_logs WHERE action='tags.assign'`).toHaveLength(1)
+  }, [], undefined, undefined, undefined, { receiptScope:'native-tags-test' })
+},60000)
+
+test('Undo receipts are actor-bound and current permission loss invalidates Undo', async () => {
+  await scenario(async ({ dashboard, anonymous, services:{ api }, sql }) => {
+    const client = await dashboard()
+    const model = 'categories', locale = 'en'
+    const document = await api.create({ model,locale,data:{ name:'receipt-owner',slug:'receipt-owner',identifier:'receipt-owner' } })
+    const { tags:[tag] } = await client.tags({ action:'create',name:'Receipt access',color:'#abcdef' })
+    const input = {
+      name:'Undo operator', kind:'secret', models:[model], locales:'*', expiresInDays:1,
+      permissions:['tags:read','tags:assignments-read','tags:assign','tags:remove','tags:bulk',
+        'documents:read','content:read','content:draft'],
+      fieldGrants:[{ model,fields:[{ path:'name',read:true,write:false }] }],
+    }
+    const owner = await client.createCredential(input)
+    const other = await client.createCredential({ ...input,name:'Other operator' })
+    const call = (credential, command, status) => anonymous('tags','POST',command,status,{ 'x-api-key':credential.secret })
+    const assignment = await call(owner,{ action:'assign',model,locale,documentIds:[document.id],ids:[tag.id],requestId:requestId() },200)
+    const undo = { action:'undo',receipt:assignment.undo.receipt }
+    const before = await sql`SELECT document_id,tag_id,instance_id FROM public.aonida_tag_assignments
+      WHERE model=${model} AND document_id=${document.id} AND tag_id=${tag.id}`
+    const switched = await call(other,undo,409)
+    expect(JSON.stringify(switched)).not.toContain(document.id)
+    expect(await sql`SELECT document_id,tag_id,instance_id FROM public.aonida_tag_assignments
+      WHERE model=${model} AND document_id=${document.id} AND tag_id=${tag.id}`).toEqual(before)
+
+    await client.updateCredential(owner.credential.id,{
+      name:input.name, expiresInDays:input.expiresInDays, models:input.models, locales:input.locales,
+      permissions:input.permissions.filter(permission => permission !== 'tags:remove'), fieldGrants:input.fieldGrants,
+    })
+    const revoked = await call(owner,undo,409)
+    expect(JSON.stringify(revoked)).not.toContain(document.id)
+    expect(await sql`SELECT document_id,tag_id,instance_id FROM public.aonida_tag_assignments
+      WHERE model=${model} AND document_id=${document.id} AND tag_id=${tag.id}`).toEqual(before)
+  }, [], undefined, undefined, undefined, { receiptScope:'native-tags-test' })
+},60000)
+
+test('tracked receipts stay isolated between Apps with identical schemas on one database', async () => {
+  await scenario(async ({ url }) => {
+    for (const receiptScope of ['', 'invalid scope', 'x'.repeat(129), 1, true, null])
+      expect(() => postgres({ url,receiptScope })).toThrow('receiptScope')
+    const makeApp = receiptScope => createAppServices({ models:[Categories], database:postgres({ url,receiptScope }) })
+    const first = await makeApp('receipt-app-one')
+    const second = await makeApp('receipt-app-two')
+    try {
+      const model = 'categories', locale = 'en'
+      const document = await first.api.create({ model,locale,data:{ name:'scoped',slug:'scoped',identifier:'scoped' } })
+      const tag = await first.database.transaction(async tx => {
+        const created = await tx.tags.manage({ action:'create',name:'Scoped receipt',color:'#abcdef' })
+        return created.tags[0]
+      })
+      const tracked = {
+        actor:'test-user', requestId:requestId(), canRemove:true,
+        selection:{ model,locale,documentIds:[document.id],tag:tag.id },
+      }
+      const command = { action:'assign',model,locale,documentIds:[document.id],ids:[tag.id] }
+      const original = await first.database.transaction(async tx => {
+        await tx.tags.lock(model,[document.id],true)
+        return tx.tags.assignments(command,[document.id],tracked)
+      })
+      expect(original).toMatchObject({ changed:1,undo:{ receipt:expect.any(String) } })
+
+      const replay = await second.database.transaction(async tx => {
+        await tx.tags.lock(model,[document.id],true)
+        const previous = await tx.tags.replay(tracked)
+        expect(previous).toBeUndefined()
+        return tx.tags.assignments(command,[document.id],tracked)
+      })
+      expect(replay).toMatchObject({ changed:0,added:0,unchanged:1 })
+      expect(replay.undo).toBeUndefined()
+      await expect(second.database.transaction(tx => tx.tags.operation(tracked.actor,original.undo.receipt)))
+        .rejects.toMatchObject({ code:'CONCURRENCY_CONFLICT' })
+      const persisted = await first.database.transaction(tx => tx.tags.assignments({ action:'assigned',model,locale,documentIds:[document.id] },[document.id]))
+      expect(persisted.assignments[document.id]).toEqual([tag.id])
+    } finally {
+      await Promise.all([first.close(),second.close()])
+    }
+  })
+},60000)
 
 test('organizational hierarchy, concurrent edits and filtered pages respect document boundaries', async () => {
   await scenario(async ({ dashboard, request, sql }) => {
@@ -25,8 +215,11 @@ test('organizational hierarchy, concurrent edits and filtered pages respect docu
     const documentIds = docs.slice(0,2).map(d => d.id)
     const first = docs[0].id
     const assign = { action:'assign', model, documentIds, locale, ids:[child.id] }
-    const race = await Promise.all([client.tags(assign),client.tags(assign)])
+    const peer = await dashboard()
+    const race = await Promise.all([client.tags({ ...assign, requestId:requestId() }),peer.tags({ ...assign, requestId:requestId() })])
     expect(race.map(r => r.changed).sort()).toEqual([0,2])
+    expect(race.find(r => r.changed === 0).undo).toBeUndefined()
+    expect(race.find(r => r.changed === 2).undo.receipt).toBeTruthy()
     await client.tags({ ...assign, documentIds:[first], ids:[second.id] })
     await request('tags','POST',{ action:'replace', model, documentId:first, locale, ids:[], expectedIds:[child.id] },409)
     const list = tags => client.listDocuments(model,{ locale,stage:'draft',pagination:{page:1,limit:1,total:true},tags })
@@ -43,35 +236,7 @@ test('organizational hierarchy, concurrent edits and filtered pages respect docu
     expect((await client.tags({ action:'assigned',model,locale,documentIds })).assignments[first]).toEqual([second.id])
     await client.tags({ action:'delete', id:second.id })
     expect(await sql`SELECT * FROM public.aonida_tag_assignments`).toEqual([])
-  })
-},60000)
-
-test('bulk assignment reports only new pairs for a mixed selection', async () => {
-  await scenario(async ({ dashboard, sql }) => {
-    const client = await dashboard()
-    const model = 'categories', locale = 'en'
-    const { tags:[tag] } = await client.tags({ action:'create',name:'Batch',color:'#abcdef' })
-    const documents = []
-    for (let index = 0; index < 20; index++) {
-      const name = `batch-${index}`
-      documents.push((await client.createDocument(model,{ locale,data:{ name,slug:name,identifier:name } })).document)
-    }
-    const documentIds = documents.map(document => document.id)
-    const beforeIds = documentIds.slice(0,8).sort()
-    await client.tags({ action:'assign',model,locale,documentIds:beforeIds,ids:[tag.id] })
-    const persisted = async () => sql`SELECT model,document_id,tag_id FROM public.aonida_tag_assignments
-      WHERE model=${model} ORDER BY document_id,tag_id`
-    expect(await persisted()).toEqual(beforeIds.map(document_id => ({ model,document_id,tag_id:tag.id })))
-
-    const result = await client.tags({ action:'assign',model,locale,documentIds,ids:[tag.id] })
-    const expected = documentIds.sort().map(document_id => ({ model,document_id,tag_id:tag.id }))
-    expect(result.changed).toBe(12)
-    expect(Object.values(result.assignments).flat()).toHaveLength(20)
-    expect(await persisted()).toEqual(expected)
-
-    expect((await client.tags({ action:'assign',model,locale,documentIds,ids:[tag.id] })).changed).toBe(0)
-    expect(await persisted()).toEqual(expected)
-  })
+  }, [], undefined, undefined, undefined, { receiptScope:'native-tags-test' })
 },60000)
 
 test('tags follow resource identity through publication, Trash and purge without modifying revisions or media', async () => {
