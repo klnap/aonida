@@ -80,6 +80,16 @@ test('read-only JSON inspections withhold import output and exceptions even for 
       })
     }
     expect(readdirSync(cwd)).toEqual(['app.config.ts'])
+    mkdirSync(join(cwd, '.aonida'))
+    writeFileSync(join(cwd, '.aonida', 'development.json'), JSON.stringify({
+      pid: process.pid, time: Date.now(), phase: 'startup', code: 'MODULE_CYCLE',
+      dependencyChain: ['catalog', 'pricing', 'catalog'],
+    }), { mode: 0o600 })
+    const text = spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'doctor'], { cwd, encoding: 'utf8' })
+    expect(text.status).toBe(1)
+    expect(text.stdout + text.stderr).not.toContain('synthetic-sentinel')
+    expect(text.stdout).toContain('Phase: configuration')
+    expect(text.stdout).toContain('MODULE_CYCLE')
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 30000)
 

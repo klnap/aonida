@@ -945,6 +945,7 @@ function showDoctor(checks: ReturnType<typeof diagnosticCheck>[], development?: 
   if (development?.status === 'failed' || development?.status === 'starting') p.log.warn(`Development ${development.status}: ${development.phase}`)
   const startup = development?.status === 'failed' && development.diagnostic
   const diagnostics = startup ? [startup, ...checks] : checks
+  if (!diagnostics.length) return
   p.note(diagnostics.map(item => [
     `${item.status.padEnd(14)} ${item.severity.toUpperCase().padEnd(7)} ${item.code} ${item.capability}: ${item.message}`,
     item.phase && `Phase: ${item.phase}`,
@@ -969,8 +970,13 @@ async function isolatedInspection() {
     if (child.status !== 0 && child.status !== 1 && !(command === 'migration:review' && child.status === 2)) throw commandFailure('Inspection failed.')
     const result = JSON.parse(readFileSync(file, 'utf8'))
     if (jsonOutput) console.log(JSON.stringify(result))
-    else if (command === 'doctor' && result.checks) showDoctor(result.checks, result.development)
-    else if (command === 'doctor') showFailure(result.diagnostic)
+    else if (command === 'doctor') {
+      if (!result.checks) {
+        p.log.message(`Phase: ${result.phase}`)
+        showFailure(result.diagnostic)
+      }
+      showDoctor(result.checks ?? [], result.development)
+    }
     else if (result.diagnostic) present(result.diagnostic, 'Diagnostics')
     else showModels(result)
     return child.status
