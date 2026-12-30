@@ -78,7 +78,8 @@ page.on('console', message => {
   if (message.type() === 'warning' && message.text().includes('Media preview extraction failed')) console.error(message.text())
 })
 page.on('response', async response => {
-  if (rejectingBootstrap && new URL(response.url()).pathname === '/api/admin/bootstrap' && response.status() === 401)
+  if (rejectingBootstrap && expectedBootstrap401ConsoleErrors === 0 &&
+      new URL(response.url()).pathname === '/api/admin/bootstrap' && response.status() === 401)
     expectedBootstrap401ConsoleErrors++
   if (response.status() === 403) forbiddenResponses.push(`${response.request().method()} ${new URL(response.url()).pathname} ${(await response.text().catch(() => '')).slice(0, 240)}`)
   if (response.status() >= 500) {
@@ -785,6 +786,7 @@ try {
     status: 401,
     json: { error: { code: 'UNAUTHENTICATED', message: 'Session is no longer valid.' } },
   })
+  expectedBootstrap401ConsoleErrors++
   await page.route('**/api/admin/bootstrap', rejectBootstrap)
   rejectingBootstrap = true
   try {
@@ -798,6 +800,7 @@ try {
       'Authentication cleanup must not wipe unrelated origin preferences.')
   } finally {
     rejectingBootstrap = false
+    expectedBootstrap401ConsoleErrors = 0
     await page.unroute('**/api/admin/bootstrap', rejectBootstrap)
   }
 
