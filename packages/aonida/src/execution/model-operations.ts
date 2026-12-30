@@ -78,7 +78,7 @@ const supportedAggregates = new Set(['count', 'countDistinct', 'sum', 'avg', 'mi
 const aggregateInputKeys = new Set(['model', 'context', 'locale', 'stage', 'where', 'search', 'tags', 'publication',
   'translation', 'perspective', 'aggregate', 'field', 'dimension'])
 
-function compileMeasure(model: CompiledModel, input: AggregateInput) {
+function compileMeasure(model: CompiledModel, input: AggregateInput): NonNullable<Parameters<DatabaseOperations['findDocuments']>[0]['measure']> {
   const { aggregate, field, dimension } = input
   if (!supportedAggregates.has(aggregate) || Object.keys(input).some(key => !aggregateInputKeys.has(key)) ||
       (input.stage !== undefined && input.stage !== 'published' && input.stage !== 'draft') ||
@@ -97,8 +97,19 @@ function compileMeasure(model: CompiledModel, input: AggregateInput) {
       exact: candidate.dataType === 'decimal' || candidate.dataType === 'bigInteger' }
   }
 
+  function dimensionColumn(name: string) {
+    const candidate = model.fields.find(item => item.name === name)
+    if (candidate?.type === 'relationship') {
+      if (candidate.sensitive || candidate.encrypted || !candidate.relationTo || candidate.targets?.length)
+        throw new OperationError('QUERY_VALIDATION_ERROR', 'The requested reference dimension is unavailable.')
+      return { name: candidate.name, localized: candidate.localized, exact: false,
+        reference: { target: candidate.relationTo, many: !!candidate.hasMany } }
+    }
+    return column(name, false)
+  }
+
   return { aggregate, ...(aggregate !== 'count' && { field: column(field, aggregate !== 'countDistinct') }),
-    ...(dimension !== undefined && { dimension: column(dimension, false) }) }
+    ...(dimension !== undefined && { dimension: dimensionColumn(dimension) }) }
 }
 
 type PublishBatch = { readonly targets: ReadonlySet<string>; readonly publishedAt: string }
@@ -1860,12 +1871,27 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       if (measure?.dimension) return []
       return !measure || measure.aggregate === 'count' || measure.aggregate === 'countDistinct' ? 0 : null
     }
+    let measurePlan = measure
+    const dimension = measurePlan?.dimension
+    const reference = dimension?.reference
+    if (reference && dimension && measurePlan) {
+      const field = model.fields.find(item => item.name === dimension.name)
+      if (!field || field.type !== 'relationship') throw new OperationError('QUERY_VALIDATION_ERROR', 'The requested reference dimension is unavailable.')
+      const dimensionWhere = { [field.name]: field.hasMany
+        ? { some: { id: { isNull: false } } }
+        : { id: { isNull: false } } }
+      const visibility = await readPredicate(model, { ...input, where: dimensionWhere }, connection, locale, manifest)
+      if (!visibility || visibility.kind !== 'reference' || visibility.target !== reference.target)
+        throw new OperationError('QUERY_VALIDATION_ERROR', 'The requested reference dimension is unavailable.')
+      measurePlan = { ...measurePlan, dimension: { ...dimension,
+        reference: { ...reference, visibility: visibility.visibility } } }
+    }
     const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, input.stage)
     const where = combinePredicates(callerWhere, accessWhere)
     const stage = resolveStage(model, input.stage)
-    const result = await connection.findDocuments({ model: model.id, ...(measure && { measure }),
+    const result = await connection.findDocuments({ model: model.id, ...(measurePlan && { measure: measurePlan }),
       ...(manifest && { preview: manifest.byModel.get(model.id) ?? [], previewChain: manifest.chain(model, locale) }), ...await coveragePlan(model, where, connection), ...searchOptions(model, input), ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort: [], limit: 0, offset: 0 })
-    if (!measure) return result.totalDocs
+    if (!measurePlan) return result.totalDocs
     if (result.measure === undefined) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Document aggregation is unavailable.')
     return result.measure
   }

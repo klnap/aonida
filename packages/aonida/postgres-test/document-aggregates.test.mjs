@@ -1,5 +1,5 @@
 import { Module, Operation, Model } from '../src/index.js'
-import { number, text } from '../src/fields.js'
+import { number, reference, text } from '../src/fields.js'
 import { z } from 'zod'
 import { expect, test } from 'vite-plus/test'
 import { fixture, login } from './testing/workflows.js'
@@ -74,5 +74,56 @@ test('row policy excludes hidden measures and dimension keys before grouping', (
       await expect(api.aggregate({ ...input, ...denied }, { actor })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     expect(await api.aggregate(input, { actor })).toBe(10)
     expect(await api.aggregate({ ...input, dimension: 'label' }, { actor })).toEqual([{ key: 'visible', value: 10 }])
+  })
+}, 60_000)
+
+test('reference dimensions group authorized target identities once per root', () => {
+  const author = Model({ name: 'author', localization: 'none', schema: { name: text({ required: true }) },
+    access: { read: () => ({ name: { ne: 'hidden' } }) } })
+  const category = Model({ name: 'category', localization: 'none', schema: { code: text({ required: true }) } })
+  const story = Model({ name: 'story', localization: 'none', access: { read: () => ({ amount: { gte: 100 } }) }, schema: {
+    amount: number({ required: true }),
+    author: reference('author'),
+    categories: reference('category', { many: true }),
+    mixed: reference(['author', 'category'], { required: false }),
+  } })
+  const feature = Module({ name: 'referenceReports', models: [author, category, story] })
+  return fixture(feature, async ({ app: { api }, host, actor: owner }) => {
+    const publicAuthor = await api.create({ model: 'author', data: { name: 'public' } }, { actor: owner })
+    const hiddenAuthor = await api.create({ model: 'author', data: { name: 'temporary' } }, { actor: owner })
+    const shared = await api.create({ model: 'category', data: { code: 'shared' } }, { actor: owner })
+    const extra = await api.create({ model: 'category', data: { code: 'extra' } }, { actor: owner })
+    const hidden = await api.create({ model: 'category', data: { code: 'temporary' } }, { actor: owner })
+    for (const data of [
+      { amount: 100, author: publicAuthor.id, categories: [shared.id, extra.id] },
+      { amount: 100, author: publicAuthor.id, categories: [shared.id] },
+      { amount: 50, author: hiddenAuthor.id, categories: [shared.id, hidden.id] },
+    ]) await api.create({ model: 'story', data }, { actor: owner })
+    await api.update({ model: 'author', id: hiddenAuthor.id, expectedVersion: hiddenAuthor.version, data: { name: 'hidden' } }, { actor: owner })
+    await api.update({ model: 'category', id: hidden.id, expectedVersion: hidden.version, data: { code: 'hidden' } }, { actor: owner })
+
+    const access = host.services.accessManagement
+    const [{ id: actorId }] = await access.lookupActiveUsers({ query: 'owner@example.test', limit: 1 })
+    const role = await access.createRole({ name: 'Reader', actorId, permissions: [
+      'documents:read', 'model.story:read', 'field.story.amount:read', 'field.story.author:read', 'field.story.categories:read',
+      'model.author:read', 'model.category:read', 'field.author.name:read', 'field.category.code:read',
+    ] })
+    const email = 'reader@example.test', password = crypto.randomUUID()
+    const invitation = await access.createInvitation({ email, roleIds: [role.id], expiresInDays: 2, actorId })
+    const names = { firstName: 'Test', lastName: 'Reader' }
+    const userId = await host.authentication.establishInvitedAccount({ email, password, ...names })
+    await access.acceptInvitation({ token: invitation.token, userId, ...names })
+    const actor = await login(host, email, password)
+    await expect(api.aggregate({ model: 'story', aggregate: 'count', dimension: 'author' }, { actor }))
+      .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    const authors = await api.aggregate({ model: 'story', aggregate: 'count', dimension: 'author' }, { actor: owner })
+    expect(Object.fromEntries(authors.map(({ key, value }) => [key, value])))
+      .toEqual({ [publicAuthor.id]: 2, [hiddenAuthor.id]: 1 })
+    const buckets = await api.aggregate({ model: 'story', aggregate: 'sum', field: 'amount', dimension: 'categories',
+      where: { categories: { some: { code: { eq: 'shared' } } } } }, { actor })
+    expect(Object.fromEntries(buckets.map(({ key, value }) => [key, value])))
+      .toEqual({ [shared.id]: 200, [extra.id]: 100 })
+    await expect(api.aggregate({ model: 'story', aggregate: 'count', dimension: 'mixed' }, { actor: owner }))
+      .rejects.toMatchObject({ code: 'QUERY_VALIDATION_ERROR' })
   })
 }, 60_000)
