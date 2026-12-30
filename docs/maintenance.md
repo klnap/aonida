@@ -1,8 +1,19 @@
 # Development workflow
 
+## Continuous improvement
+
+Every agent owns project quality, stability, security and maintainability beyond the current issue. Verify findings against code, tests and observed behavior. Distinguish defects from technical debt, missing features, possible optimizations and personal preferences. Require concrete impact before opening work or rewriting working code.
+
+- Fix small, low-risk problems immediately without a separate issue. Verify with focused checks and regression tests where applicable. Keep independent fixes in separate commits or PRs. Never weaken validation, disable tests or hide failures with workarounds.
+- For substantial changes, cross-cutting refactors, architecture or public API decisions, search GitHub first. Update the matching issue with new evidence or create one in Backlog. Record cause or remaining uncertainty, scope, exclusions, impact, expected behavior, acceptance criteria, tests, priority and real dependencies. Keep sensitive evidence private. Track confirmed unresolved problems in GitHub through Done. Avoid duplicate issues and artificial splits.
+- Diagnose blockers and assess risk. Fix small ones directly. For larger ones, mark the original issue Blocked, link the prerequisite using GitHub’s native dependencies, take it through the delivery workflow and resume the original task after verification.
+- Prioritize critical problems, regressions and development blockers over features. Weigh security, data integrity, correctness, stability, API compatibility, performance, developer experience and maintainability. Prepare unrelated noncritical work in the queue and continue the current task.
+
+Handle routine technical decisions, fixes, issue creation, triage and Ready work autonomously. New product scope still requires owner approval of the Epic and child issue. Respect assignments, concurrent edits, branch protections, security controls and required checks.
+
 ## Parallel development
 
-Follow the [repository delivery standard](../AGENTS.md#delivery-standard). Inspect the current queue with `gh project item-list 3 --owner klnap --limit 1000 --format json`. Compare In Progress and In Review with `gh issue view`, `gh pr list` and `git worktree list`. The parent Epic and child issue both need owner approval. Check existing assignments and native dependencies before starting work.
+Follow the [repository delivery standard](../AGENTS.md#delivery-standard). Inspect the current queue with `gh project item-list 3 --owner klnap --limit 1000 --format json`. Compare In Progress and In Review with `gh issue view`, `gh pr list` and `git worktree list`. Check existing assignments and native dependencies before starting work.
 
 Follow the [Continuous Integration & Merge Management](../AGENTS.md#continuous-integration--merge-management) throughout the session. Reconcile all open PRs with the board at every pass. Give In Review and In Progress priority. Keep acting on pending PRs while other tasks proceed. Each contributor owns follow-up through verified completion or a documented blocker.
 
