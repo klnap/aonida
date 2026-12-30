@@ -6,6 +6,7 @@ export function gradeQueuedSave(writes, first, later) {
   assert.equal(writes[0].data.title, first)
   assert.equal(writes[1].data.title, later)
   assert.ok(Number.isSafeInteger(writes[0].expectedVersion))
+  assert.ok(Number.isSafeInteger(writes[1].expectedVersion))
   assert.equal(writes[1].expectedVersion, writes[0].expectedVersion + 1)
   assert.equal(writes[1].mode, 'autosave')
 }

@@ -9,6 +9,7 @@ test('queued save grading rejects stale, missing, reordered and duplicate effect
   for (const writes of [
     [first],
     [first, later, later],
+    [{ ...first, expectedVersion: Number.MAX_SAFE_INTEGER }, { ...later, expectedVersion: Number.MAX_SAFE_INTEGER + 1 }],
     [later, first],
     [first, { ...later, data: first.data }],
     [first, { ...later, expectedVersion: 17 }],
