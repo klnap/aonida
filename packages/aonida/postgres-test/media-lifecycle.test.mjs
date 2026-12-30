@@ -250,7 +250,12 @@ test('storage migration resumes after a lost destination put response without sw
     }
     await expect(media.migrateStorage(migration, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
     expect(await media.planStorageMigration({ destination: 'archive' }, options)).toEqual([source])
-    expect(storage.adapter.id).toBe('local')
+    const sourceCalls = storage.calls.all.length
+    const destinationCalls = archive.calls.all.length
+    const beforeRetry = await media.get(asset, options)
+    expect(Buffer.from(await new Response(beforeRetry.body).arrayBuffer())).toEqual(bytes)
+    expect(storage.calls.all.slice(sourceCalls)).toContainEqual(expect.objectContaining({ method: 'get', key: source.sourceKey }))
+    expect(archive.calls.all).toHaveLength(destinationCalls)
     const migrated = await media.migrateStorage(migration, options)
     expect(migrated).toMatchObject({ status: 'migrated', destination: 'archive' })
     expect(await media.migrateStorage(migration, options)).toMatchObject({ status: 'already-migrated' })
