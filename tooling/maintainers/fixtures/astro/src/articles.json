@@ -1,0 +1,12 @@
+{
+  "en": [
+    { "id": "article-1", "slug": "first", "title": "First article", "description": "First summary", "body": "First body text.", "internalNote": "AONIDA_ASTRO_PRIVATE_CANARY_338" },
+    { "id": "article-2", "slug": "second", "title": "Second article", "description": "Second summary", "body": "Second body text." },
+    { "id": "article-3", "slug": "third", "title": "Third article", "description": "Third summary", "body": "Third body text." }
+  ],
+  "pl": [
+    { "id": "article-1", "slug": "pierwszy", "title": "Pierwszy artykuł", "description": "Pierwszy opis", "body": "Treść pierwszego artykułu." },
+    { "id": "article-2", "slug": "drugi", "title": "Drugi artykuł", "description": "Drugi opis", "body": "Treść drugiego artykułu." },
+    { "id": "article-3", "slug": "trzeci", "title": "Trzeci artykuł", "description": "Trzeci opis", "body": "Treść trzeciego artykułu." }
+  ]
+}
