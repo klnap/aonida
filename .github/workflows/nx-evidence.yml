@@ -37,13 +37,14 @@ jobs:
             printf '%s\n' "$file" | node tooling/maintainers/workspace-build.mjs affected --targets=build,test,lint,typecheck --stdin --output-style=static
             cp "$RUNNER_TEMP/original" "$file"
           done
-      - name: Exercise focused BullMQ service setup before Nx
+      - name: Exercise focused BullMQ service setup after Nx
         run: |
           set -euo pipefail
           export NX_CACHE_DIRECTORY="$RUNNER_TEMP/nx"
           echo >> packages/providers/jobs/bullmq/test/jobs-postgres.integration.test.ts
           bun run check:affected | tee "$RUNNER_TEMP/affected"
-          grep -E 'Test containers: postgres:[a-f0-9]{12} redis:[a-f0-9]{12}' "$RUNNER_TEMP/affected"
+          sed -n '/^Focused service profile: redis$/,$p' "$RUNNER_TEMP/affected" |
+            grep -E '^Test containers: postgres:[a-f0-9]{12} redis:[a-f0-9]{12}'
       - name: Prove repeated service tests reach distinct containers
         if: success() || failure()
         run: |

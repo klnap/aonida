@@ -13,6 +13,8 @@ import { resolve } from 'node:path'
 import { Client } from 'pg'
 
 const redisUrl = process.env.AONIDA_JOBS_REDIS_URL
+if (process.env.AONIDA_TEST_SERVICES === 'redis' && !redisUrl)
+  throw new Error('The Redis service profile must provide a disposable Redis instance.')
 
 async function withDatabase(run: (url: string, client: Client) => Promise<void>) {
   const adminUrl = process.env.AONIDA_TEST_POSTGRES_ADMIN_URL

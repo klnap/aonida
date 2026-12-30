@@ -273,6 +273,7 @@ function execute(plan) {
   const buildFirst = plan.checks.some((check) => check.serviceProfile)
   if (buildFirst) executeNx(plan)
   for (const check of plan.checks) {
+    if (check.serviceProfile) console.info(`Focused service profile: ${check.serviceProfile}`)
     const result = spawnSync(check.args[0], check.args.slice(1), {
       cwd: root,
       env: check.serviceProfile
