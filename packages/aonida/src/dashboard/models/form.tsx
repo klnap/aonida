@@ -1,5 +1,6 @@
 import { useContext, useRef, type ReactNode } from 'react'
-import { FormProvider, useForm as useStore, type DefaultValues, type FieldValues, type Path, type UseFormReturn } from 'react-hook-form'
+import { useTranslation } from 'react-i18next'
+import { FormProvider, useForm as useStore, useFormState, useWatch, type DefaultValues, type FieldValues, type Path, type UseFormReturn } from 'react-hook-form'
 import { DashboardRequestError, type DashboardModel } from 'aonida/contracts/dashboard'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { bindMutation } from '../api/facades.js'
@@ -33,10 +34,11 @@ export function Editor({ children }: { readonly children: ReactNode | ((editor: 
   return <>{typeof children === 'function' ? children(editor) : children}</>
 }
 
-function Body<T extends FieldValues>({ composer, children }: Body<T>) {
-  const content = typeof children === 'function' ? children({ Field, renderDefault: () => <Fields /> }) : children
+function Body<T extends FieldValues>({ composer, children, alerts }: Body<T> & { alerts?: ReactNode }) {
+  const renderDefault = () => <>{alerts}<Fields /></>
+  const content = typeof children === 'function' ? children({ Field, renderDefault }) : children
   return <div className="grid min-w-0 gap-4 has-[>aside]:lg:grid-cols-[minmax(0,1fr)_18rem]">
-    {content ?? (composer ? <Layout config={composer} /> : <Fields />)}
+    {content ?? (composer ? <>{alerts}<Layout config={composer} /></> : renderDefault())}
   </div>
 }
 
@@ -94,6 +96,25 @@ function omitEmptyGroups(fields: DashboardModel['fields'], values: FieldValues, 
   }
 }
 
+function ownValue(value: unknown, segments: readonly string[]): unknown {
+  for (const key of segments) {
+    if (!value || typeof value !== 'object' || !Object.hasOwn(value, key)) return undefined
+    value = (value as Record<string, unknown>)[key]
+  }
+  return value
+}
+
+function UnsupportedInput({ path, segments, optionalParents }: { path: string; segments?: readonly string[]; optionalParents: readonly string[] }) {
+  const { t } = useTranslation('dashboard')
+  const values = useWatch()
+  const { defaultValues } = useFormState()
+  if (ownValue(values, segments ?? path.split('.')) !== undefined || optionalParents.some(parent => {
+    const keys = parent.split('.')
+    return emptyGroupValue(ownValue(values, keys)) && ownValue(defaultValues, keys) === undefined
+  })) return null
+  return <p role="alert" className="col-span-full">{path}: {t('validation.unsupportedValue')}</p>
+}
+
 function OperationForm<T extends FieldValues, O>(props: OperationProps<T, O>) {
   const { operation } = props
   const client = useDashboardClient()
@@ -124,7 +145,8 @@ function OperationForm<T extends FieldValues, O>(props: OperationProps<T, O>) {
   return <FormProvider {...store}>
     <EditorState.Provider value={{ model, dirty: store.formState.isDirty, readOnly: false, locked, submit }}>
       <form onSubmit={submit}>
-        <Composition.Provider value={<Body {...props} />}>
+        <Composition.Provider value={<Body {...props} alerts={operation.unsupportedRequired?.map(input =>
+          <UnsupportedInput key={input.path} {...input} />)} />}>
           <Composer fields={model.fields} renderField={renderField}>{model.fields.map(renderField)}</Composer>
         </Composition.Provider>
         <Errors />
