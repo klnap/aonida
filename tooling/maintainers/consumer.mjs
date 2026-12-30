@@ -329,16 +329,31 @@ try {
         await access(destination)
       }
     }
-    await writeFile(instructions, 'Owner notes\n' + original.replace('Version-matched', 'Old'))
+    const owned = 'Owner notes\r\n' + original + 'Local footer\r\n'
+    const stale = owned.replace('Version-matched', 'Old')
+    await writeFile(instructions, stale)
     await assert.rejects(check(), { code: 1 })
+    assert.equal(await readFile(instructions, 'utf8'), stale)
+    const update = () => run(cli, ['agents:update'], { ...options, cwd: starter })
     for (let i = 0; i < 2; i++) {
-      await run(join(cwd, 'node_modules/.bin/aonida'), ['agents:update'], {
-        ...options,
-        cwd: starter,
-      })
-      assert.equal(await readFile(instructions, 'utf8'), 'Owner notes\n' + original)
+      await update()
+      assert.equal(await readFile(instructions, 'utf8'), owned)
     }
     await check()
+    if (manager === 'bun') {
+      const duplicate = owned + 'synthetic-guidance-sentinel\n' + original
+      await writeFile(instructions, duplicate)
+      for (const command of [check, update]) {
+        await assert.rejects(command(), error => {
+          assert.equal(error.code, 1)
+          assert.match(error.stdout + error.stderr, /repair the BEGIN and END markers/)
+          assert.doesNotMatch(error.stdout + error.stderr, /synthetic-guidance-sentinel/)
+          return true
+        })
+        assert.equal(await readFile(instructions, 'utf8'), duplicate)
+      }
+      await writeFile(instructions, owned)
+    }
     const help = await run(join(cwd, 'node_modules/.bin/aonida'), ['--help'], options)
     assert.match(help.stdout, /agents:update/)
     await run(
