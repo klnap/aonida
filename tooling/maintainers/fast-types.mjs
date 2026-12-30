@@ -79,7 +79,25 @@ export function directImporters(paths) {
 export function checkFiles(files) {
   if (!files.length) throw Error('Expected TypeScript inputs')
   const inputs = files.map((file) => resolve(root, file))
+  // Match tsconfig.registered.json: its module augmentation changes every consumer's types.
+  const registered = resolve(root, 'packages/aonida/consumer-test/registered.type-test.ts')
+  // The crash worker loads the built host in Node. Its public imports must use the same declarations.
+  const workflows = resolve(root, 'packages/aonida/postgres-test/workflows') + '/'
+  const groups = Map.groupBy(inputs, (file) => {
+    if (file === registered) return 'registered'
+    if (file.startsWith(workflows)) return 'built'
+    if (file.startsWith(resolve(root, 'packages/create-aonida/starter') + '/') ||
+        file.startsWith(resolve(root, 'tooling/maintainers/fixtures/loans') + '/')) return 'consumer'
+    return 'source'
+  })
+  return [...groups].flatMap(([kind, group]) => checkProgram(group, kind))
+}
+
+function checkProgram(inputs, kind) {
   const parsed = project([...inputs, declaration])
+  if (kind === 'built') parsed.options.paths = {}
+  // Uninstalled consumer fixtures share the framework's Zod peer during source checks.
+  if (kind === 'consumer') parsed.options.paths.zod = ['./packages/aonida/node_modules/zod']
   const program = ts.createProgram(parsed.fileNames, parsed.options)
   const diagnostics = [
     ...parsed.errors,

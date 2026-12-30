@@ -21,9 +21,25 @@ test('typechecks only supplied roots', () => {
   expect(diagnostics.map(({ code, file }) => [code, file?.fileName])).toEqual([[2322, invalid]])
 })
 
+test('registered application types do not change the unregistered consumer', () => {
+  const diagnostics = checkFiles([
+    'packages/aonida/consumer-test/registered.type-test.ts',
+    'packages/aonida/consumer-test/facades.type-test.ts',
+  ])
+  expect(diagnostics.map(({ code }) => code)).toEqual([])
+}, 60000)
+
 test('resolves direct source importers', () => {
   const importers = directImporters([
     'packages/aonida/src/contracts/management/management-contracts.ts',
   ])
   expect(importers).toContain('packages/aonida/src/contracts/management/management-operations.ts')
 })
+
+test('uninstalled consumer fixtures resolve their declared Zod peer', () => {
+  const diagnostics = checkFiles([
+    'packages/create-aonida/starter/src/models/article.many.ts',
+    'tooling/maintainers/fixtures/loans/index.ts',
+  ])
+  expect(diagnostics.map(({ code }) => code)).toEqual([])
+}, 60000)

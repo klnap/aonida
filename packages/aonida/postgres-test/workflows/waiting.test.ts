@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { Client } from 'pg'
 import { expect, test } from 'vite-plus/test'
 import type { Steps } from './contracts.js'
-import { Event, Job, type App } from 'aonida'
+import { Event, Job } from 'aonida'
 import { migrate } from 'aonida/database/postgres'
 import { z } from 'zod'
-import { createAppHost } from '../../dist/packages/aonida/src/application/instance.js'
+import { createAppHost, type App } from '../../dist/packages/aonida/src/application/instance.js'
 import { playgroundMigrations, withDatabase } from '../../../../tooling/testing/postgres/support.js'
 
 test('returns survive early Outbox delivery, restart, duplicate, cancellation and timer races', async () => {

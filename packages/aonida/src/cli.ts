@@ -873,14 +873,14 @@ async function watchDevelopment(): Promise<number> {
       if (changed) return
       if (worker && changedPath && !developmentChangeRequiresWorkerRestart(changedPath)) return
       candidate++
-      revision++
       cancelCandidate?.()
       if (candidateTimer) clearTimeout(candidateTimer)
       const requested = candidate
-      const requestedRevision = revision
       candidateTimer = setTimeout(() => {
         candidateTimer = undefined
-        const work = validateCandidate(requested, requestedRevision)
+        // Invalidate stale work immediately, but assign one revision per validation attempt.
+        revision++
+        const work = validateCandidate(requested, revision)
         candidateWork.add(work)
         void work.then(() => candidateWork.delete(work), () => candidateWork.delete(work))
       }, 100)
