@@ -4,7 +4,7 @@ import { Icon, Badge, Button, Heading, Text, Skeleton, Drawer } from 'aonida/ui'
 import { icons } from 'aonida/dashboard/components/icons.js'
 import { MediaEditorSlot } from './media-editor-slot.js'
 import { dashboardMediaId, dashboardRoutes } from 'aonida/dashboard/navigation/dashboard-routes.js'
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -174,14 +174,29 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
 
 const MediaGraph = lazy(() => import('../../../content/dashboard/dependency-graph.js'))
 
+// Keep authorized occurrence paths out of persistent browser history.
+const maxUsageReturns = 32
+const usageReturns = new Map<string, { entry: string; model: string; assetId: string; page: number; occurrence: string }>()
+
 export function MediaReferences({ client, asset, bootstrap, suspended = false }: { client: DashboardClient; asset: MediaCatalogEntry; bootstrap: DashboardBootstrap; suspended?: boolean }) {
   const { t } = useTranslation('dashboard')
-  const [page, setPage] = useState(1)
+  const [returnTo] = useState(() => {
+    if (typeof window === 'undefined') return
+    const target = usageReturns.get(window.history.state?.__TSR_key)
+    return target && target.model === asset.model && target.assetId === asset.id ? target : undefined
+  })
+  const [page, setPage] = useState(returnTo?.page ?? 1)
+  const returnRow = useRef<HTMLLIElement>(null)
   const [graph, setGraph] = useState(false)
   const [active, setActive] = useState('')
   const query = useQuery({ queryKey: [...mediaUsageKey, asset.model, asset.id, page],
     queryFn: ({ signal }) => client.mediaUsage(asset, page, signal), enabled: !suspended })
   const data = query.isError || suspended ? undefined : query.data
+  useEffect(() => {
+    if (!returnTo || usageReturns.get(returnTo.entry) !== returnTo || suspended || query.isFetching || query.isPending) return
+    usageReturns.delete(returnTo.entry)
+    returnRow.current?.querySelector('a')?.focus()
+  }, [returnTo, suspended, query.isFetching, query.isPending])
   return <section className="grid gap-1.5 border-t border-ui-border-base pt-2.5 text-sm [&_li]:grid [&_li]:gap-0.5 [&_li]:border-b [&_li]:border-ui-border-base [&_li]:py-2 [&_li]:wrap-anywhere [&_a]:text-ui-fg-interactive [&_a]:underline" aria-label={t('media.usedInDocuments')}>
     <Heading level="h3">{t('media.usedInDocuments')}</Heading>
     {query.isPending && <Skeleton className="h-10 w-full" />}
@@ -216,7 +231,16 @@ export function MediaReferences({ client, asset, bootstrap, suspended = false }:
         if (destination) parameters.set('field', JSON.stringify(destination.field))
         if (destination?.verifyMedia) parameters.set('media', JSON.stringify([asset.model, asset.id, ref.poster ? 'poster' : 'asset']))
         const hash = parameters.toString()
-        return <li key={ref.occurrenceId}>
+        return <li key={ref.occurrenceId} ref={returnTo?.occurrence === ref.occurrenceId ? returnRow : undefined}
+          onClickCapture={event => {
+            if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+              !(event.target instanceof Element && event.target.closest('a'))) return
+            const entry = window.history.state?.__TSR_key
+            if (typeof entry !== 'string') return
+            usageReturns.delete(entry)
+            usageReturns.set(entry, { entry, model: asset.model, assetId: asset.id, page, occurrence: ref.occurrenceId })
+            if (usageReturns.size > maxUsageReturns) usageReturns.delete(usageReturns.keys().next().value!)
+          }}>
           <div>{model && ref.scope !== 'revision' ? model.upload ?
             <Link aria-label={linkLabel} to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(ref.model, ref.id) }}>{label}</Link> : model.singleton ?
             <Link aria-label={linkLabel} to={dashboardRoutes.model} params={{ model: ref.model }} search={search} {...(hash ? { hash } : {})}>{label}</Link> :
