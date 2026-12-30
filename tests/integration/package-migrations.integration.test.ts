@@ -216,6 +216,10 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
             }), '127.0.0.1')
             assert.equal(change.status, 400)
             assert.equal((await change.json()).code, 'PASSWORD_BLOCKED')
+            const retainedSession = await host.authentication.handle(new Request(baseURL + '/api/auth/get-session', { headers: { cookie } }), '127.0.0.1')
+            assert.equal(retainedSession.status, 200)
+            assert.ok(await retainedSession.json())
+            assert.equal((await post('sign-in/email', { email: 'reader@example.test', password: 'secure-reader-password-2026' })).status, 200)
             await writeFile('extraction-cookie', cookie, { mode: 0o600 })
           } finally { await host.close() }
         `)
