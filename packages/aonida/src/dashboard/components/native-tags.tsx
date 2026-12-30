@@ -156,6 +156,7 @@ export function TagFilterButton({ value, onChange }: { value?: TagFilter | undef
 export function ResourceTags({ model, documentIds, locale, initialOpen, onClose }: Scope & { initialOpen?: boolean; onClose?(): void }) {
   const { t } = useTranslation('dashboard')
   const [open,setOpen] = useState(Boolean(initialOpen))
+  const requestIds = useRef(new Map<string, string>())
   const access = useTagAccess()
   if (!access.assignments || !documentIds.length || documentIds.length > 1 && !access.write('bulk')) return null
   const title = documentIds.length === 1 ? t('nativeTags.single') : t('nativeTags.selection', { count:documentIds.length })
@@ -164,7 +165,7 @@ export function ResourceTags({ model, documentIds, locale, initialOpen, onClose 
     <Dialog open={open} onOpenChange={next => { setOpen(next); if (!next) onClose?.() }}>
       <DialogContent><DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
         <DialogBody>{open && (documentIds.length > 100 ? t('nativeTags.limit') :
-          <Assignments model={model} documentIds={documentIds} locale={locale} />)}</DialogBody>
+          <Assignments model={model} documentIds={documentIds} locale={locale} requestIds={requestIds.current} />)}</DialogBody>
       </DialogContent>
     </Dialog>
   </div>
@@ -188,7 +189,7 @@ export function useTagColumn({ model,documentIds,locale }: Scope, visible: boole
   },[query.data,query.error,t])
 }
 
-function Assignments({ model, documentIds, locale }: Scope) {
+function Assignments({ model, documentIds, locale, requestIds }: Scope & { requestIds: Map<string, string> }) {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const toast = useDashboardToast()
@@ -197,7 +198,6 @@ function Assignments({ model, documentIds, locale }: Scope) {
   const access = useTagAccess()
   const [creating, setCreating] = useState(false)
   const [ids,set] = useState<string[]>([])
-  const requestIds = useRef(new Map<string, string>())
   const scope = { model,documentIds,...(locale ? { locale } : {}) }
   const query = useQuery({ queryKey:[...tagKey,'assigned',model,locale,documentIds], queryFn:() => client.tags({ action:'assigned',...scope }) })
   if (query.error || catalog.error) return <p role="alert">{t('nativeTags.failed')}</p>
@@ -206,15 +206,15 @@ function Assignments({ model, documentIds, locale }: Scope) {
   const run = (action:'assign'|'remove', selected = ids) => {
     const requestKey = JSON.stringify([model,locale ?? null,[...documentIds].sort(),[...selected].sort()])
     const requestId = action === 'assign' && selected.length === 1
-      ? requestIds.current.get(requestKey) ?? `${Date.now()}:${crypto.randomUUID()}`
+      ? requestIds.get(requestKey) ?? `${Date.now()}:${crypto.randomUUID()}`
       : undefined
-    if (requestId) requestIds.current.set(requestKey, requestId)
+    if (requestId) requestIds.set(requestKey, requestId)
     const command: TagCommand = {
       action, ...scope, ids:selected,
       ...(requestId ? { requestId } : {}),
     }
     change.mutate(command, { onSuccess:result => {
-      if (requestId) requestIds.current.delete(requestKey)
+      if (requestId) requestIds.delete(requestKey)
       set([])
       if (command.action !== 'assign' || !('undo' in result) || !result.undo) return
       const receipt = result.undo.receipt
