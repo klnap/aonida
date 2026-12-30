@@ -43,14 +43,14 @@ const request = (path, method = 'GET', body) => page.evaluate(async ({ path, met
 }, { path, method, body })
 const patchResponse = ok => page.waitForResponse(response => response.url().includes(endpoint) && response.request().method() === 'PATCH' && response.ok() === ok)
 const read = async (locale = 'pl', stage = 'draft') => (await request(`${endpoint}?locale=${locale}&stage=${stage}`)).data.document
-const waitForTitle = async value => {
-  await title.waitFor({ state: 'visible' })
+const waitForTitle = async (value, field = title) => {
+  await field.waitFor({ state: 'visible' })
   const deadline = Date.now() + 7500
   while (Date.now() < deadline) {
-    if (await title.inputValue() === value) return
+    if (await field.inputValue() === value) return
     await new Promise(resolve => setTimeout(resolve, 50))
   }
-  assert.equal(await title.inputValue(), value, 'The document title did not reach the expected value.')
+  assert.equal(await field.inputValue(), value, 'The document title did not reach the expected value.')
 }
 const open = (locale = 'pl', stage = 'draft') => page.goto(`${origin}${route}?locale=${locale}&stage=${stage}`)
 const screenshots = process.env.AONIDA_DASHBOARD_SCREENSHOTS
@@ -794,10 +794,39 @@ try {
     await page.unroute('**/api/admin/bootstrap', rejectBootstrap)
   }
 
+  const secondTab = await page.context().newPage()
+  try {
+    await secondTab.goto(`${origin}/dashboard/media?collection=assets`)
+    await secondTab.goto(`${origin}${route}?locale=pl&stage=draft`)
+    const secondTitle = secondTab.locator('[id^="field-translations.l"][id$=".title"]')
+    await waitForTitle('Original Polish', secondTitle)
+    await secondTab.route('**/api/admin/bootstrap', rejectBootstrap)
+    const waitForRejection = () => secondTab.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/admin/bootstrap' && response.status() === 401)
+    const rejectedOnResume = waitForRejection()
+    await secondTab.evaluate(() => window.dispatchEvent(new Event('focus')))
+    assert.equal((await rejectedOnResume).status(), 401)
+    await secondTitle.waitFor({ state: 'hidden' })
+    assert.equal(await secondTitle.count(), 0, 'Confirmed rejection in a second tab must remove its prior account view.')
+
+    await secondTab.goBack()
+    await secondTab.waitForURL(url => url.pathname === '/dashboard/media')
+    const rejectedOnReturn = waitForRejection()
+    await secondTab.goForward()
+    await secondTab.waitForURL(url => url.pathname === route)
+    await rejectedOnReturn
+    await secondTitle.waitFor({ state: 'hidden' })
+    assert.equal(await secondTitle.count(), 0,
+      'Back and forward navigation must not restore the rejected account marker.')
+    await secondTab.unroute('**/api/admin/bootstrap', rejectBootstrap)
+  } finally {
+    await secondTab.close()
+  }
+
   assert.deepEqual(errors, [])
   assert.deepEqual(consoleErrors, [])
   assert.deepEqual(failedResponses, [])
-  console.log('Browser regression passed: save queue, rejected saves, context switches, version conflict, localization, missing translation, nested form persistence, relationships, stable IDs, revision restore and auth rejection cleanup.')
+  console.log('Browser regression passed: save queue, rejected saves, context switches, version conflict, localization, missing translation, nested form persistence, relationships, stable IDs, revision restore, auth rejection cleanup and second-tab history restoration.')
 } catch (error) {
   console.error(page.url())
   console.error('Page errors:', errors)
