@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { afterEach, expect, test, vi } from 'vite-plus/test'
 import { hashPassword } from '../../../tooling/testing/legacy-password.js'
+import { passwordBaseline } from './password-baseline.js'
 import { createPasswordCodec, passwordScreen } from './password.js'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -47,7 +48,7 @@ test('remote screening requires opt-in and does not silently allow an unavailabl
 })
 
 test('configured exclusions check every digest independently of online screening', async () => {
-  // Synthetic membership only. There is no ranked corpus in the distribution.
+  // Synthetic additions exercise operator membership independently of the baseline.
   const values = Array.from({ length: 3000 }, () => crypto.randomUUID())
   const hashes = values.map(value => createHash('sha256').update(value).digest('hex'))
   const screen = passwordScreen('localhost', hashes)
@@ -97,4 +98,27 @@ test('multiple codec instances share bounded admission and recover after saturat
   const attempts = await Promise.allSettled(Array.from({ length: 19 }, () => createPasswordCodec().hash(crypto.randomUUID())))
   expect(attempts.filter(result => result.status === 'rejected')).toHaveLength(1)
   expect(typeof await createPasswordCodec().hash(crypto.randomUUID())).toBe('string')
+})
+
+test('offline defaults survive extensions and reject incomplete replacements', async () => {
+  const request = vi.fn()
+  vi.stubGlobal('fetch', request)
+  const sample = '1'.repeat(15)
+  const extra = crypto.randomUUID()
+  const digest = createHash('sha256').update(extra).digest('hex')
+  expect(new Set(passwordBaseline).size).toBe(5404)
+  expect(createHash('sha256').update(passwordBaseline.join('')).digest('hex'))
+    .toBe('15e54731ddb2472131ee9e82b7b40294c1653bc0211bc2fe62d88c7a4ae0fb0e')
+  expect(await passwordScreen('localhost')(sample)).toBe(true)
+  expect(await passwordScreen('localhost', [])(sample)).toBe(true)
+  expect(await passwordScreen('localhost', [digest])(sample)).toBe(true)
+  expect(await passwordScreen('localhost')(extra)).toBe(false)
+  const supplied = [...passwordBaseline, digest]
+  const screen = passwordScreen('localhost', [], false, supplied)
+  supplied.length = 0
+  expect(await screen(sample)).toBe(true)
+  expect(await screen(extra)).toBe(true)
+  for (const invalid of [[], [...passwordBaseline.slice(1), digest], [...passwordBaseline, 'invalid']])
+    expect(() => passwordScreen('localhost', [], false, invalid)).toThrow('complete baseline')
+  expect(request).not.toHaveBeenCalled()
 })
