@@ -255,21 +255,31 @@ test('doctor reports unattempted probes when database initialization rejects', (
 test('doctor reports a sanitized provider failure and recovers after an explicit CLI repair', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'aonida-doctor-provider-repair-'))
   const sentinel = 'provider-probe-secret-sentinel'
-  const writeConfig = (probe: string) => writeFileSync(join(cwd, 'app.config.ts'), [
+  const adapter = (id: string, probe: string) => [
+    '{',
+    `id: '${id}', capabilities: { rangeReads: false, directUpload: false, imageTransformations: false, videoTransformations: false, signedDelivery: false },`,
+    `probe: ${probe}, put: async () => { throw Error('unused') }, get: async () => null, stat: async () => null, delete: async () => {},`,
+    '}',
+  ].join('\n')
+  const writeConfig = (archiveProbe: string, slowProbe: string) => writeFileSync(join(cwd, 'app.config.ts'), [
     "import { appendFileSync } from 'node:fs'",
     `console.error('${sentinel}')`,
     "export default { database: { url: 'postgres://127.0.0.1:1/aonida_test' },",
     "modules: [{ name: 'catalog', modules: { optional: ['reviews'] } }],",
-    'providers: { storage: { media: {',
-    "id: 'media-probe', capabilities: { rangeReads: false, directUpload: false, imageTransformations: false, videoTransformations: false, signedDelivery: false },",
-    `probe: ${probe}, put: async () => { throw Error('unused') }, get: async () => null, stat: async () => null, delete: async () => {},`,
-    '} } } }',
+    'providers: { storage: {',
+    `default: ${adapter('assets', "async () => { appendFileSync('probes', 'd') }")},`,
+    `archive: ${adapter('archive', archiveProbe)},`,
+    `slow: ${adapter('slow', slowProbe)},`,
+    '} } }',
   ].join('\n'))
   const doctor = (json = true) => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'doctor', ...(json ? ['--json'] : [])], {
     cwd, encoding: 'utf8', timeout: 15000,
   })
   try {
-    writeConfig(`async () => { appendFileSync('probes', 'x'); throw new Error('${sentinel}') }`)
+    writeConfig(
+      `async () => { throw new AggregateError([new Error('${sentinel}')], 'provider wrapper') }`,
+      "signal => new Promise(resolve => signal.addEventListener('abort', () => { appendFileSync('probe-aborted', 'x'); resolve() }, { once: true }))",
+    )
     mkdirSync(join(cwd, '.aonida'))
     writeFileSync(join(cwd, '.aonida', 'development.json'), JSON.stringify({
       pid: process.pid, time: Date.now(), phase: 'startup', code: 'MODULE_CYCLE',
@@ -282,12 +292,17 @@ test('doctor reports a sanitized provider failure and recovers after an explicit
     const unavailable = JSON.parse(failed.stdout)
     const startup = unavailable.development.diagnostic
     expect(startup).toMatchObject({ code: 'MODULE_CYCLE', dependencyChain: ['catalog', 'pricing', 'catalog'] })
-    expect(unavailable.checks).toContainEqual(expect.objectContaining({
-      capability: 'storage.media', status: 'unavailable', evidence: 'probed',
+    for (const [capability, status] of [
+      ['storage.default', 'healthy'], ['storage.media', 'healthy'],
+      ['storage.archive', 'unavailable'], ['storage.slow', 'unavailable'],
+    ]) expect(unavailable.checks).toContainEqual(expect.objectContaining({
+      capability, status, evidence: 'probed',
     }))
     expect(unavailable.checks).toContainEqual(expect.objectContaining({
       capability: 'database', status: 'unavailable',
     }))
+    expect(readFileSync(join(cwd, 'probes'), 'utf8')).toBe('d')
+    expect(readFileSync(join(cwd, 'probe-aborted'), 'utf8')).toBe('x')
 
     const text = doctor(false)
     expect(text.status).toBe(1)
@@ -299,16 +314,20 @@ test('doctor reports a sanitized provider failure and recovers after an explicit
       'Owner: catalog', 'Declaration: modules.optional', 'Dependency: catalog → reviews', 'Next: Check provider credentials']) {
       expect(output).toContain(detail)
     }
-    expect(readFileSync(join(cwd, 'probes'), 'utf8')).toBe('xx')
+    expect(readFileSync(join(cwd, 'probes'), 'utf8')).toBe('dd')
 
-    writeConfig('async () => {}')
+    writeConfig('async () => {}', 'async () => {}')
     const repaired = doctor()
     expect(repaired.status).toBe(1)
     expect(repaired.stderr).toBe('')
     expect(repaired.stdout).not.toContain(sentinel)
-    expect(JSON.parse(repaired.stdout).checks).toContainEqual(expect.objectContaining({
-      capability: 'storage.media', status: 'healthy', evidence: 'probed',
-    }))
+    for (const capability of ['storage.default', 'storage.media', 'storage.archive', 'storage.slow']) {
+      expect(JSON.parse(repaired.stdout).checks).toContainEqual(expect.objectContaining({
+        capability, status: 'healthy', evidence: 'probed',
+      }))
+    }
+    expect(readFileSync(join(cwd, 'probes'), 'utf8')).toBe('ddd')
+    expect(readFileSync(join(cwd, 'probe-aborted'), 'utf8')).toBe('xx')
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 35000)
 
