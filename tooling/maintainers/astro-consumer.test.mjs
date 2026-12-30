@@ -53,7 +53,14 @@ test.skipIf(process.env.AONIDA_ASTRO_INSTALLED_CONSUMER !== '1')('packed SDK reb
       ...installedManifest.optionalDependencies,
       ...installedManifest.peerDependencies,
     })
-    expect(runtimeDependencies).not.toContain('next')
+    for (const forbidden of [
+      'next', '@astrojs/node', '@astrojs/cloudflare', '@astrojs/vercel', 'pg', 'postgres', 'postgres-js',
+      'better-sqlite3', 'sqlite3', '@prisma/client', 'drizzle-orm',
+    ]) expect(runtimeDependencies).not.toContain(forbidden)
+    const fixtureManifest = JSON.parse(await readFile(join(project, 'package.json'), 'utf8'))
+    expect(Object.keys(fixtureManifest.dependencies).sort()).toEqual(['astro'])
+    expect(Object.keys(fixtureManifest.devDependencies ?? {})).toEqual([])
+    expect(await readFile(join(project, 'astro.config.mjs'), 'utf8')).toContain("output: 'static'")
     expect(await readFile(join(installedSdk, 'dist/index.js'), 'utf8')).toContain('localizedStaticPaths')
     expect(await readFile(join(installedSdk, 'dist/index.d.ts'), 'utf8')).toContain('localizedStaticPaths')
     run(bun, ['run', 'build'], project)
@@ -80,7 +87,17 @@ test.skipIf(process.env.AONIDA_ASTRO_INSTALLED_CONSUMER !== '1')('packed SDK reb
       return files
     }
     const initial = await output()
+    const assertBrowserIsolation = files => {
+      const browserModules = [...files].flatMap(([path, html]) => {
+        if (!path.endsWith('.html')) return []
+        return [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(([source]) => ({ path, source }))
+      })
+      const browserCode = [...files].filter(([path]) => path.endsWith('.js') || path.endsWith('.mjs'))
+      expect(browserModules).toEqual([])
+      expect(browserCode).toEqual([])
+    }
     expect([...initial.values()].join('')).not.toContain('AONIDA_ASTRO_PRIVATE_CANARY_338')
+    assertBrowserIsolation(initial)
     expect([...initial.keys()].filter(path => path.endsWith('index.html')).sort((a, b) => a.localeCompare(b))).toEqual(expected.map(route).sort((a, b) => a.localeCompare(b)))
     for (const [locale, slug, id, title, description, body] of expected) {
       const html = initial.get(route([locale, slug]))
@@ -89,8 +106,15 @@ test.skipIf(process.env.AONIDA_ASTRO_INSTALLED_CONSUMER !== '1')('packed SDK reb
       expect(html).toMatch(new RegExp(`<meta name="description" content="${description}"`))
       expect(html).toMatch(new RegExp(`<main data-record-id="${id}"`))
       expect(html).toContain(body)
+      expect(html).toContain(`rel="canonical" href="https://example.test/${locale}/${slug}/"`)
+      expect(html).toContain('rel="alternate" hreflang="en"')
+      expect(html).toContain('rel="alternate" hreflang="pl"')
     }
     expect(expected).toHaveLength(6)
+    const initialSitemap = initial.get('sitemap.xml')
+    for (const [locale, slug] of expected)
+      expect(initialSitemap).toContain(`<loc>https://example.test/${locale}/${slug}/</loc>`)
+    expect(initialSitemap.match(/<url>/g)).toHaveLength(6)
 
     run(bun, ['run', 'build'], project)
     const repeated = await output()
@@ -112,6 +136,7 @@ test.skipIf(process.env.AONIDA_ASTRO_INSTALLED_CONSUMER !== '1')('packed SDK reb
     await writeFile(dataFile, JSON.stringify(articles, null, 2) + '\n')
     run(bun, ['run', 'build'], project)
     const changed = await output()
+    assertBrowserIsolation(changed)
     expect([...changed.values()].join('')).not.toContain('AONIDA_ASTRO_PRIVATE_CANARY_338')
     const changedRoutes = [...changed.keys()].filter(path => path.endsWith('index.html')).sort((a, b) => a.localeCompare(b))
     expect(changedRoutes).toEqual([
@@ -121,7 +146,18 @@ test.skipIf(process.env.AONIDA_ASTRO_INSTALLED_CONSUMER !== '1')('packed SDK reb
     expect(changed.has('en/first/index.html')).toBe(false)
     expect(changed.has('pl/drugi/index.html')).toBe(false)
     expect(changed.get('en/renamed/index.html')).toContain('First body text.')
-    for (const path of ['en/second/index.html', 'en/third/index.html', 'pl/pierwszy/index.html', 'pl/trzeci/index.html'])
+    expect(changed.get('en/renamed/index.html')).toContain('rel="canonical" href="https://example.test/en/renamed/"')
+    const changedSitemap = changed.get('sitemap.xml')
+    expect(changedSitemap).not.toContain('/en/first/')
+    expect(changedSitemap).not.toContain('/pl/drugi/')
+    expect(changedSitemap.match(/<url>/g)).toHaveLength(5)
+    for (const path of ['en/renamed/', 'en/second/', 'en/third/', 'pl/pierwszy/', 'pl/trzeci/'])
+      expect(changedSitemap).toContain(`<loc>https://example.test/${path}</loc>`)
+    expect(changed.get('pl/pierwszy/index.html')).toBe(initial.get('pl/pierwszy/index.html').replace('https://example.test/en/first/', 'https://example.test/en/renamed/'))
+    const withdrawnAlternate = '<link rel="alternate" hreflang="pl" href="https://example.test/pl/drugi/">'
+    expect(initial.get('en/second/index.html')).toContain(withdrawnAlternate)
+    expect(changed.get('en/second/index.html')).toBe(initial.get('en/second/index.html').replace(withdrawnAlternate, ''))
+    for (const path of ['en/third/index.html', 'pl/trzeci/index.html'])
       expect(changed.get(path)).toBe(initial.get(path))
   } finally {
     await rm(temporary, { recursive: true, force: true })
