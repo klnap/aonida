@@ -35,7 +35,7 @@ function snapshot(paths) {
     .update(index)
     .update(process.version)
     .update(bun ?? 'missing')
-  for (const path of [...inputs].filter(Boolean).sort()) {
+  for (const path of [...inputs].filter(Boolean).sort((a, b) => a < b ? -1 : a > b ? 1 : 0)) {
     const file = resolve(root, path)
     for (let parent = dirname(file); parent !== root; parent = dirname(parent)) {
       if (
@@ -67,7 +67,7 @@ export function spawnCheck({ args, serviceProfile }, options = {}) {
 function describe({ args, reason, serviceProfile }) {
   const id =
     args[0] === 'bun'
-      ? args[2]
+      ? args[2] === '--filter' ? args[4] : args[2]
       : args[0] === 'node'
         ? args[1].includes('architecture')
           ? 'architecture'
@@ -124,13 +124,13 @@ export function evidence({ paths, base, explicit, planOnly, checks, previous }) 
   const initial = snapshot(paths)
   const records = checks.map(describe)
   const unverified = ['transitive-effects', 'hosted-pr', 'integrated-main']
-  const tests = checks.find((check) => check.args[1] === 'test')
-  if (paths.length && !tests) unverified.push('affected-tests')
+  const tests = checks.filter((_, index) => records[index].id === 'test').flatMap(({ args }) => args)
+  if (paths.length && !tests.length) unverified.push('affected-tests')
   if (
     paths.some(
       (path) =>
         /\.[cm]?[jt]sx?$/.test(path) &&
-        !tests?.args.some(
+        !tests.some(
           (arg) =>
             arg === path ||
             arg.startsWith(path.replace(/\.[^.]+$/, '.') + 'test.') ||

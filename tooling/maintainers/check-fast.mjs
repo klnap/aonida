@@ -1,9 +1,10 @@
 import { evidence, spawnCheck } from './fast-evidence.mjs'
 import { guidanceInput } from './instructions.mjs'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { isAbsolute, resolve, sep } from 'node:path'
 import { directImporters } from './fast-types.mjs'
+import { discoverable, reviewChange, services, suite, testPath } from './test-ownership.mjs'
 
 const architectureRoots = [
   'packages/aonida/src',
@@ -30,7 +31,6 @@ const toolingFiles = new Set(
   JSON.parse(readFileSync(resolve(rootPath, 'package.json'), 'utf8'))
     .scripts['check:tooling'].split(' ').slice(2),
 )
-const testPath = (path) => /(?:^|\/)[^/]+\.(?:test|spec)\.(?:[cm]?[jt]sx?)$/.test(path)
 const sourcePath = (path) => /\.(?:[cm]?[jt]sx?)$/.test(path) && !testPath(path)
 const quote = (arg) => JSON.stringify(arg)
 const display = (args) => args.map(quote).join(' ')
@@ -71,7 +71,7 @@ export function planChecks(
   paths = validatePaths(paths)
   if (!paths.length) return []
   const checks = []
-  const add = (args, reason) => checks.push({ args, reason })
+  const add = (args, reason, serviceProfile) => checks.push(serviceProfile ? { args, reason, serviceProfile } : { args, reason })
   const changedPaths = new Set(paths)
   const isCurrent = (path) =>
     changedPaths.has(path)
@@ -94,6 +94,13 @@ export function planChecks(
     add(['node_modules/.bin/vp', 'lint', ...lintFiles], 'changed source and test lint')
 
   const tests = new Set(currentPaths.filter(testPath))
+  for (const path of paths) {
+    const snapshot = path.match(/^(.*\/)__snapshots__\/([^/]+)\.snap$/)
+    if (snapshot) {
+      const owner = snapshot[1] + snapshot[2]
+      if (testPath(owner) && isCurrent(owner)) tests.add(owner)
+    }
+  }
   if (changedPaths.has('package.json') || changedPaths.has('apps/playground/package.json'))
     tests.add('tooling/maintainers/verification.test.mjs')
   if (changedPaths.has('package.json') || changedPaths.has('.github/workflows/quality.yml'))
@@ -101,10 +108,10 @@ export function planChecks(
   if (changedPaths.has('package.json')) tests.add('tooling/maintainers/email-preview-selection.test.mjs')
   for (const path of sources) {
     for (const kind of ['test', 'spec']) {
-      const sibling = ['.ts', '.tsx', '.mjs', '.mts', '.cts', '.js', '.jsx']
+      const siblings = ['.ts', '.tsx', '.mjs', '.cjs', '.js']
         .map((extension) => path.replace(/\.[^.]+$/, `.${kind}${extension}`))
-        .find((candidate) => existsSync(resolve(rootPath, candidate)))
-      if (sibling) tests.add(sibling)
+        .filter(isCurrent)
+      for (const sibling of siblings) tests.add(sibling)
     }
   }
   for (const path of importPaths.filter(testPath)) tests.add(path)
@@ -122,22 +129,34 @@ export function planChecks(
   }
   const checkGuidance = paths.some(guidanceInput)
   if (checkGuidance) tests.delete('tooling/maintainers/instructions.test.mjs')
+  const cloudflare = [...tests].filter((path) => suite(path) === '@aonida/cloudflare-upload test')
+  if (cloudflare.length || changedPaths.has('packages/providers/upload/cloudflare/test/setup.ts')) {
+    add(['bun', 'run', '--filter', '@aonida/cloudflare-upload', 'test'], 'Cloudflare worker tests')
+    for (const path of cloudflare) tests.delete(path)
+  }
   const testFiles = [...tests].sort((left, right) => left.localeCompare(right))
+  for (const path of testFiles) {
+    if (!discoverable(path)) throw Error(`Outside vite.config.ts test discovery: ${path}`)
+  }
   if (testFiles.length) {
-    const sourceTests = testFiles.some(
+    const profiles = new Set(testFiles.map(services))
+    const profile = ['cache', 'redis', 'postgres'].find((name) => profiles.has(name))
+    const sourceTests = profile === 'cache' || testFiles.some(
       (path) => path.startsWith('packages/aonida/src/') || path.startsWith('packages/modules/'),
     )
     add(
       [
         'node_modules/.bin/vp',
         'test',
-        '--maxWorkers=2',
+        profile ? '--maxWorkers=1' : '--maxWorkers=2',
+        ...(profile === 'cache' ? ['--testTimeout=30000'] : []),
         ...(sourceTests ? ['--config', 'coverage.config.ts'] : []),
         ...testFiles,
       ],
-      openApiChanged
+      profile ? `affected tests requiring ${profile}` : openApiChanged
         ? 'Management OpenAPI snapshot and affected tests'
         : 'changed and affected tests',
+      profile,
     )
   }
 
@@ -166,6 +185,7 @@ export function planChecks(
       'tsconfig.architecture.json',
       '.dependency-cruiser.cjs',
       '.dependency-cruiser-runtime.cjs',
+      'tooling/maintainers/native-imports.json',
     ].includes(path),
   )
   const architecturePaths =
@@ -208,30 +228,11 @@ export function checksForPaths(paths, dependencyChange = paths.some(dependencyMa
   const existingFiles = new Set(paths.filter((path) => existsSync(resolve(rootPath, path))))
   const sourcePaths = paths.filter((path) => sourcePath(path) && existingFiles.has(path))
   const importers = sourcePaths.length ? directImporters(sourcePaths) : []
-  const checks = planChecks(paths, {
+  return planChecks(paths, {
     dependencyChange,
     existingFiles,
     importers,
   })
-  // Focused tests run outside the package scripts that set the profile.
-  const focused = checks.find(({ args }) => args[1] === 'test')
-  if (!focused) return checks
-  const files = focused.args
-  if (files.some((path) => path.startsWith('packages/aonida/postgres-test/')))
-    focused.serviceProfile = 'cache'
-  else if (
-    files.some(
-      (path) =>
-        path.startsWith('tests/integration/') ||
-        (path.startsWith('packages/providers/jobs/bullmq/') && path.includes('.integration.')),
-    )
-  )
-    focused.serviceProfile = 'redis'
-  else if (
-    files.some((path) => path.startsWith('tests/migrations/') || path.includes('.integration.'))
-  )
-    focused.serviceProfile = 'postgres'
-  return checks
 }
 
 function run(check) {
@@ -278,6 +279,24 @@ export function main(argv = process.argv.slice(2)) {
   console.log(
     `check:fast: ${paths.length} changed path(s)${explicitPaths.length ? ' (explicit)' : ' against origin/main'}`,
   )
+  if (base) {
+    const ancestor = git(['merge-base', base.trim(), 'HEAD']).trim()
+    const tracked = new Set(pathsFrom(git(['ls-tree', '-r', '--name-only', '-z', ancestor])))
+    for (const path of paths) {
+      if (!sourcePath(path) && !testPath(path) && path !== 'tooling/maintainers/native-imports.json') continue
+      if (!existsSync(resolve(rootPath, path))) {
+        if (testPath(path)) console.warn(`${path}: review removed or moved cases with test-ownership.mjs`)
+        continue
+      }
+      const file = resolve(rootPath, path)
+      if (!lstatSync(file).isFile() || realpathSync(file) !== file) continue
+      const previous = tracked.has(path) ? git(['show', `${ancestor}:${path}`]) : ''
+      const review = reviewChange(path, readFileSync(resolve(rootPath, path), 'utf8'), previous)
+      if (!review) continue
+      if (testPath(path)) console.log(`${path} (${review.owner}, ${review.category}): ${review.suite ?? 'review runner selection'}; requires: ${review.requires.join(', ')}; services: ${review.services ?? 'none'}`)
+      for (const reason of review.reasons) console.warn(`${path} (${review.owner}): ${reason}`)
+    }
+  }
   if (!checks.length)
     console.log('No automatic checks selected. Review the affected contracts manually.')
   for (const check of checks) {
