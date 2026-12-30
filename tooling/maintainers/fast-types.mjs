@@ -86,8 +86,6 @@ export function checkFiles(files) {
   const groups = Map.groupBy(inputs, (file) => {
     if (file === registered) return 'registered'
     if (file.startsWith(workflows)) return 'built'
-    if (file.startsWith(resolve(root, 'packages/create-aonida/starter') + '/') ||
-        file.startsWith(resolve(root, 'tooling/maintainers/fixtures/loans') + '/')) return 'consumer'
     return 'source'
   })
   return [...groups].flatMap(([kind, group]) => checkProgram(group, kind))
@@ -96,8 +94,6 @@ export function checkFiles(files) {
 function checkProgram(inputs, kind) {
   const parsed = project([...inputs, declaration])
   if (kind === 'built') parsed.options.paths = {}
-  // Uninstalled consumer fixtures share the framework's Zod peer during source checks.
-  if (kind === 'consumer') parsed.options.paths.zod = ['./packages/aonida/node_modules/zod']
   const program = ts.createProgram(parsed.fileNames, parsed.options)
   const diagnostics = [
     ...parsed.errors,
