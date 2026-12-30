@@ -23,7 +23,7 @@ test('reports the supported-range failure when only the offset overflows', () =>
   expect(() => validatePage(Number.MAX_SAFE_INTEGER, 2)).toThrow('pagination offset exceeds the supported range')
 })
 
-import { compileSort, validateFindInput, validateStoredPredicate } from './query.js'
+import { compileReadWhere, compileSort, validateFindInput, validateStoredPredicate } from './query.js'
 import type { CompiledModel } from 'aonida/models/schema'
 
 const model: CompiledModel = {
@@ -86,4 +86,25 @@ test('rejects empty or malformed stored predicates instead of treating them as m
   expect(() => validateStoredPredicate(model, { or: [{}] })).toThrow('cannot be empty')
   expect(() => validateStoredPredicate(model, { model: 'authors', where: { name: { eq: 'A' } } }))
     .toThrow('where.model must contain operator conditions')
+})
+
+test('stored system ID predicates require valid document IDs through relations and negation', () => {
+  const related: CompiledModel = { ...model, fields: [{ ...model.fields[0]!, name: 'name', path: 'name' }] }
+  const owner: CompiledModel = {
+    ...model,
+    id: 'articles',
+    fields: [{ name: 'authors', path: 'authors', type: 'relationship', dataType: 'relationship',
+      relationTo: 'authors', hasMany: true, localized: false, required: false, unique: false, trackChanges: true }],
+  }
+  const resolve = () => ({ model: related, visibility: { stage: 'draft' as const } })
+  const valid = 'authors_01h455vb4pex5vsknk084sn02q'
+
+  expect(validateStoredPredicate(owner, { authors: { some: { id: { eq: valid } } } }, resolve)).toBeDefined()
+  expect(() => validateStoredPredicate(owner, { authors: { some: { id: { eq: 'invalid' } } } }, resolve))
+    .toThrow('where.authors.some.id.eq must use valid document IDs')
+  expect(() => validateStoredPredicate(owner, { not: { authors: { some: { id: { in: [valid, 'invalid'] } } } } }, resolve))
+    .toThrow('where.not.authors.some.id.in must use valid document IDs')
+  expect(() => validateStoredPredicate(owner, { authors: { some: { not: { id: { ne: 'invalid' } } } } }, resolve))
+    .toThrow('where.authors.some.not.id.ne must use valid document IDs')
+  expect(() => compileReadWhere(owner, { authors: { some: { id: { eq: 'invalid' } } } }, undefined, resolve)).not.toThrow()
 })
