@@ -42,6 +42,19 @@ describe('public model contract comparison', () => {
     expect(renderPublicContractReport(same)).toContain('Authorization, storage and downstream consumers are unassessed')
   })
 
+  test('lists field capabilities when a model becomes public', () => {
+    const unavailable = createPublicContractBaseline({ project: 'example-app', frameworkVersion: '1.2.3',
+      model: 'articles', schema: { locales: [], cursor: false, models: [] } })
+    const report = comparePublicContracts(unavailable, baseline())
+    expect(report.changes).toEqual([
+      { change: 'exposure', path: 'articles', operation: 'model', reason: 'The model is newly available in the public query projection.', nextStep: 'Review whether the model should be exposed publicly.' },
+      { change: 'exposure', path: 'title', operation: 'filter', reason: 'The contains filter is newly available in the public query projection.', nextStep: 'Review whether this filter capability should be exposed publicly.' },
+      { change: 'exposure', path: 'title', operation: 'filter', reason: 'The equals filter is newly available in the public query projection.', nextStep: 'Review whether this filter capability should be exposed publicly.' },
+      { change: 'exposure', path: 'title', operation: 'selection', reason: 'A field is newly present in the public query projection.', nextStep: 'Review whether this field should be exposed publicly.' },
+      { change: 'exposure', path: 'title', operation: 'sort', reason: 'The field is newly available for sorting in the public query projection.', nextStep: 'Review whether this sorting capability should be exposed publicly.' },
+    ])
+  })
+
   test('reports a removed public model without inferring field level impact', () => {
     const report = comparePublicContracts(baseline(), createPublicContractBaseline({ project: 'example-app', frameworkVersion: '1.2.3',
       model: 'articles', schema: { locales: [], cursor: false, models: [] } }))

@@ -157,8 +157,15 @@ export function comparePublicContracts(baselineInput: unknown, candidate: Public
     if (old.sortable && !current.sortable) changes.push({ change: 'breaking', path: old.path, operation: 'sort', reason: 'The field can no longer be used for sorting.', nextStep: 'Restore sorting or update affected queries.' })
     if (!old.sortable && current.sortable) changes.push({ change: 'additive', path: old.path, operation: 'sort', reason: 'The field is newly available for sorting.', nextStep: 'No action required for existing consumers.' })
   }
-  for (const current of candidate.modelAvailable && baselineInput.modelAvailable ? candidate.capabilities : []) if (!before.has(current.path)) {
-    changes.push({ change: 'exposure', path: current.path, operation: 'selection', reason: 'A field is newly present in the public query projection.', nextStep: 'Review whether this field should be exposed publicly.' })
+  for (const field of candidate.capabilities) {
+    if (before.has(field.path)) continue
+    changes.push({ change: 'exposure', path: field.path, operation: 'selection', reason: 'A field is newly present in the public query projection.', nextStep: 'Review whether this field should be exposed publicly.' })
+    for (const operator of field.filters) {
+      changes.push({ change: 'exposure', path: field.path, operation: 'filter', reason: `The ${operator} filter is newly available in the public query projection.`, nextStep: 'Review whether this filter capability should be exposed publicly.' })
+    }
+    if (field.sortable) {
+      changes.push({ change: 'exposure', path: field.path, operation: 'sort', reason: 'The field is newly available for sorting in the public query projection.', nextStep: 'Review whether this sorting capability should be exposed publicly.' })
+    }
   }
   changes.sort((left, right) => left.path.localeCompare(right.path) || left.operation.localeCompare(right.operation) || left.change.localeCompare(right.change))
   return { status: changes.length ? 'changes' : 'unchanged', baseline: { project: baselineInput.project, frameworkVersion: baselineInput.frameworkVersion },
