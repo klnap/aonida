@@ -79,3 +79,10 @@ test('a Redis startup failure still stops PostgreSQL', async () => {
   await expect(setup()).rejects.toThrow('Redis unavailable')
   expect(stop).toHaveBeenCalledTimes(1)
 })
+
+test('a missing container runtime explains the Docker prerequisite', async () => {
+  vi.stubEnv('AONIDA_TEST_SERVICES', 'postgres')
+  const cause = new Error('Could not find a working container runtime strategy')
+  vi.spyOn(PostgreSqlContainer.prototype, 'start').mockRejectedValue(cause)
+  await expect(setup()).rejects.toMatchObject({ cause, message: expect.stringContaining('docker info') })
+})

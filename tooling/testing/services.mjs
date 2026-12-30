@@ -56,6 +56,9 @@ export default async function setup() {
     return () => resources.disposeAsync()
   } catch (error) {
     await resources.disposeAsync()
+    if (error?.message === 'Could not find a working container runtime strategy') {
+      throw new Error('Service tests require local Docker. Start Docker and verify docker info in the test environment.', { cause: error })
+    }
     throw error
   }
 }
