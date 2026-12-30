@@ -252,7 +252,7 @@ test('password enrollment, change and recovery share the local screen while lega
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const origin = 'https://editor.example.test'
-    const blocked = crypto.randomUUID()
+    const blocked = '1'.repeat(15)
     const additional = crypto.randomUUID()
     const email = 'account@example.test'
     let html = ''
@@ -264,7 +264,7 @@ test('password enrollment, change and recovery share the local screen while lega
       databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: true,
       secret: crypto.randomUUID(), logger: () => {}, email: createAuthenticationEmailService(delivery),
       legacyPasswordUntil: new Date(Date.now() + 600_000).toISOString(),
-      blockedPasswordSha256: [blocked, additional].map(value => createHash('sha256').update(value).digest('hex')),
+      blockedPasswordSha256: [additional].map(value => createHash('sha256').update(value).digest('hex')),
     })
     const post = (path: string, body: object, cookie = '') => auth.handle(new Request(origin + '/api/auth/' + path, {
       method: 'POST', headers: { origin, cookie, 'content-type': 'application/json' }, body: JSON.stringify(body),
