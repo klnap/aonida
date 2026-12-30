@@ -374,6 +374,10 @@ createClient({})
       join(cwd, 'module-contracts.mts'),
       await readFile('packages/aonida/consumer-test/modules.type-test.ts'),
     )
+    await writeFile(
+      join(cwd, 'testing-contracts.mts'),
+      await readFile('packages/aonida/consumer-test/testing.type-test.ts'),
+    )
     const guide = await readFile(join(docs, 'interfaces.md'), 'utf8')
     const query = guide.match(/```ts\r?\n(import \{ createClient \}[^]*?)\r?\n```/)?.[1]
     assert.ok(query)
@@ -434,6 +438,7 @@ createClient({})
           'app.config.ts',
           'query.mts',
           'testing.mts',
+          'testing-contracts.mts',
           'cache.mts',
           'framework.mts',
           'starter/app.config.ts',

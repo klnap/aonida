@@ -1,3 +1,5 @@
+import { bindMutation } from '../api/facades.js'
+import { operationSchema } from './form.js'
 import { createElement as h } from 'react'
 import { renderToStaticMarkup as render } from 'react-dom/server'
 import { expect, test } from 'vite-plus/test'
@@ -37,15 +39,35 @@ test('tabs retain inactive fields and expose tab controls', () => {
   expect(result).toContain('Two')
 })
 
-test('operation editors consume the generated descriptor after separating the hook', async () => {
-  const { bindMutation } = await import('../api/facades.js')
-  const { operationSchema } = await import('./form.js')
+test('operation editors consume the generated descriptor after separating the hook', () => {
   const { use, ...operation } = bindMutation({ name: 'loans.extend', idempotent: false, fields: [
     { name: 'reason', type: 'string', required: true },
     { name: 'approved', type: 'boolean', required: false },
     { name: 'version', type: 'number', required: true },
+    { name: 'delivery', type: 'string', required: true, choices: ['courier', 'collection'] },
   ] })
   expect(use).toBeTypeOf('function')
   expect(operationSchema(operation).fields.map(field => [field.type, field.required]))
-    .toEqual([['text', true], ['checkbox', false], ['number', true]])
+    .toEqual([['text', true], ['checkbox', false], ['number', true], ['select', true]])
+  expect(operationSchema(operation).fields[3]).toMatchObject({
+    path: 'delivery', dataType: 'string',
+    options: [{ label: 'courier', value: 'courier' }, { label: 'collection', value: 'collection' }],
+  })
+})
+
+test('operation groups retain nested inputs and shipment constraints', () => {
+  const operation = bindMutation({ name: 'orders.dispatch', idempotent: true, fields: [
+    { name: 'packages', type: 'number', required: true, min: 1, max: 100, step: 1 },
+    { name: 'date', type: 'string', required: true, format: 'date' },
+    { name: 'carrier', type: 'object', required: true, fields: [
+      { name: 'reference', type: 'string', required: true, minLength: 4, maxLength: 32 },
+    ] },
+  ] })
+  expect(operationSchema(operation).fields).toMatchObject([
+    { name: 'packages', type: 'number', min: 1, max: 100, step: 1 },
+    { name: 'date', type: 'date', dataType: 'string' },
+    { name: 'carrier', type: 'group', fields: [
+      { name: 'reference', path: 'reference', type: 'text', minLength: 4, maxLength: 32 },
+    ] },
+  ])
 })

@@ -1,0 +1,9 @@
+{
+  "name": "@fixture/catalog",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./index.js",
+  "files": ["index.js", "migrations"],
+  "peerDependencies": { "aonida": "0.1.0", "zod": "^4" }
+}
