@@ -1,0 +1,17 @@
+packages
+scripts
+docs/aonida
+docs/third-party
+skills/aonida
+apps/playground
+.github
+tooling/maintainers
+**/project.json
+package.json
+bun.lock
+bunfig.toml
+tsconfig*.json
+vite.config.ts
+nx.json
+:(exclude,glob)packages/aonida/postgres-test/*.test.ts
+:(exclude,glob)packages/aonida/postgres-test/*.test.mjs
