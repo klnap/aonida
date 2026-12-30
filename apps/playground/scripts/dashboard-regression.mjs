@@ -37,10 +37,10 @@ const pickPerspective = async name => {
   }
 }
 const saved = () => page.getByRole('status').filter({ hasText: /^Saved$/ }).waitFor()
-const request = (path, method = 'GET', body) => page.evaluate(async ({ path, method, body }) => {
-  const response = await fetch(path, { method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) })
+const request = (path, method = 'GET', body) => page.evaluate(async ({ path, method, body, origin }) => {
+  const response = await fetch(new URL(path, origin), { method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) })
   return { status: response.status, data: await response.json() }
-}, { path, method, body })
+}, { path, method, body, origin })
 const patchResponse = ok => page.waitForResponse(response => response.url().includes(endpoint) && response.request().method() === 'PATCH' && response.ok() === ok)
 const read = async (locale = 'pl', stage = 'draft') => (await request(`${endpoint}?locale=${locale}&stage=${stage}`)).data.document
 const waitForTitle = async value => {
@@ -133,6 +133,7 @@ async function contrast(locator) {
 }
 
 try {
+  await open()
   const tagName = `browser-undo-${Date.now()}`
   const tagEndpoint = '/api/admin/management/v1/tags'
   const createdTag = await request(tagEndpoint, 'POST', { action: 'create', name: tagName, color: '#2563eb' })
@@ -140,7 +141,6 @@ try {
   const tagId = createdTag.data.tags[0]?.id
   assert(tagId, 'The management API should return the created tag.')
   undoTestTagId = tagId
-  await open()
   await button('Resource tags').click()
   const tagDialog = page.getByRole('dialog', { name: 'Resource tags', exact: true })
   await tagDialog.getByText(tagName, { exact: true }).locator('..').getByRole('checkbox').check()
