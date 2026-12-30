@@ -17,6 +17,10 @@ test('same-version archives replace the installed implementation and detect corr
     }
     const a = await fixture('example-host', 'previous')
     const b = await fixture('example-host', 'candidate')
+    const source = join(root, 'candidate')
+    await writeFile(join(source, 'package.json'), JSON.stringify({ name: b.name, version: b.version, main: 'value.js' }))
+    const redirected = await pack(source, join(root, 'redirected.tgz'))
+    expect(redirected.contentDigest).not.toBe(b.contentDigest)
     const module = await fixture('example-module', 'stable')
     const consumer = join(root, 'consumer')
     await mkdir(consumer)

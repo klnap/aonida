@@ -24,9 +24,9 @@ export async function pack(directory, file) {
   command(directory, 'tar', ['-xf', file, '-C', extracted])
   const contents = join(extracted, 'package')
   const files = (await readdir(contents, { recursive: true, withFileTypes: true }))
-    .filter(entry => entry.isFile() && entry.name !== 'package.json')
+    .filter(entry => entry.isFile())
     .map(entry => join(entry.parentPath, entry.name).slice(contents.length + 1)).sort()
-  assert.ok(files.length, 'Empty packed artifact')
+  assert.ok(files.some(file => file !== 'package.json' && !file.endsWith(sep + 'package.json')), 'Empty packed artifact')
   return { name: manifest.name, version: manifest.version, file, sha256: digest(await readFile(file)),
     files, contentDigest: await installedDigest(contents, files) }
 }
