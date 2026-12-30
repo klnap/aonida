@@ -263,6 +263,7 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
   const acceptedDeliveries = []
   const externalEffectLedger = []
   const jobSink = []
+  const emailMessages = []
   let dispatchPhase = 'source'
   const safeJob = Job({
     name: 'recovery.safe',
@@ -280,7 +281,11 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
     models,
     modules: [{ name: 'recovery', jobs: [safeJob] }],
     database: { url, migrations: playgroundMigrations },
-    providers: { storage: { default: localStorage({ directory: sourceStorage }) } },
+    providers: {
+      storage: { default: localStorage({ directory: sourceStorage }) },
+      email: { name: 'recovery-capture', delivers: true, defaultFrom: 'recovery@example.test',
+        async send(message) { emailMessages.push(message); return { accepted: true } } },
+    },
     media: { serverProcessor: {
       identity: 'paired-recovery-png-processor-v1',
       async process(source) { return source },
@@ -306,7 +311,7 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
         return { status: results.every(result => result.status === 'accepted') ? 'accepted' : 'partial', results }
       } },
     } },
-    authentication: { baseURL, secret },
+    authentication: { baseURL, secret, emailOtp: true },
   })
   let sourceCreated = false
   let sourceHost
@@ -333,6 +338,10 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
     const signIn = (host, identity = credentials) => host.authentication.handle(new Request(baseURL + '/api/auth/sign-in/email', {
       method: 'POST', headers: { origin: baseURL, 'content-type': 'application/json' },
       body: JSON.stringify(identity),
+    }), '127.0.0.1')
+    const requestEmailCode = host => host.authentication.handle(new Request(baseURL + '/api/auth/email-otp/send-verification-otp', {
+      method: 'POST', headers: { origin: baseURL, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: editorCredentials.email, type: 'sign-in' }),
     }), '127.0.0.1')
     const signedIn = await signIn(sourceHost)
     const cookie = signedIn.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
@@ -418,6 +427,24 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
       expect(versionKey).toMatch(/^[a-f0-9]{64}$/)
       const expectedSchema = await schemaSignature(source, 'public')
       const expectedMigrations = (await source.query('SELECT name FROM public.mikro_orm_migrations ORDER BY id')).rows.map(row => row.name)
+    const challengeResponse = await requestEmailCode(sourceHost)
+    expect(challengeResponse.status).toBe(200)
+    const challengeCookie = challengeResponse.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+    const challengeCode = />([0-9]{8})</.exec(emailMessages.at(-1)?.html ?? '')?.[1]
+    expect(challengeCode).toBeTruthy()
+    const [outstandingChallenge] = (await source.query(`SELECT id, "expiresAt" FROM public.verification
+      WHERE identifier = $1`, ['mailbox:' + editorId])).rows
+    expect(outstandingChallenge?.id).toBeTruthy()
+    // Keep a future expiry so recovery proves deliberate retirement, not natural timeout.
+    await source.query(`UPDATE public.verification SET "expiresAt" = clock_timestamp() + interval '1 hour' WHERE id = $1`, [outstandingChallenge.id])
+    const challengeDecisionPath = join(scratch, 'outstanding-challenge.json')
+    const challengeDecision = {
+      installation: sourceName,
+      snapshot: { id: story.id, version: draftPl.version },
+      userId: editorId,
+      challengeId: outstandingChallenge.id,
+      expiresAfterRecoveryPoint: true,
+    }
       const grant = {
         name: 'Recovery integration', kind: 'secret', expiresInDays: 1,
         permissions: ['content:read', 'content:draft', 'documents:read'],
@@ -468,6 +495,7 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
               retainedRoleId: retainedRole.id,
               expectedPermissions: expectedTeamPermissions,
             }), { flag: 'wx', mode: 0o600 })
+            await writeFile(challengeDecisionPath, JSON.stringify(challengeDecision), { flag: 'wx', mode: 0o600 })
             await writeFile(revocations, JSON.stringify(decision), { flag: 'wx', mode: 0o600 })
             dispatchPhase = 'source'
             const delivered = await sourceHost.app.processOutbox({ limit: 10 })
@@ -496,7 +524,10 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
             const actualSchema = await schemaSignature(targetPool, 'public')
             assertRecoveryPoint({ expectedSchema, actualSchema, expectedMigrations,
               actualMigrations, expectedStorage: restored.manifest, actualStorage: await storageManifest(restored.storageDirectory) })
-            const targetConfig = { ...hostConfig(restored.databaseUrl), providers: { storage: { default: localStorage({ directory: restored.storageDirectory }) } } }
+            const baseConfig = hostConfig(restored.databaseUrl)
+            const targetConfig = { ...baseConfig, providers: {
+              ...baseConfig.providers, storage: { default: localStorage({ directory: restored.storageDirectory }) },
+            } }
             restoredHost = await createAppHost(targetConfig, { root: aonidaRepositoryRoot, production: false })
             // No listener is exposed until the external revocation ledger has been replayed.
             expect(await restoredHost.authentication.listUserSessions(userId)).toHaveLength(1)
@@ -520,6 +551,31 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
               expectedPermissions: expectedTeamPermissions,
             })
             const restoredAccessManagement = restoredHost.services.accessManagement
+            const challengeDecisionObserved = JSON.parse(await readFile(challengeDecisionPath, 'utf8'))
+            expect(challengeDecisionObserved).toEqual(challengeDecision)
+            const restoredChallenge = (await targetPool.query(`SELECT id, "expiresAt" > clock_timestamp() AS live
+              FROM public.verification WHERE id = $1 AND identifier = $2`, [challengeDecisionObserved.challengeId, 'mailbox:' + challengeDecisionObserved.userId])).rows
+            expect(restoredChallenge).toEqual([{ id: outstandingChallenge.id, live: true }])
+            // Operator retirement uses the externally recorded row identity and confirms it was still live.
+            const retiredChallenge = await targetPool.query(`DELETE FROM public.verification
+              WHERE id = $1 AND identifier = $2 AND "expiresAt" > clock_timestamp() RETURNING id`,
+            [challengeDecisionObserved.challengeId, 'mailbox:' + challengeDecisionObserved.userId])
+            expect(retiredChallenge.rows).toEqual([{ id: outstandingChallenge.id }])
+            const staleCode = await restoredHost.authentication.handle(new Request(baseURL + '/api/auth/sign-in/email-otp', {
+              method: 'POST', headers: { origin: baseURL, cookie: challengeCookie, 'content-type': 'application/json' },
+              body: JSON.stringify({ email: editorCredentials.email, otp: challengeCode }),
+            }), '127.0.0.1')
+            expect(staleCode.status).toBe(400)
+            const deliveryCountBeforeFreshChallenge = emailMessages.length
+            const freshChallenge = await requestEmailCode(restoredHost)
+            expect(freshChallenge.status).toBe(200)
+            expect(emailMessages.length).toBe(deliveryCountBeforeFreshChallenge + 1)
+            expect(/>([0-9]{8})</.test(emailMessages.at(-1)?.html ?? '')).toBe(true)
+            const freshChallengeRows = (await targetPool.query(`SELECT id, "expiresAt" > clock_timestamp() AS live FROM public.verification
+              WHERE identifier = $1`, ['mailbox:' + editorId])).rows
+            expect(freshChallengeRows).toHaveLength(1)
+            expect(freshChallengeRows[0]).toMatchObject({ live: true })
+            expect(freshChallengeRows[0].id).not.toBe(retiredChallenge.rows[0].id)
             expect((await restoredAccessManagement.resolveUser(editorId))?.permissions).toContain('field.story.title:write')
             for (let attempt = 0; attempt < 2; attempt++)
               await restoredAccessManagement.assignRoles({ userId: accessDecision.userId, roleIds: [], actorId: userId })
