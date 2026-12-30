@@ -712,6 +712,21 @@ test('locale omission preserves published and draft translations and a stale exc
     expect((await plan(change)).blockers).toContainEqual(expect.objectContaining({ code: 'LOCALE_IN_USE' }))
     expect(await current()).toEqual(initial)
     expect(await snapshot()).toEqual(saved)
+
+    const policy = {
+      version: 1,
+      localization: { locales: [{ code: 'pl', label: 'Polish' }] },
+      models: { categories: { locales: { mode: 'selected', locales: ['en', 'pl'] } } },
+    }
+    const inclusivePolicy = await plan(policy)
+    expect(inclusivePolicy.eligible).toBe(true)
+    expect((await request('configuration/apply', 'POST', { plan: inclusivePolicy })).result.status).toBe('applied')
+    expect((await current()).models.categories.locales).toEqual({ mode: 'selected', locales: ['en', 'pl'] })
+    expect(await snapshot()).toEqual(saved)
+    const repeated = await plan(policy)
+    expect(repeated).toMatchObject({ eligible: true, changesRequired: false, changes: [] })
+    expect((await request('configuration/apply', 'POST', { plan: repeated })).result.status).toBe('no-op')
+    expect(await snapshot()).toEqual(saved)
   }), 60000)
 
 test('locale plan rechecks concurrent registry and publication changes atomically', () =>
