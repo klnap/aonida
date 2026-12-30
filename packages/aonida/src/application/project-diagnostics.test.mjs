@@ -117,6 +117,29 @@ test('managed project instructions retain owner content and reject ambiguous rep
     }
   }))
 
+test('development status filters source positions on write and read', () =>
+  inProject(async root => {
+    const { developmentStatus, recordDevelopment } = await import('./development-status.js')
+    const path = join(root, '.aonida', 'development.json')
+    const location = { file: 'src/app.config.ts', line: 12, column: 3 }
+    const attempt = { phase: 'configuration', code: 'SOURCE_SYNTAX_ERROR' }
+    await recordDevelopment({ ...attempt, diagnostic: { location: { ...location, text: 'secret-sentinel' } } }, root)
+    expect((await developmentStatus(root)).diagnostic.location).toEqual(location)
+    const saved = await readFile(path, 'utf8')
+    expect(saved).not.toContain('secret-sentinel')
+    for (const invalid of [
+      ...['/home/private.ts', 'C:\\private.ts', '../private.ts', 'src/../private.ts', '.aonida/private.ts',
+        'src/node_modules/private.ts', 'config.ts?token=private', 'private.env', 'x'.repeat(241) + '.ts', 42]
+        .map(file => ({ ...location, file })),
+      { ...location, line: 0 }, { ...location, column: 1.5 }, null,
+    ]) {
+      await recordDevelopment({ ...attempt, diagnostic: { location: invalid } }, root)
+      expect(JSON.parse(await readFile(path, 'utf8'))).not.toHaveProperty('location')
+      await writeFile(path, JSON.stringify({ ...JSON.parse(saved), location: invalid }))
+      expect((await developmentStatus(root)).diagnostic).not.toHaveProperty('location')
+    }
+  }))
+
 test('development recovery distinguishes a resolved restart from stale or untrusted status files', () =>
   inProject(async (root) => {
     const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root)
