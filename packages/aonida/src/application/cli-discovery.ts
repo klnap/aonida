@@ -26,7 +26,8 @@ export const frameworkCommands = [
   'docs search <term>  Search installed guidance.',
   'docs route "<task>" [paths...] [--expand=id]  Route application work offline.',
   'examples search <term>  Search public examples.',
-  'app:info            Inspect configured models, modules, and provider capabilities.',
+  'app:info            Inspect declarations and providers. Use --only modules --json for registration.',
+  'app:contract <model> [--baseline file]  Snapshot or compare public query capabilities offline.',
   'model:create <name> [--apply revision]  Preview or create a model.',
   'module:create <name> [--move model] [--apply revision]  Preview or create a module.',
   'seed [--list] | seed <name> --plan [--seed integer]  List or preview local fixture scenarios without writing.',
@@ -56,7 +57,7 @@ export const frameworkCommands = [
 export const frameworkJsonCommands = new Set([
   'capabilities', 'components', 'docs', 'examples', 'commands', 'seed', 'model:create', 'module:create',
   'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit',
-  'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status',
+  'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'app:contract', 'references:reindex', 'search:status',
   'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover',
   'outbox:process', 'jobs:process',
 ])
@@ -111,6 +112,13 @@ const commandDetails: Record<string, {
     exits: [{ code: 0, meaning: 'application report produced' }, { code: 1, meaning: 'configuration diagnostic' }],
     prerequisites: ['app.config.ts'], documentation: 'docs/aonida/cli-and-diagnostics.md',
     effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts', 'registered module sources'], database: 'none', externalCalls: 'none', classification: 'read-only' }),
+  },
+  'app:contract': {
+    arguments: [{ name: 'model', type: 'string', required: true }, { name: 'baseline', type: 'string', required: false, value: '--baseline file' }],
+    mutuallyExclusive: [], input: 'arguments', outputFormat: 'aonida.public-contract v2',
+    exits: [{ code: 0, meaning: 'baseline produced or no breaking changes found' }, { code: 1, meaning: 'breaking change or public contract diagnostic' }],
+    prerequisites: ['app.config.ts', 'public Content model'], documentation: 'docs/aonida/agent-experience.md',
+    effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts', 'optional baseline file'], database: 'none', externalCalls: 'none', classification: 'read-only' }),
   },
   'agents:update': {
     arguments: [{ name: 'check', type: 'boolean', required: false, value: '--check' }],
@@ -193,6 +201,10 @@ export function validateFrameworkArguments(name: string, argv: readonly string[]
         if (!taskIntent(argv.slice(1))) invalid()
       } else if (first !== 'search' || !second?.trim() || second.startsWith('-') ||
         second.trim().length > 128 || argv.length !== 2) invalid()
+      break
+    case 'app:contract':
+      if (!first || first.startsWith('-') || argv.length > 3 ||
+        (argv.length > 1 && (second !== '--baseline' || !argv[2]))) invalid()
       break
     case 'agents:update':
       if (argv.length && (first !== '--check' || argv.length !== 1)) invalid()

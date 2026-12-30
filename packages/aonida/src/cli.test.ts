@@ -391,6 +391,10 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     expect(describe('agents:update').json).toBe('unsupported')
     expect(describe('types:generate').json).toBe('check-only')
     expect(describe('docs').help).toHaveLength(2)
+    expect(describe('app:contract')).toMatchObject({
+      name: 'app:contract', json: 'supported', outputFormat: 'aonida.public-contract v2',
+      effects: { classification: 'read-only', applicationConfig: 'loads' },
+    })
     expect(describe('model:create')).toMatchObject({
       name: 'model:create',
       outputFormat: 'framework.declaration-plan.v1',
@@ -402,6 +406,10 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     })
     const check = (name: string, ...args: string[]) =>
       JSON.parse(invoke('commands', 'check', name, ...args, '--json').stdout)
+    expect(check('app:contract', 'articles')).toMatchObject({ valid: true, executed: false })
+    expect(check('app:contract', 'articles', '--baseline', 'baseline.json')).toMatchObject({ valid: true })
+    expect(check('app:contract')).toMatchObject({ valid: false })
+    expect(check('app:contract', 'articles', '--baseline')).toMatchObject({ valid: false })
     expect(check('models:list')).toMatchObject({ command: 'models', valid: true, executed: false })
     expect(check('docs', 'search', 'one', 'two')).toMatchObject({ valid: false })
     expect(check('migration:adopt', 'catalog')).toMatchObject({ effects: { database: 'reads-writes', classification: 'write' } })
@@ -434,3 +442,46 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     expect(readdirSync(cwd)).toEqual(['app.config.ts'])
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 15000)
+
+test('compact app info pipes complete registration evidence without implying project freshness', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-registration-'))
+  const invoke = (args: string[], input = '') => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), ...args, '--json'], {
+    cwd, input, encoding: 'utf8',
+  })
+  try {
+    const source = join(cwd, 'app.config.ts')
+    writeFileSync(source, `
+      console.log('private-sentinel')
+      export default { models: [], modules: [{ name: 'review' }, { name: 'disabled', enabled: false }] }
+    `)
+    const compact = invoke(['app:info', '--only', 'modules'])
+    expect(compact.status, compact.stdout).toBe(0)
+    const snapshot = JSON.parse(compact.stdout)
+    const full = JSON.parse(invoke(['app:info']).stdout)
+    expect(full.modules).toEqual(['review'])
+    expect(snapshot).toEqual({ version: full.version, kind: 'module-registration', formatVersion: 1, modules: full.modules })
+    expect(compact.stdout + compact.stderr).not.toContain('private-sentinel')
+    writeFileSync(source, `
+      import { Model, text } from ${JSON.stringify(join(import.meta.dirname, 'models/declarations.ts'))}
+      const models = Array.from({ length: 1000 }, (_, i) => Model({
+        name: 'record' + String.fromCharCode(97 + Math.floor(i / 676), 97 + Math.floor(i / 26) % 26, 97 + i % 26),
+        schema: Object.fromEntries(Array.from({ length: 16 }, (_, j) => ['field' + j, text()])),
+      }))
+      export default { models, modules: [{ name: 'review' }] }
+    `)
+    const large = invoke(['app:info', '--only', 'modules'])
+    expect(large.status, large.stdout).toBe(0)
+    expect(large.stdout).toBe(compact.stdout)
+    expect(invoke(['app:info', '--only', 'unknown']).status).toBe(1)
+    writeFileSync(source, 'throw Error("offline reader executed the app")')
+    const lookup = (input: string) => JSON.parse(invoke(['examples', 'search', 'review.notice', '--app-info'], input).stdout)
+    expect(lookup(compact.stdout).results[0].availability).toMatchObject({
+      registration: 'registered', readiness: 'unknown', contribution: 'unknown', evidence: 'unverified_snapshot',
+    })
+    expect(lookup(JSON.stringify({ ...snapshot, formatVersion: 2 })).status).toBe('invalid_app_info')
+    expect(lookup(JSON.stringify({ ...snapshot, truncated: true })).status).toBe('invalid_app_info')
+    const limit = compact.stdout.padEnd(1024 * 1024)
+    expect(lookup(limit).status).toBe('ok')
+    expect(lookup(limit + ' ').status).toBe('invalid_app_info')
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 30000)
