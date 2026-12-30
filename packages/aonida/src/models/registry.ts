@@ -332,7 +332,9 @@ export function resolveModules(input: readonly Module[] = []): readonly Module[]
     for (const key of ['events', 'subscriptions', 'operations', 'jobs', 'workflows', 'models', 'notifications', 'notificationOverrides', 'notificationChannels', 'qualityRules'] as const) {
       if (module[key] !== undefined && !Array.isArray(module[key])) fail('INVALID_CONFIG', `Module "${module.name}" ${key} must be an array.`)
     }
-    if (modules.has(module.name)) fail('DUPLICATE_MODULE', `Module name "${module.name}" is registered more than once.`)
+    if (modules.has(module.name)) {
+      fail('DUPLICATE_MODULE', `Module name "${module.name}" is registered more than once. Remove the duplicate registration or rename the custom module and update references to it.`)
+    }
     modules.set(module.name, module)
   }
   const state = new Map<string, 'visiting' | 'done'>()

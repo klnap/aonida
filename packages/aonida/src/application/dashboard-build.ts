@@ -1,9 +1,9 @@
 import { createServer as createHttpServer } from 'node:http'
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, createServer } from 'vite'
-import type { InlineConfig, Plugin, PluginOption } from 'vite'
+import type { InlineConfig, Plugin, PluginOption, ViteDevServer } from 'vite'
 import { dashboardRedirect, developmentRoute } from './dashboard-redirect.js'
 import { createDashboardOverlay } from './vite-overlay.js'
 import react from '@vitejs/plugin-react'
@@ -40,30 +40,96 @@ function developmentOverlay(): PluginOption {
 
 export function dashboardTranslationHmr(project: AppConfig, root: string, features?: FeatureDiscovery): Plugin {
   let pending = Promise.resolve()
+  const replacements = new Set<string>()
+  const published = new Map<string, number>()
+  let watcher: ViteDevServer['watcher'] | undefined
+  let watcherListener: ((event: string, file: string) => void) | undefined
+  let rawListener: ((event: string, path: string | undefined, details: { watchedPath?: string }) => Promise<void>) | undefined
   const owns = (graph: FeatureDiscovery, file: string) =>
     graph.resolved.some(entry => entry.channel === 'dashboard' && resolve(entry.file) === resolve(file))
+  const reconcileReplacements = async (graph: FeatureDiscovery) => {
+    const files = new Set(graph.resolved
+      .filter(entry => entry.channel === 'dashboard')
+      .map(entry => resolve(entry.file)))
+    for (const file of replacements) {
+      if (files.has(file)) continue
+      replacements.delete(file)
+      published.delete(file)
+    }
+    for (const file of files) {
+      replacements.add(file)
+      if (!published.has(file)) {
+        const current = await stat(file).catch(() => undefined)
+        if (current) published.set(file, current.ino)
+      }
+    }
+  }
+  const publishReplacement = async (file: string, server: ViteDevServer) => {
+    if (!replacements.has(file)) return
+    await pending
+    const current = await stat(file).catch(() => undefined)
+    if (!current || !replacements.has(file) || published.get(file) === current.ino) return
+    published.set(file, current.ino)
+    server.watcher.emit('change', file)
+  }
   return {
     name: 'aonida:dashboard-translation-hmr',
     async configureServer(server) {
       if (!features) return
       const roots = await registeredModuleRoots(resolve(root, 'app.config.ts'))
       server.watcher.add(roots.map(owner => resolve(owner, 'dashboard/i18n')))
+      watcher = server.watcher
+      watcherListener = async (event, path) => {
+        if (event !== 'add' && event !== 'change') return
+        await publishReplacement(resolve(path), server)
+      }
+      server.watcher.on('all', watcherListener)
+      rawListener = async (event, path, details) => {
+        if (event !== 'rename' || !path || typeof details?.watchedPath !== 'string') return
+        const file = resolve(details.watchedPath, path)
+        await publishReplacement(file, server)
+      }
+      server.watcher.on('raw', rawListener)
+      // A rapid rename can be coalesced with the preceding edit. Only reconcile
+      // replacements of registered browser dictionaries, never temporary files.
+      await reconcileReplacements(features)
+    },
+    closeBundle() {
+      if (watcher && watcherListener) watcher.off('all', watcherListener)
+      if (watcher && rawListener) watcher.off('raw', rawListener)
+      watcher = undefined
+      watcherListener = undefined
+      rawListener = undefined
+      replacements.clear()
+      published.clear()
     },
     async hotUpdate({ file, server, type }) {
+      const sourceFile = file.replaceAll('\\', '/').replace(/(?:\.tmp|\.bak)$/, '')
       if (this.environment.name !== 'client' || !features ||
-          !/(?:^|\/)dashboard\/i18n\/[^/]+\.ts$/.test(file.replaceAll('\\', '/'))) return
-      // Serialize validation and publication, including add/remove bursts from atomic saves.
+          !/(?:^|\/)dashboard\/i18n\/[^/]+\.ts$/.test(sourceFile)) return
+      // Atomic editor saves can report a temporary or backup path. Resolve it to the
+      // registered translation and ignore intermediate paths before publishing.
       const refresh = pending.then(async () => {
+        if (file.replaceAll('\\', '/') !== sourceFile) {
+          try { await stat(sourceFile) }
+          catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+            throw error
+          }
+        }
         const previous = features!
-        const known = owns(previous, file)
+        const known = owns(previous, sourceFile)
         const next = known && type === 'update' ? previous
           : await discoverFeatures({ root, source: resolve(root, 'app.config.ts'), config: project })
-        if (!known && !owns(next, file)) return
+        if (!known && !owns(next, sourceFile)) return
+        const inode = replacements.has(resolve(sourceFile)) && owns(next, sourceFile) ? (await stat(sourceFile)).ino : undefined
         const defaults = await writeTranslationCatalogs(root, next)
+        if (inode !== undefined && replacements.has(resolve(sourceFile))) published.set(resolve(sourceFile), inode)
         if (next !== previous) {
           await writeFeatureManifest(root, next.manifest)
           features = next
         }
+        await reconcileReplacements(next)
         const modules = project.modules?.map(module => defaults[module.name]
           ? { ...module, dashboardTranslations: mergeDashboardDefaults(defaults[module.name]!, module.dashboardTranslations) }
           : module) ?? []

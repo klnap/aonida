@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
 import { randomBytes } from 'node:crypto'
 import { test, expect } from 'vite-plus/test'
 import { scenario } from './testing/management.mjs'
@@ -49,6 +51,7 @@ test.runIf(tools)(
           })
           const page = await browser.newPage({ viewport: { width: 1440, height: 950 } })
           page.setDefaultTimeout(10000)
+          const scripts = new Map()
           const calls = []
           const errors = []
           page.on('pageerror', (err) => errors.push(err.message))
@@ -73,12 +76,22 @@ test.runIf(tools)(
                 body: Buffer.from(await result.arrayBuffer()),
               })
             }
-            if (/^\/dashboard\/_assets\/[A-Za-z0-9._-]+$/.test(path))
-              return r.fulfill({ path: process.env.AONIDA_BROWSER_BUILD + '/' + path.slice(11) })
+            if (/^\/dashboard\/_assets\/[A-Za-z0-9._-]+$/.test(path)) {
+              const file = process.env.AONIDA_BROWSER_BUILD + '/' + path.slice(11)
+              if (path.endsWith('.js') && !scripts.has(path))
+                scripts.set(path, gzipSync(readFileSync(file)).length)
+              return r.fulfill({ path: file })
+            }
             if (req.resourceType() !== 'document') return r.abort()
             return r.fulfill({ path: process.env.AONIDA_BROWSER_BUILD + '/index.html' })
           })
 
+          await page.goto(origin + '/dashboard/managed')
+          await page.getByText('Fixture', { exact: true }).first().waitFor()
+          await page.waitForLoadState('networkidle')
+          const initial = new Map(scripts)
+          expect(initial.size).toBeGreaterThan(0)
+          expect([...initial.keys()].some(path => /\/(telephone|measurement)-field-control-/.test(path))).toBe(false)
           await page.goto(origin + '/dashboard/managed/' + id)
           const summary = page.locator('summary').filter({ hasText: 'Copy' })
           await summary.click()
@@ -86,6 +99,14 @@ test.runIf(tools)(
           await summary.click()
           await page.locator('input[type=tel]').waitFor()
           await page.locator('input[inputmode=decimal]').waitFor()
+          await page.waitForLoadState('networkidle')
+          // Compare unique requested chunks. Intercepted responses do not measure wire transfer.
+          const editorOnly = [...scripts].filter(([path]) => !initial.has(path))
+          for (const control of ['telephone', 'measurement'])
+            expect(editorOnly.some(([path]) => path.includes('/' + control + '-field-control-'))).toBe(true)
+          const initialBytes = [...initial.values()].reduce((sum, size) => sum + size, 0)
+          const editorBytes = editorOnly.reduce((sum, [, size]) => sum + size, 0)
+          console.info('Dashboard requested JavaScript (gzip bytes)', { initialBytes, editorBytes })
           expect(calls.filter((s) => s.endsWith('field-options'))).toHaveLength(0)
           const choose = async (control, value) => {
             await control.click()

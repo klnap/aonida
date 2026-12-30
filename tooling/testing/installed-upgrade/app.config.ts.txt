@@ -1,0 +1,28 @@
+import { Config, Model } from 'aonida'
+import { media, reference, text } from 'aonida/fields'
+import { localStorage } from 'aonida/storage/local'
+import catalog from '@fixture/catalog'
+
+const asset = Model({
+  name: 'asset', upload: true, localization: 'none',
+  schema: { title: text({ required: true }) },
+})
+
+const article = Model({
+  name: 'article', localization: 'field', content: { public: true },
+  lifecycle: { drafts: true, revisions: true },
+  schema: {
+    title: text({ required: true, localized: true, content: { public: true } }),
+    slug: text({ required: true, localized: true, content: { public: true } }),
+    product: reference('product', { required: true, localized: false }),
+    cover: media({ required: true, to: asset.name, localized: false }),
+    upgradeNote: text({ required: false }),
+  },
+})
+
+export default Config({
+  database: { url: process.env.DATABASE_URL! },
+  models: [asset, article],
+  modules: [catalog],
+  providers: { storage: { media: localStorage({ directory: './objects' }) } },
+})

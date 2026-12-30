@@ -59,6 +59,8 @@ Keep output-producing tasks on one checkout at a time. Use isolated worktrees fo
 
 Run `bun run build:packages` when compiled packages are needed and `bun run build` when Playground is in scope. Use Nx project and target commands when a focused project check is useful. Fix the first failure and rerun affected checks. Never treat a skipped mandatory check as passed.
 
+For modules resolution changes, run `NX_PARALLEL=2 node tooling/maintainers/workspace-build.mjs run-many -p @aonida/modules -t build lint --output-style=static` twice, then `bun run vp lint packages/modules` with the outputs present. In #520, imports through framework declarations resolved back into `packages/modules/dist`. This affected both targeted lint during `build:packages` and standalone lint after a build. Keep module self-imports mapped to source and check that `node_modules/.bin/tsc -p packages/modules --listFilesOnly` lists no files under `packages/modules/dist`.
+
 | Cached work | Required boundary |
 | --- | --- |
 | SDK build, lint, test and typecheck | Include source, manifest, build config, toolchain, lockfile and relevant environment. |
@@ -94,7 +96,7 @@ GitHub Actions runs [Quality gates](../.github/workflows/quality.yml) on pushes 
 | Coverage regression | Thresholds in `vite.config.ts` | Same unit run | Names the affected file and metric. Run `bun run test:coverage` and open `coverage/index.html` to locate missed branches. |
 | Package ownership, source and browser boundaries | `bun run check:architecture` | Hosted and local `check:ci` after build | Both graphs must pass. Package exports that resolve through built artifacts require the build first. |
 | Localization | `bun run i18n:check` | Hosted and local `check:ci` | Flags localization contract errors. Existing informational diagnostics can still appear. |
-| Build tooling | `bun run check:tooling` | Hosted and local `check:ci` | Vite+ verifies the tracked build and packaging entry points. |
+| Build tooling | `bun run check:tooling` | Hosted and local `check:ci` | `check:fast` checks formatting on changed tooling entry points only. Before review, run `bun run check:affected --plan --json` and `bun run check:affected`. Full fallback runs `check:tooling` once. Keep built consumer and package export checks separate. |
 | Git whitespace | `git diff --check <base> HEAD` | Hosted job before installation. Use the PR base or pushed-from commit locally. | Flags whitespace in changed lines. A new ref with an all-zero previous SHA is checked against an empty tree. |
 | Introduced secrets | `gitleaks git --redact=100 --no-banner --log-opts="--diff-merges=first-parent <base>..HEAD"` | Hosted job before installation. Run the same command with Gitleaks 8.24.3 locally. | Flags findings with values redacted. A new ref falls back to scanning history reachable from HEAD. Heuristic detection and a scoped history scan leave residual risk. |
 | Known dependency vulnerabilities | `bun run check:dependencies` | Independent `audit` job with registry access, including the separate CI client lock | Strict by default. Hosted Level 2 directly runs `node tooling/maintainers/dependency-policy.ts integration` under [dependency decisions](#dependency-decisions). |
@@ -118,6 +120,8 @@ The branch budgets below use the measured offline baseline after static cleanup.
 The denominator includes production sources without test imports. The [coverage baseline](test-quality.md) records the remaining unit and integration gaps. When measurements change, check the exact missed branch and tighten the budget when the new evidence supports it.
 
 ## Hosted execution
+
+Follow the [integration coordinator procedure](maintenance.md#private-integration) for stale branches, failures and acceptance. Compare queue delay, duration, distinct head SHAs and run attempts separately. Preserve Nx affected selection and local caching.
 
 The workflow keeps the `quality.yml` identity, `Quality gates` name and required `quality` job. Only a newer revision of the same PR cancels obsolete work. Every push to main runs independently. The final job requires success from all dependencies and accepts a skipped consumer job only after an explicit negative scope decision.
 
@@ -172,6 +176,7 @@ Only individually reviewed, digest-pinned render wrappers in tooling/testing/beh
 
 ## Ownership and isolation
 
+- Run service suites with Bun and Node 26 on local Docker with Ryuk enabled. The Vite+ global setup starts PostgreSQL 18 once per Vitest invocation or shard. `bun run test:runtime` and BullMQ also start Redis 7. The PostgreSQL shards and source coverage add Valkey 8. Workers inherit dynamic URLs, each database has a UUID and cache and queue tests use distinct namespaces. Teardown stops the containers, including on partial startup. For focused runs prefix the root `vp test` command with `AONIDA_TEST_SERVICES=postgres`, `redis` or `cache`. These profiles override external service URLs for their lifetime. Offline tests need no Docker.
 - Local Playground commands target the dedicated labeled PostgreSQL container. PostgreSQL suites may use `AONIDA_TEST_POSTGRES_ADMIN_URL` only for an explicitly disposable loopback cluster whose admin URL targets `postgres` or `template1`; the harness creates and drops only UUID-named test databases. Run checks against disposable fixtures and preserve existing running services and the working database. The production framework listener binds to loopback behind an HTTPS proxy with explicit origin and authentication configuration.
 - Consumer-facing test helpers must remain runner-independent. Use `createTestDatabase()` with an explicit disposable PostgreSQL admin URL for real database tests; always close test apps before disposing the generated database. Fakes capture provider-boundary calls and do not stand in for PostgreSQL or BullMQ guarantees.
 - Place each test with the narrowest implementation owner. Keep unit and local integration tests near their implementation; functional modules own domain tests and providers own implementation-specific tests.

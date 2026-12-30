@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vite-plus/test'
+import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { createTestApp, createTestDatabase, factories, fakeEvents } from '../../packages/aonida/src/testing/index.js'
 import { Client } from 'pg'
@@ -284,8 +285,19 @@ describe('createTestDatabase', () => {
         const app = await createTestApp(config, { fixtures: database, root: aonidaRepositoryRoot, seedRoot })
         try {
           await expect(app.applySeedScenario(new Request(baseURL), 'blog', { seed: 42 })).rejects.toThrow('authenticated')
+          const authenticated = await app.auth.authenticate(request)
+          if (authenticated.status !== 'ok') throw new Error('Expected the signed-in fixture owner.')
+          const plan = JSON.parse(execFileSync('bun', [
+            join(aonidaRepositoryRoot, 'packages/aonida/src/cli.ts'), 'seed', 'blog', '--plan', '--seed', '42', '--json',
+          ], { cwd: seedRoot, encoding: 'utf8' }))
+          expect(plan).toMatchObject({ scenario: 'blog', seed: 42 })
+          expect(plan.records).toHaveLength(21)
+          for (const model of [author.id, article.id]) {
+            const empty = await app.api.find({ model, pagination: { total: true } }, { actor: authenticated.actor })
+            expect(empty.pagination).toMatchObject({ total: { items: 0 } })
+          }
           const seeded = await app.applySeedScenario(request, 'blog', { seed: 42 })
-          expect(seeded).toHaveLength(21)
+          expect(plan.records).toEqual(seeded.map(({ key }) => expect.objectContaining({ key, status: 'planned' })))
           expect(seeded.every(result => result.status === 'created')).toBe(true)
           expect((await app.applySeedScenario(request, 'blog', { seed: 42 })).every(result => result.status === 'unchanged')).toBe(true)
           const run = factories({ seed: 42, now: '2026-01-01T00:00:00Z' })
