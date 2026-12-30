@@ -24,6 +24,8 @@ type Body<T extends FieldValues> = {
 type OperationProps<T extends FieldValues, O> = Body<T> & {
   operation: Mutation<T, O>
   defaultValues?: DefaultValues<T>
+  /** Values supplied by the calling surface, excluded from editable controls and merged at submit. */
+  bindings?: { readonly [K in keyof T]?: T[K] | undefined }
 }
 
 type ModelProps<T extends FieldValues> = Body<T> & ({ model: string; id?: string } | { model?: never; id?: never })
@@ -120,14 +122,19 @@ function OperationForm<T extends FieldValues, O>(props: OperationProps<T, O>) {
   const client = useDashboardClient()
   const mutation = useMutation(operation.mutationOptions(client, useQueryClient()))
   const model = operationSchema(operation)
+  const bindings = Object.fromEntries(Object.entries(props.bindings ?? {}).filter(([, value]) => value !== undefined)) as Partial<T>
+  const editableModel = { ...model, fields: model.fields.filter(field => !Object.hasOwn(bindings, field.name)) }
+  const unsupportedRequired = operation.unsupportedRequired?.filter(input =>
+    ownValue(bindings, input.segments ?? input.path.split('.')) === undefined)
   const store = useStore<T>(props.defaultValues ? { defaultValues: props.defaultValues } : {})
   const submitting = useRef(false)
   const submit = store.handleSubmit(async values => {
     if (submitting.current) return
     submitting.current = true
     try {
-      omitEmptyGroups(model.fields, values, store.formState.defaultValues)
-      await mutation.mutateAsync(values)
+      omitEmptyGroups(editableModel.fields, values, store.formState.defaultValues)
+      const input = { ...values, ...bindings } as T
+      await mutation.mutateAsync(input)
       store.reset(values)
     } catch (error) {
       if (error instanceof DashboardRequestError) {
@@ -145,9 +152,9 @@ function OperationForm<T extends FieldValues, O>(props: OperationProps<T, O>) {
   return <FormProvider {...store}>
     <EditorState.Provider value={{ model, dirty: store.formState.isDirty, readOnly: false, locked, submit }}>
       <form onSubmit={submit}>
-        <Composition.Provider value={<Body {...props} alerts={operation.unsupportedRequired?.map(input =>
+        <Composition.Provider value={<Body {...props} alerts={unsupportedRequired?.map(input =>
           <UnsupportedInput key={input.path} {...input} />)} />}>
-          <Composer fields={model.fields} renderField={renderField}>{model.fields.map(renderField)}</Composer>
+          <Composer fields={editableModel.fields} renderField={renderField}>{editableModel.fields.map(renderField)}</Composer>
         </Composition.Provider>
         <Errors />
       </form>
