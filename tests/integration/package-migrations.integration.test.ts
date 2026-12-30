@@ -143,14 +143,26 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
           const secret = 'module-extraction-fixture-secret'
           const email = 'owner@example.test'
           const password = 'secure-fixture-password-2026'
+          let resetToken
+          const delivery = { name: 'capture', delivers: true, async send(message) {
+            resetToken = message.html?.split('reset-password#token=')[1]?.split(/[^a-zA-Z0-9_-]/)[0]
+            return { accepted: true }
+          } }
           const host = await createAppHost({ models: [article, topic], database: { url: process.env.DATABASE_URL, migrations: 'migrations' },
+            providers: { email: { from: 'cms@example.test', adapter: delivery } },
             authentication: { baseURL, secret } }, { production: false })
           try {
+            const denied = '1'.repeat(15)
+            await assert.rejects(host.authentication.provisionSuperAdmin({ name: 'Owner', email, password: denied }), /Choose a different password/)
             await host.authentication.provisionSuperAdmin({ name: 'Owner', email, password })
+            await assert.rejects(host.authentication.operatorResetPassword(email, denied), /Choose a different password/)
             const [owner] = await host.services.accessManagement.lookupActiveUsers({ query: email, limit: 1 })
             const invitation = await host.services.accessManagement.createInvitation({ email: 'reader@example.test', expiresInDays: 1, actorId: owner.id })
+            await assert.rejects(host.authentication.establishInvitedAccount({
+              email: 'reader@example.test', firstName: 'Read', lastName: 'Only', password: denied,
+            }), /Choose a different password/)
             const readerId = await host.authentication.establishInvitedAccount({
-              email: 'reader@example.test', firstName: 'Read', lastName: 'Only', password: 'secure-reader-password-2026',
+              email: 'reader@example.test', firstName: 'Read', lastName: 'Only', password: crypto.randomUUID(),
             })
             await host.services.accessManagement.acceptInvitation({ token: invitation.token, userId: readerId, firstName: 'Read', lastName: 'Only' })
             const role = await host.services.accessManagement.createRole({ name: 'Article reader', actorId: owner.id,
@@ -164,11 +176,27 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
             assert.equal(published?.title, 'Published title')
             const publishedState = (await host.services.api.getLifecycleMetadata({ model: 'article', ids: [created.id] }))[0]
             await host.services.api.update({ model: 'article', id: created.id, expectedVersion: publishedState.version, data: { title: 'Current draft' } })
+            const post = (path, body) => host.authentication.handle(new Request(baseURL + '/api/auth/' + path, {
+              method: 'POST', headers: { origin: baseURL, 'content-type': 'application/json' },
+              body: JSON.stringify(body),
+            }), '127.0.0.1')
+            assert.equal((await post('request-password-reset', { email: 'reader@example.test' })).status, 200)
+            assert.ok(resetToken)
+            const rejected = await post('reset-password', { token: resetToken, newPassword: denied })
+            assert.equal(rejected.status, 400)
+            assert.equal((await rejected.json()).code, 'PASSWORD_BLOCKED')
+            assert.equal((await post('reset-password', { token: resetToken, newPassword: 'secure-reader-password-2026' })).status, 200)
             const login = await host.authentication.handle(new Request(baseURL + '/api/auth/sign-in/email', {
               method: 'POST', headers: { origin: baseURL, 'content-type': 'application/json' },
               body: JSON.stringify({ email: 'reader@example.test', password: 'secure-reader-password-2026' }),
             }), '127.0.0.1')
             const cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+            const change = await host.authentication.handle(new Request(baseURL + '/api/auth/change-password', {
+              method: 'POST', headers: { origin: baseURL, cookie, 'content-type': 'application/json' },
+              body: JSON.stringify({ currentPassword: 'secure-reader-password-2026', newPassword: denied }),
+            }), '127.0.0.1')
+            assert.equal(change.status, 400)
+            assert.equal((await change.json()).code, 'PASSWORD_BLOCKED')
             await writeFile('extraction-cookie', cookie, { mode: 0o600 })
           } finally { await host.close() }
         `)
