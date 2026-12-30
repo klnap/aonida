@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import { inspectInstalledDependencies, decideInstalledAudit, npmBulkPayload } from './consumer-dependencies.mjs'
 
 const run = promisify(execFile)
@@ -56,6 +56,9 @@ export async function auditConsumer(manager, options, packages, publicNames, pac
         const audit = { ...report, lockDigest: graph.lock.sha256 }
         decisions.push({ source: audit.source, ...decideInstalledAudit({ graph, audit }) })
       }
+      if (manager === 'bun' && decisions.every(result => result.decision !== 'unverified') &&
+          !isDeepStrictEqual(decisions[0].findings, decisions[1].findings))
+        decisions.push({ decision: 'unverified', reasons: ['AUDIT_SOURCE_CONTRADICTION'] })
     } catch { decisions.push({ decision: 'unverified', reasons: ['audit-unavailable'] }) }
   }
   const passed = decisions.length > 0 && decisions.every(result => result.decision === 'pass')
