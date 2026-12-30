@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test'
 import { whereFor } from '../../packages/aonida/src/application/document-api.js'
-import { Model, boolean, number, text } from '../../packages/aonida/src/models/declarations.js'
+import { Model, boolean, number, reference, text } from '../../packages/aonida/src/models/declarations.js'
 import { withModel } from './with-document-model.mjs'
 
 const model = 'exhibit'
@@ -36,6 +36,27 @@ test('nested predicates agree for list and count and preserve SQL unknown under 
     expect(await api.count({ model, where: { not: { weight: { eq: 0 } } } }, { actor })).toBe(2)
     expect(await api.count({ model, where: { weight: { isNull: true } } }, { actor })).toBe(1)
   }))
+
+test('authorized pagination through self-references preserves each matching root once', () => {
+  const model = 'folder'
+  const folder = Model({ name: model, localization: 'none', schema: {
+    title: text(), children: reference(model, { many: true, required: false }),
+  } })
+  return withModel(folder, async (api, actor) => {
+    const create = (title, children = []) => api.create({ model, data: { title, children } }, { actor })
+    const one = await create('Leaf A')
+    const two = await create('Leaf B')
+    const first = await create('First', [one.id, two.id])
+    const second = await create('Second', [two.id])
+    await create('Parent', [first.id])
+    const where = { children: { some: { title: { startsWith: 'Leaf' } } } }
+    const seen = []
+    for await (const row of api.paginate({ model, where, sort: 'title', pagination: { mode: 'page', limit: 1 } }, { actor }))
+      seen.push(row.id)
+    expect(seen).toEqual([first.id, second.id])
+    expect(await api.count({ model, where: { children: { some: where } } }, { actor })).toBe(1)
+  })
+})
 
 test('negating a mixed group retains missing translations selected by a shared field', () => {
   const name = 'localizedExhibit'

@@ -268,6 +268,7 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
 }
 
 function mediaRecordPredicate(predicate: DatabasePredicate, model: PostgresModelSchema): SQL {
+  if (predicate.kind === 'reference') throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Reference filters require document reads.')
   if ('predicates' in predicate) {
     if (!predicate.predicates.length) throw new OperationError('DATABASE_OPERATION_ERROR', 'Empty record authorization predicate.')
     return sql`(${sql.join(predicate.predicates.map(child => mediaRecordPredicate(child, model)), sql.raw(predicate.kind === 'and' ? ' AND ' : ' OR '))})`
