@@ -16,7 +16,7 @@ export interface TagRequest {
   selection: Selection
   canRemove: boolean
 }
-interface StoredOperation {
+export interface StoredOperation {
   receipt: string
   payload: Selection
   instances: Record<string, string>
