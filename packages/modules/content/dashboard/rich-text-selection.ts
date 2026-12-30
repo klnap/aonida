@@ -26,6 +26,9 @@ export function captureRichTextSelection(doc: ProseMirrorNode, from: number, to:
   if (!selectedText || selectedText.includes(inlineAtomMarker) || selectedText.length > maxSelectedTextLength)
     return detached('unsupported-range')
 
+  // Unicode mode treats a complete surrogate pair as one code point.
+  if (/[\uD800-\uDFFF]/u.test(selectedText)) return detached('invalid-range')
+
   const start = textBlockAt(doc, from)
   const end = textBlockAt(doc, to)
   if (!start || !end || !start.id || !end.id) return detached('missing-identity')

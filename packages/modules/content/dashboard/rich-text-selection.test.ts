@@ -148,3 +148,16 @@ test('capture preserves Unicode text and rejects inline atoms and oversized sele
     .toEqual({ status: 'detached', reason: 'unsupported-range' })
   expect(block.textContent).toBe('Note: ' + phrase)
 })
+
+test('selection preserves Polish and decomposed text across marks and rejects split emoji', () => {
+  const state = editorState({ type: 'doc', content: [
+    paragraph(text('A😀'), text('Łódź', [{ type: 'bold' }]), text('!')),
+  ] })
+  // Paragraph content starts at 1. The emoji occupies two UTF-16 units and the accent one.
+  const captured = captureRichTextSelection(state.doc, 2, 9)
+  expect(captured).toMatchObject({ status: 'attached', range: {
+    from: 2, to: 9, selectedText: '😀Łódź', start: { offset: 1 }, end: { offset: 8 },
+  } })
+  expect(captureRichTextSelection(state.doc, 2, 3)).toEqual({ status: 'detached', reason: 'invalid-range' })
+  expect(captureRichTextSelection(state.doc, 3, 9)).toEqual({ status: 'detached', reason: 'invalid-range' })
+})
