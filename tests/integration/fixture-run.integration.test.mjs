@@ -108,8 +108,9 @@ async function runScenario(seed, reconcile = false) {
     const files = { scenario: 'files', records: [fileFixture] }
     const [uploaded] = await app.applyFixtures(request, files)
     expect(uploaded).toMatchObject({ key: fileFixture.key, status: 'created' })
-    expect(await app.media.stat({ model: asset.id, id: uploaded.id }, { actor: authenticated.actor }))
-      .toMatchObject({ filename: fileFixture.file.filename, contentType: fileFixture.file.contentType })
+    const storedFile = await app.media.stat({ model: asset.id, id: uploaded.id }, { actor: authenticated.actor })
+    expect(storedFile)
+      .toMatchObject({ filename: fileFixture.file.filename, contentType: fileFixture.file.contentType, size: fileFixture.file.bytes.length })
     const storedFileCalls = app.fake.storage.media.calls.all.filter(call => call.method === 'put').length
     expect(storedFileCalls).toBeGreaterThan(0)
     expect(await app.applyFixtures(request, files)).toEqual([{ ...uploaded, status: 'unchanged' }])
@@ -127,22 +128,28 @@ async function runScenario(seed, reconcile = false) {
     await expect(app.applyFixtures(request, { scenario: 'file-stage', records: [{ ...fileFixture, stage: 'published' }] }))
       .rejects.toThrow(fileFixture.key + '.file')
 
-    const snapshot = { articles, notice: { key: translated.key, locale: translated.locale, title: localizedNotice.title } }
+    const snapshot = {
+      articles,
+      notice: { key: translated.key, locale: translated.locale, title: localizedNotice.title },
+      asset: { key: fileFixture.key, filename: storedFile.filename, contentType: storedFile.contentType, size: storedFile.size },
+    }
     if (!reconcile) return snapshot
 
-    const broken = { ...articleFixtures[0], data: { ...articleFixtures[0].data, title: 123 } }
-    const interrupted = await app.applyFixtures(request, { scenario: 'retry', records: [authorFixture, broken] })
+    const broken = { ...articleFixtures[1], data: { ...articleFixtures[1].data, title: 123 } }
+    const interrupted = await app.applyFixtures(request, { scenario: 'retry', records: [authorFixture, articleFixtures[0], broken] })
     expect(interrupted).toEqual([
       { key: authorFixture.key, status: 'created', id: expect.any(String) },
+      { key: articleFixtures[0].key, status: 'created', id: expect.any(String) },
       { key: broken.key, status: 'failed' },
     ])
     expect(app.fake.email.calls.all).toEqual([])
     expect(app.fake.queue.calls.all).toEqual([])
     await app.cleanup()
     app = await createTestApp(config, { fixtures: database, root: aonidaRepositoryRoot })
-    const resumed = await app.applyFixtures(request, { scenario: 'retry', records: [authorFixture, articleFixtures[0]] })
+    const resumed = await app.applyFixtures(request, { scenario: 'retry', records: [authorFixture, articleFixtures[0], articleFixtures[1]] })
     expect(resumed).toEqual([
       { key: authorFixture.key, status: 'unchanged', id: interrupted[0].id },
+      { key: articleFixtures[0].key, status: 'unchanged', id: interrupted[1].id },
       { key: broken.key, status: 'created', id: expect.any(String) },
     ])
     expect(interrupted[0].id).not.toBe(authorId)
@@ -152,6 +159,7 @@ async function runScenario(seed, reconcile = false) {
 
     const refreshed = await app.auth.authenticate(request)
     if (refreshed.status !== 'ok') throw new Error('Fixture session was not retained.')
+    expect(await app.api.count({ model: article.id }, { actor: refreshed.actor })).toBe(22)
     const concurrent = { scenario: 'concurrent', records: [authorFixture] }
     const runAs = actor => applyFixtures(database, database.url, config.models, app.api, actor, concurrent)
     const first = runAs(refreshed.actor)
