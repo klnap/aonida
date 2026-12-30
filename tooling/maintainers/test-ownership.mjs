@@ -1,11 +1,12 @@
 import { dirname, join } from 'node:path/posix'
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import ts from 'typescript'
 import modules from '../../packages/modules/package.json' with { type: 'json' }
 import workspace from '../../package.json' with { type: 'json' }
 import framework from '../../packages/aonida/package.json' with { type: 'json' }
 import { declarationPlacement } from '../../packages/aonida/src/application/declaration-placement.ts'
 import rules from '../../.dependency-cruiser.cjs'
+import runtimeRules from '../../.dependency-cruiser-runtime.cjs'
 import inventory from './native-imports.json' with { type: 'json' }
 
 export const testPath = (path) => /(?:^|\/)[^/]+\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path)
@@ -40,6 +41,7 @@ const publicModules = new Map(
   ]),
 )
 const browser = rules.forbidden.find(({ name }) => name === 'dashboard-no-server-packages')
+const dashboardRuntimeRules = runtimeRules.forbidden.filter(({ name }) => name.startsWith('native-imports-modules-'))
 const publicSources = new Set(Object.values(framework.exports).flatMap(entry =>
   typeof entry.import === 'string' ? [entry.import.replace('./dist/', '').replace(/\.js$/, '')] : []))
 
@@ -54,7 +56,55 @@ function category(path) {
   return publicSources.has(stem) || publicModules.has(stem) ? 'public contract' : 'private implementation'
 }
 
-export function ownership(path, imports = [], growth = 0, lines = 0, newPath = true) {
+function runtimeImports(source) {
+  const file = ts.createSourceFile('change.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const runtime = new Set()
+  for (const statement of file.statements) {
+    if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
+      const clause = statement.importClause
+      const bindings = clause?.namedBindings
+      const onlyTypes = clause?.isTypeOnly || Boolean(bindings && ts.isNamedImports(bindings) && !clause.name &&
+        bindings.elements.length > 0 && bindings.elements.every(({ isTypeOnly }) => isTypeOnly))
+      if (!onlyTypes) runtime.add(statement.moduleSpecifier.text)
+    } else if (ts.isExportDeclaration(statement) && statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier)) {
+      const exports = statement.exportClause
+      const onlyTypes = statement.isTypeOnly || Boolean(exports && ts.isNamedExports(exports) &&
+        exports.elements.length > 0 && exports.elements.every(({ isTypeOnly }) => isTypeOnly))
+      if (!onlyTypes) runtime.add(statement.moduleSpecifier.text)
+    } else if (ts.isImportEqualsDeclaration(statement) && ts.isExternalModuleReference(statement.moduleReference) &&
+      statement.moduleReference.expression && ts.isStringLiteral(statement.moduleReference.expression)) {
+      if (!statement.isTypeOnly) runtime.add(statement.moduleReference.expression.text)
+    }
+  }
+  function collectRuntimeCalls(node) {
+    if (ts.isCallExpression(node) && node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0]) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword || ts.isIdentifier(node.expression) && node.expression.text === 'require'))
+      runtime.add(node.arguments[0].text)
+    ts.forEachChild(node, collectRuntimeCalls)
+  }
+  collectRuntimeCalls(file)
+  return [...runtime]
+}
+
+function resolveRelativeSource(path, specifier) {
+  const target = join(dirname(path), specifier)
+  const extension = target.match(/\.[cm]?[jt]sx?$/)?.[0]
+  const base = extension ? target.slice(0, -extension.length) : target
+  const suffixes = extension
+    ? [extension, ...(extension === '.js' ? ['.ts', '.tsx'] : extension === '.jsx' ? ['.tsx', '.ts'] :
+      extension === '.mjs' ? ['.mts', '.js', '.ts'] : extension === '.cjs' ? ['.cts', '.js', '.ts'] : [])]
+    : ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '/index.ts', '/index.tsx', '/index.js']
+  return suffixes.map(suffix => base + suffix).find(candidate => {
+    try { return statSync(candidate).isFile() } catch { return false }
+  })
+}
+
+function matchesEndpoint(endpoint, path) {
+  return (!endpoint.path || new RegExp(endpoint.path).test(path)) &&
+    (!endpoint.pathNot || !new RegExp(endpoint.pathNot).test(path))
+}
+
+export function ownership(path, imports = [], growth = 0, lines = 0, newPath = true, runtimeSpecifiers = []) {
   if (/(^|\/)(dist|\.generated|\.aonida)\/|\.generated\.|\.d\.[cm]?ts$/.test(path)) return
   const placement = declarationPlacement(path.replace(/^apps\/[^/]+\//, ''))
   const owner = placement?.owner ?? path.match(/^(packages\/modules\/[^/]+|packages\/providers\/[^/]+\/[^/]+|apps\/[^/]+|packages\/aonida\/postgres-test|tooling\/testing|tests)(?=\/)/)?.[0] ?? dirname(path)
@@ -96,6 +146,17 @@ export function ownership(path, imports = [], growth = 0, lines = 0, newPath = t
       reasons.push(`Private module dependency ${target}; review ${entry ?? 'packages/modules/package.json exports'}.`)
     }
   }
+  if (path.startsWith('packages/modules/') && path.includes('/dashboard/')) {
+    for (const specifier of runtimeSpecifiers) {
+      if (!specifier.startsWith('.')) continue
+      const target = resolveRelativeSource(path, specifier)
+      if (!target) continue
+      const violation = dashboardRuntimeRules.find(rule => matchesEndpoint(rule.from, path) &&
+        matchesEndpoint(rule.to, target))
+      if (violation)
+        reasons.push(`${violation.name}: ${specifier} is outside the approved Dashboard runtime imports in native-imports.json.`)
+    }
+  }
   const serviceProfile = services(path)
   return { path, owner, category: placement ? 'application' : category(path), placement, suite: suite(path),
     services: serviceProfile, requires: serviceProfile ? ['workspace', 'docker'] : ['workspace'], reasons }
@@ -105,7 +166,13 @@ export function reviewChange(path, source, previous = '') {
   const imports = (text) => ts.preProcessFile(text, true, true).importedFiles.map(({ fileName }) => fileName)
   const existing = new Set(imports(previous))
   const lines = source.split('\n').length
-  return ownership(path, imports(source).filter((name) => !existing.has(name)), lines - previous.split('\n').length, lines, !previous)
+  let runtimeAdded = []
+  if (path.startsWith('packages/modules/') && path.includes('/dashboard/')) {
+    const existingRuntime = new Set(runtimeImports(previous))
+    runtimeAdded = runtimeImports(source).filter(name => !existingRuntime.has(name))
+  }
+  return ownership(path, imports(source).filter((name) => !existing.has(name)), lines - previous.split('\n').length,
+    lines, !previous, runtimeAdded)
 }
 
 // Runner locations change during moves. Keep multiplicity for parameterized cases with identical titles.
