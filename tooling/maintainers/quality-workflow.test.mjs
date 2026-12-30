@@ -139,20 +139,40 @@ test('shards cover the full suite and service jobs target disposable loopback da
   }
 })
 
+test('integration checks the standalone PostgreSQL runner after workspace setup', () => {
+  const { steps } = jobs.integration
+  const setup = steps.findIndex((step) => step.uses === './.github/actions/workspace')
+  expect(setup).toBeGreaterThanOrEqual(0)
+  expect(steps.slice(setup + 1)).toContainEqual({
+    name: 'Smoke test the standalone PostgreSQL runner',
+    run: 'docker info >/dev/null\nnode tooling/testing/run-services.mjs postgres bun apps/playground/scripts/schema-check.ts\n',
+  })
+})
+
 test('required delivery runs exercise both Auth and queued notifications against Mailpit', () => {
   const { services, env, steps } = jobs.integration
   expect(services.mailpit.image).toMatch(/^axllent\/mailpit:/)
-  expect(services.mailpit.ports).toEqual(['1025:1025', '8025:8025'])
+  expect(services.mailpit.ports).toEqual(['1025', '8025'])
   expect(env).toMatchObject({
     AONIDA_REQUIRE_MAILPIT: '1',
     MAILPIT_SMTP_HOST: '127.0.0.1',
-    MAILPIT_API_URL: 'http://127.0.0.1:8025',
   })
+  const exports = steps.findIndex((step) => step.run?.includes('MAILPIT_SMTP_PORT='))
+  expect(exports).toBeGreaterThanOrEqual(0)
+  expect(steps[exports].run).toContain(
+    'echo "MAILPIT_SMTP_PORT=${{ job.services.mailpit.ports[1025] }}" >> "$GITHUB_ENV"',
+  )
+  expect(steps[exports].run).toContain(
+    'echo "MAILPIT_API_URL=http://127.0.0.1:${{ job.services.mailpit.ports[8025] }}" >> "$GITHUB_ENV"',
+  )
   for (const run of [
     'bun run --filter @aonida/modules test:integration',
     'bun run test:runtime',
   ]) {
-    expect(steps).toContainEqual({ if: "!cancelled() && steps.prepared.outcome == 'success'", run })
+    expect(steps.slice(exports + 1)).toContainEqual({
+      if: "!cancelled() && steps.prepared.outcome == 'success'",
+      run,
+    })
   }
   for (const suite of [
     'packages/modules/auth/authentication-mailpit.integration.test.ts',

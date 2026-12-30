@@ -186,18 +186,26 @@ jobs:
     services:
       mailpit:
         image: axllent/mailpit:v1.27.4
-        ports: ['1025:1025', '8025:8025']
+        ports: ['1025', '8025']
     env:
       AONIDA_REQUIRE_MAILPIT: '1'
       MAILPIT_SMTP_HOST: 127.0.0.1
-      MAILPIT_API_URL: http://127.0.0.1:8025
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
       - uses: ./.github/actions/workspace
         id: prepared
-      - run: bun run test:migrations
+      - name: Export Mailpit endpoints
+        run: |
+          echo "MAILPIT_SMTP_PORT=${{ job.services.mailpit.ports[1025] }}" >> "$GITHUB_ENV"
+          echo "MAILPIT_API_URL=http://127.0.0.1:${{ job.services.mailpit.ports[8025] }}" >> "$GITHUB_ENV"
+      - name: Smoke test the standalone PostgreSQL runner
+        run: |
+          docker info >/dev/null
+          node tooling/testing/run-services.mjs postgres bun apps/playground/scripts/schema-check.ts
+      - if: "!cancelled() && steps.prepared.outcome == 'success'"
+        run: bun run test:migrations
       - if: "!cancelled() && steps.prepared.outcome == 'success'"
         run: bun run --filter @aonida/modules test:integration
       - if: "!cancelled() && steps.prepared.outcome == 'success'"

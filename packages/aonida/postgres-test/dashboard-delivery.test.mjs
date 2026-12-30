@@ -26,7 +26,7 @@ test('Dashboard listener isolates document nonces, immutable static assets and m
       const options = {
         root: aonidaRepositoryRoot,
         production: false,
-        port: 4178,
+        port: 0,
         developmentProxy: true,
         assets,
       }
