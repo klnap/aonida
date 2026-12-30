@@ -223,6 +223,42 @@ up to 50 tags. To replace the entire set, send `replace` with `model`,
 `expectedIds`. On `CONCURRENCY_CONFLICT` refresh and reconcile before retrying.
 A deleted tag requires a catalog refresh.
 
+Single-tag `assign` reports `added` and `unchanged` over distinct document IDs.
+Existing callers can omit `requestId`. To enable reconciliation, create one
+`requestId` with `` `${Date.now()}:${crypto.randomUUID()}` `` per selection.
+Send it in the POST body. New requests accept timestamps up to two minutes old
+or 30 seconds ahead of database time. Retry a lost response with the same ID,
+model, locale, tag and selection. Reordering or repeating IDs is harmless.
+Reusing the ID for another selection conflicts. The replay returns the original
+snapshot; refresh current assignments after reconciliation.
+
+When the operation inserted rows and the caller can remove tags, the response
+includes `undo: { receipt, expiresAt }`. Send `{ action: 'undo', receipt }`
+in the same Management POST body, or call `app.tags.undo({ receipt })`.
+Never put receipts in URLs. A no-op reports `added: 0` without a receipt.
+Undo rechecks current access and all affected assignment instances. A merge,
+replacement, deletion or lost access invalidates the inverse. Refresh on conflict.
+Retry an uncertain Undo only with the original receipt. `undone` reports the
+original removal count; `changed` is zero on a repeated Undo.
+
+Content migration `Native0005_content` adds assignment identities and a private
+operation ledger scoped to `database.receiptScope` and actor. Configure a stable,
+non-secret identifier in `database.receiptScope` to use `requestId` and Undo.
+Tracked assignments and Undo fail closed when it is missing; existing untracked
+tag commands continue to work. Use a distinct scope for each App sharing a
+database and the same scope across that App's replicas. Undo lasts five minutes.
+The server retains results for reconciliation for 15 minutes. Each new tracked
+write prunes up to 100 expired records, skipping locked rows. Idle databases
+retain expired rows until the next cleanup. A purged request ID is too old to
+start a new operation.
+
+```ts
+export default Config({
+  database: { url: process.env.DATABASE_URL!, receiptScope: 'catalog-production' },
+  // ...models and modules
+})
+```
+
 Management document and media lists accept a JSON-encoded `tags` query.
 The default is any direct match. With `match: 'all'` and descendants enabled,
 each selected branch must match at least once. One assignment may satisfy
