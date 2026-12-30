@@ -18,7 +18,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ReferenceProjectionError } from './database/postgres/reference-pairs.js'
-import { createRegisteredMigrations, migrateRegisteredOwners, registeredOwners } from './database/postgres/registered-owners.js'
+import { createRegisteredMigrations, migrateRegisteredOwners, moduleOwner, registeredOwners } from './database/postgres/registered-owners.js'
 import { protection } from './encryption.js'
 import { declaredStorageChecks, storageInventory, inspectStorage } from './execution/storage-diagnostics.js'
 import { nativeModules } from './application/native-modules.js'
@@ -354,9 +354,10 @@ async function run(): Promise<number> {
     return report.status === 'blocked' ? 1 : report.status === 'unresolved' ? 2 : 0
   }
   if (command === 'migration:adopt') {
+    if (!argument) throw commandFailure('Specify an active independent module.')
     const schema = compileAppSchema(config)
     const options = migrationOptions(config, root)
-    const entry = registeredOwners(schema, options).find(item => item.owner === 'module:' + argument)
+    const entry = registeredOwners(schema, options).find(item => item.owner === moduleOwner(schema, argument))
     if (!entry) throw commandFailure('Specify an active independent module.')
     const { adoptOwner } = await import('./database/postgres/adoption.js')
     present(await adoptOwner(schema, entry, options.folder, extra[0] === '--baseline' ? 'baseline' :
@@ -534,7 +535,7 @@ async function run(): Promise<number> {
     finally { await database.close() }
     if (command === 'migration:status') {
       if (moduleName) {
-        const owner = status.owners?.find(item => item.owner === 'module:' + moduleName)
+        const owner = status.owners?.find(item => item.owner === moduleOwner(schema, moduleName))
         if (!owner) throw commandFailure('Independent module history unavailable.')
         present(owner, 'Migration status')
         return owner.state === 'incompatible' || owner.state === 'unavailable' ? 1 : 0
@@ -873,14 +874,14 @@ async function watchDevelopment(): Promise<number> {
       if (changed) return
       if (worker && changedPath && !developmentChangeRequiresWorkerRestart(changedPath)) return
       candidate++
-      revision++
       cancelCandidate?.()
       if (candidateTimer) clearTimeout(candidateTimer)
       const requested = candidate
-      const requestedRevision = revision
       candidateTimer = setTimeout(() => {
         candidateTimer = undefined
-        const work = validateCandidate(requested, requestedRevision)
+        // Invalidate stale work immediately, but assign one revision per validation attempt.
+        revision++
+        const work = validateCandidate(requested, revision)
         candidateWork.add(work)
         void work.then(() => candidateWork.delete(work), () => candidateWork.delete(work))
       }, 100)

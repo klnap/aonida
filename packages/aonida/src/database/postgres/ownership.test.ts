@@ -37,9 +37,9 @@ describe('model persistence ownership', () => {
     const revisions = entities.find(entity => entity.tableName === 'articles_revisions')!
 
     expect(article.meta.properties.author).toMatchObject({ type: 'string', fieldName: 'author' })
-    expect(article.meta.properties.author.entity).toBeUndefined()
-    expect(locales.meta.properties.parent_id.kind).toBe('m:1')
-    expect(revisions.meta.properties.document_id.kind).toBe('m:1')
+    expect(article.meta.properties.author?.entity).toBeUndefined()
+    expect(locales.meta.properties.parent_id).toMatchObject({ kind: 'm:1' })
+    expect(revisions.meta.properties.document_id).toMatchObject({ kind: 'm:1' })
   })
 
   test('stores many-reference targets without an entity relationship to the target owner', () => {
@@ -53,9 +53,9 @@ describe('model persistence ownership', () => {
     const entities = buildEntitySchemas(compilePostgresSchema(schema))
     const relation = entities.find(entity => entity.tableName === 'lists_items_relations')!
 
-    expect(relation.meta.properties.source_id.kind).toBe('m:1')
+    expect(relation.meta.properties.source_id).toMatchObject({ kind: 'm:1' })
     expect(relation.meta.properties.target_id).toMatchObject({ type: 'string', fieldName: 'target_id' })
-    expect(relation.meta.properties.target_id.entity).toBeUndefined()
+    expect(relation.meta.properties.target_id?.entity).toBeUndefined()
   })
 
   test('retains disabled module models and extensions only in the persistence schema', () => {

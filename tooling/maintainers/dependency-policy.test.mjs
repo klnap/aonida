@@ -43,6 +43,7 @@ test('errors, incomplete findings and unfamiliar responses fail closed', () => {
 test('all publishable workspaces enforce the strict release entry point', () => {
   const scripts = JSON.parse(readFileSync('package.json', 'utf8')).scripts
   expect(scripts['check:release']).toMatch(/^bun run check:dependencies && bun run check:ci &&/)
+  expect(scripts['check:release']).toMatch(/bun run test:consumer --release$/)
   expect(scripts['check:dependencies']).toBe(
     'node tooling/maintainers/dependency-policy.ts release',
   )

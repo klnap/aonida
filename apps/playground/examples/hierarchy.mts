@@ -5,7 +5,7 @@ export function hierarchyExamples(url = 'http://127.0.0.1:4178') {
   const cms = createClient<ContentSchema>({ url })
   return {
     branch: () => cms.findOne({
-      collection: 'categories',
+      model: 'categories',
       locale: 'en',
       where: { path: { equals: '/men/shoes' } },
       select: {
@@ -19,7 +19,7 @@ export function hierarchyExamples(url = 'http://127.0.0.1:4178') {
       },
     }),
     memberships: (scope: 'direct' | 'subtree' = 'subtree') => cms.findOne({
-      collection: 'categories',
+      model: 'categories',
       locale: 'en',
       where: { path: { equals: '/men/shoes' } },
       select: {
@@ -36,17 +36,18 @@ export function hierarchyExamples(url = 'http://127.0.0.1:4178') {
       },
     }),
     translatedBranch: () => cms.findOne({
-      collection: 'categories',
+      model: 'categories',
       locale: 'pl',
       where: { path: { equals: '/mezczyzni/buty/sportowe' } },
       select: { id: true, name: true, path: true, children: { name: true, path: true } },
     }),
-    productsInSubtree: () => cms.find({
-      collection: 'products',
+    productsInSubtree: () => cms.findOne({
+      model: 'categories',
       locale: 'en',
-      where: { categories: { subtree: { path: { equals: '/men/shoes' } } } },
-      select: { id: true, title: true, price: true },
-      pagination: { mode: 'page', page: 1, limit: 12 },
+      where: { path: { equals: '/men/shoes' } },
+      select: {
+        products: { scope: 'subtree', $limit: 12, id: true, title: true, price: true },
+      },
     }),
   }
 }

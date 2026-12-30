@@ -7,15 +7,39 @@ import { describe, expect, test } from 'vite-plus/test'
 import { z } from 'zod'
 import { bullmq, createBullMQRunner, migrateBullMQPostgres } from '../src/index.js'
 import { Job, redisCache } from 'aonida'
-import { postgres, migrate } from 'aonida/database/postgres'
-import { playgroundMigrations, withDatabase } from '../../../../../tooling/testing/postgres/support.js'
+import { postgres } from 'aonida/database/postgres'
+import { createTestDatabase } from 'aonida/testing'
+import { resolve } from 'node:path'
+import { Client } from 'pg'
 
 const redisUrl = process.env.AONIDA_JOBS_REDIS_URL
+if (process.env.AONIDA_TEST_SERVICES === 'redis' && !redisUrl)
+  throw new Error('The Redis service profile must provide a disposable Redis instance.')
+
+async function withDatabase(run: (url: string, client: Client) => Promise<void>) {
+  const adminUrl = process.env.AONIDA_TEST_POSTGRES_ADMIN_URL
+  if (!adminUrl) throw new Error('Run the BullMQ suite with disposable PostgreSQL and Redis.')
+  const database = await createTestDatabase({
+    adminUrl,
+    migrations: resolve(import.meta.dirname, '../../../../../apps/playground/migrations'),
+  })
+  const client = new Client({ connectionString: database.url })
+  try {
+    await client.connect()
+    await run(database.url, client)
+    // The public helper force-drops the database. Detect leaked sessions before disposal.
+    await expect.poll(async () => {
+      const sessions = await client.query('SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()')
+      return sessions.rows.length
+    }).toBe(0)
+  } finally {
+    try { await client.end() } finally { await database.dispose() }
+  }
+}
 
 describe('optional BullMQ runner', () => {
   test('runs PostgreSQL-owned BullMQ migrations and wakes the native job runner', async () => {
     await withDatabase(async url => {
-      await migrate({ url, folder: playgroundMigrations })
       const bullmqConnection = { connectionString: url, schema: 'bullmq' }
       const schemaVersion = await migrateBullMQPostgres(bullmqConnection)
       expect(schemaVersion).toBeGreaterThan(0)
@@ -61,15 +85,14 @@ describe('optional BullMQ runner', () => {
   }, 30_000)
 
   test.skipIf(!redisUrl)('uses BullMQ wakeups while PostgreSQL owns native execution state', async () => {
-    await withDatabase(async (url, sql) => {
-      await migrate({ url, folder: playgroundMigrations })
-      await sql`CREATE TABLE indexing_receipts (id text PRIMARY KEY)`
+    await withDatabase(async (url, client) => {
+      await client.query('CREATE TABLE indexing_receipts (id text PRIMARY KEY)')
       const job = Job({
         name: 'adapter.bullmqCheck',
         maxAttempts: 1,
         input: z.object({ id: z.string() }),
         async run({ input }) {
-          await sql`INSERT INTO indexing_receipts (id) VALUES (${input.id})`
+          await client.query('INSERT INTO indexing_receipts (id) VALUES ($1)', [input.id])
           return { completed: input.id }
         },
       })
@@ -132,7 +155,7 @@ describe('optional BullMQ runner', () => {
           }
         }
         expect(await runtime.jobs.get(cancelled)).toBeNull()
-        expect(await sql`SELECT id FROM indexing_receipts ORDER BY id`).toEqual([
+        expect((await client.query('SELECT id FROM indexing_receipts ORDER BY id')).rows).toEqual([
           { id: 'owned' }, { id: 'reconnected' }, { id: 'verified' },
         ])
         expect(await connection.ping()).toBe('PONG')

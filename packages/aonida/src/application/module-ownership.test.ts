@@ -79,7 +79,7 @@ test('capturing a dependency method cannot grant a transitive caller access', as
   } finally { await runtime.close() }
 })
 
-test.each(['model.asset:read', 'field.asset.title:read'])('generated permission %s also requires its model owner', permission => {
+test.each(['model.asset:read', 'field.asset.title:read'] as const)('generated permission %s also requires its model owner', permission => {
   const operation = Operation.mutation({ name: 'review.check', input: z.string(), access: { permission }, run: () => true })
   const review = Module({ name: 'review', operations: [operation] })
   expect(() => compileAppSchema({ models: [], modules: [catalog, review] })).toThrow(/must require "catalog"/)
