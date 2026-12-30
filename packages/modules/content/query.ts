@@ -30,6 +30,13 @@ export function compileReadWhere(model: CompiledModel, where?: Where, stage?: Fi
   return compileGroup(model, where, stage, model.fields.some(field => field.name === 'not') ? 'legacy' : 'read', 'where', resolve)
 }
 
+export function validateStoredPredicate(model: CompiledModel, value: unknown, resolve?: ReferenceResolver): Where {
+  if (!isRecord(value)) throw queryError('A stored predicate must be an object.')
+  if (!compileReadWhere(model, value as Where, undefined, resolve))
+    throw queryError('A stored predicate must contain at least one condition.')
+  return value as Where
+}
+
 function compileGroup(model: CompiledModel, where: Where | undefined, stage: FindInput['stage'], mode: 'grant' | 'legacy' | 'read', path: string, resolve?: ReferenceResolver, depth = 0): DatabasePredicate | undefined {
   if (where === undefined) return undefined
   if (!isRecord(where)) throw queryError('where must be an object')

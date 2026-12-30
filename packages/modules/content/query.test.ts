@@ -23,7 +23,7 @@ test('reports the supported-range failure when only the offset overflows', () =>
   expect(() => validatePage(Number.MAX_SAFE_INTEGER, 2)).toThrow('pagination offset exceeds the supported range')
 })
 
-import { compileSort, validateFindInput } from './query.js'
+import { compileSort, validateFindInput, validateStoredPredicate } from './query.js'
 import type { CompiledModel } from 'aonida/models/schema'
 
 const model: CompiledModel = {
@@ -55,4 +55,35 @@ test('legacy list options cannot silently bypass pagination or localization vali
   expect(() => validateFindInput(model, { model: model.id, allLocales: true })).toThrow('localization')
   expect(() => validateFindInput(model, { model: model.id, publication: 'draft' })).toThrow('working status')
   expect(() => validateFindInput(model, { model: model.id, pagination: false })).not.toThrow()
+})
+
+test('validates stored predicates against the current model fields and operators', () => {
+  const current: CompiledModel = {
+    ...model,
+    fields: [
+      ...model.fields,
+      { name: 'weight', path: 'weight', type: 'number', dataType: 'number', localized: false,
+        required: false, unique: false, trackChanges: true },
+      { name: 'secret', path: 'secret', type: 'text', dataType: 'string', localized: false,
+        required: false, unique: false, trackChanges: true, sensitive: true },
+    ],
+  }
+  const predicate = { and: [{ weight: { gte: 10 } }, { name: { contains: 'editorial' } }] }
+
+  expect(validateStoredPredicate(current, predicate)).toBe(predicate)
+  expect(() => validateStoredPredicate(current, { or: [{ retired: { eq: true } }] }))
+    .toThrow('unknown field "retired" on model "authors" at where.or[0].retired')
+  expect(() => validateStoredPredicate(current, { weight: { contains: '10' } }))
+    .toThrow('contains is only supported for string fields')
+  expect(() => validateStoredPredicate(current, { secret: { eq: 'private' } }))
+    .toThrow('Sensitive fields cannot be filtered or sorted.')
+  expect(() => validateStoredPredicate(current, { weight: { equals: 10 } }))
+    .toThrow('unknown operator "equals" at where.weight')
+})
+
+test('rejects empty or malformed stored predicates instead of treating them as match-all', () => {
+  expect(() => validateStoredPredicate(model, {})).toThrow('at least one condition')
+  expect(() => validateStoredPredicate(model, { or: [{}] })).toThrow('cannot be empty')
+  expect(() => validateStoredPredicate(model, { model: 'authors', where: { name: { eq: 'A' } } }))
+    .toThrow('where.model must contain operator conditions')
 })
