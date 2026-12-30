@@ -1,4 +1,4 @@
-import type { MediaUsagePage } from './catalog.js'
+import type { MediaUsagePage } from '@aonida/modules/browser'
 
 export type MediaRetirementAssessment = {
   readonly status: 'blocked' | 'incomplete'
