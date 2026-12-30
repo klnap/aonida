@@ -239,9 +239,9 @@ function parseAdvisoryResponse(body, graph) {
           typeof advisory.title !== 'string' || !advisory.title ||
           typeof advisory.vulnerable_versions !== 'string' || !advisory.vulnerable_versions ||
           advisory.name !== undefined && advisory.name !== name) throw new Error('AUDIT_ADVISORY_INVALID')
-      const known = knownAdvisories.find(item => item.package === name && item.advisory === id)
-      const affected = known ? resolved.filter(item => item.version === known.version) : resolved
-      if (known && !affected.length) throw new Error('AUDIT_VERSION_CONTRADICTION')
+      const matches = satisfiesRanges(resolved.map(item => [item.version, advisory.vulnerable_versions]))
+      const affected = resolved.filter((_, index) => matches[index])
+      if (!affected.length) throw new Error('AUDIT_VERSION_CONTRADICTION')
       findings.push({ package: name, advisory: id, severity,
         versions: [...new Set(affected.map(item => item.version))].sort(),
         paths: [...new Set(affected.map(item => item.path))].sort(),
@@ -281,7 +281,8 @@ export function decideInstalledAudit({ graph, audit } = {}) {
   for (const known of knownAdvisories) {
     const affected = graph?.packages?.some(item => item.name === known.package && item.version === known.version)
     if (!affected) continue
-    if (!findings.some(item => item.package === known.package && item.advisory === known.advisory && item.severity === known.severity))
+    if (!findings.some(item => item.package === known.package && item.advisory === known.advisory &&
+      item.severity === known.severity && item.versions.includes(known.version)))
       reasons.add('KNOWN_ADVISORY_COVERAGE_INCOMPLETE')
   }
   if (reasons.size) return { decision: 'unverified', findings, reasons: [...reasons].sort() }

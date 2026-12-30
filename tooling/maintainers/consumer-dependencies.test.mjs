@@ -82,7 +82,7 @@ test('passes a complete clean npm response and keeps lower findings visible', ()
   const { root, graph } = fixture(false)
   try {
     expect(npmAudit(graph, {}).decision).toBe('pass')
-    const warning = { domutils: [{ ...advisory('GHSA-1111-2222-3333'), severity: 'moderate' }] }
+    const warning = { domutils: [{ ...advisory('GHSA-1111-2222-3333'), severity: 'moderate', vulnerable_versions: '<5' }] }
     const result = npmAudit(graph, warning)
     expect(result.decision).toBe('pass')
     expect(result.findings[0]).toMatchObject({ package: 'domutils', severity: 'moderate', versions: ['4.1.2'] })
@@ -157,5 +157,21 @@ test('a clean hoisted version outside the required range cannot stand in for the
       artifacts: [candidate], roots: [{ name: 'aonida', role: 'runtime' }] })
     expect(graph.reasons).toContain('DEPENDENCY_VERSION_MISMATCH')
     expect(npmAudit(graph, {}).decision).toBe('unverified')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('matches new advisories to vulnerable copies only and rejects contradictory evidence', () => {
+  const { root, graph } = fixture()
+  try {
+    const reports = knownAdvisories.map(item => advisory(item.advisory))
+    const extra = { ...advisory('GHSA-1111-2222-3333'), vulnerable_versions: '^4.1.0' }
+    const result = npmAudit(graph, { domutils: [...reports, extra] })
+    expect(result.findings.find(item => item.advisory === 'GHSA-1111-2222-3333')?.versions).toEqual(['4.1.2'])
+    const invalid = { ...extra, vulnerable_versions: '<2' }
+    expect(npmAudit(graph, { domutils: [...reports, invalid] }).decision).toBe('unverified')
+    const contradictory = [{ ...reports[0], vulnerable_versions: '^4.1.0' }, ...reports.slice(1)]
+    expect(npmAudit(graph, { domutils: contradictory })).toMatchObject({
+      decision: 'unverified', reasons: ['KNOWN_ADVISORY_COVERAGE_INCOMPLETE'],
+    })
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
