@@ -1174,6 +1174,42 @@ test('asset usage redacts restricted paths and counts only authorized owners bef
   )
 }, 60000)
 
+test('localized asset usage preserves the same occurrence independently in each stored locale', () => {
+  const localized = Model({
+    name: 'localizedUsageStory',
+    localization: 'field',
+    schema: {
+      title: text({ required: true, localized: true }),
+      cover: mediaField({ required: true, localized: true }),
+    },
+  })
+  return library(async ({ host, media, options, upload }) => {
+    const asset = await upload('shared-localized.png', 'Shared')
+    const cover = { model: asset.model, assetId: asset.id }
+    const english = await host.services.api.create({
+      model: 'localizedUsageStory',
+      locale: 'en',
+      data: { title: 'English story', cover },
+    })
+    await host.services.api.createLocale({
+      model: 'localizedUsageStory',
+      id: english.id,
+      expectedVersion: english.version,
+      locale: 'pl',
+      data: { title: 'Polska historia', cover },
+    })
+
+    const usage = await media.usage(asset, options)
+    expect(usage).toMatchObject({ total: 2, documents: 1, working: 2, published: 0, historical: 0 })
+    expect(usage.docs.toSorted((a, b) => a.locale.localeCompare(b.locale))).toMatchObject([
+      { id: english.id, locale: 'en', scope: 'working', path: 'cover', title: 'English story' },
+      { id: english.id, locale: 'pl', scope: 'working', path: 'cover', title: 'Polska historia' },
+    ])
+    expect(new Set(usage.docs.map(reference => reference.recordId)).size).toBe(2)
+    expect(new Set(usage.docs.map(reference => reference.occurrenceId)).size).toBe(2)
+  }, undefined, [localized])
+}, 60000)
+
 test('public delivery requires a ready asset and approved URL without exposing storage or unrelated usage properties', () => {
   const model = 'catalogs'
   const cover = mediaField({
