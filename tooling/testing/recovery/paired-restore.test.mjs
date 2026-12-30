@@ -258,6 +258,7 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
   const credentials = { email: 'recovery-owner@example.test', password: crypto.randomUUID() }
   const secret = crypto.randomUUID()
   const deliveryLedgerPath = join(scratch, 'external-effects.json')
+  const accessDecisionPath = join(scratch, 'current-access.json')
   const dispatchCalls = []
   const acceptedDeliveries = []
   const externalEffectLedger = []
@@ -329,9 +330,9 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
     }
     sourceHost = await createAppHost(hostConfig(sourceUrl), { root: aonidaRepositoryRoot, production: false })
     await sourceHost.authentication.provisionSuperAdmin({ name: 'Recovery Owner', ...credentials })
-    const signIn = host => host.authentication.handle(new Request(baseURL + '/api/auth/sign-in/email', {
+    const signIn = (host, identity = credentials) => host.authentication.handle(new Request(baseURL + '/api/auth/sign-in/email', {
       method: 'POST', headers: { origin: baseURL, 'content-type': 'application/json' },
-      body: JSON.stringify(credentials),
+      body: JSON.stringify(identity),
     }), '127.0.0.1')
     const signedIn = await signIn(sourceHost)
     const cookie = signedIn.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
@@ -340,6 +341,41 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
     const access = { actor: authenticated.actor }
     const revocations = join(scratch, 'revocations.json')
     const userId = authenticated.actor.id.replace(/^user:/, '')
+
+    const accessManagement = sourceHost.services.accessManagement
+    const withdrawnRole = await accessManagement.createRole({
+      name: 'Recovery direct writer', actorId: userId,
+      permissions: ['documents:write', 'model.story:update', 'field.story.title:write'],
+    })
+    const retainedRole = await accessManagement.createRole({
+      name: 'Recovery team reader', actorId: userId,
+      permissions: ['documents:read', 'model.story:read', 'field.story.title:read'],
+    })
+    const retainedTeam = await accessManagement.createTeam({ name: 'Recovery editors' })
+    await accessManagement.changeTeamRoles({ teamId: retainedTeam.id, addRoleIds: [retainedRole.id], removeRoleIds: [], actorId: userId })
+    const editorCredentials = { email: 'recovery-editor@example.test', password: crypto.randomUUID() + 'A9!' }
+    const invitation = await accessManagement.createInvitation({
+      email: editorCredentials.email, roleIds: [withdrawnRole.id], teamIds: [retainedTeam.id],
+      expiresInDays: 1, actorId: userId,
+    })
+    const editorId = await sourceHost.authentication.establishInvitedAccount({
+      ...editorCredentials, firstName: 'Recovery', lastName: 'Editor',
+    })
+    await accessManagement.acceptInvitation({
+      token: invitation.token, userId: editorId, firstName: 'Recovery', lastName: 'Editor',
+    })
+    const editorSignedIn = await signIn(sourceHost, editorCredentials)
+    const editorCookie = editorSignedIn.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+    const editorResult = await sourceHost.authentication.roleActor(new Request(baseURL + '/api/admin/bootstrap', {
+      headers: { cookie: editorCookie, origin: baseURL },
+    }))
+    expect(editorResult.status).toBe('ok')
+    if (editorResult.status !== 'ok') throw new Error('Invited recovery editor did not authenticate.')
+    const expectedTeamPermissions = ['documents:read', 'field.story.title:read', 'model.story:read']
+    const initialEditorAccess = await accessManagement.resolveUser(editorId)
+    expect(initialEditorAccess?.permissions).toEqual(expect.arrayContaining([
+      ...expectedTeamPermissions, 'documents:write', 'model.story:update', 'field.story.title:write',
+    ]))
     const uploaded = await sourceHost.app.media.upload({ file: new File([original], 'recovery.png', { type: 'image/png' }) }, access)
     const asset = { model: 'asset', id: uploaded.document.id }
     const expectedSourceVersion = (await sourceHost.app.media.inspect(asset, access)).sourceVersion
@@ -392,7 +428,7 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
       const decision = {
         installation: sourceName,
         snapshot: { id: story.id, version: draftPl.version },
-        sessions: [userId],
+        sessions: [userId, editorId],
         integration: { retiredId: originalKey.id, grant },
       }
       const titles = 'models/story/documents?locale=pl&fields=title'
@@ -421,6 +457,17 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
             expect(Buffer.from(await new Response(newerFile.body).arrayBuffer())).toEqual(changed)
             await sourceHost.authentication.revokeUserSessions(userId)
             expect(await sourceHost.authentication.revokeCredential(originalKey.id)).toBe(true)
+            // This approved role withdrawal is held outside the database snapshot and replayed on restore.
+            await accessManagement.assignRoles({ userId: editorId, roleIds: [], actorId: userId })
+            await writeFile(accessDecisionPath, JSON.stringify({
+              installation: sourceName,
+              snapshot: { id: story.id, version: draftPl.version },
+              userId: editorId,
+              withdrawnRoleId: withdrawnRole.id,
+              retainedTeamId: retainedTeam.id,
+              retainedRoleId: retainedRole.id,
+              expectedPermissions: expectedTeamPermissions,
+            }), { flag: 'wx', mode: 0o600 })
             await writeFile(revocations, JSON.stringify(decision), { flag: 'wx', mode: 0o600 })
             dispatchPhase = 'source'
             const delivered = await sourceHost.app.processOutbox({ limit: 10 })
@@ -461,12 +508,45 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
             for (const revoked of policy.sessions)
               await restoredHost.authentication.revokeUserSessions(revoked)
             expect(await restoredHost.authentication.listUserSessions(userId)).toHaveLength(0)
+            expect(await restoredHost.authentication.listUserSessions(editorId)).toHaveLength(0)
+            const accessDecision = JSON.parse(await readFile(accessDecisionPath, 'utf8'))
+            expect(accessDecision).toEqual({
+              installation: sourceName,
+              snapshot: { id: story.id, version: draftPl.version },
+              userId: editorId,
+              withdrawnRoleId: withdrawnRole.id,
+              retainedTeamId: retainedTeam.id,
+              retainedRoleId: retainedRole.id,
+              expectedPermissions: expectedTeamPermissions,
+            })
+            const restoredAccessManagement = restoredHost.services.accessManagement
+            expect((await restoredAccessManagement.resolveUser(editorId))?.permissions).toContain('field.story.title:write')
+            for (let attempt = 0; attempt < 2; attempt++)
+              await restoredAccessManagement.assignRoles({ userId: accessDecision.userId, roleIds: [], actorId: userId })
+            expect((await restoredAccessManagement.resolveUser(editorId))?.permissions).toEqual(expectedTeamPermissions)
             expect((await restoredHost.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie } }))).status)
+              .not.toBe('ok')
+            expect((await restoredHost.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie: editorCookie } }))).status)
               .not.toBe('ok')
             const replacement = await replaceIntegration(restoredHost.authentication, userId, policy.integration)
             await restoredHost.close()
             restoredHost = await createAppHost(targetConfig, { root: aonidaRepositoryRoot, production: false })
             await replaceIntegration(restoredHost.authentication, userId, policy.integration, replacement)
+            const freshEditorSession = await signIn(restoredHost, editorCredentials)
+            const freshEditorCookie = freshEditorSession.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+            const freshEditor = await restoredHost.authentication.roleActor(new Request(baseURL + '/api/admin/bootstrap', {
+              headers: { cookie: freshEditorCookie, origin: baseURL },
+            }))
+            expect(freshEditor.status).toBe('ok')
+            if (freshEditor.status !== 'ok') throw new Error('Recovery editor could not sign in after reconciliation.')
+            expect(freshEditor.actor.permissions).toEqual(expectedTeamPermissions)
+            expect((await restoredHost.app.api.findById({ model: 'story', id: story.id, locale: 'pl' }, { actor: freshEditor.actor }))?.title)
+              .toBe('Polish draft')
+            await expect(restoredHost.app.api.update({ model: 'story', id: story.id, locale: 'pl',
+              expectedVersion: draftPl.version, data: { title: 'Denied after role withdrawal' } }, { actor: freshEditor.actor }))
+              .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+            expect((await restoredHost.services.api.findById({ model: 'story', id: story.id, locale: 'pl' }))?.title)
+              .toBe('Polish draft')
             expect(await inspectAccess(restoredHost, baseURL, originalKey, titles)).toEqual({ status: 401 })
             await verifyTitles(restoredHost, replacement)
             expect(await inspectAccess(restoredHost, baseURL, replacement, 'project')).toEqual({ status: 403 })
