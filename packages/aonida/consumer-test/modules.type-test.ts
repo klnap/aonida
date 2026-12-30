@@ -1,6 +1,10 @@
 import { Notification, NotificationOverride } from 'aonida/notifications'
-import { createApp, Config, Module, type ModulePeers } from 'aonida'
+import { createApp, Config, editorialModule, Module, reviewsModule, type ModulePeers } from 'aonida'
 import { z } from 'zod'
+
+const reviews: typeof reviewsModule = editorialModule
+const reviewsName: 'reviews' = reviews.name
+void reviewsName
 
 const inventory = Module({
   name: 'inventory',

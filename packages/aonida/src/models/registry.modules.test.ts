@@ -18,7 +18,7 @@ describe('module composition', () => {
   })
 
   test('rejects duplicate operation names before application initialization', () => {
-    const duplicate = Operation.mutation({ ...operation, name: 'catalog.lookup' })
+    const duplicate = { ...operation }
     expect(() => new ModuleRegistry(resolveModules([
       { name: 'catalog', operations: [operation] },
       { name: 'search', operations: [duplicate] },

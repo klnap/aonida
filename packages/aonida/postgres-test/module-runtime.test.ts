@@ -162,7 +162,8 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
       await expect(
         host.app.api.execute(issue, false, { actor, locale: 'en' }),
       ).rejects.toMatchObject({ cause: expect.objectContaining({ message: 'rollback probe' }) })
-      expect((await host.app.api.find({ pagination: { total: true }, model, locale: 'en' }, { actor })).pagination.total.items).toBe(0)
+      expect(await host.app.api.find({ pagination: { total: true }, model, locale: 'en' }, { actor }))
+        .toMatchObject({ pagination: { total: { items: 0 } } })
       expect(await pending()).toHaveLength(0)
       const id = await host.app.api.execute(issue, true, { actor, locale: 'en' })
       await host.runRequest(actor, 'studio', async () => {

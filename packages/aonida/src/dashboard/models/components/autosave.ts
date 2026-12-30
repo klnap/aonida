@@ -56,7 +56,12 @@ export function saveObservations(now = () => performance.now()) {
       listeners.add(listener)
       return () => {
         listeners.delete(listener)
-        if (!listeners.size) history = []
+        if (!listeners.size) {
+          history = []
+          attempt = 0
+          started = 0
+          baseline = 0
+        }
       }
     },
     record(phase: SavePhase, version: number) {

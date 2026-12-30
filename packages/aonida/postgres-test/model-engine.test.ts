@@ -107,10 +107,8 @@ test('extract a populated CRM model, then add a package field without changing p
           code: 'UNIQUE_CONFLICT',
         })
         expect(
-          (await sql`SELECT snapshot FROM prospect_revisions WHERE document_id = ${key.id}`).map(
-            (row) => row.snapshot.title,
-          ),
-        ).toContain('First')
+          await sql`SELECT snapshot FROM prospect_revisions WHERE document_id = ${key.id}`,
+        ).toContainEqual({ snapshot: expect.objectContaining({ title: 'First' }) })
       } finally {
         await app.close()
       }

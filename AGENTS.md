@@ -1,20 +1,36 @@
-# Aonida maintainers
+# Aonida development
 
-Respond to the maintainer briefly in Polish. Keep repository content in English.
+## Delivery standard
 
-Aonida is a progressive general-purpose TypeScript framework. Keep Core domain-neutral and compose applications from generic typed capabilities. Preserve explicit registration, module ownership, public exports, authorization, data integrity and transaction guarantees. Use simple defaults and let applications adopt advanced capabilities incrementally.
+Use GitHub Project #3 as the only MVP queue. Update [the board](https://github.com/users/klnap/projects/3) at each transition. No claims or custom coordination mechanisms.
 
-Use Bun workspaces and keep apps/medusa-reference frozen. Import `Config`, `Model` and `Module` from `aonida`, field factories from `aonida/fields`; register keyed fields and models explicitly. Prefer singular new model names. Preserve identifiers, migration history and public contracts. Use `Module.api`, `Operation.query/mutation`, direct dependencies and permissions. Roles belong to RBAC. See [Stage 16](docs/architecture/foundation.md).
+Follow [continuous improvement](docs/maintenance.md#continuous-improvement). Fix small defects immediately. Track larger findings on GitHub through Done.
 
-Feature freeze and public release block remain active. Do not publish, deploy, use production Remote MCP, force-push or bypass gates. Deny by default, resolve identity on the server and never log secrets. Use disposable infrastructure, never the working database. Reconcile uncertain effects before retrying. Preserve unrelated changes.
+### Continuous Integration & Merge Management
 
-Use GitHub Project #3 as the sole MVP queue for klnap/aonida. At startup and resume, fetch Git and refresh the Project. Reconcile In Progress and In Review issues first. Follow [parallel development](docs/maintenance.md#parallel-development) to acquire exclusive ownership, recover work and dispatch independent Ready issues across approved Epics in isolated worktrees. Refill available workers during reviews and CI.
+Assign one [integration coordinator](docs/maintenance.md#private-integration) per active session. Others implement in parallel. At session start and end, after each merge, subagent completion or CI result, before new batches and every five minutes when feasible, fetch origin and reconcile all PRs, reviews, worktrees, GitHub Actions and Project #3.
 
-Start with [Nx](docs/quality-gates.md#build-once-and-reuse-evidence). Preview `bun run check:affected --plan --json`. Run `bun run check:fast` and focused checks locally. Open the PR promptly and use GitHub Actions for expensive verification. Read scoped instructions, relevant guides, installed docs and source. Keep Dashboard UI/UX last. Exclude maintainer guidance from docs/aonida and the starter.
+Prioritize dependency unlocks and complete PRs. Handle Required to update one candidate at a time. Refresh against main, resolve conflicts and reviews, retest, monitor and fix failures. Merge promptly after independent review and required gates. Use native auto-merge for reviewed heads awaiting only enforced checks. Assess Merge Queue support.
 
-Read [framework](docs/maintainer-framework.md), [migration procedure](docs/aonida/migrations.md), [interfaces](docs/maintainer-interfaces.md), [security](SECURITY.md), [browser](docs/maintainer-dashboard.md), [workflows](docs/aonida/workflows.md), [quality gates](docs/quality-gates.md), [focused checks](.agents/skills/aonida-verify/SKILL.md) and [maintenance](docs/maintenance.md) for scoped guidance.
+Own every started issue through Done.
+- **Backlog** until specified and any new product scope approved.
+- **Ready** when unblocked. Break ties by Epic priority, Dashboard UI/UX last.
+- **In Progress** for implementation. Check assignments and assign first. Return idle work to Ready with notes.
+- **In Review** during PRs, CI and integration.
+- **Blocked** for real obstacles. Link and recheck.
+- **Done** after full acceptance, tests, review, merge, verification on main and issue closure. Resume incomplete work and reassess dependents.
 
-Check relevant [limitations](docs/architecture/outstanding-qualification.md#engineering-limitations) and record dispositions. Use Level 1 locally, Level 2 for PRs and main, and separately authorized Level 3 for release. Require independent review of sensitive changes, including CI and security policy. Preserve coverage and mandatory gates. Run `bun run check:agents` after instruction edits. Refresh the managed block with the CLI.
+Use one isolated worktree per issue and `<type>/<number>-<description>` branches (feat, fix, refactor, test, docs, ci, chore). Group edits. Use Conventional Commits and descriptive PR titles.
+
+## Engineering
+
+Use Bun workspaces. Keep Core domain-neutral and registrations explicit. Preserve public contracts, migration history, authorization, integrity and transactions. Freeze features and `apps/medusa-reference`.
+
+Write in English, reply to the maintainer briefly in Polish. Deny by default. Resolve identity server-side. Never log secrets. Use disposable infrastructure. Preserve unrelated edits. Reconcile uncertain writes before retry. No deployment, publishing, production Remote MCP, force pushes or gate bypasses.
+
+Reuse valid Nx caches. Run `bun run check:affected --plan --json`, `bun run check:fast` and focused checks. For instructions run `bun run check:agents`. Follow [integration](docs/maintenance.md#private-integration). Release qualification requires approval.
+
+[Verify](.agents/skills/aonida-verify/SKILL.md), [framework](docs/maintainer-framework.md), [interfaces](docs/maintainer-interfaces.md), [Dashboard](docs/maintainer-dashboard.md), [maintenance](docs/maintenance.md), [quality gates](docs/quality-gates.md) and [security](SECURITY.md).
 
 <!-- BEGIN:aonida-agent-rules -->
 ## aonida. — Version-matched documentation

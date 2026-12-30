@@ -139,8 +139,8 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
     },
     async retainedSources(input) {
       const where = input ? sql`WHERE model=${input.model} AND asset_id=${input.id}` : sql``
-      return rows(await db.execute(sql`SELECT source_version, storage, object_key FROM public.media_source_versions ${where}`))
-        .map(row => ({ storage: String(row.storage), objectKey: String(row.object_key), version: String(row.source_version) }))
+      return rows(await db.execute(sql`SELECT model, asset_id, source_version, storage, object_key FROM public.media_source_versions ${where}`))
+        .map(row => ({ model: String(row.model), id: String(row.asset_id), storage: String(row.storage), objectKey: String(row.object_key), version: String(row.source_version) }))
     },
     async removeSources(input) {
       await db.execute(sql`DELETE FROM public.media_source_versions WHERE model=${input.model} AND asset_id=${input.id}`)

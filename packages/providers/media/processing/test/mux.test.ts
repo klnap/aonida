@@ -73,7 +73,7 @@ test('ambiguous creation recovers only one bound upload and never exposes upload
   const { provider, upload, matches } = fixture()
   expect(await provider.recover(operation)).toBeNull()
   matches.push({ ...upload, url: 'private-marker' })
-  expect(await provider.recover(operation)).toEqual(operation)
+  expect(await provider.recover(operation)).toEqual({ ...operation, assetId: 'asset' })
   matches.push({ ...upload, id: 'second' })
   expect(await provider.recover(operation)).toBeNull()
   matches.length = 0
@@ -94,4 +94,22 @@ test('pinned asset and playback identities cannot regress or silently rotate on 
   await expect(provider.reconcile(accepted)).resolves.toEqual({ state: 'unavailable', reason: 'provider' })
   upload.status = 'cancelled'
   await expect(notify()).resolves.toEqual({ state: 'unavailable', reason: 'provider' })
+})
+
+test('recovery pins an observed asset across restart and refuses conflicting upload history', async () => {
+  const { provider, options, upload, matches, assets } = fixture()
+  const pending = { ...upload, status: 'waiting', asset_id: undefined }
+  matches.push(pending)
+  expect(await provider.recover(operation)).toEqual(operation)
+  matches.push({ ...upload })
+  const recovered = await provider.recover(operation)
+  expect(recovered).toEqual({ ...operation, assetId: 'asset' })
+  const restarted = createMuxVideoProvider(options)
+  upload.asset_id = 'different'
+  expect(await restarted.reconcile(recovered!)).toEqual({ state: 'unavailable', reason: 'ownership' })
+  expect(assets.retrieve).not.toHaveBeenCalled()
+  matches.push(upload)
+  expect(await provider.recover(operation)).toBeNull()
+  matches.splice(0, matches.length, { ...upload, asset_id: null })
+  expect(await provider.recover(operation)).toBeNull()
 })

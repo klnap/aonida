@@ -52,7 +52,7 @@ test('rejects missing reviewer pools, impossible thresholds, duplicate IDs and i
 test('rejects unknown fields and does not expose reviewer pool membership in diagnostics', async () => {
   const unknown = { ...draft(), privateField: 'sensitive' }
   expect(await validateEditorialDraft(unknown, context())).toEqual([{
-    path: '', code: 'invalid', message: 'Provide a plain editorial definition object with only supported fields.',
+    path: '', code: 'invalid', message: 'Provide a plain review definition object with only supported fields.',
   }])
   const issues = await validateEditorialDraft(draft(), context([model('articles')], {}))
   expect(JSON.stringify(issues)).not.toContain('user:')
