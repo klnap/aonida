@@ -45,7 +45,7 @@ function pathsFrom(output) {
 
 function validatePaths(paths) {
   for (const path of paths) {
-    if (!path || isAbsolute(path) || path.startsWith('-') || path.startsWith('!'))
+    if (!path || /[\r\n]/.test(path) || isAbsolute(path) || path.startsWith('-') || path.startsWith('!'))
       throw new Error(`expected a repository-relative path: ${path}`)
     const absolute = resolve(rootPath, path)
     if (absolute !== rootPath && !absolute.startsWith(rootPath + sep))
@@ -62,6 +62,7 @@ export function collectChangedPaths({ base, committed, tracked, untracked }) {
 export function planChecks(
   paths,
   {
+    local = false,
     dependencyChange = false,
     existingFiles,
     importers = [],
@@ -71,6 +72,7 @@ export function planChecks(
   paths = validatePaths(paths)
   if (!paths.length) return []
   const checks = []
+  const deferred = new Set()
   const add = (args, reason, serviceProfile) => checks.push(serviceProfile ? { args, reason, serviceProfile } : { args, reason })
   const changedPaths = new Set(paths)
   const isCurrent = (path) =>
@@ -81,6 +83,10 @@ export function planChecks(
   const formatFiles = currentPaths.filter((path) => toolingFiles.has(path))
   if (formatFiles.length)
     add(['node_modules/.bin/vp', 'fmt', '--check', ...formatFiles], 'changed tooling formatting')
+  if (local) {
+    for (const path of currentPaths.filter(path => path.endsWith('.sh')))
+      add(['bash', '-n', '--', path], 'shell syntax')
+  }
   const sources = currentPaths.filter(sourcePath)
   const importPaths = validatePaths(importers).filter(isCurrent)
   const affected = [...new Set([...currentPaths, ...importPaths])]
@@ -90,8 +96,18 @@ export function planChecks(
     !/(?:^|\/)(?:dist|node_modules|vendor|vendored|\.generated|\.next|\.aonida)\//.test(path) &&
     !/\.generated\.[cm]?[jt]sx?$/.test(path),
   )
-  if (lintFiles.length)
-    add(['node_modules/.bin/vp', 'lint', ...lintFiles], 'changed source and test lint')
+  // Only the SDK has an isolated, cacheable lint target. Never follow build edges.
+  if (local && lintFiles.some(path => path.startsWith('packages/sdk/'))) {
+    add(['node_modules/.bin/nx', 'run', '@aonida/sdk:lint', '--excludeTaskDependencies'], 'cached SDK lint')
+  }
+  if (local && paths.some(path => /(^|\/)(project|package|nx)\.json$|^bun\.lock$/.test(path))) {
+    // Ask Nx to validate the affected graph, without scheduling any targets.
+    add(['node_modules/.bin/nx', 'show', 'projects', '--affected', '--stdin', '--json'], 'affected workspace projects')
+    checks.at(-1).input = paths.join('\n') + '\n'
+  }
+  const directLint = local ? lintFiles.filter(path => !path.startsWith('packages/sdk/')) : lintFiles
+  if (directLint.length)
+    add(['node_modules/.bin/vp', 'lint', ...directLint], 'changed source and test lint')
 
   const tests = new Set(currentPaths.filter(testPath))
   for (const path of paths) {
@@ -129,8 +145,19 @@ export function planChecks(
   }
   const checkGuidance = paths.some(guidanceInput)
   if (checkGuidance) tests.delete('tooling/maintainers/instructions.test.mjs')
+  if (local) {
+    for (const file of tests) {
+      if (!discoverable(file)) throw Error(`Outside vite.config.ts test discovery: ${file}`)
+      const owner = suite(file)
+      if (services(file) || owner !== 'test' || /(?:^|\/)(?:cli|astro-consumer|verification|test-ownership)\.test\./.test(file) ||
+          file.startsWith('tooling/testing/installed-upgrade/')) {
+        tests.delete(file)
+        deferred.add(owner === 'test' ? 'test:coverage' : owner ?? 'review test discovery')
+      }
+    }
+  }
   const cloudflare = [...tests].filter((path) => suite(path) === '@aonida/cloudflare-upload test')
-  if (cloudflare.length || changedPaths.has('packages/providers/upload/cloudflare/test/setup.ts')) {
+  if (!local && (cloudflare.length || changedPaths.has('packages/providers/upload/cloudflare/test/setup.ts'))) {
     add(['bun', 'run', '--filter', '@aonida/cloudflare-upload', 'test'], 'Cloudflare worker tests')
     for (const path of cloudflare) tests.delete(path)
   }
@@ -141,7 +168,7 @@ export function planChecks(
   if (testFiles.length) {
     const profiles = new Set(testFiles.map(services))
     const profile = ['cache', 'redis', 'postgres'].find((name) => profiles.has(name))
-    const sourceTests = profile === 'cache' || testFiles.some(
+    const sourceTests = local || profile === 'cache' || testFiles.some(
       (path) => path.startsWith('packages/aonida/src/') || path.startsWith('packages/modules/'),
     )
     add(
@@ -160,7 +187,15 @@ export function planChecks(
     )
   }
 
-  const typeFiles = affected.filter((path) => /\.(?:[cm]?ts|tsx)$/.test(path))
+  const typeFiles = affected.filter((path) => {
+    if (!/\.(?:[cm]?ts|tsx)$/.test(path)) return false
+    // These consumers require built declarations or generated Playground contracts.
+    if (local && /^(?:packages\/aonida\/(?:consumer-test|postgres-test\/workflows)\/|apps\/playground\/(?:\.generated\/|examples\/hierarchy\.mts$|table-sdk-contract\.ts$))/.test(path)) {
+      deferred.add('typecheck:built')
+      return false
+    }
+    return true
+  })
   if (typeFiles.length)
     add(
       ['node', 'tooling/maintainers/fast-types.mjs', ...typeFiles],
@@ -192,12 +227,16 @@ export function planChecks(
     architectureConfigChanged || dependencyChange
       ? architectureInputs
       : affected.filter((path) => /\.[cm]?[jt]sx?$/.test(path))
-  if (architecturePaths.length)
+  if (!local && architecturePaths.length)
     add(
       ['node', 'tooling/maintainers/fast-architecture.mjs', ...architecturePaths],
       'changed source, tests and direct importers architecture',
     )
 
+  if (local) {
+    if (architecturePaths.length) deferred.add('check:architecture')
+    Object.defineProperty(checks, 'deferred', { value: [...deferred].sort((a, b) => a.localeCompare(b)) })
+  }
   return checks
 }
 
@@ -224,11 +263,12 @@ function dependencyManifestChanged(path) {
   }
 }
 
-export function checksForPaths(paths, dependencyChange = paths.some(dependencyManifestChanged)) {
+export function checksForPaths(paths, dependencyChange = paths.some(dependencyManifestChanged), local = false) {
   const existingFiles = new Set(paths.filter((path) => existsSync(resolve(rootPath, path))))
   const sourcePaths = paths.filter((path) => sourcePath(path) && existingFiles.has(path))
   const importers = sourcePaths.length ? directImporters(sourcePaths) : []
   return planChecks(paths, {
+    local,
     dependencyChange,
     existingFiles,
     importers,
@@ -268,7 +308,11 @@ export function main(argv = process.argv.slice(2)) {
     console.log('check:fast: no changed paths against origin/main')
     return
   }
-  const checks = checksForPaths(paths)
+  const checks = checksForPaths(paths, false, true)
+  if (base && !explicitPaths.length && paths.length) {
+    const ancestor = git(['merge-base', base.trim(), 'HEAD']).trim()
+    checks.unshift({ args: ['git', 'diff', '--check', ancestor, '--'], reason: 'changed-line whitespace' })
+  }
   if (json) {
     const previous = compare ? JSON.parse(readFileSync(0, 'utf8')) : undefined
     const report = evidence({ paths, base, explicit: explicitPaths.length > 0, planOnly, checks, previous })
@@ -297,6 +341,7 @@ export function main(argv = process.argv.slice(2)) {
       for (const reason of review.reasons) console.warn(`${path} (${review.owner}): ${reason}`)
     }
   }
+  if (checks.deferred?.length) console.log('Deferred to CI: ' + checks.deferred.join(', '))
   if (!checks.length)
     console.log('No automatic checks selected. Review the affected contracts manually.')
   for (const check of checks) {

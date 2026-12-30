@@ -89,6 +89,7 @@
   },
   "targetDefaults": {
     "lint": {
+      "dependsOn": [],
       "command": "bun run vp lint {projectRoot}",
       "outputs": []
     },

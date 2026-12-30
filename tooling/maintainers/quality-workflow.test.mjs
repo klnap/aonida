@@ -1,5 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
 
 const workflow = JSON.parse(
@@ -44,17 +46,32 @@ test('the monitored check requires every job and retains the offline gates on PR
   expect(commands.some((run) => run?.includes('bun run test:consumer'))).toBe(true)
   expect(jobs.audit.needs).toBeUndefined()
   expect(jobs.build.needs).toBeUndefined()
-  for (const job of [jobs.contracts, jobs.unit, jobs.postgres, jobs.integration, jobs.consumers])
+  for (const job of [
+    jobs.contracts,
+    jobs.unit,
+    jobs.postgres,
+    jobs.integration,
+    jobs.browser,
+    jobs.consumers,
+  ])
     expect(job.needs).toBe('build')
   expect(jobs.contracts.steps.at(-1)).toEqual({ run: 'bun run typecheck:built' })
   const build = jobs.build.steps
+  const tooling = build.findIndex((step) => step.run === 'bun run check:tooling')
   const prepare = build.findIndex((step) => step.run === 'bun run typecheck:prepare')
   const archive = build.findIndex((step) => step.run?.includes('tar -cf'))
   const upload = build.findIndex((step) => step.uses?.startsWith('actions/upload-artifact@'))
+  expect(tooling).toBeGreaterThanOrEqual(0)
+  expect(tooling).toBeLessThan(prepare)
   expect(prepare).toBeGreaterThanOrEqual(0)
   expect(archive).toBeGreaterThan(prepare)
   expect(upload).toBeGreaterThan(archive)
   expect(build[archive].run).toContain('apps/playground/.generated')
+  const toolingLint = build.find((step) => step.name === 'Lint changed tooling outside Nx projects')
+  expect(toolingLint.env.BASE_SHA).toBe('${{ steps.range.outputs.base }}')
+  expect(toolingLint.run).toContain('git diff --name-only -z "$BASE_SHA" HEAD -- tooling')
+  expect(toolingLint.run).toContain('node_modules/.bin/vp lint')
+  expect(toolingLint.run).toContain('bash -n')
   expect(workflow.permissions).toEqual({ contents: 'read' })
   for (const job of [jobs.build, jobs.contracts]) {
     expect(job.if).toBeUndefined()
@@ -112,6 +129,82 @@ test('the aggregate check rejects failed, skipped, cancelled and unconfirmed res
   expect(accepted()).toBe(false)
   results.postgres.result = 'skipped'
   expect(accepted()).toBe(false)
+  results.postgres.result = 'success'
+  results.browser.result = 'skipped'
+  expect(accepted()).toBe(false)
+  results.browser.result = 'failure'
+  expect(accepted()).toBe(false)
+})
+
+test('the browser gate runs in parallel, requires every browser suite, and preserves failure details', () => {
+  expect(jobs.browser.needs).toBe('build')
+  expect(jobs.browser.if).toBeUndefined()
+  expect(jobs.browser['timeout-minutes']).toBe(30)
+  expect(jobs.browser.steps.at(-1)).toEqual({
+    name: 'Run the complete Chromium browser gate',
+    run: 'bash tooling/maintainers/browser-checks.sh',
+  })
+  const script = readFileSync(new URL('./browser-checks.sh', import.meta.url), 'utf8')
+  expect(
+    spawnSync('bash', ['-n', new URL('./browser-checks.sh', import.meta.url).pathname]).status,
+  ).toBe(0)
+  for (const suite of [
+    'dashboard-fields.test.mjs',
+    'search-palette.test.mjs',
+    'tag-picker.test.mjs',
+    'reviewed-import-browser.test.mjs',
+    'module-navigation.test.mjs',
+  ])
+    expect(script).toContain(suite)
+  expect(script).toContain('AONIDA_MODULE_BROWSER_BUILD')
+  expect(script).toContain('report.numPendingTests !== 0')
+  expect(script).toContain("assertion.status === 'passed'")
+  expect(script).toContain('tail -n 20 "$log"')
+  expect(script).not.toContain('|| true')
+})
+
+test('the browser report validator rejects skipped and failed suites', () => {
+  const root = mkdtempSync(join(tmpdir(), 'aonida-browser-report-'))
+  const reportPath = join(root, 'report.json')
+  const files = ['first.test.mjs', 'second.test.mjs']
+  const check = (report) => {
+    writeFileSync(reportPath, JSON.stringify(report))
+    return spawnSync(
+      'bash',
+      ['tooling/maintainers/browser-checks.sh', '--validate-report', reportPath, ...files],
+      { encoding: 'utf8' },
+    )
+  }
+  const report = {
+    success: true,
+    numPassedTests: 2,
+    numFailedTests: 0,
+    numPendingTests: 0,
+    testResults: files.map((name) => ({
+      name: `/workspace/${name}`,
+      status: 'passed',
+      assertionResults: [{ title: 'browser journey', status: 'passed', failureMessages: [] }],
+    })),
+  }
+  try {
+    expect(check(report).status).toBe(0)
+    const skipped = structuredClone(report)
+    skipped.numPassedTests = 1
+    skipped.numPendingTests = 1
+    skipped.testResults[1].status = 'pending'
+    skipped.testResults[1].assertionResults[0].status = 'pending'
+    expect(check(skipped).status).toBe(1)
+    const failed = structuredClone(report)
+    failed.success = false
+    failed.numPassedTests = 1
+    failed.numFailedTests = 1
+    failed.testResults[1].status = 'failed'
+    failed.testResults[1].assertionResults[0].status = 'failed'
+    failed.testResults[1].assertionResults[0].failureMessages = ['expected browser state']
+    expect(check(failed).status).toBe(1)
+  } finally {
+    rmSync(root, { force: true, recursive: true })
+  }
 })
 
 test('shards cover the full suite and service jobs target disposable loopback databases', () => {
@@ -119,7 +212,9 @@ test('shards cover the full suite and service jobs target disposable loopback da
   expect(scripts('../../packages/aonida/package.json')['test:postgres']).toContain(
     'AONIDA_TEST_SERVICES=cache',
   )
-  expect(scripts('../../package.json')['test:migrations']).toContain('AONIDA_TEST_SERVICES=postgres')
+  expect(scripts('../../package.json')['test:migrations']).toContain(
+    'AONIDA_TEST_SERVICES=postgres',
+  )
   expect(scripts('../../package.json')['test:runtime']).toContain('AONIDA_TEST_SERVICES=redis')
   expect(scripts('../../packages/modules/package.json')['test:integration']).toContain(
     'AONIDA_TEST_SERVICES=postgres',
@@ -165,10 +260,7 @@ test('required delivery runs exercise both Auth and queued notifications against
   expect(steps[exports].run).toContain(
     'echo "MAILPIT_API_URL=http://127.0.0.1:${{ job.services.mailpit.ports[8025] }}" >> "$GITHUB_ENV"',
   )
-  for (const run of [
-    'bun run --filter @aonida/modules test:integration',
-    'bun run test:runtime',
-  ]) {
+  for (const run of ['bun run --filter @aonida/modules test:integration', 'bun run test:runtime']) {
     expect(steps.slice(exports + 1)).toContainEqual({
       if: "!cancelled() && steps.prepared.outcome == 'success'",
       run,

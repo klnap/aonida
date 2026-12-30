@@ -306,6 +306,28 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   expect(root).toContain('Merge Queue')
   expect(maintenance).toContain('../AGENTS.md#continuous-integration--merge-management')
   expect(maintenance).toContain('In Progress and In Review')
+  for (const rule of [
+    'at most six implementation tasks at once, with at most five standard tasks and one lightweight task',
+    'at most 12 issues In Review',
+    'at most 18 issues combined In Progress and In Review',
+    'Assign at most one integration coordinator',
+    'Opening a PR and moving its issue to In Review releases that implementation slot while CI runs',
+    'Track each PR internally as `pending`',
+    'not as Project columns',
+    'At three or more PRs needing fixes, redirect implementation workers',
+    'At five or more PRs needing fixes, suspend new dispatch',
+    'pending CI, merge-ready PRs, and external blockers without an actionable fix do not count',
+    'Allowed branch prefixes are `feat`, `fix`, `refactor`, `test`, `docs`, `ci` and `chore`',
+    'never appoint a second coordinator',
+  ])
+    expect(maintenance).toContain(rule)
+  expect(root).toContain('enforce [global capacity limits](docs/maintenance.md#parallel-development)')
+  for (const rule of [
+    'disposable loopback Mailpit endpoints via `MAILPIT_SMTP_PORT` and `MAILPIT_API_URL`',
+    'a Chromium executable selected with `CHROME`',
+    'Full local verification does not authorize release',
+  ])
+    expect(quality).toContain(rule)
   expect(root).toContain('docs/maintenance.md#continuous-improvement')
   expect(maintenance).toContain('## Continuous improvement')
   expect(maintenance).toContain('without a separate issue')

@@ -97,6 +97,32 @@ jobs:
       - uses: ./.github/actions/workspace
         with:
           build: 'false'
+      - name: Check tooling before the workspace build
+        run: bun run check:tooling
+      - name: Lint changed tooling outside Nx projects
+        env:
+          BASE_SHA: ${{ steps.range.outputs.base }}
+        run: |
+          set -euo pipefail
+          changed_file_list="$(mktemp)"
+          trap 'rm -f -- "$changed_file_list"' EXIT
+          if [[ -n "$BASE_SHA" ]]; then
+            git diff --name-only -z "$BASE_SHA" HEAD -- tooling > "$changed_file_list"
+          else
+            git ls-files -z -- tooling > "$changed_file_list"
+          fi
+          mapfile -d '' changed < "$changed_file_list"
+          lint_files=()
+          shell_files=()
+          for path in "${changed[@]}"; do
+            [[ -f "$path" ]] || continue
+            case "$path" in
+              *.ts|*.tsx|*.js|*.jsx|*.mjs|*.cjs) lint_files+=("$path") ;;
+              *.sh) shell_files+=("$path") ;;
+            esac
+          done
+          if ((${#lint_files[@]})); then node_modules/.bin/vp lint "${lint_files[@]}"; fi
+          for path in "${shell_files[@]}"; do bash -n "$path"; done
       - name: Preview affected checks before full verification
         id: impact
         env:
@@ -143,7 +169,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/workspace
-      - run: bun run check:tooling
       - run: bun run check:architecture
       - run: bun run i18n:check
       - run: bun run check:exports
@@ -215,6 +240,18 @@ jobs:
       - if: "!cancelled() && steps.prepared.outcome == 'success'"
         run: bun run --filter @aonida/cloudflare-upload test
 
+  browser:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/workspace
+      - name: Run the complete Chromium browser gate
+        run: bash tooling/maintainers/browser-checks.sh
+
   consumers:
     needs: build
     if: needs.build.outputs.consumers == 'true'
@@ -234,7 +271,7 @@ jobs:
   # Preserve the required check. Only a deliberate scope decision can skip consumers.
   quality:
     if: always()
-    needs: [audit, build, contracts, unit, postgres, integration, consumers]
+    needs: [audit, build, contracts, unit, postgres, integration, browser, consumers]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
