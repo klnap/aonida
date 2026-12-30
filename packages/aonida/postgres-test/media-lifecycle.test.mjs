@@ -1349,6 +1349,30 @@ test('hand-authored usage ledger reconciles nested occurrences, locale totals an
     expect(restricted).toMatchObject({ total: 6, documents: 1, working: 6, published: 0, historical: 0 })
     expect(restricted.docs.filter(ref => ref.model === 'ledgerStory')).toHaveLength(6)
     expect(JSON.stringify(restricted.docs)).not.toContain('ledgerPrivateStory')
+
+    const storyKey = { model: 'ledgerStory', id: english.id, locale: 'en' }
+    const current = await host.services.api.findById(storyKey)
+    const reordered = await host.services.api.update({
+      ...storyKey, expectedVersion: current.version, data: { body: { ...body, content: body.content.toReversed() } },
+    })
+    expect(reordered.body.content.map(node => node.attrs.id)).toEqual(['inline-image', 'hero-image'])
+    const pages = async total => {
+      const rows = []
+      for (let page = 1; page <= 4; page++) {
+        const result = await host.services.media.usage({ ...asset, page, limit: 2 })
+        expect(result).toMatchObject({ total, documents: 1, working: total })
+        expect(result.docs).toHaveLength(Math.max(0, Math.min(2, total - rows.length)))
+        rows.push(...result.docs)
+      }
+      return rows.map(({ locale, path, occurrenceId }) => [locale, path, occurrenceId])
+    }
+    const identities = restricted.docs.map(({ locale, path, occurrenceId }) => [locale, path, occurrenceId])
+    expect(await pages(6)).toEqual(identities)
+    await host.services.api.update({
+      ...storyKey, expectedVersion: reordered.version, data: { body: { ...body, content: [body.content[1]] } },
+    })
+    expect(await pages(5)).toEqual(identities.filter(([locale, path]) => locale !== 'en' || path !== 'body{hero-image}'))
+
     expect(await media.deleteMany([asset], options)).toMatchObject([{ status: 'blocked', reason: 'assetReferenced' }])
     expect(await media.stat(asset, options)).not.toBeNull()
   }, undefined, [story, privateStory])
