@@ -94,12 +94,13 @@ test('upgrades the historical assets view in place and preserves media, grants a
       )
       // Rehearse a database whose native content ledger predates collaborative editing and tags.
       await sql`DROP TABLE aonida_content.editorial_task_history, aonida_content.editorial_tasks,
-        aonida_content.tag_assignments, aonida_content.tags, aonida_content.edit_evidence, aonida_content.field_leases`
+        aonida_content.tag_operations, aonida_content.tag_assignments, aonida_content.tags,
+        aonida_content.edit_evidence, aonida_content.field_leases`
       await sql`DELETE FROM aonida_content.mikro_orm_migrations WHERE name IN (
-        'Native0002_content', 'Native0003_content', 'Native0004_content', 'Native0006_content')`
+        'Native0002_content', 'Native0003_content', 'Native0004_content', 'Native0005_content', 'Native0006_content')`
       const transition = await migrate(options)
       expect(transition.native).toMatchObject([{ owner: 'native:content', applied: [
-        'Native0002_content', 'Native0003_content', 'Native0004_content', 'Native0006_content',
+        'Native0002_content', 'Native0003_content', 'Native0004_content', 'Native0005_content', 'Native0006_content',
       ] }])
       expect(transition.applied).toEqual([repair])
       expect(await identity()).toEqual(before)

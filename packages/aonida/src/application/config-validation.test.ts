@@ -46,6 +46,9 @@ describe('application schema configuration validation', () => {
     expect(Config({ database: { url, maxConnections: 3 } }).database.maxConnections).toBe(3)
     for (const maxConnections of [0, -1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1])
       expect(() => Config({ database: { url, maxConnections } })).toThrow('database.maxConnections')
+    expect(Config({ database: { url, receiptScope: 'catalog-production' } }).database.receiptScope).toBe('catalog-production')
+    for (const receiptScope of ['', 'two apps', 'x'.repeat(129), 1, true, null])
+      expect(() => Config({ database: { url, receiptScope } } as never)).toThrow('database.receiptScope')
   })
 
   test('validates the database URL and complete model schema while loading the application config', () => {
@@ -110,6 +113,7 @@ test('rejects malformed screening, legacy deadlines and proxy names before start
   const database = { url: 'postgres://cms@127.0.0.1/cms' }
   const sentinel = 'sensitive-fixture-value'
   for (const [key, values] of Object.entries({
+    passwordBlocklistSha256: [null, {}, [], [sentinel], ['0'.repeat(64)]],
     blockedPasswordSha256: [null, '', {}, [sentinel], ['A'.repeat(64)], ['0'.repeat(63)], [null]],
     legacyPasswordUntil: ['2024-02-31T12:00:00Z', '2020-01-01', null, 0],
     trustedProxyHeader: ['', 'client ip', 'client:ip', 'client\naddress', null],
