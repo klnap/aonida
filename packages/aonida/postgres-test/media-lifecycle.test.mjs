@@ -1660,6 +1660,33 @@ test('asset retirement waits for an incoming reference and rechecks it after com
   }, undefined, [story])
 }, 60000)
 
+test('incomplete media usage projection still protects an active strong reference from retirement', () => {
+  const story = Model({
+    name: 'story',
+    localization: 'none',
+    schema: { cover: mediaField({ required: false }) },
+  })
+  return library(async ({ host, media, options, upload, sql }) => {
+    const asset = await upload('indexed-reference.png', 'Indexed reference')
+    const owner = await host.services.api.create({
+      model: 'story',
+      data: { cover: { model: asset.model, assetId: asset.id } },
+    })
+    const raw = await sql`SELECT owner_model, owner_id, asset_model, asset_id, path
+      FROM public.media_reference WHERE asset_model=${asset.model} AND asset_id=${asset.id}`
+    expect(raw).toMatchObject([{ owner_model: 'story', owner_id: owner.id, path: 'cover' }])
+
+    await sql`DELETE FROM public.media_index_state WHERE id='references'`
+    const usage = await media.usage(asset, options)
+    expect(usage).toMatchObject({ ready: false, total: 1, documents: 1 })
+    expect(usage.docs).toMatchObject([{ model: 'story', id: owner.id, path: 'cover', scope: 'working' }])
+    expect(await media.deleteMany([asset], options)).toMatchObject([
+      { status: 'blocked', reason: 'assetReferenced', errorReason: 'mediaReferenceIndexUnavailable' },
+    ])
+    expect(await media.stat(asset, options)).not.toBeNull()
+  }, undefined, [story])
+}, 60000)
+
 test('replacing source bytes preserves published and draft framing without editing their owner', () => {
   const story = Model({
     name: 'story',
