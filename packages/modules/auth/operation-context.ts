@@ -15,6 +15,8 @@ export function actorOperationContext(
     roles: Object.freeze([]),
     permissions: Object.freeze([...(restrictedPermissions ?? actor.access.permissions)]),
     superAdmin: false,
+    ...(actor.type === 'machine' && actor.kind === 'secret' && actor.access.fields === undefined
+      ? { unrestrictedSecretFields: true as const } : {}),
     models: actor.access.models === '*' ? '*' : Object.freeze([...actor.access.models]),
     locales: actor.access.locales === '*' ? '*' : Object.freeze([...actor.access.locales]),
   }

@@ -29,6 +29,7 @@ interface ValidationOptions {
   readonly publication?: boolean
   readonly defaults: boolean
   readonly generateIdentifiers?: boolean
+  readonly requireRowIds?: boolean
   readonly allowGenerated?: boolean
   readonly richText?: Pick<RichTextFeatureRegistry, 'resolve'> | undefined
   readonly normalizeRichTextIds?: boolean | undefined
@@ -143,7 +144,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
     const ids = new Set<string>()
     return value.map((item, index) => {
       const record = asRecord(item, `${path}[${index}]`)
-      const id = typeof record.id === 'string' ? record.id : createArrayItemId()
+      const id = typeof record.id === 'string' ? record.id : options.requireRowIds ? '' : createArrayItemId()
       assertPrefixedId(id, 'itm', `${path}[${index}].id`)
       if (ids.has(id)) throw invalid(path, `duplicate array item id "${id}"`, { reason: 'duplicateItem' })
       ids.add(id)
@@ -171,7 +172,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (typeof record.type !== 'string') throw invalid(`${path}[${index}].type`, 'block type is required', { reason: 'invalidBlock' })
       const block = field.blocks?.find(candidate => candidate.id === record.type)
       if (!block) throw invalid(`${path}[${index}].type`, `unknown block type "${record.type}"`, { reason: 'invalidBlock' })
-      const id = typeof record.id === 'string' ? record.id : createBlockInstanceId()
+      const id = typeof record.id === 'string' ? record.id : options.requireRowIds ? '' : createBlockInstanceId()
       assertPrefixedId(id, 'blk', `${path}[${index}].id`)
       if (ids.has(id)) throw invalid(path, `duplicate block instance id "${id}"`, { reason: 'duplicateItem' })
       ids.add(id)

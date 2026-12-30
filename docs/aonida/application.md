@@ -219,6 +219,24 @@ const page = await api.find({ model: 'article', where: current })
 
 `where` uses the config merged into `RegisteredApplication`. In a module or isolated test without that app-level registration, use `whereFor<typeof config>()`. Both forms infer valid model fields and scalar operators. A model with a field named `not` keeps that field's condition type, so the helper does not expose unary negation for that model.
 
+### Filter through references
+
+Use a nested condition for a single target, or exactly one of `some`, `none` and `every` for a collection. Reference filters allow three hops independently of expansion depth. Use a single locale. Polymorphic references and status filters inside a reference are unsupported.
+
+```ts
+const where = {
+  and: [
+    { facetValues: { some: { facet: { code: { eq: 'material' } }, code: { eq: 'gold' } } } },
+    { facetValues: { some: { code: { eq: 'ring' } } } },
+  ],
+}
+const matches = await ctx.documents.find({ model: 'exhibit', where })
+```
+
+The two `some` conditions may match different documents. To require the same variant, use `variants: { some: { and: [{ color: { eq: 'gold' } }, { size: { eq: 'M' } }] } }`. Trusted calls can still compare the stored ID of a single reference. Restricted readers must filter through the visible target instead, for example `{ author: { id: { eq: authorId } } }`.
+
+Each hop uses the selected perspective and the target's read policy. A denied field or model fails the query, even under `not`. Missing and invisible targets do not participate. On an empty visible collection, `some` is false and `none` and `every` are true. A visible child with an unknown comparison fails `every`. For a nonempty collection satisfying a rule, combine `some` and `every` with that rule in separate `and` clauses.
+
 ## Aggregate document reads
 
 Use `ctx.documents.aggregate` inside a query operation to share the actor and read snapshot across measures. Outside an operation, pass `{ actor }` to `app.api.aggregate` or use the request-scoped `api.aggregate`.

@@ -35,7 +35,7 @@ import type { PublicationScheduleAPI } from "../../../modules/content/publicatio
 import { createContentReleases } from "../../../modules/content/publication/content-releases.js"
 import type { ContentReleaseAPI } from "../../../modules/content/publication/content-releases.js"
 import type { AccessManagementAPI } from "../../../modules/auth/access-management.js"
-import { createMediaAPI } from "../../../modules/media/api.js"
+import { createMediaAPI, storedSourceVersion } from "../../../modules/media/api.js"
 import { authorizeApplicationDocument } from '../../../modules/auth/application-documents.js'
 import { searchModels } from '../models/identity.js'
 import type { ApplicationSearchInput } from '../../../modules/content/search.js'
@@ -454,6 +454,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)
   }, fields, {
     options: contentOptions,
+    storedSourceVersion: (provider, key) => storedSourceVersion(storage, provider, key),
     ...(telemetry && { trace: logger }),
     hookJobs: (store, after) => createJobTransactionAPI(hookJobs, store, executionId => {
       after.push(async () => logger({ level: 'info', component: 'jobs', event: 'enqueued', executionId }))

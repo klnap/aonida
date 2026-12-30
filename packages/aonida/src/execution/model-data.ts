@@ -321,6 +321,63 @@ export function isRecord(value: unknown): value is Record<string, JsonValue> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function containsProtectedValue(fields: readonly CompiledField[], data: Record<string, JsonValue>): boolean {
+  return fields.some(field => {
+    const value = data[field.name]
+    if (value == null) return false
+    if (field.trackChanges === false || field.readOnly && !field.writeOperations) return true
+    if (field.type === 'group' && isRecord(value)) return containsProtectedValue(field.fields ?? [], value)
+    return Array.isArray(value) && value.some(row => isRecord(row) && containsProtectedValue(
+      field.blocks?.find(block => block.id === row.type)?.fields ?? field.fields ?? [], row))
+  })
+}
+
+/** A revision may predate a field or contain a value that history no longer exposes. */
+export function preserveRevisionFields(
+  fields: readonly CompiledField[],
+  recorded: Record<string, JsonValue>,
+  current: Readonly<Record<string, JsonValue>>,
+): void {
+  for (const field of fields) {
+    const value = recorded[field.name]
+    const previous = current[field.name]
+    if (value === undefined) continue
+    if (field.trackChanges === false || field.readOnly && !field.writeOperations) {
+      if (previous === undefined) delete recorded[field.name]
+      else recorded[field.name] = structuredClone(previous)
+      continue
+    }
+    if (field.type === 'group' && isRecord(value))
+      preserveRevisionFields(field.fields ?? [], value, isRecord(previous) ? previous : {})
+    if (field.type !== 'array' && field.type !== 'blocks') continue
+    const rows = new Map((Array.isArray(previous) ? previous : []).filter(isRecord).map(row => [row.id, row]))
+    for (const row of Array.isArray(value) ? value : []) {
+      if (!isRecord(row) || typeof row.id !== 'string') continue
+      const old = rows.get(row.id)
+      const children = field.type === 'array' ? field.fields : field.blocks?.find(block => block.id === row.type)?.fields
+      if (!children) continue
+      if (old && (field.type === 'array' || row.type === old.type)) {
+        rows.delete(row.id)
+        // Arrays replace whole rows, so merge nested groups against the matching
+        // live row before restoring protected values omitted from history.
+        const live: Record<string, JsonValue> = {}
+        for (const child of children) {
+          if (old[child.name] !== undefined) live[child.name] = structuredClone(old[child.name]!)
+        }
+        Object.assign(row, mergeFieldInput(children, live, row))
+        preserveRevisionFields(children, row, old)
+      } else preserveRevisionFields(children, row, {})
+    }
+    for (const old of rows.values()) {
+      const children = field.type === 'array' ? field.fields : field.blocks?.find(block => block.id === old.type)?.fields
+      if (children && containsProtectedValue(children, old))
+        throw new OperationError('INVALID_OPERATION', 'Restore would remove a row containing protected data.', {
+          validation: { path: field.path, reason: 'invalid' },
+        })
+    }
+  }
+}
+
 export function assertReadonlyFields(
   fields: readonly CompiledField[],
   input: Readonly<Record<string, JsonValue>>,
