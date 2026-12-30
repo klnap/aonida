@@ -207,6 +207,8 @@ export function MediaReferences({ client, asset, bootstrap, suspended = false }:
         if (active && active !== ref.model + '/' + ref.id) return null
         const model = bootstrap.models.find(item => item.id === ref.model)
         const label = ref.title ?? ref.id
+        const context = `${model?.label ?? ref.model} · ${ref.locale?.toUpperCase() ?? t('media.shared')} · ${ref.poster ? `${t('media.poster')} · ` : ''}${t(`media.scopes.${ref.scope}`)}`
+        const linkLabel = `${label} · ${context} · ${ref.path}`
         const locale = ref.locale ?? (model?.localization === 'none' ? undefined : bootstrap.defaultLocale)
         const search = { ...(locale ? { locale } : {}), stage: ref.scope === 'published' ? 'published' as const : 'draft' as const }
         const destination = model && mediaOccurrenceDestination(model, ref.path, ref.locale)
@@ -216,10 +218,10 @@ export function MediaReferences({ client, asset, bootstrap, suspended = false }:
         const hash = parameters.toString()
         return <li key={ref.occurrenceId}>
           <div>{model && ref.scope !== 'revision' ? model.upload ?
-            <Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(ref.model, ref.id) }}>{label}</Link> : model.singleton ?
-            <Link to={dashboardRoutes.model} params={{ model: ref.model }} search={search} {...(hash ? { hash } : {})}>{label}</Link> :
-            <Link to={dashboardRoutes.document} params={{ model: ref.model, id: ref.id }} search={search} {...(hash ? { hash } : {})}>{label}</Link> : <strong className="font-normal">{label}</strong>}</div>
-          <small>{model?.label ?? ref.model} · {ref.locale?.toUpperCase() ?? t('media.shared')} · {ref.poster ? `${t('media.poster')} · ` : ''}{t(`media.scopes.${ref.scope}`)}</small>
+            <Link aria-label={linkLabel} to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(ref.model, ref.id) }}>{label}</Link> : model.singleton ?
+            <Link aria-label={linkLabel} to={dashboardRoutes.model} params={{ model: ref.model }} search={search} {...(hash ? { hash } : {})}>{label}</Link> :
+            <Link aria-label={linkLabel} to={dashboardRoutes.document} params={{ model: ref.model, id: ref.id }} search={search} {...(hash ? { hash } : {})}>{label}</Link> : <strong className="font-normal">{label}</strong>}</div>
+          <small>{context}</small>
           <code>{ref.path}</code>
           {ref.scope === 'revision' && <small>{t('media.revision', { id: ref.recordId })}</small>}
         </li>

@@ -49,6 +49,7 @@ test(
           authentication: { status: 'authenticated' },
         })
         expect(shell).not.toHaveProperty('jobs')
+        expect(shell).not.toHaveProperty('jobStorage')
         expect(shell.models).toHaveLength(1)
         const [visible] = shell.models
         expect(visible.access).toMatchObject({
@@ -94,6 +95,7 @@ test(
           fields: [{ name: 'title', readOnly: true }],
         })
         const administrator = await request('/api/admin/bootstrap')
+        expect(administrator.jobStorage).toBe(true)
         expect(administrator.models[0].fields.find(field => field.name === 'permalink')).toMatchObject({ source: 'code' })
         const { role: second } = await request('access/roles/' + role.id, 'PUT', {
           name: role.name,

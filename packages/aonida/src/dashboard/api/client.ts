@@ -1743,12 +1743,14 @@ function isBootstrap(value: unknown): value is DashboardBootstrap {
     (value.teamActivity === undefined || isTeamActivity(value.teamActivity)) &&
     (value.comments === undefined || typeof value.comments === 'boolean') &&
     (value.dashboardModules === undefined || Array.isArray(value.dashboardModules) && value.dashboardModules.every(isString)) &&
-    (value.jobs === undefined || Array.isArray(value.jobs) && value.jobs.every(job => isRecord(job) && isString(job.name) && typeof job.adminInput === 'boolean')) &&
+    (value.jobs === undefined || Array.isArray(value.jobs) && value.jobs.every(job => isRecord(job) && isString(job.name) &&
+      (job.owner === undefined || isString(job.owner)) && typeof job.adminInput === 'boolean')) &&
     (value.queryPlayground === undefined || typeof value.queryPlayground === 'boolean') &&
     (value.queryPlaygroundScope === undefined || isString(value.queryPlaygroundScope)) &&
     (value.workspaceIdentity === undefined || isString(value.workspaceIdentity)) &&
     (value.dashboardSearch === undefined || typeof value.dashboardSearch === 'boolean') &&
     (value.dashboardEditorialFeed === undefined || typeof value.dashboardEditorialFeed === 'boolean') &&
+    (value.jobStorage === undefined || typeof value.jobStorage === 'boolean') &&
     (value.serverMediaProcessing === undefined || typeof value.serverMediaProcessing === 'boolean') &&
     (value.uploadTransport === undefined || isRecord(value.uploadTransport) && isString(value.uploadTransport.id)) &&
     (value.recoveryIdentity === undefined || isString(value.recoveryIdentity)) &&

@@ -1516,10 +1516,23 @@ test('withdrawal retains rich content and media identifiers independently of new
     expect((await api.findById({ ...key, stage: 'published' })).cover).toMatchObject(cover(original))
     await api.unpublish({ ...key, expectedVersion: 3 })
     expect((await api.findById({ ...key, stage: 'draft' })).cover).toMatchObject(cover(replacement))
-    const withdrawn = (await api.findRevisions(key)).results.find(row => row.operation === 'unpublish')
+    const revisions = (await api.findRevisions(key)).results
+    const withdrawn = revisions.find(row => row.operation === 'unpublish')
     const detail = await api.findRevision({ ...key, revisionId: withdrawn.id })
     expect(detail.snapshot).toMatchObject({ cover: cover(original), body: created.body })
     expect(detail.snapshot.cover).not.toHaveProperty('title')
+    const retained = await media.usage(original, options)
+    expect(retained).toMatchObject({ historical: 3, total: 3, documents: 1 })
+    expect(retained.docs).toHaveLength(3)
+    for (const operation of ['create', 'publish', 'unpublish']) {
+      const revision = revisions.find(row => row.operation === operation)
+      expect(retained.docs).toContainEqual(expect.objectContaining({
+        id: created.id, recordId: revision.id, locale: 'en', scope: 'revision', path: 'cover',
+      }))
+    }
+    expect(await media.deleteMany([original], options)).toMatchObject([
+      { status: 'blocked', reason: 'assetReferenced' },
+    ])
     expect(await media.deleteMany([replacement], options)).toMatchObject([
       { status: 'blocked', reason: 'assetReferenced' },
     ])

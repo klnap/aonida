@@ -296,6 +296,7 @@ export interface DashboardBootstrap {
   readonly permissions?: readonly string[]
   readonly dashboardSearch?: boolean
   readonly dashboardEditorialFeed?: boolean
+  readonly jobStorage?: boolean
   readonly serverMediaProcessing?: boolean
   readonly uploadTransport?: { readonly id: string }
   readonly queryPlayground?: boolean
@@ -305,7 +306,7 @@ export interface DashboardBootstrap {
   readonly accessScope?: string
   readonly workspaceIdentity?: string
   readonly dashboardModules?: readonly string[]
-  readonly jobs?: readonly { readonly name: string; readonly adminInput: boolean }[]
+  readonly jobs?: readonly { readonly name: string; readonly owner?: string; readonly adminInput: boolean }[]
   readonly recoveryIdentity?: string
   readonly cursorAvailable?: boolean
   readonly mutationsAllowed?: boolean
