@@ -76,6 +76,24 @@ export function applyOperationValidationIssues(
   }
 }
 
+function emptyGroupValue(value: unknown): boolean {
+  return value == null || value === '' ||
+    (typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype &&
+      Object.values(value).every(emptyGroupValue))
+}
+
+// Registered controls create empty values even when the optional object was absent.
+function omitEmptyGroups(fields: DashboardModel['fields'], values: FieldValues, defaults?: FieldValues) {
+  for (const field of fields) {
+    const group = values[field.name]
+    if (!field.fields || !group || typeof group !== 'object') continue
+    omitEmptyGroups(field.fields, group, defaults?.[field.name])
+    if (!field.required && defaults?.[field.name] === undefined && emptyGroupValue(group)) {
+      delete values[field.name]
+    }
+  }
+}
+
 function OperationForm<T extends FieldValues, O>(props: OperationProps<T, O>) {
   const { operation } = props
   const client = useDashboardClient()
@@ -87,6 +105,7 @@ function OperationForm<T extends FieldValues, O>(props: OperationProps<T, O>) {
     if (submitting.current) return
     submitting.current = true
     try {
+      omitEmptyGroups(model.fields, values, store.formState.defaultValues)
       await mutation.mutateAsync(values)
       store.reset(values)
     } catch (error) {

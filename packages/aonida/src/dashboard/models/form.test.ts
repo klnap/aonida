@@ -10,6 +10,13 @@ import { DashboardRequestError } from 'aonida/contracts/dashboard'
 import { applyOperationValidationIssues, Form, operationSchema } from './form.js'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+vi.mock('../components/dashboard-prompt.js', () => ({ useDashboardPrompt: () => async () => false }))
+vi.mock('../components/dashboard-toast.js', () => ({ useDashboardToast: () => ({ error() {}, info() {}, success() {} }) }))
+vi.mock('../extensions/dashboard-views.js', () => ({ useRichTextFeatures: () => undefined, useRichTextFeatureLoader: () => async () => undefined }))
+vi.mock('../extensions/model-contributions.js', () => ({
+  useModelContributions: () => ({ commentAnchorKey: () => 'reference' }),
+  useOptionalModelContributions: () => undefined,
+}))
 
 test('operation validation issues from both contracts map only to declared paths', () => {
   const operation = bindMutation({ name: 'orders.dispatch', idempotent: true, fields: [
@@ -38,27 +45,38 @@ test('operation validation issues from both contracts map only to declared paths
   ])
 })
 
-test('a delayed operation submission ignores a duplicate submit until the request settles', async () => {
+test.each([
+  { defaults: {}, expected: {} },
+  { defaults: { carrier: { address: { street: 'Main' } } }, expected: { carrier: { address: { street: 'Main' } } } },
+])('duplicate submits preserve optional group defaults: $defaults', async ({ defaults, expected }) => {
   let finishRequest!: (value: unknown) => void
   const request = new Promise(resolve => { finishRequest = resolve })
   const execute = vi.fn(() => request)
   const client = { execute } as unknown as DashboardClient
-  const { use: _use, ...operation } = bindMutation({ name: 'orders.dispatch', idempotent: true, fields: [] })
+  const { use: _use, ...operation } = bindMutation({ name: 'orders.dispatch', idempotent: true, fields: [
+    { name: 'carrier', type: 'object', required: false, fields: [
+      { name: 'address', type: 'object', required: true, fields: [
+        { name: 'street', type: 'string', required: true },
+      ] },
+    ] },
+  ] })
   const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
   const host = document.createElement('div')
   const root = createRoot(host)
-  const form = h(Form, { operation }, h('button', { type: 'submit' }, 'Dispatch'))
+  const form = h(Form, { operation, defaultValues: defaults })
 
   try {
     await act(async () => root.render(h(QueryClientProvider, { client: queryClient },
       h(DashboardClientContext.Provider, { value: client }, form))))
     const element = host.querySelector('form')!
+    expect(element.querySelector('input')).not.toBeNull()
     await act(async () => {
       element.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
       element.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
       await Promise.resolve()
     })
     expect(execute).toHaveBeenCalledTimes(1)
+    expect(execute).toHaveBeenCalledWith('orders.dispatch', expected, expect.anything())
 
     await act(async () => { finishRequest({}); await request })
     expect(execute).toHaveBeenCalledTimes(1)
