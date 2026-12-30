@@ -169,6 +169,44 @@ test('dev surfaces a sanitized registration failure before startup and clears it
   }
 }, 35000)
 
+test('doctor reports a sanitized provider failure and recovers after an explicit CLI repair', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-doctor-provider-repair-'))
+  const sentinel = 'provider-probe-secret-sentinel'
+  const writeConfig = (probe: string) => writeFileSync(join(cwd, 'app.config.ts'), [
+    "export default { database: { url: 'postgres://127.0.0.1:1/aonida_test' },",
+    'providers: { storage: { media: {',
+    "id: 'media-probe', capabilities: { rangeReads: false, directUpload: false, imageTransformations: false, videoTransformations: false, signedDelivery: false },",
+    `probe: ${probe}, put: async () => { throw Error('unused') }, get: async () => null, stat: async () => null, delete: async () => {},`,
+    '} } } }',
+  ].join('\n'))
+  const doctor = () => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'doctor', '--json'], {
+    cwd, encoding: 'utf8', timeout: 15000,
+  })
+  try {
+    writeConfig(`async () => { throw new Error('${sentinel}') }`)
+    const failed = doctor()
+    expect(failed.status).toBe(1)
+    expect(failed.stderr).toBe('')
+    expect(failed.stdout).not.toContain(sentinel)
+    const unavailable = JSON.parse(failed.stdout)
+    expect(unavailable.checks).toContainEqual(expect.objectContaining({
+      capability: 'storage.media', status: 'unavailable', evidence: 'probed',
+    }))
+    expect(unavailable.checks).toContainEqual(expect.objectContaining({
+      capability: 'database', status: 'unavailable',
+    }))
+
+    writeConfig('async () => {}')
+    const repaired = doctor()
+    expect(repaired.status).toBe(1)
+    expect(repaired.stderr).toBe('')
+    expect(repaired.stdout).not.toContain(sentinel)
+    expect(JSON.parse(repaired.stdout).checks).toContainEqual(expect.objectContaining({
+      capability: 'storage.media', status: 'healthy', evidence: 'probed',
+    }))
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 35000)
+
 test('offline discovery distinguishes missing results, bad flags and incompatible snapshots without importing the project', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'aonida-offline-'))
   try {
