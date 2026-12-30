@@ -84,6 +84,10 @@ test('passes a complete clean npm response and keeps lower findings visible', ()
     expect(npmAudit(graph, {}).decision).toBe('pass')
     const warning = { domutils: [{ ...advisory('GHSA-1111-2222-3333'), severity: 'moderate', vulnerable_versions: '<5' }] }
     const result = npmAudit(graph, warning)
+    for (const vulnerable_versions of ['garbage', '   ', '<5 ||']) {
+      const malformed = { domutils: [{ ...warning.domutils[0], vulnerable_versions }] }
+      expect(npmAudit(graph, malformed).decision).toBe('unverified')
+    }
     expect(result.decision).toBe('pass')
     expect(result.findings[0]).toMatchObject({ package: 'domutils', severity: 'moderate', versions: ['4.1.2'] })
   } finally { rmSync(root, { recursive: true, force: true }) }
@@ -149,10 +153,10 @@ test('resolves pnpm sibling links from the physical package directory', () => {
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
-test('a clean hoisted version outside the required range cannot stand in for the installed dependency', () => {
+test.each(['^3.2.2', '<1 ||'])('a clean hoisted version cannot satisfy an incompatible or malformed range: %s', range => {
   const { root } = fixture(false)
   try {
-    packageAt(root, 'node_modules/aonida', 'aonida', candidate.version, { domutils: '^3.2.2' })
+    packageAt(root, 'node_modules/aonida', 'aonida', candidate.version, { domutils: range })
     const graph = inspectInstalledDependencies({ consumerRoot: root, packageManager: 'bun',
       artifacts: [candidate], roots: [{ name: 'aonida', role: 'runtime' }] })
     expect(graph.reasons).toContain('DEPENDENCY_VERSION_MISMATCH')

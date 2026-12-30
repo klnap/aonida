@@ -81,6 +81,7 @@
     "nx": "24.2.1",
     "nx-mcp": "0.25.5",
     "pg": "8.23.1",
+    "semver": "7.8.6",
     "testcontainers": "12.2.4",
     "typescript": "^5.8.3",
     "vite-plus": "1.12.0"

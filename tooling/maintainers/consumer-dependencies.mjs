@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import semver from 'semver'
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -72,16 +72,9 @@ function normalizeManifestDependencies(manifest) {
   return dependencies
 }
 
-// Use the pinned workspace runtime for npm ranges. Keep all package data on stdin.
-function satisfiesRanges(pairs) {
-  if (!pairs.length) return []
-  const output = execFileSync('bun', ['-e',
-    'const pairs = JSON.parse(await Bun.stdin.text()); console.log(JSON.stringify(pairs.map(([version, range]) => Bun.semver.satisfies(version, range))))',
-  ], { input: JSON.stringify(pairs), encoding: 'utf8', timeout: 10000, stdio: ['pipe', 'pipe', 'ignore'] })
-  const results = JSON.parse(output)
-  if (!Array.isArray(results) || results.length !== pairs.length || results.some(value => typeof value !== 'boolean'))
-    throw new Error('RANGE_CHECK_UNAVAILABLE')
-  return results
+// Empty alternatives act as wildcards in npm ranges and cannot establish audit coverage.
+function validRange(range) {
+  return range.split('||').every(part => part.trim() && semver.validRange(part))
 }
 
 /** Read the generated consumer lock and the exact installed dependency paths. */
@@ -165,8 +158,8 @@ export function inspectInstalledDependencies({ consumerRoot, packageManager, pac
     .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version) || a.path.localeCompare(b.path))
   const edgeRows = [...edges.values()].sort((a, b) => a.fromPath.localeCompare(b.fromPath) || a.toPath.localeCompare(b.toPath) || a.role.localeCompare(b.role))
   try {
-    const pairs = edgeRows.map(edge => [packages.get(edge.toPath).version, edge.range])
-    if (satisfiesRanges(pairs).includes(false)) reasons.add('DEPENDENCY_VERSION_MISMATCH')
+    if (edgeRows.some(edge => !validRange(edge.range) || !semver.satisfies(packages.get(edge.toPath).version, edge.range)))
+      reasons.add('DEPENDENCY_VERSION_MISMATCH')
   } catch { reasons.add('RANGE_CHECK_UNAVAILABLE') }
   const targets = {}
   for (const item of packageRows) {
@@ -239,8 +232,8 @@ function parseAdvisoryResponse(body, graph) {
           typeof advisory.title !== 'string' || !advisory.title ||
           typeof advisory.vulnerable_versions !== 'string' || !advisory.vulnerable_versions ||
           advisory.name !== undefined && advisory.name !== name) throw new Error('AUDIT_ADVISORY_INVALID')
-      const matches = satisfiesRanges(resolved.map(item => [item.version, advisory.vulnerable_versions]))
-      const affected = resolved.filter((_, index) => matches[index])
+      if (!validRange(advisory.vulnerable_versions)) throw new Error('AUDIT_ADVISORY_INVALID')
+      const affected = resolved.filter(item => semver.satisfies(item.version, advisory.vulnerable_versions))
       if (!affected.length) throw new Error('AUDIT_VERSION_CONTRADICTION')
       findings.push({ package: name, advisory: id, severity,
         versions: [...new Set(affected.map(item => item.version))].sort(),
