@@ -307,16 +307,16 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   expect(maintenance).toContain('../AGENTS.md#continuous-integration--merge-management')
   expect(maintenance).toContain('In Progress and In Review')
   for (const rule of [
-    'at most six implementation tasks at once, with at most five standard tasks and one lightweight task',
-    'at most 12 issues In Review',
-    'at most 18 issues combined In Progress and In Review',
+    'at most six implementation tasks at once',
+    'Active PR fixes consume implementation slots',
+    'There is no fixed limit on In Review issues, open PRs or pending CI',
     'Assign at most one integration coordinator',
     'Opening a PR and moving its issue to In Review releases that implementation slot while CI runs',
     'Track each PR internally as `pending`',
     'not as Project columns',
-    'At three or more PRs needing fixes, redirect implementation workers',
-    'At five or more PRs needing fixes, suspend new dispatch',
-    'pending CI, merge-ready PRs, and external blockers without an actionable fix do not count',
+    'Merge eligible PRs first',
+    'Redirect workers to actionable PR failures before resuming unfinished implementations',
+    'Pending CI, epics and tracking issues consume no implementation slots',
     'Allowed branch prefixes are `feat`, `fix`, `refactor`, `test`, `docs`, `ci` and `chore`',
     'never appoint a second coordinator',
   ])
