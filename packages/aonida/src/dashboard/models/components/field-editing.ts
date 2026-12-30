@@ -90,9 +90,14 @@ export class FieldEditing {
     this.closed = true
     clearTimeout(this.timer)
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.renew)
+    // Dispatch known fences before page teardown can interrupt an in-flight renewal.
+    const release = this.held.size ? this.exchange('release').catch(() => {}) : undefined
+    this.held.clear()
     return this.enqueue(async () => {
-      if (this.held.size) await this.exchange('release').catch(() => {})
+      // An acquisition already in flight may have returned additional fences.
+      const late = this.held.size ? this.exchange('release').catch(() => {}) : undefined
       this.held.clear()
+      await Promise.all([release, late])
     })
   }
 }

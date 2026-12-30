@@ -1,9 +1,14 @@
 import { test, expect } from 'vite-plus/test'
-import { scenario } from './testing/management.mjs'
+import { Model, text } from '../src/models/declarations.js'
+import { customScenario } from './testing/management.mjs'
 import { Module } from '../src/models/types.js'
 import { createRequire } from 'node:module'
 const tools = process.env.AONIDA_BROWSER_TOOLS
 const origin = 'http://127.0.0.1:4178'
+// The built Playground sidebar validates every configured model before routing.
+const models = ['articles', 'categories', 'products', 'pages', 'site-settings', 'example-records'].map(
+  (name, index) => Model({ name, tableName: 'navigation_' + index, localization: 'none', schema: { title: text() } }),
+)
 const example = Module({
   name: 'example',
   dashboardTranslations: { en: { navigation: { reference: 'Module reference' } } },
@@ -17,7 +22,8 @@ test.runIf(tools && process.env.AONIDA_MODULE_BROWSER_BUILD)(
     const browser = await chromium.launch({ executablePath: process.env.CHROME })
     try {
       for (const enabled of [true, false])
-        await scenario(
+        await customScenario(
+          models,
           async ({ dashboard }) => {
             const client = await dashboard()
             expect((await client.getBootstrap()).dashboardModules.includes('example')).toBe(enabled)
@@ -51,7 +57,7 @@ test.runIf(tools && process.env.AONIDA_MODULE_BROWSER_BUILD)(
             })
 
             await page.goto(origin + '/dashboard/extensions/example/reference')
-            await page.getByRole('tab', { name: 'Browse' }).waitFor()
+            await page.getByRole('main').waitFor()
             const heading = page.getByText(
               /^(Example module reference|developer\.navigationExample\.moduleReference)$/,
             )
