@@ -111,6 +111,34 @@ describe('PostgreSQL content releases', () => {
         expect((await runtime.api.findById({ model: 'categories', id: revisionBound.id, locale: 'en', stage: 'published' }))?.name).toBe('Selected historical title')
         expect((await runtime.api.findById({ model: 'categories', id: revisionBound.id, locale: 'en' }))?.name).toBe('Selected historical title')
 
+        const staleBound = await runtime.api.create({ model: 'categories', locale: 'en', data: {
+          name: 'Initial live title', identifier: 'stale-release-isolation',
+        } })
+        const initialRevision = (await runtime.api.findRevisions({ model: 'categories', id: staleBound.id, locale: 'en', includeSummaries: true }))
+          .results.find(item => item.operation === 'create')!
+        const initialRelease = await runtime.contentReleases.create({ name: 'Publish initial live title', entries: [{
+          model: 'categories', documentId: staleBound.id, operation: 'publish', locales: ['en'],
+          expectedVersion: staleBound.version!, includeShared: true,
+        }] }, ownerId)
+        await runtime.contentReleases.publish(initialRelease.id, initialRelease.version, ownerId)
+        const liveState = await runtime.api.getLifecycleMetadata({ model: 'categories', ids: [staleBound.id] }).then(result => result[0]!)
+        const pinnedDraft = await runtime.api.update({ model: 'categories', id: staleBound.id, locale: 'en',
+          expectedVersion: liveState.version, data: { name: 'Draft before review' },
+        })
+        const staleRelease = await runtime.contentReleases.create({ name: 'Reviewed historical selection', entries: [{
+          model: 'categories', documentId: staleBound.id, operation: 'publish', locales: ['en'],
+          expectedVersion: pinnedDraft.version!, includeShared: true, revisionIds: [initialRevision.id],
+        }] }, ownerId)
+        expect((await runtime.contentReleases.review(staleRelease.id, staleRelease.version, ownerId)).ready).toBe(true)
+        await runtime.api.update({ model: 'categories', id: staleBound.id, locale: 'en',
+          expectedVersion: pinnedDraft.version!, data: { name: 'Ordinary edit after review' },
+        })
+        await expect(runtime.contentReleases.publish(staleRelease.id, staleRelease.version, ownerId)).rejects.toThrow()
+        expect((await runtime.api.findById({ model: 'categories', id: staleBound.id, locale: 'en', stage: 'published' }))?.name)
+          .toBe('Initial live title')
+        expect((await runtime.api.findById({ model: 'categories', id: staleBound.id, locale: 'en' }))?.name)
+          .toBe('Ordinary edit after review')
+
         const validTarget = await runtime.api.create({ model: 'releaseTargets', data: { name: 'Published relation target', identifier: 'published-relation-target' } })
         const targetRelease = await runtime.contentReleases.create({ name: 'Publish relation target', entries: [{
           model: 'releaseTargets', documentId: validTarget.id, operation: 'publish', locales: [], expectedVersion: validTarget.version!, includeShared: true,
