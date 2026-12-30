@@ -7,6 +7,18 @@ test('modules compile after the local storage types imported by application comp
     .toContain('@aonida/storage-local:build')
 }, 30000)
 
+test('mixed fallback keeps uncovered lint and checks tooling formatting once', () => {
+  const paths = ['packages/sdk/src/index.ts', 'vite.config.ts', 'tooling/maintainers/affected.mjs']
+  const plan = discover({ paths })
+  expect(plan.tasks.map((task) => task.id)).toContain('@aonida/sdk:lint')
+  expect(plan.checks.filter(({ args }) => args[2] === 'check:tooling')).toHaveLength(1)
+  expect(plan.checks.some(({ args }) => args[1] === 'fmt')).toBe(false)
+  expect(plan.checks.find(({ args }) => args[1] === 'lint')?.args.slice(2)).toEqual([
+    'tooling/maintainers/affected.mjs',
+    'vite.config.ts',
+  ])
+}, 30000)
+
 test('explicit ranges reject ambiguous arguments and an empty diff has no tasks', () => {
   for (const args of [
     ['--head', 'HEAD'],
@@ -45,6 +57,8 @@ test('missing history widens to the full task graph with a visible service requi
 
 test('SDK changes reach transitive consumers through the native task graph', () => {
   const plan = discover({ paths: ['packages/sdk/src/contracts.ts'] })
+  expect(plan.tasks.map((task) => task.id)).toContain('@aonida/sdk:lint')
+  expect(plan.checks.some(({ args }) => args[1] === 'lint')).toBe(false)
   expect(plan.fallback).toBeUndefined()
   expect(plan.tasks.find((task) => task.id === 'aonida:build:contracts').prerequisites).toContain(
     '@aonida/sdk:build',

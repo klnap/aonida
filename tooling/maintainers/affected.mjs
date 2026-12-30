@@ -155,7 +155,7 @@ function tasksFrom(graph) {
     }))
 }
 
-function fastChecks(paths, nodes, taskIds) {
+function fastChecks(paths, nodes, taskIds, full) {
   if (!paths.length) return []
   const checks = checksForPaths(
     paths,
@@ -163,6 +163,15 @@ function fastChecks(paths, nodes, taskIds) {
   )
   return checks.filter((check) => {
     const command = check.args[1]
+    if (command === 'fmt' && full) return false
+    if (command === 'lint') {
+      check.args = check.args.filter((path, index) => {
+        if (index < 2) return true
+        const project = owner(path, nodes)
+        return !project || !taskIds.has(project.name + ':lint')
+      })
+      return check.args.length > 2
+    }
     const files = check.args
       .slice(2)
       .filter(
@@ -181,11 +190,10 @@ function fastChecks(paths, nodes, taskIds) {
       )
     )
       return true
-    if (command !== 'test' && command !== 'lint') return true
+    if (command !== 'test') return true
     return !files.every((path) => {
       const project = owner(path, nodes)
       if (!project) return false
-      if (command === 'lint') return taskIds.has(project.name + ':lint')
       return !path.includes('.integration.')
     })
   })
@@ -220,7 +228,7 @@ export function createPlan({
         ? 'changed project'
         : 'Nx dependency closure'
   }
-  const checks = fastChecks(paths, selected.graph.nodes, taskIds)
+  const checks = fastChecks(paths, selected.graph.nodes, taskIds, !!reason)
   const services = []
   const bullmq = taskIds.has('@aonida/jobs-bullmq:test')
   // Focused tests run outside the package scripts that set the profile.
