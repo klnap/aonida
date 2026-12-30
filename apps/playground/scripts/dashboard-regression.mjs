@@ -144,10 +144,32 @@ try {
   await button('Resource tags').click()
   const tagDialog = page.getByRole('dialog', { name: 'Resource tags', exact: true })
   await tagDialog.getByText(tagName, { exact: true }).locator('..').getByRole('checkbox').check()
+  let droppedAssignmentResponse = false
+  let retriedAssignment = false
+  const assignmentRequests = []
+  await page.route('**/api/admin/management/v1/tags', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const body = route.request().postDataJSON()
+    if (body.action !== 'assign') return route.continue()
+    assignmentRequests.push(body)
+    if (droppedAssignmentResponse) {
+      retriedAssignment = true
+      return route.continue()
+    }
+    droppedAssignmentResponse = true
+    await route.fetch()
+    await route.abort('failed')
+  })
   const assignedTag = page.waitForResponse(response => response.url().includes(tagEndpoint) && response.request().method() === 'POST' && response.ok())
   await tagDialog.getByRole('button', { name: 'Assign tags', exact: true }).click()
+  await page.getByRole('alert').waitFor()
+  await tagDialog.getByRole('button', { name: 'Assign tags', exact: true }).click()
   const assignmentResponse = await assignedTag
+  await page.unroute('**/api/admin/management/v1/tags')
   const assignment = await assignmentResponse.json()
+  assert(retriedAssignment, 'The UI should retry after the first assignment response is lost.')
+  assert.equal(assignmentRequests.length, 2, 'The UI should send one retry after losing the first response.')
+  assert.equal(assignmentRequests[0].requestId, assignmentRequests[1].requestId, 'The retry should reuse its request ID.')
   assert(assignment.undo?.receipt, 'A single new assignment should return an Undo receipt.')
   await button('Undo').click()
   await page.getByText('Tag assignments undone.', { exact: true }).waitFor()

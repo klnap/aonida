@@ -197,17 +197,24 @@ function Assignments({ model, documentIds, locale }: Scope) {
   const access = useTagAccess()
   const [creating, setCreating] = useState(false)
   const [ids,set] = useState<string[]>([])
+  const requestIds = useRef(new Map<string, string>())
   const scope = { model,documentIds,...(locale ? { locale } : {}) }
   const query = useQuery({ queryKey:[...tagKey,'assigned',model,locale,documentIds], queryFn:() => client.tags({ action:'assigned',...scope }) })
   if (query.error || catalog.error) return <p role="alert">{t('nativeTags.failed')}</p>
   if (!query.data || !catalog.data) return <p role="status">{t('nativeTags.loading')}</p>
   const assigned = [...new Set(Object.values(query.data.assignments).flat())]
   const run = (action:'assign'|'remove', selected = ids) => {
+    const requestKey = JSON.stringify([model,locale ?? null,[...documentIds].sort(),[...selected].sort()])
+    const requestId = action === 'assign' && selected.length === 1
+      ? requestIds.current.get(requestKey) ?? `${Date.now()}:${crypto.randomUUID()}`
+      : undefined
+    if (requestId) requestIds.current.set(requestKey, requestId)
     const command: TagCommand = {
       action, ...scope, ids:selected,
-      ...(action === 'assign' && selected.length === 1 ? { requestId:`${Date.now()}:${crypto.randomUUID()}` } : {}),
+      ...(requestId ? { requestId } : {}),
     }
     change.mutate(command, { onSuccess:result => {
+      if (requestId) requestIds.current.delete(requestKey)
       set([])
       if (command.action !== 'assign' || !('undo' in result) || !result.undo) return
       const receipt = result.undo.receipt
