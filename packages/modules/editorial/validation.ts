@@ -19,7 +19,7 @@ export async function validateEditorialDraft(input: unknown, context: EditorialV
   const issues: EditorialValidationIssue[] = []
   const issue = (path: string, code: EditorialValidationIssue['code'], message: string) => issues.push({ path, code, message })
   if (!plainObject(input) || !knownKeys(input, ['id', 'name', 'description', 'expectedVersion', 'modelIds', 'languageReview', 'steps'])) {
-    return [{ path: '', code: 'invalid', message: 'Provide a plain editorial definition object with only supported fields.' }]
+    return [{ path: '', code: 'invalid', message: 'Provide a plain review definition object with only supported fields.' }]
   }
   const draft = input as unknown as EditorialDefinitionDraft
   if (!boundedText(draft.id, 80) || !stableId.test(draft.id)) issue('id', 'invalid', 'Use a stable lowercase definition ID.')
@@ -38,7 +38,7 @@ export async function validateEditorialDraft(input: unknown, context: EditorialV
     if (seenModels.has(rawId)) { issue(path, 'duplicate', 'A model can be bound only once.'); continue }
     seenModels.add(rawId)
     const model = context.models.get(rawId)
-    if (!model || (context.allowedModelIds && !context.allowedModelIds.has(rawId))) { issue(path, 'ineligible', 'This model is unavailable for editorial review.'); continue }
+    if (!model || (context.allowedModelIds && !context.allowedModelIds.has(rawId))) { issue(path, 'ineligible', 'This model is unavailable for review.'); continue }
     if (model.lifecycle.drafts === false || !model.publishing ||
       ['create', 'update', 'publish'].some(action => model.lifecycle.actions?.[action as 'create' | 'update' | 'publish'] === false)) {
       issue(path, 'ineligible', 'This model must already support drafts, create and update, and the publish action.')
