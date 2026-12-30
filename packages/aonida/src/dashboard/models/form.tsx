@@ -41,13 +41,56 @@ function Body<T extends FieldValues>({ composer, children }: Body<T>) {
 }
 
 export function operationSchema<T, O>(operation: Mutation<T, O>): DashboardModel {
+  const project = (fields: typeof operation.fields): DashboardModel['fields'] =>
+    fields.map(({ fields: children, choices, format, ...field }) => ({
+      ...field, dataType: field.type, localized: false, path: field.name,
+      ...(children && { fields: project(children) }),
+      ...(choices && { options: choices.map(value => ({ value, label: value })) }),
+      type: children ? 'group' : choices ? 'select' : format === 'date' ? 'date'
+        : field.type === 'boolean' ? 'checkbox' : field.type === 'string' ? 'text' : field.type,
+    }))
   return {
     id: operation.name, label: operation.name, localization: 'none', singleton: false, publishing: false,
-    fields: operation.fields.map(field => ({
-      ...field, dataType: field.type, localized: false, path: field.name,
-      ...(field.choices && { options: field.choices.map(value => ({ value, label: value })) }),
-      type: field.choices ? 'select' : field.type === 'boolean' ? 'checkbox' : field.type === 'string' ? 'text' : field.type,
-    })),
+    fields: project(operation.fields),
+  }
+}
+
+export function hasOperationField(fields: DashboardModel['fields'], path: string): boolean {
+  const [name, ...rest] = path.split('.')
+  const field = fields.find(candidate => candidate.name === name)
+  return Boolean(field && (!rest.length || field.fields && hasOperationField(field.fields, rest.join('.'))))
+}
+
+export function applyOperationValidationIssues(
+  fields: DashboardModel['fields'],
+  error: DashboardRequestError,
+  setError: (path: string, issue: { type: string; message: string }) => void,
+) {
+  for (const issue of error.issues) {
+    if (typeof issue.field === 'string' && hasOperationField(fields, issue.field))
+      setError(issue.field, { type: issue.code, message: issue.message })
+  }
+  for (const issue of error.validationIssues) {
+    if (typeof issue.path === 'string' && hasOperationField(fields, issue.path))
+      setError(issue.path, { type: issue.code, message: issue.message })
+  }
+}
+
+function emptyGroupValue(value: unknown): boolean {
+  return value == null || value === '' ||
+    (typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype &&
+      Object.values(value).every(emptyGroupValue))
+}
+
+// Registered controls create empty values even when the optional object was absent.
+function omitEmptyGroups(fields: DashboardModel['fields'], values: FieldValues, defaults?: FieldValues) {
+  for (const field of fields) {
+    const group = values[field.name]
+    if (!field.fields || !group || typeof group !== 'object') continue
+    omitEmptyGroups(field.fields, group, defaults?.[field.name])
+    if (!field.required && defaults?.[field.name] === undefined && emptyGroupValue(group)) {
+      delete values[field.name]
+    }
   }
 }
 
@@ -62,13 +105,13 @@ function OperationForm<T extends FieldValues, O>(props: OperationProps<T, O>) {
     if (submitting.current) return
     submitting.current = true
     try {
+      omitEmptyGroups(model.fields, values, store.formState.defaultValues)
       await mutation.mutateAsync(values)
       store.reset(values)
     } catch (error) {
       if (error instanceof DashboardRequestError) {
-        for (const issue of error.issues) {
-          if (model.fields.some(f => f.name === issue.field)) store.setError(issue.field as Path<T>, { type: issue.code, message: issue.message })
-        }
+        applyOperationValidationIssues(model.fields, error,
+          (path, issue) => store.setError(path as Path<T>, issue))
       }
       store.setError('root.server', { type: 'server', message: error instanceof Error ? error.message : 'Operation failed' })
     } finally {
