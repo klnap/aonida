@@ -50,8 +50,10 @@ export interface AppConfig extends Omit<AppDefinition, 'database' | 'dashboard' 
     readonly email?: AuthenticationEmailConfig
     /** Defaults to enabled when a delivering email adapter is configured. */
     readonly passwordRecovery?: boolean
-    /** Offline common and breached password set, lowercase SHA-256 of exact UTF-8 input. */
+    /** Additional exclusions as lowercase SHA-256 of exact UTF-8 input. */
     readonly blockedPasswordSha256?: readonly string[]
+    /** Operator replacement. Must retain every bundled exclusion. */
+    readonly passwordBlocklistSha256?: readonly string[]
     /** Enable padded Pwned Passwords range checks on new passwords. */
     readonly checkBreachedPasswords?: boolean
     /** Fixed ISO UTC upgrade deadline for legacy credentials, at most 30 days ahead. */
@@ -134,7 +136,7 @@ export function Config(input: ConfigInput) {
   if (input.database !== undefined) checkKeys(input.database, 'database', { url: true, migrations: true, maxConnections: true, receiptScope: true })
   if (input.authentication !== undefined) checkKeys(input.authentication, 'authentication', {
     baseURL: true, trustedOrigins: true, secret: true, email: true,
-    passwordRecovery: true, blockedPasswordSha256: true, checkBreachedPasswords: true, legacyPasswordUntil: true,
+    passwordRecovery: true, blockedPasswordSha256: true, passwordBlocklistSha256: true, checkBreachedPasswords: true, legacyPasswordUntil: true,
     signInMethods: true, identityProviders: true, emailOtp: true, requireEmailCode: true, authorizePasswordRecovery: true, trustedProxyHeader: true,
   })
   if (input.providers !== undefined) checkKeys(input.providers, 'providers', { queue: true, cache: true, storage: true, translation: true, email: true, upload: true })
@@ -160,7 +162,7 @@ export function Config(input: ConfigInput) {
   if (input.translationDrift !== undefined) checkKeys(input.translationDrift, 'translationDrift', { sourceLocale: true })
   checkFlags(input.authentication, 'authentication', ['passwordRecovery', 'checkBreachedPasswords', 'emailOtp', 'requireEmailCode'])
   try {
-    validateExclusions(input.authentication?.blockedPasswordSha256)
+    validateExclusions(input.authentication?.blockedPasswordSha256, input.authentication?.passwordBlocklistSha256)
     legacyDeadline(input.authentication?.legacyPasswordUntil)
   } catch (error) {
     if (error instanceof TypeError) throw new ConfigurationError(error.message)
