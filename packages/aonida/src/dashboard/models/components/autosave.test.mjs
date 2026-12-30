@@ -9,6 +9,25 @@ test('dependent option results become stale when an array row moves at the same 
   expect(isCurrentOptionRequest(moved, moved.generation, 'items.0.choice', 'itm_00000000000000000000000001')).toBe(true)
 })
 
+test('dependent option results become stale when their source values change for the same row', () => {
+  const first = advanceOptionRequest(
+    { key: '', fieldPath: '', generation: 0 },
+    '["en",["category-a"],"items.0.choice","itm_00000000000000000000000000"]',
+    'items.0.choice',
+    'itm_00000000000000000000000000',
+  )
+  const changed = advanceOptionRequest(
+    first,
+    '["en",["category-b"],"items.0.choice","itm_00000000000000000000000000"]',
+    'items.0.choice',
+    'itm_00000000000000000000000000',
+  )
+
+  expect(changed.generation).toBe(first.generation + 1)
+  expect(isCurrentOptionRequest(changed, first.generation, 'items.0.choice', 'itm_00000000000000000000000000')).toBe(false)
+  expect(isCurrentOptionRequest(changed, changed.generation, 'items.0.choice', 'itm_00000000000000000000000000')).toBe(true)
+})
+
 test('only the last scheduled edit runs and disabling autosave cancels a queued callback', () => {
   const timer = { current: undefined }
   const callbacks = []
