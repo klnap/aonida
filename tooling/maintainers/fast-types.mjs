@@ -79,6 +79,15 @@ export function directImporters(paths) {
 export function checkFiles(files) {
   if (!files.length) throw Error('Expected TypeScript inputs')
   const inputs = files.map((file) => resolve(root, file))
+  // Match tsconfig.registered.json: its module augmentation changes every consumer's types.
+  const registered = resolve(root, 'packages/aonida/consumer-test/registered.type-test.ts')
+  const ordinary = inputs.filter((file) => file !== registered)
+  if (ordinary.length && ordinary.length !== inputs.length)
+    return [...checkProgram(ordinary), ...checkProgram([registered])]
+  return checkProgram(inputs)
+}
+
+function checkProgram(inputs) {
   const parsed = project([...inputs, declaration])
   const program = ts.createProgram(parsed.fileNames, parsed.options)
   const diagnostics = [

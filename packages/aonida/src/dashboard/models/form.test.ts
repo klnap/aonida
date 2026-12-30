@@ -46,6 +46,66 @@ test('operation validation issues from both contracts map only to declared paths
 })
 
 test.each([
+  { defaults: { carrier: { routes: [] } }, missing: '["carrier.routes"]' },
+  { defaults: { 'carrier.routes': [] }, missing: 'carrier.routes' },
+])('distinguishes literal and nested required inputs: $missing', async ({ defaults, missing }) => {
+  const { use: _use, ...operation } = bindMutation({
+    name: 'orders.dispatch', idempotent: true, fields: [], unsupportedRequired: [
+      { path: 'carrier.routes', optionalParents: [] },
+      { path: '["carrier.routes"]', segments: ['carrier.routes'], optionalParents: [] },
+    ],
+  })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const queryClient = new QueryClient()
+  try {
+    await act(async () => root.render(h(QueryClientProvider, { client: queryClient },
+      h(DashboardClientContext.Provider, { value: {} as DashboardClient },
+        h(Form, { operation, defaultValues: defaults, composer: { main: [], aside: [] } })))))
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1)
+    expect(host.querySelector('[role="alert"].col-span-full + * + aside')).not.toBeNull()
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(`${missing}:`)
+  } finally {
+    await act(async () => root.unmount())
+    queryClient.clear()
+  }
+})
+
+test('a generated form reports only unbound required inputs without a renderer', async () => {
+  const { use: _use, ...operation } = bindMutation({
+    name: 'orders.dispatch', idempotent: true, fields: [], unsupportedRequired: [
+      { path: 'carrier.routes', optionalParents: [] },
+      { path: 'customs.codes', optionalParents: ['customs'] },
+      { path: 'parcel.tags', optionalParents: ['parcel'] },
+      { path: 'items', optionalParents: [] },
+    ],
+  })
+  const queryClient = new QueryClient()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(h(QueryClientProvider, { client: queryClient },
+      h(DashboardClientContext.Provider, { value: {} as DashboardClient }, h(Form, { operation, defaultValues: { items: [], parcel: {} } })))))
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(2)
+    expect(host.textContent).toContain('parcel.tags')
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('carrier.routes')
+    await act(async () => root.render(h(QueryClientProvider, { client: queryClient },
+      h(DashboardClientContext.Provider, { value: {} as DashboardClient },
+        h(Form, { operation, children: ({ renderDefault }) => renderDefault() })))))
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(2)
+    expect(host.textContent).toContain('carrier.routes')
+    expect(host.textContent).toContain('parcel.tags')
+    await act(async () => root.render(h(QueryClientProvider, { client: queryClient },
+      h(DashboardClientContext.Provider, { value: {} as DashboardClient },
+        h(Form, { operation }, h('input', { name: 'carrier.routes' }))))))
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+    queryClient.clear()
+  }
+})
+
+test.each([
   { defaults: {}, expected: {} },
   { defaults: { carrier: { address: { street: 'Main' } } }, expected: { carrier: { address: { street: 'Main' } } } },
 ])('duplicate submits preserve optional group defaults: $defaults', async ({ defaults, expected }) => {

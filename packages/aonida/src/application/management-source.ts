@@ -78,7 +78,9 @@ interface EditorHint {
   format?: 'date'
 }
 
-function editorHints(input: Wire, mutation: boolean): EditorHint[] {
+type UnsupportedInput = { path: string; segments?: string[]; optionalParents: string[] }
+
+function editorHints(input: Wire, mutation: boolean, unsupported: UnsupportedInput[], prefix = '', optionalParents: string[] = []): EditorHint[] {
   const hints: EditorHint[] = []
   for (const [name, schema] of Object.entries(input.properties ?? {})) {
     if (!/^[a-zA-Z][a-zA-Z0-9_]{0,127}$/.test(name) || name === 'constructor' || name === 'prototype' ||
@@ -86,7 +88,8 @@ function editorHints(input: Wire, mutation: boolean): EditorHint[] {
     const type = schema.type === 'integer' ? 'number' : schema.type
     const hint: EditorHint = { name, type, required: input.required?.includes(name) ?? false }
     if (type === 'object' && mutation && schema.properties) {
-      hint.fields = editorHints(schema, true)
+      const path = prefix + name
+      hint.fields = editorHints(schema, true, unsupported, path + '.', hint.required ? optionalParents : [...optionalParents, path])
       if (!hint.fields.length) continue
     } else if (!['string', 'number', 'boolean'].includes(type)) continue
     if (schema.enum) {
@@ -105,6 +108,22 @@ function editorHints(input: Wire, mutation: boolean): EditorHint[] {
     }
     hints.push(hint)
   }
+  if (mutation) {
+    const supported = new Set(hints.map(field => field.name))
+    for (const name of input.required ?? []) {
+      if (supported.has(name)) continue
+      if (name === '' || /[.[\]]/.test(name)) {
+        const segments = [...prefix.split('.').slice(0, -1), name]
+        unsupported.push({ path: `${prefix.slice(0, -1)}[${JSON.stringify(name)}]`, segments, optionalParents })
+        continue
+      }
+      const path = prefix + name
+      if (!unsupported.some(child => child.optionalParents.length === optionalParents.length &&
+        (child.path.startsWith(path + '.') || child.path.startsWith(path + '[')))) {
+        unsupported.push({ path, optionalParents })
+      }
+    }
+  }
   return hints
 }
 
@@ -115,9 +134,12 @@ export function managementContracts(registry: ModuleRegistry) {
     .map(({ owner, name, kind, idempotent }) => {
       const { input, output } = registry.management.get(name)!
       const pagination = kind === 'query' && operationPagination(input, output)
+      const unsupportedRequired: UnsupportedInput[] = []
+      const fields = editorHints(input, kind === 'mutation', unsupportedRequired)
       return {
         owner, name, kind, idempotent, ...(pagination && { pagination }),
-        fields: editorHints(input, kind === 'mutation'), inputType: wireType(input), outputType: wireType(output),
+        fields, ...(unsupportedRequired.length && { unsupportedRequired }),
+        inputType: wireType(input), outputType: wireType(output),
       }
     })
 }
