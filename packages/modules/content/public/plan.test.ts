@@ -106,6 +106,16 @@ describe('Content query relationship planning', () => {
     })
   })
 
+  test('rejects nested filters when the relationship target model is removed', () => {
+    const articlesOnly: CompiledSchema = { ...schema, models: [article] }
+
+    expect(() => createContentQueryPlan(articlesOnly, {
+      operation: 'find',
+      model: 'articles',
+      where: { author: { name: { equals: 'Ada' } } },
+    })).toThrow(expect.objectContaining({ code: 'INVALID_FILTER' }))
+  })
+
   test('requires explicit quantifiers for many-reference filters', () => {
     const planned = createContentQueryPlan(schema, {
       operation: 'find',
