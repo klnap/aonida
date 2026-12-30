@@ -365,6 +365,39 @@ describe('PostgreSQL Content lifecycle', () => {
       } finally { await runtime.close() }
     })
   }, 60_000)
+
+  test('blocks moving a target with a hidden active reference without disclosing its source', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const runtime = await createAppServices({ models: [
+        { id: 'categories', localization: 'field', lifecycle: { drafts: true, revisions: true }, fields: [
+          { name: 'name', type: 'text', localized: true },
+        ] },
+        { id: 'articles', localization: 'field', lifecycle: { drafts: true, revisions: true },
+          access: { read: { title: { eq: 'Visible article' } } }, fields: [
+          { name: 'title', type: 'text', localized: true, required: true },
+          { name: 'category', type: 'relationship', relationTo: 'categories', localized: false },
+        ] },
+      ], database: postgres({ url, maxConnections: 4 }) })
+      try {
+        const category = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Private target' } })
+        const hiddenArticle = await runtime.api.create({ model: 'articles', locale: 'en', data: { title: 'Hidden article', category: category.id } })
+        const context = { actor: { type: 'user' as const, id: 'editor' }, authorization: {
+          roles: ['editor'], superAdmin: false, models: '*' as const, permissions: [],
+        } }
+
+        const deletion = runtime.api.delete({ model: 'categories', id: category.id, expectedVersion: requiredVersion(category), context })
+        const error = await deletion.then(() => undefined, reason => reason)
+        expect(error).toMatchObject({ code: 'RELATIONSHIP_CONFLICT', errorReason: 'referenceIntegrityBlocked' })
+        expect(JSON.stringify([error, error.message])).not.toContain(hiddenArticle.id)
+        await expect(runtime.api.findById({ model: 'categories', id: category.id, locale: 'en' })).resolves.toMatchObject({ name: 'Private target' })
+        const [storedReference] = await sql`SELECT source_id FROM public.content_reference_index
+          WHERE source_model='articles' AND source_id=${hiddenArticle.id} AND target_model='categories' AND target_id=${category.id}`
+        expect(storedReference?.source_id).toBe(hiddenArticle.id)
+        await expect(runtime.api.listTrash({ model: 'categories', query: category.id })).resolves.toMatchObject({ results: [] })
+      } finally { await runtime.close() }
+    })
+  }, 60_000)
 })
 
 test('unpublish records the complete withdrawn publication and preserves the newer draft', async () => {
