@@ -18,7 +18,8 @@ export const playgroundPostgres = {
 export function verificationAdminUrl(): string {
   const value = process.env.AONIDA_TEST_POSTGRES_ADMIN_URL
   const admin = value && URL.parse(value)
-  if (!admin || !['postgres:', 'postgresql:'].includes(admin.protocol) ||
+  if (!admin || admin.host !== process.env.AONIDA_TEST_POSTGRES_HOST ||
+      admin.username !== 'postgres' || !['postgres:', 'postgresql:'].includes(admin.protocol) ||
       !['localhost', playgroundPostgres.host, '[::1]'].includes(admin.hostname) ||
       !admin.port || !admin.password || admin.pathname !== '/postgres' || admin.search || admin.hash) {
     throw new Error('Run Playground verification through the Testcontainers runner.')

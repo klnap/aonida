@@ -43,6 +43,13 @@ export async function startServices(profile, target, { profiling = false } = {})
       )
       env.AONIDA_CACHE_VALKEY_URL = valkey.getConnectionUrl()
     }
+    const postgresHost = new URL(env.AONIDA_TEST_POSTGRES_ADMIN_URL).host
+    const previousHost = target.AONIDA_TEST_POSTGRES_HOST
+    resources.defer(() => {
+      if (previousHost === undefined) delete target.AONIDA_TEST_POSTGRES_HOST
+      else target.AONIDA_TEST_POSTGRES_HOST = previousHost
+    })
+    target.AONIDA_TEST_POSTGRES_HOST = postgresHost
     for (const [key, value] of Object.entries(env)) {
       if (!['localhost', '127.0.0.1', '[::1]'].includes(new URL(value).hostname)) {
         throw new Error('Service tests require local Docker')

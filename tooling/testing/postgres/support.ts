@@ -14,7 +14,8 @@ function testAdminUrl(): string {
   if (!configured) throw new Error('Run with AONIDA_TEST_SERVICES=postgres for Vitest or node tooling/testing/run-services.mjs postgres for standalone checks.')
   let url: URL
   try { url = new URL(configured) } catch { throw new Error('AONIDA_TEST_POSTGRES_ADMIN_URL must be a PostgreSQL admin URL.') }
-  if (!['postgres:', 'postgresql:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+  if (url.host !== process.env.AONIDA_TEST_POSTGRES_HOST || url.username !== 'postgres' ||
+      !['postgres:', 'postgresql:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
       !url.port || !url.password || url.pathname !== '/postgres' || url.search || url.hash) {
     throw new Error('Expected the local PostgreSQL Testcontainers admin endpoint.')
   }
