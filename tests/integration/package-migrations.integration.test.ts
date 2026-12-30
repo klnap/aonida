@@ -180,6 +180,25 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
               method: 'POST', headers: { origin: baseURL, 'content-type': 'application/json' },
               body: JSON.stringify(body),
             }), '127.0.0.1')
+            // Refused recovery must preserve the owner's credentials. A subsequent
+            // approved recovery must invalidate the session and restore access.
+            const ownerLogin = await post('sign-in/email', { email, password })
+            assert.equal(ownerLogin.status, 200)
+            const ownerCookie = ownerLogin.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
+            const temporary = crypto.randomUUID()
+            const changeOwner = new Request(baseURL + '/api/auth/change-password', {
+              method: 'POST', headers: { origin: baseURL, cookie: ownerCookie, 'content-type': 'application/json' },
+              body: JSON.stringify({ currentPassword: password, newPassword: temporary }),
+            })
+            const changedOwner = await host.authentication.handle(changeOwner, '127.0.0.1')
+            assert.equal(changedOwner.status, 200)
+            const rotated = changedOwner.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
+            const ownerRequest = () => new Request(baseURL, { headers: { cookie: rotated } })
+            assert.equal((await host.authentication.actor(ownerRequest())).status, 'ok')
+            await host.authentication.operatorResetPassword(email, password)
+            assert.notEqual((await host.authentication.actor(ownerRequest())).status, 'ok')
+            assert.equal((await post('sign-in/email', { email, password: temporary })).status, 401)
+            assert.equal((await post('sign-in/email', { email, password })).status, 200)
             assert.equal((await post('request-password-reset', { email: 'reader@example.test' })).status, 200)
             assert.ok(resetToken)
             const rejected = await post('reset-password', { token: resetToken, newPassword: denied })
