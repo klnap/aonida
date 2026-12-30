@@ -147,6 +147,7 @@ test('trusted verification rejects a green aggregate with missing or substituted
     'integration',
     'quality',
     'consumers',
+    'browser',
     'postgres (1)',
     'postgres (2)',
     'postgres (3)',
@@ -173,6 +174,9 @@ test('trusted verification rejects a green aggregate with missing or substituted
   jobs[6].conclusion = 'skipped'
   expect(check).toThrow(/consumers/)
   jobs[6].conclusion = 'success'
+  jobs[7].conclusion = 'skipped'
+  expect(check).toThrow(/browser/)
+  jobs[7].conclusion = 'success'
   jobs.pop()
   expect(check).toThrow(/postgres/)
 })
