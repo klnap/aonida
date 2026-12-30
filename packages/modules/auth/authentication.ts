@@ -53,8 +53,10 @@ export interface AuthenticationOptions {
   readonly email?: AuthenticationEmailService
   /** Defaults to enabled when email delivery is configured, matching the Access Suite recovery default. */
   readonly passwordRecovery?: boolean
-  /** Offline common and breached password set, lowercase SHA-256 of exact UTF-8 input. */
+  /** Additional exclusions as lowercase SHA-256 of exact UTF-8 input. */
   readonly blockedPasswordSha256?: readonly string[]
+  /** Operator replacement. Must retain every bundled exclusion. */
+  readonly passwordBlocklistSha256?: readonly string[]
   /** Enable padded Pwned Passwords range checks on new passwords. */
   readonly checkBreachedPasswords?: boolean
   /** Fixed ISO UTC upgrade deadline for legacy credentials, at most 30 days ahead. */
@@ -203,7 +205,7 @@ export function createAuthentication(options: AuthenticationOptions, application
   if (!Number.isFinite(lifetime) || lifetime < 1) throw new TypeError('Expected a positive session lifetime.')
   const record = authDiagnostics(options.logger)
   const passwordCodec = createPasswordCodec(options.legacyPasswordUntil, record)
-  const blockedPassword = passwordScreen(base.hostname, options.blockedPasswordSha256, options.checkBreachedPasswords)
+  const blockedPassword = passwordScreen(base.hostname, options.blockedPasswordSha256, options.checkBreachedPasswords, options.passwordBlocklistSha256)
   const chooseAnother = 'Choose a different password without common or site-specific terms.'
   if (options.production && (base.protocol !== 'https:' || !options.trustedOrigins.length)) throw new Error('Production authentication requires an https base URL and explicit trusted origins.')
   let secret = options.secret

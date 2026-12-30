@@ -52,6 +52,34 @@ test('failed candidates keep the active host and late starts cannot replace a ne
   expect(c.close).toHaveBeenCalledTimes(1)
 })
 
+test('a late rejected candidate cannot clear a newer active generation', async () => {
+  const gate = Promise.withResolvers<ReturnType<typeof resource>>()
+  const active = resource()
+  const newest = resource()
+  const start = vi.fn(async (revision: number) => {
+    if (revision === 2) return gate.promise
+    return revision === 1 ? active : newest
+  })
+  const host = new DevelopmentHost(start)
+  await host.acquire()
+
+  host.invalidate()
+  const stale = host.acquire()
+  host.invalidate()
+  const current = await host.acquire()
+  expect(current?.resource).toBe(newest)
+
+  gate.reject(new Error('Superseded candidate failed'))
+  await expect(stale).rejects.toThrow('Superseded candidate failed')
+  expect((await host.acquire())?.resource).toBe(newest)
+  expect(host.active?.resource).toBe(newest)
+  expect(start).toHaveBeenCalledTimes(3)
+  expect(newest.close).not.toHaveBeenCalled()
+
+  await host.close()
+  expect(newest.close).toHaveBeenCalledTimes(1)
+})
+
 test('facade reload exit invalidates an exited worker before the next acquire', async () => {
   const start = vi.fn(async () => resource())
   const host = new DevelopmentHost(start)

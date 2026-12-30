@@ -91,6 +91,16 @@ for (const directory of packages) {
   if (directory === 'packages/create-aonida')
     requireFile('starter license', 'dist/starter/LICENSE.aonida')
   if (directory === 'packages/aonida') {
+    const screeningNotice = 'dist/third-party/pwdb-MIT.txt'
+    requireFile('password screening attribution', screeningNotice)
+    if (files.has(screeningNotice)) {
+      const license = await Bun.file(new URL(screeningNotice, cwd)).text()
+      if (
+        !license.includes('Copyright (c) 2020 Ata Hakçıl') ||
+        !license.includes('THE SOFTWARE IS PROVIDED')
+      )
+        failures.push('Incomplete password screening MIT attribution')
+    }
     const notice = 'dist/third-party/payload-redirect-MIT.txt'
     requireFile('redirect attribution', notice)
     if (files.has(notice)) {
