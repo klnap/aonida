@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
@@ -28,10 +28,35 @@ test('app:contract snapshots and compares inert JSON through isolated CLI output
     expect(unchanged.status, unchanged.stderr + unchanged.stdout).toBe(0)
     expect(JSON.parse(unchanged.stdout)).toMatchObject({ status: 'unchanged', model: 'articles' })
 
-    writeConfig(false)
-    const droppedField = invoke('--baseline', baselinePath, '--json')
-    expect(droppedField.status).toBe(1)
-    expect(JSON.parse(droppedField.stdout).changes).toMatchObject([{ change: 'breaking', path: 'title', operation: 'selection' }])
+    const config = join(cwd, 'app.config.ts')
+    const original = readFileSync(config, 'utf8')
+    const migrations = join(cwd, 'migrations')
+    mkdirSync(migrations)
+    const migration = join(migrations, 'existing.sql')
+    writeFileSync(migration, 'SELECT 1;')
+    const inventory = () => ({
+      files: readdirSync(cwd).sort(),
+      migrations: readdirSync(migrations).sort(),
+      contents: [config, baselinePath, migration].map(path => readFileSync(path, 'utf8')),
+    })
+    for (const [operation, candidate] of [
+      ['sort', original.replace('sort: true', 'sort: false')],
+      ['filter', original.replace(", 'contains'", '')],
+      ['selection', original.replace("public: true, filter: ['equals', 'contains'], sort: true", 'public: false')],
+    ] as const) {
+      expect(candidate).not.toBe(original)
+      writeFileSync(config, candidate)
+      const before = inventory()
+      const args = ['--baseline', baselinePath]
+      const json = invoke(...args, '--json')
+      expect(json.status, json.stderr + json.stdout).toBe(1)
+      expect(JSON.parse(json.stdout).changes).toMatchObject([{ change: 'breaking', path: 'title', operation }])
+      expect(invoke(...args, '--json').stdout).toBe(json.stdout)
+      const human = invoke(...args)
+      expect(human.status).toBe(json.status)
+      expect(human.stdout).toContain(`breaking: title (${operation})`)
+      expect(inventory()).toEqual(before)
+    }
 
     writeConfig(false, false)
     const droppedModel = invoke('--baseline', baselinePath, '--json')
@@ -46,4 +71,4 @@ test('app:contract snapshots and compares inert JSON through isolated CLI output
     expect(rejected.stdout + rejected.stderr).not.toContain('private-baseline-sentinel')
     expect(readFileSync(foreign, 'utf8')).toContain('private-baseline-sentinel')
   } finally { rmSync(cwd, { force: true, recursive: true }) }
-}, 30000)
+}, 60000)
