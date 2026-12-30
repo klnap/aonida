@@ -1,3 +1,4 @@
+import { passwordBaseline } from './password-baseline.js'
 import { legacyDeadline, validateExclusions } from './password-policy.js'
 import { createHash, scrypt, timingSafeEqual } from 'node:crypto'
 import { type Options, hash as derive, verify as matches } from '@node-rs/argon2'
@@ -105,14 +106,15 @@ async function isPasswordCompromised(password: string) {
   return found
 }
 
-export function passwordScreen(hostname: string, digests: readonly string[] = [], checkBreaches = false) {
-  validateExclusions(digests)
-  const blocked = new Set(digests)
+export function passwordScreen(hostname: string, digests: readonly string[] = [], checkBreaches = false, replacement?: readonly string[]) {
+  validateExclusions(digests, replacement)
+  const blocked = new Set(replacement ?? passwordBaseline)
+  for (const digest of digests) blocked.add(digest)
   const words = ['aonida', ...hostname.split('.').filter(label => label.length >= 5 && /[a-z]/.test(label))]
   return async (password: string) => {
     const folded = password.normalize('NFKC').toLowerCase()
     return words.some(word => folded.includes(word)) ||
-      (blocked.size > 0 && blocked.has(createHash('sha256').update(password).digest('hex'))) ||
+      blocked.has(createHash('sha256').update(password).digest('hex')) ||
       (checkBreaches && await isPasswordCompromised(password))
   }
 }
