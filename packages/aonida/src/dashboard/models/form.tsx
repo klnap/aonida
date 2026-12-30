@@ -34,10 +34,11 @@ export function Editor({ children }: { readonly children: ReactNode | ((editor: 
   return <>{typeof children === 'function' ? children(editor) : children}</>
 }
 
-function Body<T extends FieldValues>({ composer, children }: Body<T>) {
-  const content = typeof children === 'function' ? children({ Field, renderDefault: () => <Fields /> }) : children
+function Body<T extends FieldValues>({ composer, children, alerts }: Body<T> & { alerts?: ReactNode }) {
+  const renderDefault = () => <>{alerts}<Fields /></>
+  const content = typeof children === 'function' ? children({ Field, renderDefault }) : children
   return <div className="grid min-w-0 gap-4 has-[>aside]:lg:grid-cols-[minmax(0,1fr)_18rem]">
-    {content ?? (composer ? <Layout config={composer} /> : <Fields />)}
+    {content ?? (composer ? <>{alerts}<Layout config={composer} /></> : renderDefault())}
   </div>
 }
 
@@ -111,7 +112,7 @@ function UnsupportedInput({ path, segments, optionalParents }: { path: string; s
     const keys = parent.split('.')
     return emptyGroupValue(ownValue(values, keys)) && ownValue(defaultValues, keys) === undefined
   })) return null
-  return <p role="alert">{path}: {t('validation.unsupportedValue')}</p>
+  return <p role="alert" className="col-span-full">{path}: {t('validation.unsupportedValue')}</p>
 }
 
 function OperationForm<T extends FieldValues, O>(props: OperationProps<T, O>) {
@@ -144,9 +145,8 @@ function OperationForm<T extends FieldValues, O>(props: OperationProps<T, O>) {
   return <FormProvider {...store}>
     <EditorState.Provider value={{ model, dirty: store.formState.isDirty, readOnly: false, locked, submit }}>
       <form onSubmit={submit}>
-        {props.children == null && operation.unsupportedRequired?.map(input =>
-          <UnsupportedInput key={input.path} {...input} />)}
-        <Composition.Provider value={<Body {...props} />}>
+        <Composition.Provider value={<Body {...props} alerts={operation.unsupportedRequired?.map(input =>
+          <UnsupportedInput key={input.path} {...input} />)} />}>
           <Composer fields={model.fields} renderField={renderField}>{model.fields.map(renderField)}</Composer>
         </Composition.Provider>
         <Errors />

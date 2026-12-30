@@ -60,8 +60,10 @@ test.each([
   const queryClient = new QueryClient()
   try {
     await act(async () => root.render(h(QueryClientProvider, { client: queryClient },
-      h(DashboardClientContext.Provider, { value: {} as DashboardClient }, h(Form, { operation, defaultValues: defaults })))))
+      h(DashboardClientContext.Provider, { value: {} as DashboardClient },
+        h(Form, { operation, defaultValues: defaults, composer: { main: [], aside: [] } })))))
     expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1)
+    expect(host.querySelector('[role="alert"].col-span-full + * + aside')).not.toBeNull()
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(`${missing}:`)
   } finally {
     await act(async () => root.unmount())
@@ -87,6 +89,12 @@ test('a generated form reports only unbound required inputs without a renderer',
     expect(host.querySelectorAll('[role="alert"]')).toHaveLength(2)
     expect(host.textContent).toContain('parcel.tags')
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('carrier.routes')
+    await act(async () => root.render(h(QueryClientProvider, { client: queryClient },
+      h(DashboardClientContext.Provider, { value: {} as DashboardClient },
+        h(Form, { operation, children: ({ renderDefault }) => renderDefault() })))))
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(2)
+    expect(host.textContent).toContain('carrier.routes')
+    expect(host.textContent).toContain('parcel.tags')
     await act(async () => root.render(h(QueryClientProvider, { client: queryClient },
       h(DashboardClientContext.Provider, { value: {} as DashboardClient },
         h(Form, { operation }, h('input', { name: 'carrier.routes' }))))))
