@@ -17,11 +17,27 @@ const fixtures = vi.hoisted(() => {
     matches: [{ routeId: '/documents/$id', status: 'success' }],
   }
   const queryClient = { getQueryCache: () => cache }
-  return { cache, routerState, queryClient }
+  const listJobs = vi.fn()
+  const refetchJobs = vi.fn()
+  const jobQuery = {
+    data: [{
+      id: 'job-1', name: 'content.reindex', status: 'running', scheduledAt: '2026-01-02T03:04:05.000Z', attempts: 2,
+      percent: 0, result: { private: 'job-result-secret' }, error: { code: 'PRIVATE', message: 'job-error-secret' },
+    }],
+    isLoading: false, isFetching: false, isError: false, refetch: refetchJobs,
+  }
+  const useQuery = vi.fn((_options: {
+    queryKey: readonly unknown[]
+    refetchInterval: false
+    gcTime: number
+    queryFn: (context: { signal: AbortSignal }) => Promise<unknown>
+  }) => jobQuery)
+  return { cache, routerState, queryClient, listJobs, refetchJobs, jobQuery, useQuery }
 })
-vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => fixtures.queryClient }))
+vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => fixtures.queryClient, useQuery: fixtures.useQuery }))
 vi.mock('@tanstack/react-router', () => ({ useRouterState: ({ select }: { select: (state: typeof fixtures.routerState) => unknown }) => select(fixtures.routerState) }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('../api/dashboard-queries.js', () => ({ useDashboardClient: () => ({ listJobs: fixtures.listJobs }) }))
 
 import { DashboardInspectorRuntime, queryLifecycle } from './inspector-runtime.js'
 
@@ -58,4 +74,63 @@ test('shows only route identity and lifecycle counts, and unsubscribes on unmoun
   expect(read).toHaveBeenCalledTimes(1)
   read.mockRestore()
   expect(unsubscribe).toHaveBeenCalledTimes(1)
+})
+
+test('shows bounded read-only job status and refreshes without exposing result or error details', async () => {
+  fixtures.useQuery.mockClear()
+  fixtures.listJobs.mockClear()
+  fixtures.refetchJobs.mockClear()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  act(() => root.render(createElement(DashboardInspectorRuntime)))
+  expect(host.textContent).not.toContain('extensionInspector.jobsTitle')
+  act(() => root.render(createElement(DashboardInspectorRuntime, { jobsScope: false })))
+  expect(host.textContent).toContain('extensionInspector.jobsDisabled')
+  act(() => root.render(createElement(DashboardInspectorRuntime, {
+    jobsScope: 'first', registrations: [{ name: 'content.reindex', owner: 'search-module' }],
+  })))
+  expect(fixtures.useQuery).not.toHaveBeenCalled()
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
+
+  expect(host.textContent).toContain('content.reindex')
+  expect(host.textContent).toContain('search-module')
+  expect(host.textContent).toContain('job-1')
+  expect(host.textContent).toContain('extensionInspector.jobsPartial')
+  expect(host.textContent).toContain('extensionInspector.jobStatus')
+  expect(host.textContent).toContain('settings.jobs.statuses.running')
+  expect(host.textContent).toContain('extensionInspector.jobAttempts2')
+  expect(host.textContent).toContain('settings.jobs.progress0%')
+  expect(host.textContent).toContain('2026-01-02T03:04:05.000Z')
+  expect(host.textContent).not.toContain('job-result-secret')
+  expect(host.textContent).not.toContain('job-error-secret')
+
+  const options = fixtures.useQuery.mock.calls[0]![0]
+  expect(options.queryKey).toEqual(['dashboard', 'inspector', 'jobs', 'first'])
+  expect(options.gcTime).toBe(0)
+  expect(options.refetchInterval).toBe(false)
+  const controller = new AbortController()
+  fixtures.listJobs.mockResolvedValueOnce({ results: [{
+    ...fixtures.jobQuery.data[0], progress: { percent: 42, metadata: { private: 'job-progress-secret' } },
+  }] })
+  expect(await options.queryFn({ signal: controller.signal })).toEqual([{
+    percent: 42,
+    id: 'job-1', name: 'content.reindex', status: 'running', scheduledAt: '2026-01-02T03:04:05.000Z', attempts: 2,
+  }])
+  expect(fixtures.listJobs).toHaveBeenCalledWith({ pagination: { page: 1, limit: 10 } }, controller.signal)
+  fixtures.listJobs.mockResolvedValueOnce({
+    results: [-1, 0, 100, 101, '42'].map(percent => ({ ...fixtures.jobQuery.data[0], progress: { percent } })),
+  })
+  expect(await options.queryFn({ signal: controller.signal })).toMatchObject([
+    { percent: undefined }, { percent: 0 }, { percent: 100 }, { percent: undefined }, { percent: undefined },
+  ])
+
+  const refresh = [...host.querySelectorAll('button')].find(button => button.textContent === 'extensionInspector.jobsRefresh')
+  expect(refresh).toBeTruthy()
+  await act(async () => { refresh?.click() })
+  expect(fixtures.refetchJobs).toHaveBeenCalledTimes(1)
+  act(() => root.render(createElement(DashboardInspectorRuntime, { jobsScope: 'second' })))
+  expect(host.textContent).not.toContain('content.reindex')
+  act(() => root.render(createElement(DashboardInspectorRuntime)))
+  expect(host.textContent).not.toContain('extensionInspector.jobsTitle')
+  await act(async () => root.unmount())
 })

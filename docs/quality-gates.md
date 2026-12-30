@@ -59,6 +59,8 @@ Keep output-producing tasks on one checkout at a time. Use isolated worktrees fo
 
 Run `bun run build:packages` when compiled packages are needed and `bun run build` when Playground is in scope. Use Nx project and target commands when a focused project check is useful. Fix the first failure and rerun affected checks. Never treat a skipped mandatory check as passed.
 
+For modules resolution changes, run `NX_PARALLEL=2 node tooling/maintainers/workspace-build.mjs run-many -p @aonida/modules -t build lint --output-style=static` twice, then `bun run vp lint packages/modules` with the outputs present. In #520, imports through framework declarations resolved back into `packages/modules/dist`. This affected both targeted lint during `build:packages` and standalone lint after a build. Keep module self-imports mapped to source and check that `node_modules/.bin/tsc -p packages/modules --listFilesOnly` lists no files under `packages/modules/dist`.
+
 | Cached work | Required boundary |
 | --- | --- |
 | SDK build, lint, test and typecheck | Include source, manifest, build config, toolchain, lockfile and relevant environment. |
