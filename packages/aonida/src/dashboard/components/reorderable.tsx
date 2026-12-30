@@ -96,11 +96,6 @@ export function ReorderableList({ items, label, showHandles = true, grid = false
             setAnnouncement(t('editor.fields.array.reorderFeedback.cancel', { item: item.label }))
             return
           }
-          if (event.key === ' ' || event.key === 'Enter') {
-            event.preventDefault()
-            toggle(event.nativeEvent)
-            return
-          }
           if (!isGrabbed) return
           const delta = event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1
             : event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : 0

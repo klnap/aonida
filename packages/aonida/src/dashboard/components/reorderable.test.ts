@@ -45,7 +45,11 @@ test('keyboard pickup commits a multi-step reorder once and keeps focus on its h
     const handle = host.querySelectorAll<HTMLButtonElement>('[data-reorder-handle]')[2]!
     handle.focus()
     const press = async (key: string) => act(async () => {
-      handle.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      handle.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      handle.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true }))
+      if (key === ' ' || key === 'Enter') {
+        handle.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }))
+      }
     })
 
     await press(' ')
@@ -57,7 +61,7 @@ test('keyboard pickup commits a multi-step reorder once and keeps focus on its h
     await press(' ')
     await press('ArrowUp')
     await press('ArrowUp')
-    await press(' ')
+    await press('Enter')
 
     expect(calls).toEqual([{ ids: ['c', 'a', 'b'], reason: 'keyboard' }])
     expect(Array.from(host.querySelectorAll('[data-item-id]'), item => item.getAttribute('data-item-id'))).toEqual(['c', 'a', 'b'])
