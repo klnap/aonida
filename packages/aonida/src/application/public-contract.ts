@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import type { PublicQuerySchema } from '@aonida/sdk/contracts'
 
 export const publicContractFormat = 'aonida.public-contract'
-export const publicContractVersion = 1
+export const publicContractVersion = 2
 const maxCapabilities = 512
 const maxSnapshotBytes = 128 * 1024
 const filterOperators = new Set(['equals', 'notEquals', 'in', 'contains', 'startsWith', 'endsWith', 'gt', 'gte', 'lt', 'lte', 'exists'])
@@ -21,6 +24,7 @@ export interface PublicContractBaseline {
   format: typeof publicContractFormat
   version: typeof publicContractVersion
   project: string
+  projectIdentity: string
   frameworkVersion: string | null
   model: string
   modelAvailable: boolean
@@ -58,6 +62,35 @@ function validString(value: unknown, max = 120): value is string {
   return true
 }
 
+function normalizedOrigin(origin: string): string {
+  try {
+    const url = new URL(origin)
+    if (url.protocol === 'https:' || url.protocol === 'http:' || url.protocol === 'ssh:')
+      return `${url.host.toLowerCase()}${url.pathname.replace(/\/$/, '').replace(/\.git$/i, '')}`
+  } catch { /* SCP-style and local remotes are handled below. */ }
+  const scp = /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(origin)
+  if (scp) return `${scp[1]!.toLowerCase()}/${scp[2]!.replace(/\/$/, '').replace(/\.git$/i, '')}`
+  return origin.replace(/\\/g, '/').replace(/\/$/, '').replace(/\.git$/i, '')
+}
+
+function projectIdentity(projectRoot: string): string {
+  const root = realpathSync(projectRoot)
+  let identity: string
+  try {
+    const origin = execFileSync('git', ['remote', 'get-url', 'origin'], {
+      cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000,
+    }).trim()
+    if (!origin) throw new Error('Git origin is empty.')
+    const prefix = execFileSync('git', ['rev-parse', '--show-prefix'], {
+      cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000,
+    }).trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    identity = `git:${normalizedOrigin(origin)}:${prefix}`
+  } catch {
+    identity = `path:${root}`
+  }
+  return createHash('sha256').update(identity, 'utf8').digest('hex')
+}
+
 function assertCapability(value: unknown): asserts value is PublicContractCapability {
   if (!isRecord(value) || !validString(value.path) || !validString(value.type) || !validString(value.dataType) ||
     value.selectable !== true || !Array.isArray(value.filters) || value.filters.length > 32 ||
@@ -71,6 +104,7 @@ function assertCapability(value: unknown): asserts value is PublicContractCapabi
 
 export function createPublicContractBaseline(input: {
   project: string
+  projectRoot?: string
   frameworkVersion: string | null
   model: string
   schema: PublicQuerySchema
@@ -93,6 +127,7 @@ export function createPublicContractBaseline(input: {
   if (model) visit(model.fields)
   const baseline: PublicContractBaseline = {
     format: publicContractFormat, version: publicContractVersion, project: input.project,
+    projectIdentity: projectIdentity(input.projectRoot ?? process.cwd()),
     frameworkVersion: input.frameworkVersion, model: input.model, modelAvailable: Boolean(model),
     capabilities: capabilities.sort((left, right) => left.path.localeCompare(right.path)),
     unassessed: ['authorization', 'storage', 'downstream-consumers'],
@@ -103,12 +138,13 @@ export function createPublicContractBaseline(input: {
 
 export function assertPublicContractBaseline(value: unknown): asserts value is PublicContractBaseline {
   if (!isRecord(value) || value.format !== publicContractFormat || value.version !== publicContractVersion ||
-    !validString(value.project) || !(value.frameworkVersion === null || validString(value.frameworkVersion)) ||
+    !validString(value.project) || typeof value.projectIdentity !== 'string' || !/^[a-f0-9]{64}$/.test(value.projectIdentity) ||
+    !(value.frameworkVersion === null || validString(value.frameworkVersion)) ||
     !validString(value.model) || typeof value.modelAvailable !== 'boolean' || !Array.isArray(value.capabilities) || value.capabilities.length > maxCapabilities ||
     !value.modelAvailable && Array.isArray(value.capabilities) && value.capabilities.length > 0 ||
     !Array.isArray(value.unassessed) || value.unassessed.length !== 3 || value.unassessed[0] !== 'authorization' ||
     value.unassessed[1] !== 'storage' || value.unassessed[2] !== 'downstream-consumers' ||
-    Object.keys(value).some(key => !['format', 'version', 'project', 'frameworkVersion', 'model', 'modelAvailable', 'capabilities', 'unassessed'].includes(key)) ||
+    Object.keys(value).some(key => !['format', 'version', 'project', 'projectIdentity', 'frameworkVersion', 'model', 'modelAvailable', 'capabilities', 'unassessed'].includes(key)) ||
     Buffer.byteLength(JSON.stringify(value), 'utf8') > maxSnapshotBytes) {
     throw new Error('Invalid or incompatible public contract baseline.')
   }
@@ -124,6 +160,8 @@ export function comparePublicContracts(baselineInput: unknown, candidate: Public
   assertPublicContractBaseline(baselineInput)
   assertPublicContractBaseline(candidate)
   if (baselineInput.project !== candidate.project) throw new Error('Public contract baseline belongs to a different project.')
+  if (baselineInput.projectIdentity !== candidate.projectIdentity)
+    throw new Error('Public contract baseline belongs to a different project origin.')
   if (!baselineInput.frameworkVersion || !candidate.frameworkVersion || baselineInput.frameworkVersion !== candidate.frameworkVersion)
     throw new Error('Public contract framework versions are incompatible or unverified.')
   if (baselineInput.model !== candidate.model) throw new Error('Public contract model does not match the requested model.')

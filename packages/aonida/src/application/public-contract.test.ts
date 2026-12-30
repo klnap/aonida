@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, test } from 'vite-plus/test'
 import type { PublicQuerySchema } from '@aonida/sdk/contracts'
 import { comparePublicContracts, createPublicContractBaseline, parsePublicContractBaseline, renderPublicContractReport } from './public-contract.js'
@@ -76,7 +80,8 @@ describe('public model contract comparison', () => {
     const stored = JSON.stringify(baseline())
     expect(parsePublicContractBaseline(stored)).toEqual(baseline())
     expect(() => parsePublicContractBaseline('{')).toThrow('not valid JSON')
-    expect(() => parsePublicContractBaseline(JSON.stringify({ ...baseline(), version: 2 }))).toThrow('incompatible')
+    expect(() => parsePublicContractBaseline(JSON.stringify({ ...baseline(), version: 3 }))).toThrow('incompatible')
+    expect(() => parsePublicContractBaseline(JSON.stringify({ ...baseline(), version: 1, projectIdentity: undefined }))).toThrow('incompatible')
     expect(() => comparePublicContracts({ ...baseline(), project: 'other-app' }, baseline())).toThrow('different project')
     expect(() => comparePublicContracts({ ...baseline(), frameworkVersion: '0.9.0' }, baseline())).toThrow('incompatible')
     const unverified = createPublicContractBaseline({ project: 'example-app', frameworkVersion: null, model: 'articles', schema: schema([title()]) })
@@ -85,6 +90,30 @@ describe('public model contract comparison', () => {
     expect(() => parsePublicContractBaseline(JSON.stringify({ ...baseline(), capabilities: [{ ...baseline().capabilities[0], filters: ['injected\nmessage'] }] })))
       .toThrow('Invalid public contract capability')
     expect(() => parsePublicContractBaseline(JSON.stringify({ ...baseline(), modelAvailable: false }))).toThrow('incompatible')
+  })
+
+  test('rejects same-name baselines from another origin but accepts another checkout of this repository', () => {
+    const makeProject = (origin: string) => {
+      const root = mkdtempSync(join(tmpdir(), 'aonida-contract-origin-'))
+      execFileSync('git', ['init', '--quiet'], { cwd: root })
+      execFileSync('git', ['remote', 'add', 'origin', origin], { cwd: root })
+      return root
+    }
+    const firstRoot = makeProject('https://github.com/example/shared.git')
+    const secondRoot = makeProject('git@github.com:example/shared.git')
+    const foreignRoot = makeProject('https://github.com/other/shared.git')
+    const from = (projectRoot: string) => createPublicContractBaseline({ project: 'shared-app', projectRoot,
+      frameworkVersion: '1.2.3', model: 'articles', schema: schema([title()]) })
+    try {
+      const first = from(firstRoot)
+      const secondCheckout = from(secondRoot)
+      expect(secondCheckout.projectIdentity).toBe(first.projectIdentity)
+      expect(comparePublicContracts(first, secondCheckout).status).toBe('unchanged')
+      expect(() => comparePublicContracts(first, from(foreignRoot))).toThrow('different project origin')
+      expect(JSON.stringify(first)).not.toContain(firstRoot)
+    } finally {
+      for (const root of [firstRoot, secondRoot, foreignRoot]) rmSync(root, { force: true, recursive: true })
+    }
   })
 
   test('bounds the human summary and keeps breaking changes ahead of new exposure', () => {

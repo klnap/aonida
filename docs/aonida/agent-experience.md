@@ -24,7 +24,7 @@ After the edit, compare against that file. Keep the original snapshot until the 
 bun run aonida app:contract articles --baseline ../articles-before.json
 ```
 
-Add `--json` for structured output. The command reads the baseline as data and checks the package name, model ID and framework version. Keep track of the source revision separately. Two checkouts can share a package name.
+Add `--json` for structured output. Version 2 baselines check the package name, model ID, framework version and a hashed project identity. In a Git checkout, the identity uses the normalized origin and the project's path within the repository, so another checkout of that same project can be compared. Outside Git, it uses a hash of the resolved project root. Projects with the same package name but different Git origins or paths within one repository are rejected; non-Git projects must use the same resolved root. Version 1 baselines lack verifiable identity and are incompatible; capture a new baseline. Keep track of the source revision separately.
 
 A lost selection, filter or sort capability is breaking. A changed field shape may require manual review. Breaking and unknown changes return a nonzero exit status, as does an invalid baseline. Review newly exposed fields even when the command succeeds. Test affected consumers and check permissions and migrations separately.
 
