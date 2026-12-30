@@ -16011,6 +16011,33 @@
               },
               "changed": {
                 "type": "integer"
+              },
+              "added": {
+                "type": "integer"
+              },
+              "unchanged": {
+                "type": "integer"
+              },
+              "undone": {
+                "type": "integer"
+              },
+              "undo": {
+                "type": "object",
+                "properties": {
+                  "receipt": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "receipt",
+                  "expiresAt"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -17467,6 +17494,10 @@
                 },
                 "maxItems": 50,
                 "minItems": 1
+              },
+              "requestId": {
+                "type": "string",
+                "pattern": "^[0-9]{13}:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               }
             },
             "required": [
@@ -17517,6 +17548,23 @@
               "model",
               "documentIds",
               "ids"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "undo"
+              },
+              "receipt": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "action",
+              "receipt"
             ],
             "additionalProperties": false
           },

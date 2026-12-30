@@ -46,6 +46,9 @@ describe('application schema configuration validation', () => {
     expect(Config({ database: { url, maxConnections: 3 } }).database.maxConnections).toBe(3)
     for (const maxConnections of [0, -1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1])
       expect(() => Config({ database: { url, maxConnections } })).toThrow('database.maxConnections')
+    expect(Config({ database: { url, receiptScope: 'catalog-production' } }).database.receiptScope).toBe('catalog-production')
+    for (const receiptScope of ['', 'two apps', 'x'.repeat(129), 1, true, null])
+      expect(() => Config({ database: { url, receiptScope } } as never)).toThrow('database.receiptScope')
   })
 
   test('validates the database URL and complete model schema while loading the application config', () => {
