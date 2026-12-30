@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process'
-import { chmod, symlink, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { chmod, rename, symlink, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
 import { aonidaRepositoryRoot, migrationFolder, withDatabase } from '../../tooling/testing/postgres/support.js'
@@ -285,6 +285,43 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
         execFileSync('bun', ['qualify.mjs'], { cwd, env: { ...process.env, DATABASE_URL: url } })
         expect(await sql`SELECT title FROM product ORDER BY title COLLATE "C"`).toEqual([{ title: 'Blue' }, { title: 'accepted' }])
         expect(await sql`INSERT INTO inventory_stock DEFAULT VALUES RETURNING id`).toEqual([{ id: 1 }])
+        const retained = async () => ({
+          products: await sql`SELECT tableoid,id,title FROM product ORDER BY id`,
+          stock: await sql`SELECT tableoid,id FROM inventory_stock ORDER BY id`,
+          owners: await sql`SELECT kind,identity,owner FROM aonida_storage_owners ORDER BY kind,identity,owner`,
+        })
+        const inventoryBeforeRemoval = await retained()
+        const scope = join(cwd, 'node_modules/@sample')
+        const removed = join(fixture.folder, 'removed-packages')
+        await rename(scope, removed)
+        try {
+          const consumer = (dependency: 'optional' | 'required') => writeFile(join(cwd, 'app.config.ts'), `
+            import { Config, Module } from 'aonida'
+            const orders = Module({ name: 'orders', modules: { ${dependency}: ['inventory'] } })
+            export default Config({ database: { url: process.env.DATABASE_URL! }, modules: [orders] })`)
+          await consumer('optional')
+          const info = JSON.parse(invoke('app:info', '--json'))
+          expect(info.modules).toEqual(['orders'])
+          expect(info.checks).toContainEqual(expect.objectContaining({
+            owner: 'orders', code: 'OPTIONAL_DEPENDENCY_ABSENT', dependencyChain: ['orders', 'inventory'],
+          }))
+          expect(invoke('migration:create', 'absent')).toContain('Nothing to generate')
+          expect(await retained()).toEqual(inventoryBeforeRemoval)
+          await consumer('required')
+          const result = spawnSync('bun', [cli, 'config:validate', '--json'], {
+            cwd, encoding: 'utf8', env: { ...process.env, DATABASE_URL: url },
+          })
+          expect(result.status).toBe(1)
+          expect(JSON.parse(result.stdout)).toMatchObject({
+            phase: 'configuration', diagnostic: { code: 'MISSING_DEPENDENCY', dependencyChain: ['orders', 'inventory'] },
+          })
+          expect(await retained()).toEqual(inventoryBeforeRemoval)
+        } finally {
+          await rename(removed, scope)
+        }
+        await config('modules: [catalog, inventory]')
+        expect(JSON.parse(invoke('migration:status', '--module', 'inventory', '--json')).state).toBe('up-to-date')
+        expect(await retained()).toEqual(inventoryBeforeRemoval)
         expect(await readFile(join(dir, 'Migration20261221000000_initial.js'), 'utf8')).toContain('CREATE TABLE inventory_stock')
       })
     } finally {
