@@ -358,6 +358,30 @@ test('Management generation shares wire names, pagination and exposure with Open
   const save = { ...list, name: 'stock.save', kind: 'mutation', idempotent: true, authorizeReplay: () => true }
   const hidden = { ...list, management: false, name: 'stock.hidden' }
   const register = (...operations) => new ModuleRegistry([{ name: 'stock', operations }], [{ name: 'disabled', operations: [{ ...list, name: 'disabled.list' }] }])
+  const choices = register({ ...save, input: z.strictObject({
+    delivery: z.enum(['courier', 'collection']).describe('private-hint'),
+    priority: z.enum(['normal', 'urgent']).optional(),
+  }) })
+  const generated = managementClientSource(choices)
+  expect(generated.javascript).not.toContain('private-hint')
+  const descriptors = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(generated.javascript))
+  expect(descriptors.operations['stock.save'].fields).toEqual([
+    { name: 'delivery', type: 'string', required: true, choices: ['courier', 'collection'] },
+    { name: 'priority', type: 'string', required: false, choices: ['normal', 'urgent'] },
+  ])
+  const shipment = register({ ...save, input: z.strictObject({
+    packages: z.number().int().min(1).max(100),
+    date: z.iso.date(),
+    carrier: z.strictObject({ reference: z.string().min(4).max(32).describe('private-reference') }),
+  }) })
+  expect(managementContracts(shipment)[0].fields).toEqual([
+    { name: 'packages', type: 'number', required: true, min: 1, max: 100, step: 1 },
+    { name: 'date', type: 'string', required: true, format: 'date' },
+    { name: 'carrier', type: 'object', required: true, fields: [
+      { name: 'reference', type: 'string', required: true, minLength: 4, maxLength: 32 },
+    ] },
+  ])
+  expect(managementClientSource(shipment).javascript).not.toContain('private-reference')
   const registry = register(save, list, hidden)
   const contracts = managementContracts(registry)
   expect(contracts.map(item => item.name)).toEqual(['stock.list', 'stock.save'])
