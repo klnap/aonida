@@ -50,7 +50,14 @@ try {
   try {
     verify<string>((await app.createFixture(request, authors.build())).id)
     const writer = authors.build({ name: 'Example' })
-    const posts = run.define(article, ({ key }) => ({ title: key, author: writer.key })).buildMany(20)
+    const articles = run.define(article, ({ key }) => ({ title: key, author: writer.key }))
+    const posts = articles.buildMany(20, { title: 'Linked example' })
+    for (const post of posts) {
+      verify<string>(post.data.title)
+      verify<string>(post.data.author)
+    }
+    // @ts-expect-error a reference field cannot receive a numeric override
+    articles.build({ author: 123 })
     const report = await app.applyFixtures(request, { scenario: 'blog', records: [writer, ...posts] })
     for (const row of report) if (row.status === 'created') verify<string>(row.id)
     const result = await app.as(request, operation, { value: 'sample' }, { idempotencyKey: 'fixture-record-1' })
