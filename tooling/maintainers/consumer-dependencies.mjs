@@ -147,7 +147,7 @@ export function inspectInstalledDependencies({ consumerRoot, packageManager, pac
       const next = packages.get(toPath) ?? { name: found.manifest.name, version: found.manifest.version, path: toPath, roles: new Set() }
       next.roles.add(role)
       packages.set(toPath, next)
-      const edgeKey = `${record.path}\0${toPath}\0${dependency.name}\0${role}`
+      const edgeKey = `${record.path}\0${toPath}\0${dependency.name}\0${dependency.kind}\0${role}`
       edges.set(edgeKey, { fromPath: record.path, toPath, name: dependency.name, range: dependency.range,
         kind: dependency.kind, role })
       queue.push({ record: next, manifest: found.manifest, role })

@@ -153,6 +153,20 @@ test('resolves pnpm sibling links from the physical package directory', () => {
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test('a matching peer range cannot conceal an incompatible runtime dependency', () => {
+  const { root } = fixture(false)
+  try {
+    writeFileSync(join(root, 'node_modules/aonida/package.json'), JSON.stringify({
+      name: candidate.name, version: candidate.version,
+      dependencies: { domutils: '^3' }, peerDependencies: { domutils: '*' },
+    }))
+    const graph = inspectInstalledDependencies({ consumerRoot: root, packageManager: 'bun',
+      artifacts: [candidate], roots: [{ name: 'aonida', role: 'runtime' }] })
+    expect(graph.reasons).toContain('DEPENDENCY_VERSION_MISMATCH')
+    expect(graph.edges).toHaveLength(2)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test.each(['^3.2.2', '<1 ||'])('a clean hoisted version cannot satisfy an incompatible or malformed range: %s', range => {
   const { root } = fixture(false)
   try {
