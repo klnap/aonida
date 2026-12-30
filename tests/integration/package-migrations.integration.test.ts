@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process'
-import { chmod, symlink, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { chmod, rename, symlink, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
 import { aonidaRepositoryRoot, migrationFolder, withDatabase } from '../../tooling/testing/postgres/support.js'
@@ -63,6 +63,7 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
     execFileSync('npm', ['pack', '--ignore-scripts', '--silent'], { cwd: author })
     await writeFile(join(cwd, 'package.json'), JSON.stringify({ type: 'module' }))
     execFileSync('npm', ['install', '--ignore-scripts', '--offline', '--no-audit', '--no-fund', '../author/sample-catalog-1.0.0.tgz'], { cwd })
+    await rename(join(author, 'sample-catalog-1.0.0.tgz'), join(fixture.folder, 'sample-catalog-1.0.0.tgz'))
     const config = (declarations: string) => writeFile(join(cwd, 'app.config.ts'), `
       import { Config, Module } from 'aonida'
       import { product, article, topic, catalog, inventory } from '@sample/catalog'
@@ -336,7 +337,100 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
         execFileSync('bun', ['qualify.mjs'], { cwd, env: { ...process.env, DATABASE_URL: url } })
         expect(await sql`SELECT title FROM product ORDER BY title COLLATE "C"`).toEqual([{ title: 'Blue' }, { title: 'accepted' }])
         expect(await sql`INSERT INTO inventory_stock DEFAULT VALUES RETURNING id`).toEqual([{ id: 1 }])
+        const retained = async () => ({
+          products: await sql`SELECT tableoid,id,title FROM product ORDER BY id`,
+          stock: await sql`SELECT tableoid,id FROM inventory_stock ORDER BY id`,
+          owners: await sql`SELECT kind,identity,owner FROM aonida_storage_owners ORDER BY kind,identity,owner`,
+        })
+        const inventoryBeforeRemoval = await retained()
+        const scope = join(cwd, 'node_modules/@sample')
+        const removed = join(fixture.folder, 'removed-packages')
+        await rename(scope, removed)
+        try {
+          const consumer = (dependency: 'optional' | 'required') => writeFile(join(cwd, 'app.config.ts'), `
+            import { Config, Module } from 'aonida'
+            const orders = Module({ name: 'orders', modules: { ${dependency}: ['inventory'] } })
+            export default Config({ database: { url: process.env.DATABASE_URL! }, modules: [orders] })`)
+          await consumer('optional')
+          const info = JSON.parse(invoke('app:info', '--json'))
+          expect(info.modules).toEqual(['orders'])
+          expect(info.checks).toContainEqual(expect.objectContaining({
+            owner: 'orders', code: 'OPTIONAL_DEPENDENCY_ABSENT', dependencyChain: ['orders', 'inventory'],
+          }))
+          expect(invoke('migration:create', 'absent')).toContain('Nothing to generate')
+          expect(await retained()).toEqual(inventoryBeforeRemoval)
+          await consumer('required')
+          const result = spawnSync('bun', [cli, 'config:validate', '--json'], {
+            cwd, encoding: 'utf8', env: { ...process.env, DATABASE_URL: url },
+          })
+          expect(result.status).toBe(1)
+          expect(JSON.parse(result.stdout)).toMatchObject({
+            phase: 'configuration', diagnostic: { code: 'MISSING_DEPENDENCY', dependencyChain: ['orders', 'inventory'] },
+          })
+          expect(await retained()).toEqual(inventoryBeforeRemoval)
+        } finally {
+          await rename(removed, scope)
+        }
+        await config('modules: [catalog, inventory]')
+        expect(JSON.parse(invoke('migration:status', '--module', 'inventory', '--json')).state).toBe('up-to-date')
+        expect(await retained()).toEqual(inventoryBeforeRemoval)
         expect(await readFile(join(dir, 'Migration20261221000000_initial.js'), 'utf8')).toContain('CREATE TABLE inventory_stock')
+
+        const upgradeName = 'Migration20261222000000_recoverable_upgrade'
+        const upgradeSource = join(author, 'migrations/orm', upgradeName + '.ts')
+        const packUpgrade = async (version: string, statements: string[]) => {
+          await writeFile(upgradeSource, `
+            import { Migration } from 'aonida/migrations'
+            export class RecoverableUpgrade extends Migration {
+              override up(): void {
+                ${statements.map(statement => `this.addSql('${statement}')`).join('\n                ')}
+              }
+            }`)
+          execFileSync('bun', ['build', 'migrations/orm/' + upgradeName + '.ts', '--target=node', '--packages=external',
+            '--outfile=migrations/orm/' + upgradeName + '.js'], { cwd: author })
+          await writeFile(join(author, 'package.json'), JSON.stringify({
+            name: '@sample/catalog', version, type: 'module', exports: './index.js',
+          }))
+          await chmod(installed, 0o755)
+          await chmod(dir, 0o755)
+          execFileSync('npm', ['pack', '--ignore-scripts', '--silent', '--pack-destination', fixture.folder], { cwd: author })
+          try {
+            execFileSync('npm', ['install', '--ignore-scripts', '--offline', '--no-audit', '--no-fund',
+              '../sample-catalog-' + version + '.tgz'], { cwd })
+          } finally {
+            await chmod(installed, 0o555)
+            await chmod(dir, 0o555)
+          }
+          expect(JSON.parse(await readFile(join(installed, 'package.json'), 'utf8')).version).toBe(version)
+        }
+        await packUpgrade('1.0.1', [
+          'CREATE TABLE recoverable_upgrade_probe (id integer PRIMARY KEY)',
+          'THIS IS AN INVALID UPGRADE STATEMENT',
+        ])
+        const failedUpgrade = spawnSync('bun', [cli, 'migrate'], {
+          cwd, encoding: 'utf8', env: { ...process.env, DATABASE_URL: url },
+        })
+        expect(failedUpgrade.status).not.toBe(0)
+        expect(failedUpgrade.stdout + failedUpgrade.stderr).toContain('APPLICATION_ERROR')
+        expect(await sql`SELECT to_regclass('recoverable_upgrade_probe') AS probe`).toEqual([{ probe: null }])
+        expect(JSON.parse(invoke('migration:status', '--module', 'inventory', '--json'))).toMatchObject({
+          state: 'pending', pending: 1,
+        })
+        expect(await retained()).toEqual(inventoryBeforeRemoval)
+
+        await packUpgrade('1.0.2', ['CREATE TABLE recoverable_upgrade_probe (id integer PRIMARY KEY)'])
+        invoke('migrate')
+        expect(JSON.parse(invoke('migration:status', '--module', 'inventory', '--json')).state).toBe('up-to-date')
+        expect(await sql`SELECT to_regclass('recoverable_upgrade_probe')::text AS probe`)
+          .toEqual([{ probe: 'recoverable_upgrade_probe' }])
+        const afterUpgrade = await retained()
+        expect(afterUpgrade.products).toEqual(inventoryBeforeRemoval.products)
+        expect(afterUpgrade.stock).toEqual(inventoryBeforeRemoval.stock)
+        expect(afterUpgrade.owners).toContainEqual({
+          kind: 'relation', identity: 'recoverable_upgrade_probe', owner: 'module:inventory',
+        })
+        expect(afterUpgrade.owners.filter(owner => owner.identity !== 'recoverable_upgrade_probe'))
+          .toEqual(inventoryBeforeRemoval.owners)
       })
     } finally {
       await chmod(installed, 0o755)
