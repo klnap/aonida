@@ -253,7 +253,7 @@ async function run(): Promise<number> {
   if (watchWorker && changed && imports.length && !restore) return reloadFacades
   const activeModules = (config.modules ?? []).filter(module => module.enabled !== false)
   if (command === 'query:check') {
-    const { readQueryCheckInput, checkContentQuery } = await import('./application/query-check.js')
+    const { readQueryCheckInput, checkContentQuery } = await import('./cli/query-check.js')
     const input = await readQueryCheckInput(process.stdin, Boolean(process.stdin.isTTY))
     if ('report' in input) {
       present(input.report, 'Content query check')
@@ -1019,7 +1019,7 @@ async function isolatedInspection() {
   try {
     let queryInput: Buffer | undefined
     if (command === 'query:check') {
-      const { readQueryCheckInput } = await import('./application/query-check.js')
+      const { readQueryCheckInput } = await import('./cli/query-check.js')
       const read = await readQueryCheckInput(process.stdin, Boolean(process.stdin.isTTY))
       if ('report' in read) {
         present(read.report, 'Content query check')

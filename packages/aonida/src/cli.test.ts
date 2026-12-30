@@ -3,7 +3,7 @@ import { mkdirSync, symlinkSync, mkdtempSync, readFileSync, readdirSync, renameS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { developmentStatus } from './application/development-status.js'
-import { readQueryCheckInput } from './application/query-check.js'
+import { readQueryCheckInput } from './cli/query-check.js'
 import { expect, test } from 'vite-plus/test'
 
 test('generator help and options are handled before opening a project or writing files', () => {
