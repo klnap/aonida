@@ -22,6 +22,18 @@ const bytes = Buffer.from(
   'base64',
 )
 const image = (name) => new File([bytes], name, { type: 'image/png' })
+function interruptedImage(size) {
+  return new ReadableStream({
+    start(controller) {
+      const chunk = new Uint8Array(size)
+      chunk.set(bytes.subarray(0, size))
+      controller.enqueue(chunk)
+    },
+    pull() {
+      throw new Error('upstream disconnected')
+    },
+  })
+}
 const recipe = { kind: 'image', output: { format: 'image/png' } }
 
 async function session(host, credentials, apiPath = '/api') {
@@ -975,18 +987,8 @@ test(
       await expect(send(invalid)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       expect(cancelled).toBe(1)
       expect.soft(invalid.locked).toBe(false)
-      const failure = new Error('upstream disconnected')
       for (const size of [32, 256 * 1024]) {
-        const interrupted = new ReadableStream({
-          start(controller) {
-            const chunk = new Uint8Array(size)
-            chunk.set(bytes.subarray(0, size))
-            controller.enqueue(chunk)
-          },
-          pull() {
-            throw failure
-          },
-        })
+        const interrupted = interruptedImage(size)
         await expect(send(interrupted)).rejects.toThrow('upstream disconnected')
         expect.soft(interrupted.locked).toBe(false)
       }
@@ -1655,6 +1657,73 @@ test('asset retirement waits for an incoming reference and rechecks it after com
     expect(blocked).toBe(true)
     expect((await media.usage(asset, options)).docs).toMatchObject([{ id: owner.id, path: 'cover' }])
     expect(await media.stat(asset, options)).not.toBeNull()
+  }, undefined, [story])
+}, 60000)
+
+test('replacing source bytes preserves published and draft framing without editing their owner', () => {
+  const story = Model({
+    name: 'story',
+    localization: 'field',
+    lifecycle: { drafts: true, revisions: true },
+    schema: { cover: mediaField({ required: false, localized: true, to: 'asset' }) },
+  })
+  return library(async ({ host, upload, media, options }) => {
+    const api = host.services.api
+    const asset = await upload('original.png', 'Original')
+    const published = { model: asset.model, assetId: asset.id, alt: 'Portrait', caption: 'Print', framing: { aspectRatio: 1 } }
+    const draft = { ...published, alt: 'Landscape', caption: 'Web', framing: { aspectRatio: 16 / 9 } }
+    const created = await api.create({ model: 'story', locale: 'en', data: { cover: published } })
+    const key = { model: 'story', id: created.id, locale: 'en' }
+    await api.publish({ ...key, expectedVersion: 1 })
+    const updated = await api.update({ ...key, expectedVersion: 2, data: { cover: draft } })
+    const revisions = async () => (await api.findRevisions(key)).results.map(row => row.id)
+    const before = await revisions()
+    const expectedSourceVersion = (await media.inspect(asset, options)).sourceVersion
+    const replaced = await media.replace({
+      ...asset, expectedSourceVersion,
+      file: new File([bytes, 'replacement'], 'replacement.png', { type: 'image/png' }),
+    }, options)
+    expect(replaced.sourceVersion).not.toBe(expectedSourceVersion)
+    expect((await api.findById({ ...key, stage: 'published' })).cover).toMatchObject(published)
+    expect(await api.findById({ ...key, stage: 'draft' })).toMatchObject({ version: updated.version, cover: draft })
+    expect(await revisions()).toEqual(before)
+  }, undefined, [story])
+})
+
+test('an interrupted replacement leaves the original readable and a retry preserves the referring document', () => {
+  const story = Model({
+    name: 'story',
+    localization: 'none',
+    schema: { cover: mediaField({ required: false }) },
+  })
+  return library(async ({ host, media, options, upload }) => {
+    const asset = await upload('original.png', 'Original')
+    const cover = { model: asset.model, assetId: asset.id, alt: 'Portrait', caption: 'Author' }
+    const owner = await host.services.api.create({ model: 'story', data: { cover } })
+    const readOwner = () => host.services.api.findById({ model: 'story', id: owner.id })
+    const before = await readOwner()
+    expect(before.cover).toMatchObject(cover)
+    const expectedSourceVersion = (await media.inspect(asset, options)).sourceVersion
+    const replace = file => media.replace({ ...asset, expectedSourceVersion, file }, options)
+    const read = async target => Buffer.from(await new Response((await media.get(target, options)).body).arrayBuffer())
+
+    const interrupted = interruptedImage(256 * 1024)
+    const file = image('interrupted.png')
+    file.stream = () => interrupted
+    await expect(replace(file)).rejects.toThrow('upstream disconnected')
+    expect(interrupted.locked).toBe(false)
+    expect((await media.inspect(asset, options)).sourceVersion).toBe(expectedSourceVersion)
+    expect(await read(asset)).toEqual(bytes)
+    expect(await readOwner()).toEqual(before)
+
+    const next = Buffer.concat([bytes, Buffer.from('retry')])
+    await replace(new File([next], 'retry.png', { type: 'image/png' }))
+    expect(await read(asset)).toEqual(next)
+    expect(await read({ ...asset, sourceVersion: expectedSourceVersion })).toEqual(bytes)
+    expect(await readOwner()).toEqual(before)
+    expect(await media.usage(asset, options)).toMatchObject({
+      total: 1, docs: [{ id: owner.id, path: 'cover' }],
+    })
   }, undefined, [story])
 }, 60000)
 
