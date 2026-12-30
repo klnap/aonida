@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          ref: 36ce2d8fcbeed7abbf94e166e9d8f38de619f73c
+          ref: 7f00738a87100da523c4ef24ec888cf0027f6384
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
@@ -85,6 +85,7 @@ jobs:
             }
             await check()
             writeFileSync(`${process.env.RUNNER_TEMP}/${mode}`, 'ready')
+            try {
             if (mode === 'assertion') assert.fail('intentional assertion')
             if (mode !== 'restart') {
               const signal = await new Promise(resolve => {
@@ -94,8 +95,10 @@ jobs:
               if (signal === 'timeout') throw Error('intentional timeout')
             }
             await check()
-            await queue.close()
-            await Promise.all([sql.end(), cache.quit(), valkey.quit()])
+            } finally {
+              await queue.close()
+              await Promise.all([sql.end(), cache.quit(), valkey.quit()])
+            }
           } finally {
             await stop()
             console.log('disposed', mode)
@@ -103,7 +106,7 @@ jobs:
           JS
           export AONIDA_TEST_SERVICES=cache
           start() {
-            node packages/providers/jobs/bullmq/probe.mjs "$1" >"$RUNNER_TEMP/$1.log" 2>&1 &
+            env --default-signal=INT,TERM node packages/providers/jobs/bullmq/probe.mjs "$1" >"$RUNNER_TEMP/$1.log" 2>&1 &
             pid=$!
             for n in {1..120}; do
               if test -f "$RUNNER_TEMP/$1"; then
@@ -140,6 +143,8 @@ jobs:
             esac
             status=0
             wait "$pid" || status=$?
+            echo "$mode exit: $status"
+            grep '^disposed ' "$RUNNER_TEMP/$mode.log" || true
             case "$mode" in
               restart) test "$status" = 0 ;;
               partial|assertion|timeout) test "$status" = 1; grep -q "intentional $mode" "$RUNNER_TEMP/$mode.log" ;;
