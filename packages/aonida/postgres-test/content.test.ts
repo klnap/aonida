@@ -304,6 +304,67 @@ describe('PostgreSQL Content lifecycle', () => {
       } finally { await runtime.close() }
     })
   }, 60_000)
+
+  test('permanent deletion ignores a superseded published reference but keeps its historical identity', async () => {
+    await withDatabase(async url => {
+      await migrate({ url, folder: playgroundMigrations })
+      const models = [
+        { id: 'authors', lifecycle: { drafts: true, revisions: true }, localization: 'field' as const, fields: [
+          { name: 'name', type: 'text' as const, localized: true, required: true },
+          { name: 'slug', type: 'text' as const, localized: false },
+        ] },
+        { id: 'stories', lifecycle: { drafts: true, revisions: true }, localization: 'field' as const, fields: [
+          { name: 'title', type: 'text' as const, localized: true, required: true },
+          { name: 'author', type: 'relationship' as const, relationTo: 'authors', localized: false },
+        ] },
+      ]
+      const schema = compilePostgresSchema(compileAppSchema({ models }))
+      const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
+      try { await orm.schema.create() } finally { await orm.close() }
+      const runtime = await createAppServices({ models, database: postgres({ url, maxConnections: 8 }) })
+      try {
+        const retired = await runtime.api.create({ model: 'authors', locale: 'en', data: { name: 'Retired', slug: 'same-author' } })
+        const current = await runtime.api.create({ model: 'authors', locale: 'en', data: { name: 'Current', slug: 'current-author' } })
+        await runtime.api.publish({ model: 'authors', id: retired.id, locale: 'en', expectedVersion: requiredVersion(retired) })
+        await runtime.api.publish({ model: 'authors', id: current.id, locale: 'en', expectedVersion: requiredVersion(current) })
+        const article = await runtime.api.create({ model: 'stories', locale: 'en', data: { title: 'Article', author: retired.id } })
+        const publishedArticle = await runtime.api.publish({ model: 'stories', id: article.id, locale: 'en', expectedVersion: requiredVersion(article) })
+        const publishedHistory = await runtime.api.findRevisions({ model: 'stories', id: article.id, locale: 'en' })
+        const retiredReference = publishedHistory.results.find(revision => revision.operation === 'publish')!
+        expect((await runtime.api.findRevision({ model: 'stories', id: article.id, revisionId: retiredReference.id }))?.snapshot)
+          .toMatchObject({ author: retired.id })
+
+        const edited = await runtime.api.update({ model: 'stories', id: article.id, locale: 'en',
+          expectedVersion: requiredVersion(publishedArticle), data: { author: current.id } })
+        await runtime.api.publish({ model: 'stories', id: article.id, locale: 'en', includeShared: true, expectedVersion: requiredVersion(edited) })
+        const currentVersion = (await runtime.api.getLifecycleMetadata({ model: 'authors', ids: [current.id] }))[0]!.version
+        await expect(runtime.api.unpublish({ model: 'authors', id: current.id, locale: 'en', expectedVersion: currentVersion }))
+          .rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        const retiredVersion = (await runtime.api.getLifecycleMetadata({ model: 'authors', ids: [retired.id] }))[0]!.version
+        await runtime.api.unpublish({ model: 'authors', id: retired.id, locale: 'en', expectedVersion: retiredVersion })
+        const unpublished = (await runtime.api.getLifecycleMetadata({ model: 'authors', ids: [retired.id] }))[0]!
+        await expect(runtime.api.delete({ model: 'authors', id: retired.id, expectedVersion: unpublished.version })).resolves.toBe(true)
+
+        const trash = await runtime.api.listTrash({ model: 'authors', query: retired.id })
+        const entry = trash.results.find(item => item.id === retired.id)!
+        const impact = await runtime.api.previewImpact({ model: 'authors', id: retired.id, operation: 'purge' })
+        expect(impact.status).toBe('warnings')
+        await runtime.api.purgeTrash({ model: 'authors', id: retired.id, trashedAt: entry.trashedAt,
+          expectedVersion: requiredVersion(entry), impactToken: impact.token })
+
+        const replacement = await runtime.api.create({ model: 'authors', locale: 'en', data: { name: 'Replacement', slug: 'same-author' } })
+        expect(replacement.id).not.toBe(retired.id)
+        expect((await runtime.api.findRevision({ model: 'stories', id: article.id, revisionId: retiredReference.id }))?.snapshot)
+          .toMatchObject({ author: retired.id })
+        const latest = (await runtime.api.getLifecycleMetadata({ model: 'stories', ids: [article.id] }))[0]!
+        await expect(runtime.api.restoreRevision({ model: 'stories', id: article.id, locale: 'en', revisionId: retiredReference.id,
+          expectedVersion: latest.version, includeShared: true }))
+          .rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        await expect(runtime.api.findById({ model: 'stories', id: article.id, locale: 'en', stage: 'published' }))
+          .resolves.toMatchObject({ author: current.id })
+      } finally { await runtime.close() }
+    })
+  }, 60_000)
 })
 
 test('unpublish records the complete withdrawn publication and preserves the newer draft', async () => {
