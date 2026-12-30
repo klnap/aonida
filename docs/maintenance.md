@@ -1,5 +1,11 @@
 # Development workflow
 
+For framework work run `bun tooling/maintainers/route.mjs "review a Dashboard action" packages/aonida/src/dashboard --json`.
+From a nested directory use the relative path to that script and targets relative to your launch directory.
+Leading `../` segments may reach sibling packages within the same checkout.
+Use `--expand=dashboard` to locate a single heading. Inspect shadowed instructions and resolve conflicting
+requirements with the owner. The route leaves editor precedence unchanged. Use `aonida docs route` for application work.
+
 ## Continuous improvement
 
 Every agent owns project quality, stability, security and maintainability beyond the current issue. Verify findings against code, tests and observed behavior. Distinguish defects from technical debt, missing features, possible optimizations and personal preferences. Require concrete impact before opening work or rewriting working code.
@@ -11,9 +17,15 @@ Every agent owns project quality, stability, security and maintainability beyond
 
 Handle routine technical decisions, fixes, issue creation, triage and Ready work autonomously. New product scope still requires owner approval of the Epic and child issue. Respect assignments, concurrent edits, branch protections, security controls and required checks.
 
+## Roadmap and execution
+
+Create organizational parents with the Epic issue form. Apply `epic` before adding the issue to Project #3. Clear any default Status on addition. Link existing issues as native sub-issues and use **Sub-issues progress** in [Roadmap / Epics](https://github.com/users/klnap/projects/3/views/8). Keep integration criteria in prose. Use native dependencies for blockers; grouping alone imposes no execution order.
+
+Execution views use `is:issue -label:epic`. Before dispatch or capacity counts, reconcile every page against GitHub Issues. Exclude `epic`, `[EPIC-` titles and any issue with a nonzero `sub_issues_summary.total`, even if its status suggests work. Repair missing labels and clear parent Status. Standalone tasks remain eligible. Never infer completion from a parent’s Status.
+
 ## Parallel development
 
-Follow the [repository delivery standard](../AGENTS.md#delivery-standard). Inspect the current queue with `gh project item-list 3 --owner klnap --limit 1000 --format json`. Compare In Progress and In Review with `gh issue view`, `gh pr list` and `git worktree list`. Check existing assignments and native dependencies before starting work.
+Follow the [repository delivery standard](../AGENTS.md#delivery-standard) and [exclude parents](#roadmap-and-execution). Inspect the current queue with `gh project item-list 3 --owner klnap --limit 1000 --format json`. Compare In Progress and In Review with `gh issue view`, `gh pr list` and `git worktree list`. Check existing assignments and native dependencies before starting work.
 
 Follow the [Continuous Integration & Merge Management](../AGENTS.md#continuous-integration--merge-management) throughout the session. Reconcile all open PRs with the board at every pass. Give In Review and In Progress priority. Keep acting on pending PRs while other tasks proceed. Each contributor owns follow-up through verified completion or a documented blocker.
 

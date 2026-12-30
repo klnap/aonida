@@ -2,7 +2,7 @@
 
 ## Delivery standard
 
-Use GitHub Project #3 as the only MVP queue. [Update](https://github.com/users/klnap/projects/3) each transition. No claims or custom coordination.
+Use GitHub Project #3 as the only MVP queue. [Update](https://github.com/users/klnap/projects/3) each transition. Never dispatch or count epics or parents. No claims or custom coordination.
 
 Follow [continuous improvement](docs/maintenance.md#continuous-improvement). Fix small defects immediately. Track larger findings on GitHub through Done.
 

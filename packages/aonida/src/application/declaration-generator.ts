@@ -2,6 +2,7 @@ import { parse } from 'acorn'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { declarationPlacement } from './declaration-placement.js'
 
 const valid = /^[a-z][A-Za-z0-9]{0,62}$/
 const binding = (name: string) => name[0]!.toUpperCase() + name.slice(1)
@@ -119,8 +120,9 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
   if (!valid.test(name) || (move !== undefined && (kind !== 'module' || !valid.test(move)))) throw new Error('Invalid declaration name.')
   const symbol = binding(name)
   const key = kind === 'model' ? 'models' : 'modules'
-  const directories = kind === 'model' ? ['models'] : ['modules', name]
   const file = kind === 'model' ? `models/${name}.ts` : `modules/${name}/index.ts`
+  const directories = file.split('/').slice(0, -1)
+  const placement = declarationPlacement(file)!
   const target = join(root, file)
   const config = join(root, 'app.config.ts')
   const source = await existing(config)
@@ -149,7 +151,7 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
     const registration = declaration === 'conflict' || status === 'unchanged' ? 'unchanged'
       : status === 'manual' || status === 'conflict' ? status : 'update'
     return {
-      status, file, config, binding: symbol, owner: kind === 'module' ? name : 'application', content, ...snippet,
+      status, file, config, binding: symbol, owner: placement.owner, placement, content, ...snippet,
       files: [{ path: file, status: declaration }, { path: config, status: registration }] as const,
     }
   }
