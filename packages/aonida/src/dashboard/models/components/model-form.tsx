@@ -636,7 +636,14 @@ export function DocumentEditor(props: {
     if (active.length && mounted.current) setParticipants([])
     await Promise.all(active.map(item => item.close()))
   }, [])
-  useEffect(() => () => { void releaseEditing() }, [releaseEditing, props.document.id, props.resetKey])
+  useEffect(() => {
+    const leave = () => { void releaseEditing() }
+    window.addEventListener('pagehide', leave)
+    return () => {
+      window.removeEventListener('pagehide', leave)
+      leave()
+    }
+  }, [releaseEditing, props.document.id, props.resetKey])
   const leaseFailure = useCallback((error: unknown) => {
     if (!mounted.current || activeSave.current) return
     conflictDetected.current = true

@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { DashboardClient } from './client.js'
 
+it('keeps only the fenced release alive across document navigation', async () => {
+  const requests: RequestInit[] = []
+  const client = new DashboardClient('/api/admin', async (_url, init) => {
+    requests.push(init)
+    return Response.json({ version: 1, leases: [], participants: [], now: new Date().toISOString() })
+  })
+  for (const action of ['acquire', 'sync', 'release'] as const) {
+    await client.coordinateDocument('articles', 'id', { clientId: 'editor', action, fences: { title: '1' } })
+  }
+  expect(requests.map(request => request.keepalive)).toEqual([undefined, undefined, true])
+})
+
 describe('Dashboard Redirects management contract', () => {
   it('updates a redirect without sending a scope reassignment field', async () => {
     let requestBody: Record<string, unknown> | undefined
