@@ -262,15 +262,21 @@ describe('PostgreSQL content releases', () => {
         expect(publishedFourth).toBeNull()
         expect(await runtime.contentReleases.get(failedRelease.id)).toMatchObject({ status: 'failed', history: [{ status: 'failed' }] })
 
-        const scheduledDocument = await runtime.api.create({ model: 'categories', id: createDocumentId(), locale: 'en', data: { name: 'Scheduled', identifier: 'scheduled' } })
+        const scheduledPayload = 'scheduled-content-payload-must-not-leak'
+        const scheduledDocument = await runtime.api.create({ model: 'categories', id: createDocumentId(), locale: 'en', data: { name: scheduledPayload, identifier: 'scheduled' } })
         const scheduledRelease = await runtime.contentReleases.create({ name: 'Scheduled release', entries: [{
           model: 'categories', documentId: scheduledDocument.id, operation: 'publish', locales: ['en'], expectedVersion: scheduledDocument.version!, includeShared: true,
         }] }, ownerId)
         const queued = await runtime.contentReleases.schedule(scheduledRelease.id, scheduledRelease.version, new Date(Date.now() + 300), 'Europe/Warsaw', ownerId)
+        const listed = await runtime.contentReleases.list({ actorId: ownerId })
+        expect(listed.results).toContainEqual(expect.objectContaining({ id: queued.id }))
+        expect(JSON.stringify(listed)).not.toContain(scheduledPayload)
+        const [scheduledJob] = await sql`SELECT input FROM public.cms_job_execution WHERE id = ${queued.executionId}::uuid`
+        expect(scheduledJob?.input).toEqual({ releaseId: queued.id, version: queued.version })
         await new Promise(resolve => setTimeout(resolve, 600))
         await runtime.jobs.processBatch({ limit: 10 })
         expect(await runtime.contentReleases.get(queued.id)).toMatchObject({ status: 'completed', history: [{ status: 'succeeded' }] })
-        expect((await runtime.api.findById({ model: 'categories', id: scheduledDocument.id, locale: 'en', stage: 'published' }))?.name).toBe('Scheduled')
+        expect((await runtime.api.findById({ model: 'categories', id: scheduledDocument.id, locale: 'en', stage: 'published' }))?.name).toBe(scheduledPayload)
 
         const cancellableDocument = await runtime.api.create({ model: 'categories', id: createDocumentId(), locale: 'en', data: { name: 'Cancellable', identifier: 'cancellable' } })
         const cancellableRelease = await runtime.contentReleases.create({ name: 'Cancellable release', entries: [{
