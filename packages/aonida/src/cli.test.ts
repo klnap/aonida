@@ -93,6 +93,45 @@ test('read-only JSON inspections withhold import output and exceptions even for 
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 30000)
 
+test('offline configuration diagnostics identify missing required and absent optional module peers', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-module-diagnostics-'))
+  try {
+    writeFileSync(join(cwd, 'app.config.ts'), `export default ${JSON.stringify({
+      modules: [{ name: 'orders', modules: { required: ['inventory'], optional: ['mail'] } }],
+    })}\n`)
+    const invoke = (command: string, ...args: string[]) => spawnSync(
+      'bun',
+      [join(import.meta.dirname, 'cli.ts'), command, ...args],
+      { cwd, encoding: 'utf8' },
+    )
+    for (const command of ['config:validate', 'app:info']) {
+      const result = invoke(command, '--json')
+      expect(result.status).toBe(1)
+      expect(JSON.parse(result.stdout).diagnostic).toMatchObject({
+        code: 'MISSING_DEPENDENCY', severity: 'error', status: 'misconfigured',
+        owner: 'orders', declarationPath: 'modules.required', dependencyChain: ['orders', 'inventory'],
+        remediation: expect.stringContaining('modules.required'),
+      })
+    }
+    const text = invoke('config:validate')
+    expect(text.status).toBe(1)
+    const output = text.stdout + text.stderr
+    expect(output).toContain('Owner: orders')
+    expect(output).toContain('Dependency: orders → inventory')
+    expect(output.split('Declaration: modules.required')).toHaveLength(2)
+
+    writeFileSync(join(cwd, 'app.config.ts'), "export default { modules: [{ name: 'orders', modules: { optional: ['mail'] } }] }")
+    for (const command of ['config:validate', 'app:info']) {
+      const result = invoke(command, '--json')
+      expect(result.status).toBe(0)
+      expect(JSON.parse(result.stdout).checks).toContainEqual(expect.objectContaining({
+        code: 'OPTIONAL_DEPENDENCY_ABSENT', severity: 'info', status: 'disabled', evidence: 'declared',
+        owner: 'orders', declarationPath: 'modules.optional', dependencyChain: ['orders', 'mail'],
+      }))
+    }
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 20000)
+
 test('dev surfaces a sanitized registration failure before startup and clears it after repair', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'aonida-dev-recovery-'))
   const config = join(cwd, 'app.config.ts')
