@@ -53,8 +53,13 @@ class HistoricalComparison(unittest.TestCase):
         def measured(rounds):
             return summarize(rounds, expected_rounds=3, expected_samples=40)
 
-        full = [1] * 40
-        self.assertTrue(measured([full] * 3)["complete"])
+        full = list(range(1, 41))
+        report = measured([full, list(range(81, 121)), list(range(41, 81))])
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["summary"], {
+            "p50": dict(low=20, median=60, high=100),
+            "p95": dict(low=38, median=78, high=118),
+        })
         for rounds in ([full] * 2, [full] * 4, [full, full, full[:-1]],
                        [full, full + [1], full], [full, [None] + full[1:], full]):
             with self.subTest(lengths=list(map(len, rounds))):
