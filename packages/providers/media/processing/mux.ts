@@ -95,6 +95,7 @@ export function createMuxVideoProvider(options: {
       const { operationId, sourceVersion } = operation
       const { passthrough } = settings({ operationId, sourceVersion })
       let uploadId: string | undefined
+      let assetId: string | undefined
       let scanned = 0
       try {
         for await (const upload of client.video.uploads.list({ limit: 100 })) {
@@ -102,9 +103,13 @@ export function createMuxVideoProvider(options: {
           if (!object(upload.new_asset_settings) || upload.new_asset_settings.passthrough !== passthrough) continue
           if (!identifier(upload.id) || uploadId && upload.id !== uploadId) return null
           uploadId = upload.id
+          if (upload.status === 'asset_created') {
+            if (!identifier(upload.asset_id) || assetId && assetId !== upload.asset_id) return null
+            assetId = upload.asset_id
+          }
         }
       } catch { return null }
-      return uploadId ? { operationId, sourceVersion, uploadId } : null
+      return uploadId ? { operationId, sourceVersion, uploadId, ...(assetId ? { assetId } : {}) } : null
     },
     reconcile: (expected: MuxVideoUpload) => reconcile(expected),
     async webhook(expected: MuxVideoUpload, body: string, headers: Headers): Promise<MuxVideoResult> {

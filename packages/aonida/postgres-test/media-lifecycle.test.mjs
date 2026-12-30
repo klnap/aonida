@@ -61,7 +61,7 @@ async function session(host, credentials, apiPath = '/api') {
   return { origin, fetch, api }
 }
 
-async function library(run, transport, owners = [], contentAPI, enumerate = true, multipart = false) {
+async function library(run, transport, owners = [], contentAPI, enumerate = true, multipart = false, archiveAdapter) {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const models = [
@@ -179,7 +179,8 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
       },
     }
     if (!enumerate) delete adapter.listKeys
-    const providers = { storage: { default: adapter, ...(transport && { images: adapter, archive: fakeStorage('archive').adapter }) }, ...(transport ? { upload: transport } : {}) }
+    const archive = transport ? fakeStorage('archive') : undefined
+    const providers = { storage: { default: adapter, ...(archive && { images: adapter, archive: archiveAdapter ?? archive.adapter }) }, ...(transport ? { upload: transport } : {}) }
     const schema = compilePostgresSchema(compileAppSchema({ models, providers }))
     const plan = await diffSchema({ url, schema })
     await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
@@ -221,6 +222,51 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
     }
   })
 }
+
+test('storage migration resumes after a lost destination put response without switching early or copying twice', () => {
+  const archive = fakeStorage('archive')
+  let failAfterPut = true
+  const wrappedDestination = {
+    ...archive.adapter,
+    async put(input) {
+      const metadata = await archive.adapter.put(input)
+      if (failAfterPut) {
+        failAfterPut = false
+        throw new Error('destination response lost')
+      }
+      return metadata
+    },
+  }
+  return library(async ({ media, options, upload, storage }) => {
+    const asset = await upload('migration-source.png', 'Migration source')
+    const [source] = await media.planStorageMigration({ destination: 'archive' }, options)
+    expect(source).toMatchObject({ status: 'ready', sourceStorage: 'local' })
+    const migration = {
+      ...asset,
+      destination: 'archive',
+      sourceStorage: source.sourceStorage,
+      sourceKey: source.sourceKey,
+      expectedSourceVersion: source.sourceVersion,
+    }
+    await expect(media.migrateStorage(migration, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    expect(await media.planStorageMigration({ destination: 'archive' }, options)).toEqual([source])
+    const sourceCalls = storage.calls.all.length
+    const destinationCalls = archive.calls.all.length
+    const beforeRetry = await media.get(asset, options)
+    expect(Buffer.from(await new Response(beforeRetry.body).arrayBuffer())).toEqual(bytes)
+    expect(storage.calls.all.slice(sourceCalls)).toContainEqual(expect.objectContaining({ method: 'get', key: source.sourceKey }))
+    expect(archive.calls.all).toHaveLength(destinationCalls)
+    const migrated = await media.migrateStorage(migration, options)
+    expect(migrated).toMatchObject({ status: 'migrated', destination: 'archive' })
+    expect(await media.migrateStorage(migration, options)).toMatchObject({ status: 'already-migrated' })
+    expect(archive.calls.all.filter(call => call.method === 'put')).toHaveLength(1)
+    const read = await media.get(asset, options)
+    expect(Buffer.from(await new Response(read.body).arrayBuffer())).toEqual(bytes)
+  }, {
+    id: 'migration-test', endpoint: 'https://uploads.test', storage: 'local', protocol: 'sanity-assets-v1',
+    secret: crypto.randomUUID() + crypto.randomUUID(), maxSizeBytes: 1024,
+  }, [], undefined, true, false, wrappedDestination)
+}, 60000)
 
 test('media pickers traverse a bounded catalog and reject changed filters', () =>
   library(async ({ media, options, upload }) => {
@@ -1174,6 +1220,42 @@ test('asset usage redacts restricted paths and counts only authorized owners bef
   )
 }, 60000)
 
+test('localized asset usage preserves the same occurrence independently in each stored locale', () => {
+  const localized = Model({
+    name: 'localizedUsageStory',
+    localization: 'field',
+    schema: {
+      title: text({ required: true, localized: true }),
+      cover: mediaField({ required: true, localized: true }),
+    },
+  })
+  return library(async ({ host, media, options, upload }) => {
+    const asset = await upload('shared-localized.png', 'Shared')
+    const cover = { model: asset.model, assetId: asset.id }
+    const english = await host.services.api.create({
+      model: 'localizedUsageStory',
+      locale: 'en',
+      data: { title: 'English story', cover },
+    })
+    await host.services.api.createLocale({
+      model: 'localizedUsageStory',
+      id: english.id,
+      expectedVersion: english.version,
+      locale: 'pl',
+      data: { title: 'Polska historia', cover },
+    })
+
+    const usage = await media.usage(asset, options)
+    expect(usage).toMatchObject({ total: 2, documents: 1, working: 2, published: 0, historical: 0 })
+    expect(usage.docs.toSorted((a, b) => a.locale.localeCompare(b.locale))).toMatchObject([
+      { id: english.id, locale: 'en', scope: 'working', path: 'cover', title: 'English story' },
+      { id: english.id, locale: 'pl', scope: 'working', path: 'cover', title: 'Polska historia' },
+    ])
+    expect(new Set(usage.docs.map(reference => reference.recordId)).size).toBe(2)
+    expect(new Set(usage.docs.map(reference => reference.occurrenceId)).size).toBe(2)
+  }, undefined, [localized])
+}, 60000)
+
 test('public delivery requires a ready asset and approved URL without exposing storage or unrelated usage properties', () => {
   const model = 'catalogs'
   const cover = mediaField({
@@ -1586,8 +1668,17 @@ test('asset replacement retains prior bytes, hides stale renditions, and protect
 
     const archived = (await sql`SELECT storage, object_key FROM public.media_source_versions WHERE model=${asset.model} AND asset_id=${asset.id}`)[0]
     listing.keys = storage.calls.all.filter(call => call.method === 'put').map(call => call.key)
+    const writesBeforeInventory = storage.calls.all.filter(call => call.method === 'put' || call.method === 'delete').length
     const report = await media.reconcile({ dryRun: true }, options)
     expect(report.issues.filter(issue => issue.status === 'orphan')).toEqual([])
+    expect(report.retainedSources).toEqual(expect.arrayContaining([{
+      model: asset.model, id: asset.id, storage: archived.storage, objectKey: archived.object_key,
+      version: oldSourceVersion, status: 'verified',
+    }]))
+    expect(report.derivatives).toEqual(expect.arrayContaining([expect.objectContaining({
+      model: asset.model, id: asset.id, renditionId: oldRendition.renditionId, state: 'pending', status: 'pending',
+    })]))
+    expect(storage.calls.all.filter(call => call.method === 'put' || call.method === 'delete')).toHaveLength(writesBeforeInventory)
     await media.reconcile({}, options)
     const other = await upload('other.png', 'Other')
     await sql`UPDATE public.media SET storage=${archived.storage}, object_key=${archived.object_key} WHERE model=${other.model} AND id=${other.id}`

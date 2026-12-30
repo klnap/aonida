@@ -326,6 +326,16 @@ test('media reads keep the recorded provider after the default changes across re
     const unavailable = await open(next, {})
     try {
       const actor = await signIn(unavailable)
+      // A verified cutover must survive a fresh host with no original provider.
+      const migrated = await unavailable.app.media.get({ model: 'asset', id: id! }, { actor })
+      expect(migrated).not.toBeNull()
+      expect(Buffer.from(await new Response(migrated!.body).arrayBuffer())).toEqual(
+        Buffer.from('original provider bytes'),
+      )
+      const untouched = await next.get({ key: key! })
+      expect(Buffer.from(await new Response(untouched!.body).arrayBuffer())).toEqual(
+        Buffer.from('different provider bytes'),
+      )
       const inaccessibleInventory = await unavailable.app.media.planStorageMigration({ destination: 'storage-next' }, { actor })
       expect(inaccessibleInventory.find(item => item.id === unmigratedId)?.status).toBe('source-unavailable')
       const collision = await next.get({ key: unmigratedKey! })
