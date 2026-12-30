@@ -24,6 +24,11 @@ async function registeredModules(version: string | null) {
   }
   const info = JSON.parse(payload)
   if (typeof info?.version !== 'string' || !Array.isArray(info.modules) || !info.modules.every((name: unknown) => typeof name === 'string')) return null
+  if (info.truncated !== undefined && info.truncated !== false) return null
+  if (info.kind !== undefined || info.formatVersion !== undefined) {
+    if (info.kind !== 'module-registration' || info.formatVersion !== 1 ||
+        Object.keys(info).some(key => !['version', 'formatVersion', 'kind', 'modules'].includes(key))) return null
+  }
   return info.version === version ? new Set<string>(info.modules) : 'version_mismatch'
 }
 
@@ -67,6 +72,7 @@ export async function discoverOffline(command: string, args: string[], version: 
     const missing = entry.modules.filter(name => !modules?.has(name))
     const registration = !entry.modules.length ? 'not_required' : !modules ? 'unknown' : missing.length ? 'disabled' : 'registered'
     const availability = { installed: true, registration, readiness: 'unknown',
+      ...(modules && { evidence: 'unverified_snapshot', contribution: 'unknown' }),
       reason: registration === 'disabled' ? 'Enable required modules: ' + missing.join(', ') : 'Use app:info for declarations and doctor for readiness.' }
     results.push({ ...entry, availability })
   }
