@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { messageDiagnostic, parseMessages, resolveDashboardI18n, type TranslationMessages } from '../models/i18n.js'
 import { defineCatalog } from '../i18n/index.js'
 import type { FeatureDiscovery, TranslationChannel } from './feature-discovery.js'
+import { digest, inspectArtifact } from './generated-artifact.js'
 
 interface CatalogGroup { owner: string; channel: TranslationChannel; entries: { locale: string; file: string; source: string }[] }
 
@@ -63,12 +64,8 @@ async function developmentCatalogs(root: string, discovery: FeatureDiscovery) {
   }
 }
 
-export async function writeTranslationCatalogs(root: string, discovery: FeatureDiscovery): Promise<DashboardDefaults> {
-  if (isMainThread && process.env.AONIDA_DEV_SUPERVISOR && discovery.resolved.some(entry => entry.channel === 'dashboard'))
-    return developmentCatalogs(root, discovery)
+export async function validateTranslationCatalogs(discovery: FeatureDiscovery) {
   const defaults: DashboardDefaults = Object.create(null)
-  const target = resolve(root, '.aonida')
-  await mkdir(target, { recursive: true })
   const groups = new Map<string, CatalogGroup>()
   for (const entry of discovery.resolved.filter(item => item.kind === 'translation')) {
     const key = `${entry.owner}\0${entry.channel}`
@@ -122,6 +119,15 @@ export async function writeTranslationCatalogs(root: string, discovery: FeatureD
       }
     }
   }
+  return { defaults, groups, englishTypes }
+}
+
+export async function writeTranslationCatalogs(root: string, discovery: FeatureDiscovery): Promise<DashboardDefaults> {
+  if (isMainThread && process.env.AONIDA_DEV_SUPERVISOR && discovery.resolved.some(entry => entry.channel === 'dashboard'))
+    return developmentCatalogs(root, discovery)
+  const { defaults, groups, englishTypes } = await validateTranslationCatalogs(discovery)
+  const target = resolve(root, '.aonida')
+  await mkdir(target, { recursive: true })
   const write = async (channel: 'dashboard' | 'server', selected: CatalogGroup[]) => {
     const lines = [`import { defineCatalog } from 'aonida/i18n'`]
     const exports: string[] = []
@@ -145,8 +151,11 @@ export async function writeTranslationCatalogs(root: string, discovery: FeatureD
     })
     lines.push(`export const catalogs = { ${exports.join(', ')} } as const`, '')
     const path = resolve(target, `i18n-${channel}.ts`)
+    const contents = lines.join('\n')
+    const current = await inspectArtifact(path)
+    if (current.state === 'present' && current.sha256 === digest(Buffer.from(contents)).sha256) return
     const temporary = `${path}.${process.pid}.tmp`
-    await writeFile(temporary, lines.join('\n'), { mode: 0o600 })
+    await writeFile(temporary, contents, { mode: 0o600 })
     await rename(temporary, path)
   }
   const values = [...groups.values()]

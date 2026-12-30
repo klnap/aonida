@@ -4,7 +4,11 @@ See [encryption and data protection](encryption.md) for protected field, index, 
 
 The framework executable is `aonida`. Human-readable command output and prompts use Clack across framework and Management commands; add `--json` to supported operational commands for compact machine output without presentation artifacts. Commands return non-zero status on errors, and `doctor` returns `1` when a check is unavailable, misconfigured, or degraded. Unknown means the current process has no safe evidence and does not by itself fail Doctor.
 
-Run these commands with the project-local executable, for example `bun run aonida migration:create initial`. Use `--help` or `-h` alone after a framework command to see usage without loading the project. The two generators accept one optional positional argument, a name for `migration:create` or an output path for `types:generate`. Neither accepts `--json`. Use an explicit relative path such as `./-types.ts` for a filename starting with a dash.
+Run these commands with the project-local executable, for example `bun run aonida migration:create initial`. Use `--help` or `-h` alone after a framework command to see usage without loading the project. The two generators accept one optional positional argument, a name for `migration:create` or an output path for `types:generate`. Only the types check accepts `--json` among these generator modes. Use an explicit relative path such as `./-types.ts` for a filename starting with a dash.
+
+Run `bun run aonida types:generate ../frontend/content.generated.ts --check --json` from a trusted app. Name exactly one authorized output. The check loads project code without sandboxing it. It validates source catalogues but compares only SDK types, excluding generated catalogues, manifests and facades. Configurations needing temporary facade bindings are blocked. No database or running server is required.
+
+Exit 0 means `current`. Exit 1 means `missing`, `different`, `unmanaged` (including symlinks), `unavailable` or `changed-during-inspection`. A difference could be stale output or a manual edit. Review ownership and changes before regenerating explicitly without `--check --json`. A missing file includes repair arguments. The check never runs them.
 
 ## Common local workflows
 
