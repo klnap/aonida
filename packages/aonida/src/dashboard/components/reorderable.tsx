@@ -40,10 +40,18 @@ function useReorderTranslation() {
  */
 export function ReorderableList({ items, label, showHandles = true, grid = false, onReorder, renderItem }: ReorderableListProps) {
   const t = useReorderTranslation()
-  const [grabbed, setGrabbed] = useState<string>()
+  const [grabbed, setGrabbed] = useState<{ id: string; to: number; source: string }>()
   const [dragged, setDragged] = useState<string>()
   const [announcement, setAnnouncement] = useState('')
   const ids = items.map(item => item.id)
+  const source = JSON.stringify(ids)
+  const pending = showHandles && grabbed?.source === source ? grabbed : undefined
+  if (grabbed && !pending) setGrabbed(undefined)
+  const preview = [...items]
+  if (pending) {
+    const [item] = preview.splice(ids.indexOf(pending.id), 1)
+    if (item) preview.splice(pending.to, 0, item)
+  }
   const labels = new Map(items.map(item => [item.id, item.label]))
 
   const move = (id: string, to: number, reason: ReorderReason, event: Event) => {
@@ -55,11 +63,21 @@ export function ReorderableList({ items, label, showHandles = true, grid = false
   }
 
   return <ul aria-label={label} className={grid ? 'grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,112px),1fr))] gap-3' : 'grid list-none gap-2'}>
-    {items.map((item, index) => {
+    {preview.map((item, index) => {
       const position = t('editor.fields.array.reorderItemPosition', { item: item.label, position: index + 1, total: items.length })
       const controlLabel = t('editor.fields.array.reorderItem', { item: item.label })
       const instructions = t('editor.fields.array.reorderInstructions', { item: item.label })
-      const isGrabbed = grabbed === item.id
+      const isGrabbed = pending?.id === item.id
+      const toggle = (event: Event) => {
+        if (isGrabbed) {
+          setGrabbed(undefined)
+          move(item.id, index, 'keyboard', event)
+        } else {
+          setGrabbed({ id: item.id, to: ids.indexOf(item.id), source })
+        }
+        setAnnouncement(t(isGrabbed ? 'editor.fields.array.reorderFeedback.drop' : 'editor.fields.array.reorderFeedback.grab',
+          { item: item.label, position: (isGrabbed ? index : ids.indexOf(item.id)) + 1, total: items.length }))
+      }
       const handle = <button
         type="button"
         data-reorder-handle=""
@@ -70,7 +88,7 @@ export function ReorderableList({ items, label, showHandles = true, grid = false
         hidden={!showHandles}
         disabled={!showHandles}
         className="inline-grid size-7 touch-none cursor-grab place-items-center rounded-sm text-ui-fg-subtle hover:bg-ui-bg-subtle hover:text-ui-fg-base active:cursor-grabbing focus-visible:ring-3 focus-visible:ring-ui-border-interactive/30"
-        onClick={() => setGrabbed(current => current === item.id ? undefined : item.id)}
+        onClick={event => toggle(event.nativeEvent)}
         onKeyDown={event => {
           if (event.key === 'Escape' && isGrabbed) {
             event.preventDefault()
@@ -78,16 +96,9 @@ export function ReorderableList({ items, label, showHandles = true, grid = false
             setAnnouncement(t('editor.fields.array.reorderFeedback.cancel', { item: item.label }))
             return
           }
-          if (event.key === ' ' && !isGrabbed) {
+          if (event.key === ' ' || event.key === 'Enter') {
             event.preventDefault()
-            setGrabbed(item.id)
-            setAnnouncement(t('editor.fields.array.reorderFeedback.grab', { item: item.label, position: index + 1, total: items.length }))
-            return
-          }
-          if (event.key === ' ' && isGrabbed) {
-            event.preventDefault()
-            setGrabbed(undefined)
-            setAnnouncement(t('editor.fields.array.reorderFeedback.drop', { item: item.label, position: index + 1, total: items.length }))
+            toggle(event.nativeEvent)
             return
           }
           if (!isGrabbed) return
@@ -96,7 +107,10 @@ export function ReorderableList({ items, label, showHandles = true, grid = false
           if (delta) {
             event.preventDefault()
             event.stopPropagation()
-            move(item.id, index + delta, 'keyboard', event.nativeEvent)
+            const to = index + delta
+            if (to < 0 || to >= items.length) return
+            setGrabbed({ id: item.id, to, source })
+            setAnnouncement(t('editor.fields.array.reorderFeedback.move', { item: item.label, position: to + 1, total: items.length }))
           }
         }}
       ><Icon icon={icons.control.drag} /></button>
@@ -114,6 +128,7 @@ export function ReorderableList({ items, label, showHandles = true, grid = false
           }
           event.dataTransfer.effectAllowed = 'move'
           event.dataTransfer.setData('text/plain', item.id)
+          setGrabbed(undefined)
           setDragged(item.id)
         }}
         onDragOver={event => { if (dragged) { event.preventDefault(); event.dataTransfer.dropEffect = 'move' } }}
@@ -131,7 +146,7 @@ export function ReorderableList({ items, label, showHandles = true, grid = false
           move(id, to, 'pointer', event.nativeEvent)
         }}
         onDragEnd={() => setDragged(undefined)}
-      >{renderItem(item.id, index, handle)}</li>
+      >{renderItem(item.id, pending ? ids.indexOf(item.id) : index, handle)}</li>
     })}
     <li aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</li>
   </ul>
