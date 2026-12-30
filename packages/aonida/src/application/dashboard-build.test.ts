@@ -42,7 +42,7 @@ test('Dashboard catalog edits refresh browser resources through HMR', async () =
     const plugin = dashboardTranslationHmr({ modules: [{ name: 'orders', dashboardTranslations: { en: { save: 'Custom' } } }] } as never, root, features)
     const send = vi.fn()
     const emit = vi.fn()
-    let raw: ((event: string, file: string) => Promise<void>) | undefined
+    let raw: ((event: string, file: string | undefined, details: { watchedPath: string }) => Promise<void>) | undefined
     const update = (eventFile = file, type = 'update') => {
       const hook = plugin.hotUpdate
       if (!hook) throw new Error('Dashboard translation HMR hook is missing.')
@@ -94,13 +94,17 @@ test('Dashboard catalog edits refresh browser resources through HMR', async () =
       await (typeof configure === 'function' ? configure : configure.handler).call(
         {} as never, { watcher: {
           add: vi.fn(), emit,
-          on: (_event: string, listener: typeof raw) => { raw = listener },
+          on: (event: string, listener: unknown) => {
+            if (event === 'raw') raw = listener as typeof raw
+          },
           off: vi.fn(),
         } } as never)
       await writeFile(temporary, "export default { save: 'Replaced' }")
       await rename(temporary, file)
-      await raw?.('add', file)
+      await raw?.('rename', 'en.ts', { watchedPath: join(root, 'modules/orders/dashboard/i18n') })
       expect(emit.mock.calls).toEqual([['change', file]])
+      await raw?.('rename', undefined, { watchedPath: join(root, 'modules/orders/dashboard/i18n') })
+      expect(emit).toHaveBeenCalledTimes(1)
     } finally {
       await (typeof close === 'function' ? close : close.handler).call({} as never)
     }
@@ -120,7 +124,7 @@ test('Dashboard locale membership follows registered owners and recovers after i
       { manifest: { version: 1, entries: [] }, resolved: [] })
     const send = vi.fn()
     const emit = vi.fn()
-    let raw: ((event: string, file: string) => Promise<void>) | undefined
+    let raw: ((event: string, file: string | undefined, details: { watchedPath: string }) => Promise<void>) | undefined
     const configure = plugin.configureServer!
     const close = plugin.closeBundle!
     const hook = plugin.hotUpdate!
@@ -132,7 +136,9 @@ test('Dashboard locale membership follows registered owners and recovers after i
       await (typeof configure === 'function' ? configure : configure.handler).call(
         {} as never, { watcher: {
           add: vi.fn(), emit,
-          on: (_event: string, listener: typeof raw) => { raw = listener },
+          on: (event: string, listener: unknown) => {
+            if (event === 'raw') raw = listener as typeof raw
+          },
           off: vi.fn(),
         } } as never)
       await writeFile(file, "export default { save: 123 }")
@@ -147,7 +153,7 @@ test('Dashboard locale membership follows registered owners and recovers after i
       const temporary = file + '.tmp'
       await writeFile(temporary, "export default { save: 'Nowe' }")
       await rename(temporary, file)
-      await raw?.('add', file)
+      await raw?.('rename', 'pl.ts', { watchedPath: directory })
       expect(emit.mock.calls).toEqual([['change', file]])
 
       await rm(file)
@@ -158,7 +164,7 @@ test('Dashboard locale membership follows registered owners and recovers after i
       // Removing a locale also removes its file watcher.
       await writeFile(temporary, "export default { save: 'Wznowione' }")
       await rename(temporary, file)
-      await raw?.('add', file)
+      await raw?.('rename', 'pl.ts', { watchedPath: directory })
       expect(emit).toHaveBeenCalledTimes(1)
     } finally {
       await (typeof close === 'function' ? close : close.handler).call({} as never)

@@ -44,6 +44,7 @@ export function dashboardTranslationHmr(project: AppConfig, root: string, featur
   const published = new Map<string, number>()
   let watcher: ViteDevServer['watcher'] | undefined
   let watcherListener: ((event: string, file: string) => void) | undefined
+  let rawListener: ((event: string, path: string | undefined, details: { watchedPath?: string }) => Promise<void>) | undefined
   const owns = (graph: FeatureDiscovery, file: string) =>
     graph.resolved.some(entry => entry.channel === 'dashboard' && resolve(entry.file) === resolve(file))
   const reconcileReplacements = async (graph: FeatureDiscovery) => {
@@ -63,6 +64,14 @@ export function dashboardTranslationHmr(project: AppConfig, root: string, featur
       }
     }
   }
+  const publishReplacement = async (file: string, server: ViteDevServer) => {
+    if (!replacements.has(file)) return
+    await pending
+    const current = await stat(file).catch(() => undefined)
+    if (!current || !replacements.has(file) || published.get(file) === current.ino) return
+    published.set(file, current.ino)
+    server.watcher.emit('change', file)
+  }
   return {
     name: 'aonida:dashboard-translation-hmr',
     async configureServer(server) {
@@ -72,23 +81,25 @@ export function dashboardTranslationHmr(project: AppConfig, root: string, featur
       watcher = server.watcher
       watcherListener = async (event, path) => {
         if (event !== 'add' && event !== 'change') return
-        const file = resolve(path)
-        if (!replacements.has(file)) return
-        await pending
-        const current = await stat(file).catch(() => undefined)
-        if (!current || !replacements.has(file) || published.get(file) === current.ino) return
-        published.set(file, current.ino)
-        server.watcher.emit('change', file)
+        await publishReplacement(resolve(path), server)
       }
       server.watcher.on('all', watcherListener)
+      rawListener = async (event, path, details) => {
+        if (event !== 'rename' || !path || typeof details?.watchedPath !== 'string') return
+        const file = resolve(details.watchedPath, path)
+        await publishReplacement(file, server)
+      }
+      server.watcher.on('raw', rawListener)
       // A rapid rename can be coalesced with the preceding edit. Only reconcile
       // replacements of registered browser dictionaries, never temporary files.
       await reconcileReplacements(features)
     },
     closeBundle() {
       if (watcher && watcherListener) watcher.off('all', watcherListener)
+      if (watcher && rawListener) watcher.off('raw', rawListener)
       watcher = undefined
       watcherListener = undefined
+      rawListener = undefined
       replacements.clear()
       published.clear()
     },
