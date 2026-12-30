@@ -1,7 +1,15 @@
+// @vitest-environment jsdom
+import { act, createElement as h } from 'react'
+import { createRoot } from 'react-dom/client'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { expect, test, vi } from 'vite-plus/test'
 import { bindMutation } from '../api/facades.js'
+import type { DashboardClient } from '../api/client.js'
+import { DashboardClientContext } from '../api/dashboard-queries.js'
 import { DashboardRequestError } from 'aonida/contracts/dashboard'
-import { applyOperationValidationIssues, operationSchema } from './form.js'
+import { applyOperationValidationIssues, Form, operationSchema } from './form.js'
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 test('operation validation issues from both contracts map only to declared paths', () => {
   const operation = bindMutation({ name: 'orders.dispatch', idempotent: true, fields: [
@@ -28,4 +36,34 @@ test('operation validation issues from both contracts map only to declared paths
     ['packages', { type: 'INVALID_FIELD', message: 'Package count is invalid' }],
     ['carrier.reference', { type: 'invalid', message: 'Reference is invalid' }],
   ])
+})
+
+test('a delayed operation submission ignores a duplicate submit until the request settles', async () => {
+  let finishRequest!: (value: unknown) => void
+  const request = new Promise(resolve => { finishRequest = resolve })
+  const execute = vi.fn(() => request)
+  const client = { execute } as unknown as DashboardClient
+  const { use: _use, ...operation } = bindMutation({ name: 'orders.dispatch', idempotent: true, fields: [] })
+  const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const form = h(Form, { operation }, h('button', { type: 'submit' }, 'Dispatch'))
+
+  try {
+    await act(async () => root.render(h(QueryClientProvider, { client: queryClient },
+      h(DashboardClientContext.Provider, { value: client }, form))))
+    const element = host.querySelector('form')!
+    await act(async () => {
+      element.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      element.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+    expect(execute).toHaveBeenCalledTimes(1)
+
+    await act(async () => { finishRequest({}); await request })
+    expect(execute).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(async () => root.unmount())
+    queryClient.clear()
+  }
 })
