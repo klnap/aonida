@@ -1,3 +1,4 @@
+import { acceptedCompilerSample } from './model-scale-result.mjs'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { test } from 'vite-plus/test'
@@ -40,6 +41,19 @@ test('records an invalid compiler sample instead of losing the failed case', () 
   assert.equal(result.failedSamples[0].phase, 'harness')
   assert.match(result.failedSamples[0].diagnostics[0].message, /exportMode/)
   assert.deepEqual(result.runtime, { status: 'not-requested' })
+})
+
+test('inferred export limits cannot mask an independent declaration emit failure', () => {
+  const limit = { phase: 'typecheck', status: 'failed', diagnostics: [{ code: 7056 }] }
+  const emit = { ...limit, phase: 'declaration-emit' }
+  const sample = { compilerStatus: 'failed', failedSamples: [limit, emit] }
+  assert.equal(acceptedCompilerSample('inferred', sample), true)
+  assert.equal(acceptedCompilerSample('bounded', sample), false)
+  for (const other of [
+    { ...emit, diagnostics: [] },
+    { ...emit, diagnostics: [{ code: 7056 }, { code: 2307 }] },
+    { ...emit, phase: 'harness' },
+  ]) assert.equal(acceptedCompilerSample('inferred', { ...sample, failedSamples: [limit, other] }), false)
 })
 
 test('marks runtime measurements unavailable without a disposable PostgreSQL fixture', () => {

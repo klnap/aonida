@@ -1,3 +1,4 @@
+import { acceptedCompilerSample } from './model-scale-result.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -77,11 +78,7 @@ if (legacySize) {
           }
           process.stdout.write(JSON.stringify(result) + '\n')
           if (child.error || child.status !== 0 || !row) matrixFailed = true
-          if (mode === 'bounded' && result.compilerStatus !== 'passed') matrixFailed = true
-          if (mode === 'inferred' && result.compilerStatus === 'failed') {
-            const codes = result.failedSamples.flatMap(sample => sample.diagnostics ?? []).map(diagnostic => diagnostic.code)
-            if (!codes.length || codes.some(code => code !== 7056)) matrixFailed = true
-          }
+          if (!acceptedCompilerSample(mode, result)) matrixFailed = true
         }
       }
     }
@@ -401,7 +398,7 @@ row.notADeclaredField
       failedSamples,
     }
     assert.equal(config.models.length, size)
-    if (failedSamples.length && (!inferred || !publicDiagnostics.length || publicDiagnostics.some(d => d.code !== 7056))) process.exitCode = 1
+    if (failedSamples.length && !acceptedCompilerSample(exportMode, { compilerStatus: 'failed', failedSamples })) process.exitCode = 1
     process.stdout.write(JSON.stringify(result) + '\n')
   } catch (error) {
     process.exitCode = 1
