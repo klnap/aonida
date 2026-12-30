@@ -78,3 +78,56 @@ test('relationship search isolates late results and cached options across access
     fixtures.bootstrap.accessScope = 'first'
   }
 })
+
+test('relationship search ignores a delayed result from the previous access scope', async () => {
+  const element = document.createElement('div')
+  const root = createRoot(element)
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const previousScope = deferred<{ results: { id: string; name: string }[]; pagination: false }>()
+  const currentScope = deferred<{ results: { id: string; name: string }[]; pagination: false }>()
+  fixtures.client.listDocuments.mockReset().mockImplementation((_model, request) => {
+    if (request.search !== 'authors') return Promise.resolve({ results: [], pagination: false })
+    return fixtures.bootstrap.accessScope === 'first' ? previousScope.promise : currentScope.promise
+  })
+  const render = () => root.render(
+    <QueryClientProvider client={queryClient}>
+      <RelationshipPicker client={fixtures.client as never} model="authors" label={fixtures.bootstrap.models[0]!.label}
+        value={null} onChange={vi.fn()} />
+    </QueryClientProvider>,
+  )
+  const search = async () => {
+    const input = element.querySelector('input[type="search"]') ?? element.querySelector('input')
+    expect(input).not.toBeNull()
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'authors')
+      input!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => new Promise(resolve => setTimeout(resolve, 250)))
+  }
+  try {
+    fixtures.bootstrap.accessScope = 'first'
+    await act(async () => render())
+    await search()
+    expect(fixtures.client.listDocuments).toHaveBeenCalledTimes(2)
+
+    fixtures.bootstrap.accessScope = 'second'
+    await act(async () => render())
+    expect(fixtures.client.listDocuments).toHaveBeenCalledTimes(3)
+    await act(async () => {
+      currentScope.resolve({ results: [{ id: 'current-author', name: 'Current scope result' }], pagination: false })
+      await currentScope.promise
+    })
+    await expect.poll(() => element.textContent).toContain('Current scope result')
+    await act(async () => {
+      previousScope.resolve({ results: [{ id: 'previous-author', name: 'Previous scope result' }], pagination: false })
+      await previousScope.promise
+    })
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(element.textContent).toContain('Current scope result')
+    expect(element.textContent).not.toContain('Previous scope result')
+  } finally {
+    await act(async () => root.unmount())
+    queryClient.clear()
+    fixtures.bootstrap.accessScope = 'first'
+  }
+})
