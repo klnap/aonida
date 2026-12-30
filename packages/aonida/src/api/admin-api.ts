@@ -4078,9 +4078,23 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (context.req.query('stage') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Revision tools require the working perspective.')
       const model = requireModel(models, context.req.param('model'))
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['locale', 'expectedVersion', 'includeShared'])
+      assertKeys(body, ['locale', 'expectedVersion', 'includeShared', 'preview', 'replacements', 'keepCurrent', 'impactToken'])
+      if (body.preview !== undefined && typeof body.preview !== 'boolean' ||
+          body.includeShared !== undefined && typeof body.includeShared !== 'boolean' ||
+          body.keepCurrent !== undefined && (!Array.isArray(body.keepCurrent) || body.keepCurrent.some(name => typeof name !== 'string')))
+        throw new OperationError('INVALID_OPERATION', 'Invalid revision restore options.')
       const locale = await requestedLocale(model, optionalString(body.locale, 'locale'), runtime)
-      const document = await runtime.api.restoreRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId'), ...(locale ? { locale } : {}), context: dashboardContext, expectedVersion: requiredVersion(body.expectedVersion, true)!, ...(body.includeShared === true ? { includeShared: true } : {}) })
+      const input = { model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId'),
+        ...(locale ? { locale } : {}), context: dashboardContext, expectedVersion: requiredVersion(body.expectedVersion, true)!,
+        ...(body.includeShared === true ? { includeShared: true } : {}),
+        ...(body.keepCurrent !== undefined ? { keepCurrent: body.keepCurrent as string[] } : {}),
+        ...(body.replacements !== undefined ? { replacements: requireData(body.replacements) as Record<string, JsonValue> } : {}),
+        ...(body.impactToken !== undefined ? { impactToken: optionalString(body.impactToken, 'impactToken')! } : {}) }
+      if (body.preview === true) {
+        context.header('Cache-Control', 'private, no-store')
+        return context.json(await runtime.api.previewRevisionRestore(input))
+      }
+      const document = await runtime.api.restoreRevision(input)
       return context.json(await readDocumentResult(runtime, model, document.id, document.locale ?? locale, 'draft'))
     } catch (error) { return handleError(context, error) }
   })
