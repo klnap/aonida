@@ -524,6 +524,8 @@ export const en = {
       description: 'Current, bounded readiness checks for this application. Disabled optional capabilities are expected.',
       capabilities: 'Capabilities',
       startup: 'Development startup',
+      phase: { configuration: 'Phase: Configuration', startup: 'Phase: Startup', dashboard: 'Phase: Dashboard', ready: 'Phase: Ready' },
+      severity: { info: 'Severity: Information', warning: 'Severity: Warning', error: 'Severity: Error' },
       evidence: {
         declared: 'Based on configuration',
         probed: 'Live probe performed',
@@ -3612,6 +3614,7 @@ export const en = {
         to: 'to',
       },
       diagnostic: {
+        INVALID_CONFIG: 'Check the application configuration.',
         syntax: 'Check the syntax here.',
         literal: 'Only declarative literals and variable values are allowed.',
         duplicate: 'This object contains a duplicate key.',
