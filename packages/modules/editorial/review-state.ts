@@ -11,6 +11,8 @@ export interface EditorialReviewCandidate {
   /** `null` identifies the shared or unlocalized scope. */
   readonly locale: string | null
   readonly source: EditorialReviewSource
+  /** Server-resolved effective byte versions by reference path. Null means resolution failed. */
+  readonly mediaVersions?: Readonly<Record<string, string | null>>
 }
 
 export type EditorialReviewStatus = 'draft' | 'in-review' | 'changes-requested' | 'approved'
@@ -33,6 +35,7 @@ export type EditorialReviewTransitionError =
   | 'stale-state'
   | 'invalid-candidate'
   | 'invalid-transition'
+  | 'dependency-unavailable'
   | 'candidate-mismatch'
   | 'candidate-unchanged'
   | 'reason-required'
@@ -45,6 +48,10 @@ export type EditorialReviewTransitionResult =
 function validCandidate(candidate: EditorialReviewCandidate): boolean {
   if (!candidate || typeof candidate !== 'object' || !candidate.source || typeof candidate.source !== 'object')
     return false
+  const media = candidate.mediaVersions
+  if (media !== undefined && (!media || typeof media !== 'object' || Array.isArray(media) ||
+    !Object.entries(media).every(([path, version]) => path.trim() &&
+      (version === null || typeof version === 'string' && version.trim())))) return false
   return Boolean(typeof candidate.model === 'string' && candidate.model.trim() &&
     typeof candidate.documentId === 'string' && candidate.documentId.trim() &&
     Number.isSafeInteger(candidate.version) && candidate.version > 0 &&
@@ -57,6 +64,10 @@ function sameCandidate(left: EditorialReviewCandidate, right: EditorialReviewCan
   if (left.model !== right.model || left.documentId !== right.documentId ||
     left.version !== right.version || left.locale !== right.locale ||
     left.source.kind !== right.source.kind) return false
+  const versions = Object.entries(left.mediaVersions ?? {})
+  if (versions.length !== Object.keys(right.mediaVersions ?? {}).length ||
+    versions.some(([path, version]) => !Object.hasOwn(right.mediaVersions ?? {}, path) ||
+      right.mediaVersions?.[path] !== version)) return false
   return left.source.kind === 'draft' || right.source.kind === 'revision' && left.source.id === right.source.id
 }
 
@@ -67,6 +78,7 @@ function sameScope(left: EditorialReviewCandidate, right: EditorialReviewCandida
 function snapshot(candidate: EditorialReviewCandidate): EditorialReviewCandidate {
   return Object.freeze({
     ...candidate,
+    ...(candidate.mediaVersions && { mediaVersions: Object.freeze({ ...candidate.mediaVersions }) }),
     source: Object.freeze({ ...candidate.source }),
   })
 }
@@ -81,6 +93,9 @@ export function transitionEditorialReview(
     current.runVersion < 0 || current.runVersion === Number.MAX_SAFE_INTEGER)
     return { ok: false, error: 'stale-state' }
   if (!validCandidate(command.candidate)) return { ok: false, error: 'invalid-candidate' }
+
+  if (Object.values(command.candidate.mediaVersions ?? {}).includes(null))
+    return { ok: false, error: 'dependency-unavailable' }
 
   if (command.action === 'submit' || command.action === 'resubmit') {
     const initial = command.action === 'submit' && current.status === 'draft' && current.candidate === undefined
