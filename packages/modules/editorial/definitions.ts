@@ -17,7 +17,7 @@ export interface EditorialStepDefinition {
   /** The draft boundary or the stable ID of an earlier step. */
   readonly returnTo: string
   readonly rejectionReason: 'required' | 'optional'
-  readonly deadlineHours?: number
+  readonly deadlineHours?: number | undefined
   readonly tasks: { readonly enabled: boolean; readonly notifications: boolean }
 }
 
@@ -25,11 +25,11 @@ export interface EditorialStepDefinition {
 export interface EditorialDefinitionDraft {
   readonly id: string
   readonly name: string
-  readonly description?: string
+  readonly description?: string | undefined
   readonly expectedVersion: number
   readonly modelIds: readonly string[]
   /** Required when any bound model has localized content. */
-  readonly languageReview?: EditorialLanguageReview
+  readonly languageReview?: EditorialLanguageReview | undefined
   readonly steps: readonly EditorialStepDefinition[]
 }
 

@@ -25,7 +25,7 @@ const config = Config({
   models: [
     Model({ name: 'article', schema: { title: text({ required: false }), slug: text({ required: false }) } }),
     Model({ name: 'exhibit', schema: { weight: number({ required: false }), amount: number({ required: false }), material: text({ required: false }), not: text({ required: false }) } }),
-    Model({ name: 'folder', schema: { title: text({ required: false }), parent: reference('folder', { required: false }) } }),
+    Model({ name: 'folder', schema: { title: text({ required: false }), parent: reference('folder', { required: false }), children: reference('folder', { required: false, many: true }) } }),
   ],
   providers: { storage: { backups: localStorage({ id: 'backups' }) } },
   modules: [
@@ -66,6 +66,11 @@ const composed = articleWhere.and(
 )
 await api.find({ model: 'article', where: composed })
 const standaloneWhere = whereFor<typeof config>()
+await api.find({ model: 'folder', where: { children: { some: { parent: { title: { eq: 'Root' } } } } } })
+// @ts-expect-error a collection requires exactly one quantifier
+await api.count({ model: 'folder', where: { children: { none: {}, every: {} } } })
+// @ts-expect-error nested conditions use the target model
+await api.count({ model: 'folder', where: { children: { every: { weight: { gt: 0 } } } } })
 await api.count({ model: 'exhibit', where: standaloneWhere('exhibit').and({ weight: { gte: 0 } }) })
 await api.aggregate({ model: 'exhibit', aggregate: 'sum', field: 'amount', where: { weight: { gte: 10 } } })
 const grouped = api.aggregate({ model: 'exhibit', aggregate: 'avg', field: 'weight', dimension: 'material' })

@@ -67,6 +67,13 @@ test('allows unbound drafts and real UUID or numeric model references', async ()
   expect(await validateEditorialDraft(value, context([model(uuid)], { [`user:${uuid}`]: [uuid] }))).toEqual([])
 })
 
+test('allows base64url model and reviewer references beginning with underscore or hyphen', async () => {
+  const value = draft({ modelIds: ['-model'], steps: [{ ...draft().steps[0]!,
+    reviewers: [{ type: 'user', id: '_reviewer' }], approvalThreshold: 1 }] })
+  expect(await validateEditorialDraft(value,
+    context([model('-model')], { 'user:_reviewer': ['_reviewer'] }))).toEqual([])
+})
+
 test('rejects reserved step IDs, empty pools, and excessive bindings without walking them', async () => {
   const steps = [{ ...draft().steps[0]!, id: 'ready' }]
   const excessive = draft({ modelIds: Array.from({ length: 101 }, (_, index) => `model-${index}`), steps })

@@ -1,5 +1,9 @@
 import { expect, test } from 'vite-plus/test'
+import { createAppHost } from '../../packages/aonida/src/application/instance.js'
+import { login } from '../../packages/aonida/postgres-test/testing/workflows.js'
 import { editorialStore } from '../../packages/modules/editorial/postgres/definitions.js'
+import { validateEditorialDraft } from '../../packages/modules/editorial/validation.js'
+import { config as playground } from '../../apps/playground/config.js'
 import { authorizeModuleAccess, editorialModule, reviewsModule, PermissionRegistry, Workflow } from '../../packages/aonida/src/index.js'
 import { migrateRegisteredOwners, moduleOwner } from '../../packages/aonida/src/database/postgres/registered-owners.js'
 import { migrate, postgres } from '../../packages/aonida/src/database/postgres/index.js'
@@ -8,7 +12,7 @@ import Categories from '../../apps/playground/models/categories.js'
 import { withDatabase, playgroundMigrations as folder } from '../../tooling/testing/postgres/support.js'
 
 const draft = {
-  id: 'release', name: 'Release', expectedVersion: 1, modelIds: ['articles', 'pages'], languageReview: 'joint',
+  id: 'release', name: 'Release', expectedVersion: 1, modelIds: ['articles', 'products'], languageReview: 'joint',
   steps: ['copy', 'legal'].map(id => ({
     id, name: id, reviewers: [{ type: 'role', id: 'editors' }], approvalThreshold: 1,
     editPolicy: 'no-edit', authorMayApprove: false, returnTo: 'draft', rejectionReason: 'required',
@@ -39,7 +43,11 @@ test('Reviews keeps one migration history and both issued permission identifiers
   expect(new PermissionRegistry([disabled]).has('editorial:administer')).toBe(false)
   expect(compileAppSchema({ models: [], modules: [disabled] }).retainedOwners?.map(entry => entry.owner))
     .toEqual(['module:editorial'])
-  const copied = { ...reviewsModule, migrations: new URL(reviewsModule.migrations) }
+  expect(reviewsModule.operations.find(op => op.name === 'reviews.activate')).toMatchObject({
+    access: { permission: 'editorial:administer', humanOnly: true },
+  })
+  // Isolate descriptor identity from the operations' permission checks.
+  const copied = { ...reviewsModule, operations: [], migrations: new URL(reviewsModule.migrations) }
   expect(() => compileAppSchema({ models: [], modules: [copied] })).toThrow(/original "reviews" module descriptor/)
   const permissions = new PermissionRegistry([reviewsModule])
   for (const action of ['administer', 'participate']) {
@@ -105,7 +113,7 @@ test('Reviews reopens the editorial ledger without rewriting grants, bindings or
       try {
         const store = editorialStore(database)
         expect(await store.read('old')).toMatchObject({ archived: true, active: null })
-        expect(await store.forModel('pages')).toEqual(await store.version(draft.id, 2))
+        expect(await store.forModel('products')).toEqual(await store.version(draft.id, 2))
         const after = await snapshot()
         expect(after).toEqual(before)
         const registry = new PermissionRegistry([reviewsModule])
@@ -125,14 +133,22 @@ test('editorial owner preserves the active snapshot across restart, stale edits 
     await migrate({ url, folder })
     const baseline = await connect(url, [])
     try { expect(editorialStore(baseline)).toBeUndefined() } finally { await baseline.close() }
-    const schema = compileAppSchema({ models: [], modules: [editorialModule] })
+    const schema = compileAppSchema({ ...playground, modules: [...playground.modules, reviewsModule] })
+    const validate = async value => {
+      expect(await validateEditorialDraft(value, {
+        models: new Map(schema.models.map(model => [model.id, model])),
+        resolveReviewerPool: selector => selector.type === 'role' && selector.id === 'editors'
+          ? { principalKeys: ['user:editor'] } : undefined,
+      })).toEqual([])
+    }
     expect(() => compileAppSchema({ models: [], modules: [{ ...editorialModule, postgresStore: () => {} }] }))
       .toThrow('Unknown declaration property')
     const disabled = compileAppSchema({ models: [], modules: [{ ...editorialModule, enabled: false }] })
     expect(disabled.owners).toBeUndefined()
+    await migrateRegisteredOwners(compileAppSchema(playground), { url, folder })
     expect(await migrateRegisteredOwners(schema, { url, folder })).toHaveLength(1)
     expect(await migrateRegisteredOwners(schema, { url, folder })).toEqual([])
-    let database = await connect(url)
+    let database = await postgres({ url }).initialize(schema)
     try {
       expect(database).not.toHaveProperty('moduleStores')
       await database.transaction(async tx => {
@@ -145,37 +161,133 @@ test('editorial owner preserves the active snapshot across restart, stale edits 
         })
       })
       const first = editorialStore(database)
+      await validate(draft)
       await first.write({ action: 'create', draft }, 'admin')
+      // Activation is private to this disposable store test. It bypasses public command authorization.
       const activation = { action: 'activate', id: draft.id, expectedVersion: 1 }
       const race = await Promise.all([first.write(activation, 'admin'), database.transaction(tx => editorialStore(tx).write(activation, 'other'))])
       expect(race.filter(Boolean)).toHaveLength(1)
       const active = race.find(Boolean).active
       expect(active.draft).toEqual({ ...draft, expectedVersion: 2 })
+      // Validation can race with another activation. A last binding conflict must roll back
+      // the new definition version and activation history as well as leave existing bindings intact.
+      const competing = { ...draft, id: 'competing', name: 'Competing', modelIds: ['products'] }
+      await first.write({ action: 'create', draft: competing }, 'admin')
+      const beforeConflict = {
+        definitions: await sql`SELECT * FROM editorial_definition ORDER BY id`,
+        history: await sql`SELECT * FROM editorial_change ORDER BY definition_id, version`,
+        bindings: await sql`SELECT * FROM editorial_binding ORDER BY model_id`,
+      }
+      expect(await first.write({ action: 'activate', id: competing.id, expectedVersion: 1 }, 'other')).toBeNull()
+      expect(await first.read(competing.id)).toMatchObject({
+        current: { action: 'create', draft: competing }, active: null, archived: false,
+      })
+      expect({
+        definitions: await sql`SELECT * FROM editorial_definition ORDER BY id`,
+        history: await sql`SELECT * FROM editorial_change ORDER BY definition_id, version`,
+        bindings: await sql`SELECT * FROM editorial_binding ORDER BY model_id`,
+      }).toEqual(beforeConflict)
       expect(await first.write({ action: 'save', draft }, 'other')).toBeNull()
-      const edit = { ...draft, name: 'Changed', expectedVersion: 2, steps: [...draft.steps].reverse() }
+      const edit = { ...draft, name: 'Changed', expectedVersion: 2, steps: [...draft.steps].reverse(), modelIds: ['articles', 'categories'] }
+      await validate(edit)
       const edits = await Promise.all(['admin', 'other'].map(actor => first.write({ action: 'save', draft: edit }, actor)))
       expect(edits.filter(Boolean)).toHaveLength(1)
+      expect(await first.write({ action: 'save', draft: { ...edit, name: 'Stale' } }, 'other')).toBeNull()
       await database.close()
-      database = await connect(url)
+      database = await postgres({ url }).initialize(schema)
       const store = editorialStore(database)
       const after = await store.read(draft.id)
       expect(after.current.draft).toEqual({ ...edit, expectedVersion: 3 })
       expect(after.active).toEqual(active)
-      expect(await store.list()).toEqual([{ id: draft.id, name: 'Changed', version: 3, activeVersion: 2, archived: false }])
+      expect(await store.list()).toEqual([
+        { id: 'competing', name: 'Competing', version: 1, activeVersion: null, archived: false },
+        { id: draft.id, name: 'Changed', version: 3, activeVersion: 2, archived: false },
+      ])
       expect(await store.list(draft.id)).toEqual([])
       for (const model of draft.modelIds) expect(await store.forModel(model)).toEqual(active)
-      expect(await store.forModel('other')).toBeNull()
+      expect(await store.forModel('categories')).toBeNull()
       const clone = await store.write({ action: 'clone', id: draft.id, expectedVersion: 3, newId: 'copy', name: 'Copy' }, 'other')
       expect(clone).toMatchObject({ active: null, current: { actor: 'other', draft: { id: 'copy', modelIds: [] } } })
-      await store.write({ action: 'save', draft: { ...clone.current.draft, modelIds: ['about', 'pages'] } }, 'other')
+      const conflicting = { ...clone.current.draft, modelIds: ['categories', 'products'] }
+      await validate(conflicting)
+      const saved = await store.write({ action: 'save', draft: conflicting }, 'other')
+      const history = () => sql`SELECT * FROM editorial_change ORDER BY definition_id, version`
+      const before = await history()
+      expect(before.map(row => row.action)).toEqual(['create', 'clone', 'save', 'create', 'activate', 'save'])
       expect(await store.write({ action: 'activate', id: 'copy', expectedVersion: 2 }, 'other')).toBeNull()
-      expect(await store.forModel('about')).toBeNull()
+      expect(await history()).toEqual(before)
+      expect(await store.read('copy')).toEqual(saved)
+      expect(await store.read(draft.id)).toEqual(after)
+      for (const model of draft.modelIds) expect(await store.forModel(model)).toEqual(active)
+      expect(await store.forModel('categories')).toBeNull()
       expect(await store.version('copy', 3)).toBeNull()
-      expect(await sql`SELECT model_id FROM editorial_binding ORDER BY model_id`).toEqual([{ model_id: 'articles' }, { model_id: 'pages' }])
+      expect(await sql`SELECT model_id FROM editorial_binding ORDER BY model_id`).toEqual([{ model_id: 'articles' }, { model_id: 'products' }])
       expect(await store.write({ action: 'archive', id: draft.id, expectedVersion: 3 }, 'admin')).toMatchObject({ archived: true, active: null })
-      expect(await store.forModel('pages')).toBeNull()
+      expect(await store.forModel('products')).toBeNull()
       expect(await store.version(draft.id, 2)).toEqual(active)
     } finally { await database.close() }
+  }), 30000)
+
+test('registered review commands edit drafts but even a super admin cannot activate them', () =>
+  withDatabase(async (url, sql) => {
+    await migrate({ url, folder })
+    const config = {
+      models: [Categories], modules: [reviewsModule({ allowedModelIds: ['categories'] })],
+      database: { url, migrations: folder },
+      authentication: { baseURL: 'http://127.0.0.1:4178', secret: crypto.randomUUID() },
+    }
+    await migrateRegisteredOwners(compileAppSchema(config), { url, folder })
+    const host = await createAppHost(config, { production: false })
+    try {
+      const credentials = { name: 'Owner', email: 'owner@example.test', password: crypto.randomUUID() }
+      await host.authentication.provisionSuperAdmin(credentials)
+      const actor = await login(host, credentials.email, credentials.password)
+      const access = host.services.accessManagement
+      const [owner] = await access.lookupActiveUsers({ query: credentials.email, limit: 1 })
+      const actorId = owner.id
+      async function invite(permission) {
+        const role = await access.createRole({ name: permission, actorId, permissions: [`editorial:${permission}`] })
+        const email = `${permission}@example.test`, password = crypto.randomUUID()
+        const invitation = await access.createInvitation({ email, roleIds: [role.id], expiresInDays: 2, actorId })
+        const names = { firstName: 'Test', lastName: permission }
+        const userId = await host.authentication.establishInvitedAccount({ email, password, ...names })
+        await access.acceptInvitation({ token: invitation.token, userId, ...names })
+        const user = await login(host, email, password)
+        expect(user.superAdmin).not.toBe(true)
+        return { user, userId }
+      }
+      const { user: admin } = await invite('administer')
+      const { user: reviewer, userId } = await invite('participate')
+      const run = (method, input, user = admin) => host.app.api.execute(`reviews.${method}`, input, { actor: user })
+      const input = { ...draft, modelIds: ['categories'],
+        steps: draft.steps.map(step => ({ ...step, reviewers: [{ type: 'user', id: userId }] })) }
+      const revision = { id: draft.id, expectedVersion: 1 }
+      await expect(host.app.api.execute('reviews.list', {})).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(run('create', input, reviewer)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      expect(await run('validate', input)).toEqual([])
+      const created = await run('create', input)
+      expect(created.current.actor).toBe(admin.id)
+      expect(await run('read', { id: draft.id })).toEqual(created)
+      expect(await run('list', {})).toHaveLength(1)
+      await expect(run('activate', revision, actor)).rejects.toThrow(/publication enforcement/)
+      await expect(run('archive', revision)).rejects.toMatchObject({ code: 'BUSINESS_CONFLICT' })
+      expect(await sql`SELECT * FROM editorial_binding`).toEqual([])
+      expect(await run('clone', { ...revision, newId: 'copy', name: 'Copy' })).toMatchObject({
+        active: null, current: { draft: { modelIds: [] } },
+      })
+      const bindings = await run('setBindings', { ...revision, modelIds: [] })
+      expect(bindings.current.draft.languageReview).toBe('joint')
+      const cleared = await run('setBindings', {
+        id: draft.id, expectedVersion: 2, modelIds: [], languageReview: null,
+      })
+      expect(cleared.current.draft).not.toHaveProperty('languageReview')
+      await access.assignRoles({ actorId, userId, roleIds: [] })
+      await expect(run('saveDraft', input)).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      await expect(run('clone', { ...revision, expectedVersion: 3, newId: 'blocked', name: 'Blocked' }))
+        .rejects.toThrow('Invalid review definition.')
+      expect(await run('read', { id: 'blocked' })).toBeNull()
+      expect(await run('archive', { ...revision, expectedVersion: 3 })).toMatchObject({ archived: true })
+    } finally { await host.close() }
   }), 30000)
 
 test('registering Reviews preserves published content and leaves an unbound model publishable', () =>
