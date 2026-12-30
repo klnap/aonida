@@ -41,7 +41,8 @@ export interface CommentCounts { total: number; fields: Record<string, number>; 
 export interface DashboardIdentityOption { id: string; name: string }
 export interface DocumentCoordination {
   version: number
-  leases: readonly { key: string; path: readonly string[]; mine: boolean; fence?: string; expiresAt: string }[]
+  leases: readonly { key: string; path: readonly string[]; mine: boolean; fence?: string; expiresAt: string;
+    holder?: { sameAccount: boolean; name?: string } }[]
   participants: readonly { id: string; name: string }[]
   now: string
 }
@@ -212,7 +213,9 @@ export class DashboardClient {
       (value): value is DocumentCoordination => isRecord(value) && isNumber(value.version) &&
         Array.isArray(value.leases) && value.leases.every(item => isRecord(item) && isString(item.key) && Array.isArray(item.path) &&
           item.path.every(isString) && typeof item.mine === 'boolean' &&
-          (item.fence === undefined || isString(item.fence)) && isString(item.expiresAt)) &&
+          (item.fence === undefined || isString(item.fence)) && isString(item.expiresAt) &&
+          (item.holder === undefined || isRecord(item.holder) && typeof item.holder.sameAccount === 'boolean' &&
+            (item.holder.name === undefined || isString(item.holder.name)))) &&
         Array.isArray(value.participants) && value.participants.every(item => isRecord(item) && isString(item.id) && isString(item.name)) && isString(value.now), {}, signal, input.action === 'release')
   }
 
