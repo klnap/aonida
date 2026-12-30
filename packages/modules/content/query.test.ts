@@ -27,6 +27,7 @@ import { compileSort, validateFindInput } from './query.js'
 import type { CompiledModel } from 'aonida/models/schema'
 
 const model: CompiledModel = {
+  idPrefix: 'aut', lifecycle: { drafts: false, revisions: false },
   id: 'authors', singleton: false, publishing: false, contentPublic: true, localization: 'none',
   fields: [{ name: 'name', path: 'name', type: 'text', dataType: 'string', localized: false,
     required: false, unique: false, trackChanges: true }],

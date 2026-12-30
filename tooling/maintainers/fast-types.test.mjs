@@ -35,3 +35,11 @@ test('resolves direct source importers', () => {
   ])
   expect(importers).toContain('packages/aonida/src/contracts/management/management-operations.ts')
 })
+
+test('uninstalled consumer fixtures resolve their declared Zod peer', () => {
+  const diagnostics = checkFiles([
+    'packages/create-aonida/starter/src/models/article.many.ts',
+    'tooling/maintainers/fixtures/loans/index.ts',
+  ])
+  expect(diagnostics.map(({ code }) => code)).toEqual([])
+}, 60000)
