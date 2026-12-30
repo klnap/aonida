@@ -95,7 +95,10 @@ for (const directory of packages) {
     requireFile('password screening attribution', screeningNotice)
     if (files.has(screeningNotice)) {
       const license = await Bun.file(new URL(screeningNotice, cwd)).text()
-      if (!license.includes('Copyright (c) 2020 Ata Hakçıl') || !license.includes('THE SOFTWARE IS PROVIDED'))
+      if (
+        !license.includes('Copyright (c) 2020 Ata Hakçıl') ||
+        !license.includes('THE SOFTWARE IS PROVIDED')
+      )
         failures.push('Incomplete password screening MIT attribution')
     }
     const notice = 'dist/third-party/payload-redirect-MIT.txt'
