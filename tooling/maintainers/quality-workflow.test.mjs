@@ -188,6 +188,9 @@ test('the browser report validator rejects skipped and failed suites', () => {
   }
   try {
     expect(check(report).status).toBe(0)
+    const duplicate = structuredClone(report)
+    duplicate.testResults[1].name = duplicate.testResults[0].name
+    expect(check(duplicate).status).toBe(1)
     const skipped = structuredClone(report)
     skipped.numPassedTests = 1
     skipped.numPendingTests = 1

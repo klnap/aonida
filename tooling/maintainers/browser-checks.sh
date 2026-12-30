@@ -10,7 +10,9 @@ const path = require('node:path')
 const report = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
 const expected = process.argv.slice(3).map(file => path.basename(file))
 const suites = report.testResults.filter(result => expected.some(name => result.name.endsWith(`/${name}`)))
-const complete = suites.length === expected.length && suites.every(result =>
+const complete = expected.length > 0 && suites.length === expected.length &&
+  expected.every(name => suites.filter(result => result.name.endsWith('/' + name)).length === 1) &&
+  suites.every(result =>
   result.status === 'passed' && result.assertionResults.length > 0 &&
   result.assertionResults.every(assertion => assertion.status === 'passed'))
 if (!complete || report.success !== true || report.numPendingTests !== 0 || report.numFailedTests !== 0) {
@@ -112,13 +114,15 @@ NODE
   validate_browser_report "$report" "$@"
 }
 
+# Run all independent journeys for one diagnostic report. Preserve any failure.
+failed=0
 run_browser_suite browser \
   packages/aonida/postgres-test/dashboard-fields.test.mjs \
   packages/aonida/postgres-test/search-palette.test.mjs \
   packages/aonida/postgres-test/tag-picker.test.mjs \
-  packages/aonida/postgres-test/reviewed-import-browser.test.mjs
-run_browser_suite module-navigation \
-  packages/aonida/postgres-test/module-navigation.test.mjs
+  packages/aonida/postgres-test/reviewed-import-browser.test.mjs \
+  packages/aonida/postgres-test/module-navigation.test.mjs || failed=1
 
-bun run --filter @aonida/playground dashboard:regression
-bun run --filter @aonida/playground dashboard:regression --editorial
+bun run --filter @aonida/playground dashboard:regression || failed=1
+bun run --filter @aonida/playground dashboard:regression --editorial || failed=1
+exit "$failed"
