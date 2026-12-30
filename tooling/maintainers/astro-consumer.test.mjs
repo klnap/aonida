@@ -48,6 +48,11 @@ test.skipIf(process.env.AONIDA_ASTRO_INSTALLED_CONSUMER !== '1')('packed SDK reb
     expect(installedSdk).not.toBe(await realpath(join(repository, 'packages/sdk')))
     const installedManifest = JSON.parse(await readFile(join(installedSdk, 'package.json'), 'utf8'))
     expect(installedManifest).toMatchObject({ name: '@aonida/sdk', version: '0.1.0' })
+    const runtimeDependencies = Object.keys({
+      ...installedManifest.dependencies,
+      ...installedManifest.optionalDependencies,
+    })
+    expect(runtimeDependencies).not.toContain('next')
     expect(await readFile(join(installedSdk, 'dist/index.js'), 'utf8')).toContain('localizedStaticPaths')
     expect(await readFile(join(installedSdk, 'dist/index.d.ts'), 'utf8')).toContain('localizedStaticPaths')
     run(bun, ['run', 'build'], project)
@@ -74,6 +79,7 @@ test.skipIf(process.env.AONIDA_ASTRO_INSTALLED_CONSUMER !== '1')('packed SDK reb
       return files
     }
     const initial = await output()
+    expect([...initial.values()].join('')).not.toContain('AONIDA_ASTRO_PRIVATE_CANARY_338')
     expect([...initial.keys()].filter(path => path.endsWith('index.html')).sort((a, b) => a.localeCompare(b))).toEqual(expected.map(route).sort((a, b) => a.localeCompare(b)))
     for (const [locale, slug, id, title, description, body] of expected) {
       const html = initial.get(route([locale, slug]))
@@ -105,6 +111,7 @@ test.skipIf(process.env.AONIDA_ASTRO_INSTALLED_CONSUMER !== '1')('packed SDK reb
     await writeFile(dataFile, JSON.stringify(articles, null, 2) + '\n')
     run(bun, ['run', 'build'], project)
     const changed = await output()
+    expect([...changed.values()].join('')).not.toContain('AONIDA_ASTRO_PRIVATE_CANARY_338')
     const changedRoutes = [...changed.keys()].filter(path => path.endsWith('index.html')).sort((a, b) => a.localeCompare(b))
     expect(changedRoutes).toEqual([
       'en/renamed/index.html', 'en/second/index.html', 'en/third/index.html',
