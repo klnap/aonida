@@ -61,6 +61,7 @@
     "check:dependencies": "node tooling/maintainers/dependency-policy.ts release",
     "check:integration-audit": "node tooling/maintainers/dependency-policy.ts integration",
     "check:release": "bun run check:dependencies && bun run check:ci && bun run test:migrations && AONIDA_REQUIRE_MAILPIT=1 bun run test:integration && bun run test:consumer --release",
+    "check:full": "bash tooling/maintainers/check-full.sh",
     "check:ci": "bun run check:tooling && bun run typecheck && bun run check:architecture && bun run i18n:check && bun run check:exports && bun run test:coverage",
     "check:tooling": "vp check vite.config.ts packages/sdk/vite.config.ts scripts/stage-framework.ts scripts/stage-bullmq.ts scripts/check-package-exports.ts"
   },
