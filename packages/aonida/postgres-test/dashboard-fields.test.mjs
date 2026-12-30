@@ -215,7 +215,7 @@ test.runIf(tools)(
 
             await page.goto(origin + '/dashboard')
             await page.getByRole('main').waitFor()
-            const account = page.getByRole('button', { name: 'Owner', exact: true })
+            const account = page.getByRole('button', { name: /Owner$/ })
             if (mobile) {
               await page.getByRole('button', { name: 'Open navigation', exact: true }).click()
             }
