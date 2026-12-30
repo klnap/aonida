@@ -1,4 +1,5 @@
 import { installedFacades } from './installed-facades.mjs'
+import { installedTypesCheck } from './installed-types-check.mjs'
 import { installedProjection } from './installed-projection.mjs'
 import { installedExports } from './installed-exports.mjs'
 import { packLoans } from './packed-loans.mjs'
@@ -201,6 +202,9 @@ try {
     const instructions = join(starter, 'AGENTS.md')
     const original = await readFile(instructions, 'utf8')
     const cli = join(cwd, 'node_modules/.bin/aonida')
+    await installedTypesCheck(cli, {
+      ...options, cwd: starter, env: { ...env, DATABASE_URL: 'postgres://localhost:1/offline' },
+    })
     const nodeCli = join(cwd, 'node_modules/aonida', packages.get('aonida').manifest.bin.aonida)
     await assert.rejects(
       run('node', [nodeCli, 'config:validate', '--json'], { ...options, cwd: starter }),
@@ -515,6 +519,7 @@ createClient({})
           'cache.mts',
           'framework.mts',
           'starter/app.config.ts',
+          'frontend/consumer.mts',
           'configuration.mts',
           'module-example.mts',
           'module-contracts.mts',
