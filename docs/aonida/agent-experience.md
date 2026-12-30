@@ -10,6 +10,24 @@ From the project root, `bun run aonida agents:update --check` returns 0 for curr
 
 Read the [development skill](skills/aonida-development/SKILL.md) directly. The separate editorial skill at `dist/docs/skills/aonida/SKILL.md` in the installed framework requires explicit operational authority. Neither is installed into personal settings. See [CLI diagnostics](cli-and-diagnostics.md) for snapshot freshness and failure shapes.
 
+## Review public queries before editing a model
+
+Run these commands in a trusted project. Both import the current application configuration. Before editing the model, save its public query capabilities to a new file outside the project. Replace `articles` with the registered model ID.
+
+```sh
+bun run aonida app:contract articles --json > ../articles-before.json
+```
+
+After the edit, compare against that file. Keep the original snapshot until the review is complete.
+
+```sh
+bun run aonida app:contract articles --baseline ../articles-before.json
+```
+
+Add `--json` for structured output. Version 2 baselines check the package name, model ID, framework version and a hashed project identity. In a Git checkout, the identity uses the normalized origin and the project's path within the repository, so another checkout of that same project can be compared. Outside Git, it uses a hash of the resolved project root. Projects with the same package name but different Git origins or paths within one repository are rejected; non-Git projects must use the same resolved root. Version 1 baselines lack verifiable identity and are incompatible; capture a new baseline. Keep track of the source revision separately.
+
+A lost selection, filter or sort capability is breaking. A changed field shape may require manual review. Breaking and unknown changes return a nonzero exit status, as does an invalid baseline. Review newly exposed fields even when the command succeeds. Test affected consumers and check permissions and migrations separately.
+
 ## Offline discovery
 
 Run `bun run aonida docs route "add a permission-checked approval action to a list" --json`.
