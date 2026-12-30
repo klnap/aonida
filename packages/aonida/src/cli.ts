@@ -2,6 +2,7 @@
 
 import { authenticationSecret, authenticationSecretCheck } from './application/auth-secret.js'
 import { workerBatch } from './application/worker-batch.js'
+import { compareArtifact, digest, inspectArtifact } from './application/generated-artifact.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { suggestion } from './declaration-checks.js'
 import { spawnSync } from 'node:child_process'
@@ -12,16 +13,14 @@ import { DevelopmentHost } from './application/development-host.js'
 import { developmentChangeRequiresWorkerRestart, invalidateDevelopmentHostAfterFacadeReload } from './application/development-watch.js'
 import { describeParser, fieldCatalog, installedVersion } from './application/cli-discovery.js'
 import { discoverFeatures, featureDiagnostic, registeredModuleRoots, writeFeatureManifest, writeFeatureManifestTo } from './application/feature-discovery.js'
-import { catalogDiagnostic, mergeDashboardDefaults, writeTranslationCatalogs, type DashboardDefaults } from './application/translation-catalogs.js'
+import { catalogDiagnostic, mergeDashboardDefaults, validateTranslationCatalogs, writeTranslationCatalogs, type DashboardDefaults } from './application/translation-catalogs.js'
 import { ConfigurationError, OperationError } from './errors.js'
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ReferenceProjectionError } from './database/postgres/reference-pairs.js'
-import { createRegisteredMigrations, migrateRegisteredOwners, moduleOwner, registeredOwners } from './database/postgres/registered-owners.js'
 import { protection } from './encryption.js'
 import { declaredStorageChecks, storageInventory, inspectStorage } from './execution/storage-diagnostics.js'
-import { nativeModules } from './application/native-modules.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { agentRulesCurrent, InvalidAgentMarkers, UnsafeAgentFile, updateAgentRules } from './application/agent-rules.js'
 import * as p from '@clack/prompts'
@@ -65,7 +64,7 @@ const commands = [
   'outbox:worker       Run a persistent PostgreSQL-backed Outbox worker.',
   'jobs:process [limit] Process one bounded batch of due schedules and jobs.',
   'jobs:worker         Run a persistent PostgreSQL-backed job worker.',
-  'types:generate [output-file]  Generate Content API types.',
+  'types:generate [output-file]  Generate Content API types. Add --check [--json] with a file to compare without writing.',
   'agents:update [--check]  Refresh or check the managed aonida section in AGENTS.md.',
 ]
 
@@ -76,7 +75,8 @@ const built = resolve(state, 'build')
 const argv = process.argv.slice(2)
 if (argv[0] === 'models:list') argv[0] = 'models'
 if (argv[0] === 'search' && ['status', 'reindex'].includes(argv[1] ?? '')) argv.splice(0, 2, 'search:' + argv[1])
-const resultFile = process.env.AONIDA_CLI_RESULT
+const checkingTypes = argv[0] === 'types:generate' && argv.includes('--check')
+const resultFile = checkingTypes ? undefined : process.env.AONIDA_CLI_RESULT
 delete process.env.AONIDA_CLI_RESULT
 const preflight = argv[0] === 'config:validate' && process.env.AONIDA_DEV_PREFLIGHT === '1'
 delete process.env.AONIDA_DEV_PREFLIGHT
@@ -87,7 +87,7 @@ const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
 const offlineCommands = ['capabilities', 'components', 'docs', 'examples']
 const jsonCommands = new Set([...offlineCommands, 'seed', 'model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
-const jsonOutput = !watchWorker && argv[0] !== 'management' && (Boolean(suggestedCommand) || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
+const jsonOutput = !watchWorker && argv[0] !== 'management' && (checkingTypes || Boolean(suggestedCommand) || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
 const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
 
@@ -190,6 +190,7 @@ async function run(): Promise<number> {
       command === 'models:inspect' ? !argument || !fieldPath && (extra.length > 1 || extra.length === 1 && !['--storage','--encryption','--indexes','--relationships','--database'].includes(extra[0]!)) :
       command === 'migration:review' ? argument?.startsWith('-') || extra.length > 1 || extra.length === 1 && extra[0] !== '--database' :
       command === 'migration:adopt' ? !argument || extra.length > 1 || extra.length === 1 && !['--dry-run','--baseline'].includes(extra[0]!) :
+      checkingTypes ? !argument || extra.length !== 1 || extra[0] !== '--check' :
       moduleName || impactFile ? false :
       command === 'migration:rollback' ? (!argument || extra.length !== 1) :
       command === 'search:reindex' ? false :
@@ -202,6 +203,7 @@ async function run(): Promise<number> {
     const revision = Number(process.env.AONIDA_DEV_REVISION)
     await recordDevelopment({ phase, ...(Number.isSafeInteger(revision) && revision > 0 ? { revision } : {}) }, root)
   }
+  const original = checkingTypes && argument ? await inspectArtifact(resolve(root, argument)) : undefined
   const { Config, migrationOptions, requireProductionLogin } = await import('./application/config.js')
   const [{ compileAppSchema }, { generateContentTypes }, { migrate, postgres }] = await Promise.all([
     import('aonida/internal'),
@@ -220,6 +222,7 @@ async function run(): Promise<number> {
   if (mapped && typeof Bun === 'undefined') throw commandFailure(sourceRuntime)
   const bindings = generating || mapped ? await import('./application/generate-facades.js') : undefined
   const imports = mapped ? await (await import('./application/facade-imports.js')).facadeImports(root, filename) : []
+  if (checkingTypes && imports.length) throw commandFailure('Cannot check types: configuration requires temporary facade bindings.')
   const restore = bindings && imports.length ? await bindings.linkFacades(root, imports) : undefined
   let changed = false
   const config = await (async () => {
@@ -239,9 +242,20 @@ async function run(): Promise<number> {
   // method was known. Re-link captured references before starting any services.
   if (watchWorker && changed && imports.length && !restore) return reloadFacades
   const activeModules = (config.modules ?? []).filter(module => module.enabled !== false)
-  const diagnosticModules = [...nativeModules, ...activeModules]
   const discoveryCommand = ['config:validate', 'app:info', 'types:generate', 'build'].includes(command) || watchWorker
   const features = discoveryCommand ? await discoverFeatures({ root, source, config }) : undefined
+  const contentTypes = () => generateContentTypes(compileAppSchema(config), { cursorAvailable: Boolean(config.contentAPI?.cursorSecret) })
+  if (checkingTypes) {
+    if (!original || !argument || !features) throw commandFailure('Cannot inspect the requested types file.')
+    await validateTranslationCatalogs(features)
+    const report = await compareArtifact(resolve(root, argument), original, contentTypes())
+    present({ artifact: argument, source: 'app.config.ts', version: await installedVersion(), ...report,
+      ...(report.status === 'missing' ? { repair: ['bun', 'run', 'aonida', 'types:generate', argument] } : {}) }, 'Content types')
+    return report.status === 'current' ? 0 : 1
+  }
+  const { createRegisteredMigrations, migrateRegisteredOwners, moduleOwner, registeredOwners } = await import('./database/postgres/registered-owners.js')
+  const { nativeModules } = await import('./application/native-modules.js')
+  const diagnosticModules = [...nativeModules, ...activeModules]
   if (command === 'build') compileAppSchema(config)
   // The supervisor discards this directory even if a candidate is killed mid-write.
   // Only a serving worker may publish a development manifest and catalogs.
@@ -642,11 +656,13 @@ async function run(): Promise<number> {
     return 0
   }
   if (command === 'types:generate') {
-    const types = generateContentTypes(compileAppSchema(config), { cursorAvailable: Boolean(config.contentAPI?.cursorSecret) })
+    const types = contentTypes()
     if (argument) {
       const output = resolve(root, argument)
       await mkdir(dirname(output), { recursive: true })
-      await writeFile(output, types)
+      const current = await inspectArtifact(output)
+      if (current.state === 'unmanaged' || current.state === 'unavailable') throw commandFailure('Cannot safely write the requested types file.')
+      if (current.state === 'missing' || current.sha256 !== digest(Buffer.from(types)).sha256) await writeFile(output, types)
     }
     else process.stdout.write(types)
     return 0
@@ -1006,7 +1022,8 @@ try {
     await recordDevelopment({ phase, code: result.code, diagnostic: result,
       ...(Number.isSafeInteger(revision) && revision > 0 ? { revision } : {}) }, root)
   }
-  if (jsonOutput) present({ diagnostic: result, phase, development: await developmentStatus(root) }, 'Diagnostics')
+  if (checkingTypes && jsonOutput) present({ artifact: argument, source: 'app.config.ts', version: await installedVersion(), status: 'unavailable', diagnostic: result, phase }, 'Diagnostics')
+  else if (jsonOutput) present({ diagnostic: result, phase, development: await developmentStatus(root) }, 'Diagnostics')
   else showFailure(result)
   if (watchWorker) process.exit(75)
   process.exitCode = 1
