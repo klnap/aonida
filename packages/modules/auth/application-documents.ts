@@ -146,7 +146,7 @@ export function authorizeApplicationDocument(
   const grants = actorFieldPermissions(actor, model.id, model, models)
   if (!grants) return
 
-  if (input.where && [...whereFieldNames(input.where as Where, model.fields)].some(path => path !== 'id' && !isRoleQueryablePath(model.id, model.fields, path, grants))) {
+  if (input.where && [...whereFieldNames(input.where as Where, model.fields)].some(path => path !== 'id' && !isRoleQueryablePath(model.id, model.fields, path, grants, true))) {
     deny('The credential cannot filter by one or more fields.')
   }
   if (method === 'aggregate' && [input.field, input.dimension].some(path =>

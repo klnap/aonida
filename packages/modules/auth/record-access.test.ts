@@ -90,6 +90,63 @@ describe('native record access', () => {
     await expect(restoreApi.restoreTrash({ expectedVersion: 1, model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', trashedAt, context })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
   })
 
+  it('preserves trusted direct ID comparisons without exposing raw target IDs to restricted readers', async () => {
+    const queries: Parameters<DatabaseOperations['findDocuments']>[0][] = []
+    const documents = { findDocuments: async (query: Parameters<DatabaseOperations['findDocuments']>[0]) => {
+      queries.push(query)
+      return { records: [], totalDocs: 0 }
+    } }
+    const api = createModelOperations({ version: 1, models: [{ ...model, access: {} }] }, [],
+      { documents } as unknown as DatabaseAdapter, undefined, undefined, fields(), undefined, {} as EmailService).api
+    const id = 'doc_01arz3ndektsv4rrffq69g5fav'
+    const where = { assignee: { eq: id } }
+    await api.count({ model: 'articles', where })
+    expect(queries[0]?.where).toMatchObject({ kind: 'condition', path: ['assignee'], operator: 'eq', value: id })
+    const restricted = { ...context, authorization: { ...context.authorization,
+      permissions: ['documents:read', 'field.articles.assignee:read'] } }
+    await expect(api.count({ model: 'articles', context: restricted, where: { not: where } }))
+      .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    expect(queries).toHaveLength(1)
+  })
+
+  it('checks nested grants under NOT and keeps the target policy separate from every', async () => {
+    const queries: Parameters<DatabaseOperations['findDocuments']>[0][] = []
+    const documents = { findDocuments: async (query: Parameters<DatabaseOperations['findDocuments']>[0]) => {
+      queries.push(query)
+      return { records: [], totalDocs: 0 }
+    } }
+    const source = { ...model, fields: [{ ...model.fields[2]!, hasMany: true }] }
+    const target = { ...model, id: 'users', fields: model.fields.slice(0, 2) }
+    const api = createModelOperations({ version: 1, models: [source, target] }, [], { documents } as unknown as DatabaseAdapter,
+      undefined, undefined, fields(), undefined, {} as EmailService).api
+    const where = { not: { assignee: { every: { status: { eq: 'active' } } } } }
+    const permissions = ['documents:read', 'content:draft', 'model.users:read', 'field.articles.assignee:read']
+    const restricted = { ...context, actor: { type: 'integration' as const, id: 'integration:reader' },
+      authorization: { ...context.authorization, permissions, models: ['articles', 'users'] } }
+    const count = () => api.count({ model: 'articles', context: restricted, where })
+    await expect(count()).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    permissions.push('field.users.status:read')
+    restricted.authorization.models.pop()
+    await expect(count()).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    expect(queries).toHaveLength(0)
+    restricted.authorization.models.push('users')
+    const draftGrant = permissions.indexOf('content:draft')
+    permissions.splice(draftGrant, 1)
+    await expect(count()).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    permissions.push('content:draft')
+    const unrestrictedSource = { ...source, access: {} }
+    const reader = createModelOperations({ version: 1, models: [unrestrictedSource, target] }, [], { documents } as unknown as DatabaseAdapter,
+      undefined, undefined, fields(), undefined, {} as EmailService).api
+    await reader.count({ model: 'articles', context: restricted, where })
+    expect(queries[0]?.where).toMatchObject({ kind: 'not', predicates: [{ kind: 'reference', quantifier: 'every', visibility: { access: false } }] })
+    const legacy = { ...restricted, authorization: { ...restricted.authorization, unrestrictedSecretFields: true as const,
+      permissions: ['documents:read', 'model.users:read'] } }
+    await reader.count({ model: 'articles', context: legacy, where })
+    await expect(reader.count({ model: 'articles', context: { ...legacy, authorization: {
+      ...legacy.authorization, models: ['articles'],
+    } }, where })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+  })
+
   it('passes record conditions to the database before pagination and count', async () => {
     const queries: Parameters<DatabaseOperations['findDocuments']>[0][] = []
     const result: DatabaseFindResult = { records: [], totalDocs: 0 }

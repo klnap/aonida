@@ -1,5 +1,6 @@
 import { assertReview, reviewBinding, selectReviewItems, targetFingerprint } from './review.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
+import { checkPredicateInput, predicateFields } from 'aonida/models/predicate-input'
 import { createHash } from 'node:crypto'
 import { Job, JobError } from '../jobs/jobs.js'
 import { z } from 'zod'
@@ -498,10 +499,12 @@ async function selectTransferDocuments(api: LocalAPI, model: string, input: { lo
   return documents
 }
 
-export function createImportExportBackgroundAPI(transfer: ImportExportAPI, options: TransferJobOptions, protectedModels: ReadonlySet<string>): {
+export function createImportExportBackgroundAPI(transfer: ImportExportAPI, options: TransferJobOptions, schema: CompiledSchema): {
   readonly api: ImportExportBackgroundAPI
   readonly jobs: readonly (JobDefinition<TransferImportJobInput, JsonValue> | JobDefinition<TransferExportJobInput, JsonValue>)[]
 } {
+  const protectedModels = new Set(schema.models.filter(model => model.encryptedPaths).map(model => model.id))
+  const transferQueryFields = (input: ExportInput) => selectionFields(input, schema.models.find(model => model.id === input.model))
   function requireArtifactSupport(model: string) {
     if (protectedModels.has(model)) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY',
       'Protected models require synchronous transfer. Background artifacts are not encrypted.')
@@ -876,20 +879,15 @@ function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
 }
 
 /** Fields that influence selection are protected as reads just like exported values. */
-function transferQueryFields(input: ExportInput): readonly string[] {
+function selectionFields(input: ExportInput, model: CompiledModel | undefined): readonly string[] {
   const paths = new Set<string>()
   const addField = (path: string) => {
     if (!['id', 'createdAt', 'updatedAt'].includes(path)) paths.add(path)
   }
-  const visit = (where: import('../content/types.js').Where | undefined): void => {
-    if (!where) return
-    for (const [path, condition] of Object.entries(where)) {
-      if (path === 'and' || path === 'or') {
-        if (Array.isArray(condition)) for (const child of condition) visit(child)
-      } else if (condition !== undefined) addField(path)
-    }
+  if (input.where) {
+    checkPredicateInput(input.where)
+    for (const [path] of predicateFields(input.where, !!model?.fields.some(field => field.name === 'not'))) addField(path)
   }
-  visit(input.where)
   for (const field of input.sort ?? []) {
     const path = field.startsWith('-') || field.startsWith('+') ? field.slice(1) : field
     addField(path)
@@ -965,7 +963,8 @@ export function createImportExportAPI(api: LocalAPI, schema: CompiledSchema, opt
     async exportFile(input) {
       const model = schema.models.find(candidate => candidate.id === input.model)
       if (!model || model.singleton || model.upload) throw new TypeError('Transfer export supports registered non-upload collections only.')
-      rejectSensitivePaths(model, [...input.fields ?? [], ...transferQueryFields(input)])
+      const filters = selectionFields(input, model)
+      rejectSensitivePaths(model, [...input.fields ?? [], ...filters])
       const stage = input.stage ?? 'draft'
       await input.authorization.assertModel({ model: model.id, ...(input.locale ? { locale: input.locale } : {}), operation: 'read' })
       const maxDocuments = Math.min(input.maxDocuments ?? 2_000, 2_000)
@@ -976,6 +975,8 @@ export function createImportExportAPI(api: LocalAPI, schema: CompiledSchema, opt
         for (const locale of locales) if (!allowed.has(locale)) throw new TypeError(`Locale "${locale}" is not registered and enabled for model "${model.id}".`)
       }
       const maxVariants = 10_000
+      if (filters.length) for (const locale of locales.length ? locales : [undefined])
+        await input.authorization.assertFields({ model: model.id, fields: filters, ...(locale ? { locale } : {}), operation: 'read' })
       const selection = { stage, ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(input.ids ? { ids: input.ids } : {}), ...(input.where ? { where: input.where } : {}), ...(input.sort ? { sort: input.sort } : {}), authorization: input.authorization }
       const documents: LocalDocument[] = []
       if (model.localization === 'none') documents.push(...await selectTransferDocuments(api, model.id, { ...selection, maxDocuments, authorization: input.authorization }))

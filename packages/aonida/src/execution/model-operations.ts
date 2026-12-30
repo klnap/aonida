@@ -59,7 +59,7 @@ import type { RichTextFeatureRegistry } from '../../../modules/content/rich-text
 import { normalizePagination, pageMetadata } from '../models/pagination.js'
 import { checkPredicateInput, predicateFields } from '../models/predicate-input.js'
 import { measurementOutput, compileSort, compileReadWhere, compileWhere, includesMissingLocale, validateFindInput } from '../../../modules/content/query.js'
-import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
+import { canQueryRecordField, matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
 import { mergePublication } from '../../../modules/content/snapshot.js'
 import { enforceControlledWrite, isBusinessActivity } from '../../../modules/content/controlled.js'
 import { diffContent } from '../../../modules/content/diff.js'
@@ -1667,6 +1667,72 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     return { search: { query: input.search, fields: administrativeFields(model, schema.models, input.context), relevance: !input.sort?.length } }
   }
 
+  async function readPredicate(model: CompiledModel, input: FindInput, connection: DatabaseOperations,
+    locale: string | undefined, manifest?: Awaited<ReturnType<typeof previewPlan>>) {
+    const auth = input.context?.authorization
+    const human = input.context?.actor?.type === 'user'
+    const targets = new Map<CompiledModel, { stage: 'draft' | 'published'; locale?: string; access?: DatabasePredicate | false;
+      preview?: NonNullable<Parameters<DatabaseOperations['findDocuments']>[0]['preview']>; previewChain?: readonly string[] }>()
+    function denied(): never {
+      throw new OperationError('RECORD_ACCESS_DENIED', 'The reference filter requires read access to every model and field.')
+    }
+    const predicate = compileReadWhere(model, input.where, input.stage, (owner, field) => {
+      if (input.allLocales) throw new OperationError('QUERY_VALIDATION_ERROR', 'Reference filters require a single locale.')
+      const target = resolveModel(field.relationTo!)
+      if (target.upload || target.singleton) denied()
+      const stage = resolveStage(target, input.stage)
+      if (manifest) previewAccess(target, schema.models, input.context)
+      if (input.context?.actor && !auth) denied()
+      if (auth && !auth.superAdmin) {
+        const resource = 'model.' + permissionSegment(target.id)
+        const has = (grant: string) => auth.permissions.includes(grant)
+        if (!has('documents:read') || !has(resource + ':read') ||
+          auth.models && auth.models !== '*' && !auth.models.includes(target.id) ||
+          human && stage === 'published' && (!has('publication:publish') || !has(resource + ':publish')) ||
+          !human && !auth.unrestrictedSecretFields && stage === 'draft' && !has('content:draft')) denied()
+        if (!auth.unrestrictedSecretFields && !canQueryRecordField(owner, field.path, auth.permissions, true)) denied()
+      }
+      const visibility = targets.get(target) ?? { stage }
+      targets.set(target, visibility)
+      return { model: target, visibility }
+    })
+    // A grant to traverse an edge does not grant comparison of raw IDs on hidden targets.
+    if (predicate && auth && !auth.superAdmin && !auth.unrestrictedSecretFields) {
+      const checkFields = (owner: CompiledModel, node: DatabasePredicate, nested: boolean) => {
+        if (node.kind === 'reference') return checkFields(resolveModel(node.target), node.predicates[0], true)
+        if ('predicates' in node) {
+          for (const child of node.predicates) checkFields(owner, child, nested)
+          return
+        }
+        const path = node.path.join('.')
+        if (fieldAtPath(owner.fields, path)?.type === 'relationship') denied()
+        if (!nested || ['id', 'createdAt', 'updatedAt'].includes(path)) return
+        if (!canQueryRecordField(owner, path, auth.permissions, false, human ? schema.models : undefined)) denied()
+      }
+      checkFields(model, predicate, false)
+    }
+    // Resolve each distinct target once, before SQL or cursor binding, even under NOT.
+    for (const [target, visibility] of targets) {
+      const code = target.localization === 'none' ? undefined : await resolveLocale(target, locale, connection)
+      if (auth?.locales && auth.locales !== '*' && (!code || !auth.locales.includes(code))) denied()
+      if (code) visibility.locale = code
+      if (manifest) {
+        visibility.preview = manifest.byModel.get(target.id) ?? []
+        visibility.previewChain = manifest.chain(target, code)
+      }
+      const access = resolveRecordAccessRule(target.access?.read, recordAccessContext({ operation: 'read', model: target.id,
+        context: input.context, locale: code, stage: visibility.stage }))
+      if (access === false) visibility.access = false
+      else if (access !== true) {
+        checkPredicateInput(access)
+        const compiled = compileWhere(target, access, visibility.stage)
+        if (!compiled) denied()
+        visibility.access = compiled
+      }
+    }
+    return predicate
+  }
+
   async function findInSnapshot(model: CompiledModel, input: FindInput, connection: DatabaseOperations,
     manifest?: Awaited<ReturnType<typeof previewPlan>>, budget = { remaining: 300 }): Promise<FindResult> {
     if (input.perspective !== undefined && !manifest) {
@@ -1676,9 +1742,9 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const locale = await resolveLocale(model, input.locale, connection)
     const plan = normalizePagination(input.pagination, contentOptions?.pagination)
     const { limit, offset } = plan
+    const callerWhere = await readPredicate(model, input, connection, locale, manifest)
     const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale, stage: input.stage }))
     if (access === false) return { results: [], pagination: pageMetadata(plan, 0, { total: 0, prev: false, next: false }) }
-    const callerWhere = compileReadWhere(model, input.where, input.stage)
     const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, input.stage)
     const where = combinePredicates(callerWhere, accessWhere)
     const sort = compileSort(model, input.sort)
@@ -1788,12 +1854,12 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const manifest = input.perspective === undefined ? undefined : await previewPlan(connection, schema.models, input, model)
     if (manifest) input = { ...input, stage: 'published' }
     const locale = await resolveLocale(model, input.locale, connection)
+    const callerWhere = await readPredicate(model, input, connection, locale, manifest)
     const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale, stage: input.stage }))
     if (access === false) {
       if (measure?.dimension) return []
       return !measure || measure.aggregate === 'count' || measure.aggregate === 'countDistinct' ? 0 : null
     }
-    const callerWhere = compileReadWhere(model, input.where, input.stage)
     const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, input.stage)
     const where = combinePredicates(callerWhere, accessWhere)
     const stage = resolveStage(model, input.stage)
@@ -1929,7 +1995,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
   async function coveragePlan(model: CompiledModel, where: ReturnType<typeof compileWhere>, connection: DatabaseOperations) {
     const requested = new Map<string, NonNullable<ReturnType<typeof coverageCondition>>>()
     function inspect(node: typeof where) {
-      if (!node) return
+      if (!node || node.kind === 'reference') return
       if ('predicates' in node) return node.predicates.forEach(inspect)
       if (node.path[0] !== '$translation' || typeof node.value !== 'string') return
       const condition = coverageCondition(node.value)
