@@ -1,8 +1,7 @@
 import type { Tag, TagCommand, TagResponse, TagResult } from '../contracts/dashboard/tags.js'
 
 type Options = { readonly actor?: unknown }
-type Input<A extends TagCommand['action']> = Omit<Extract<TagCommand,
-  { action: A extends 'assign' | 'remove' ? 'assign' | 'remove' : A }>, 'action'>
+type Input<A extends TagCommand['action']> = Omit<Extract<TagCommand, { action: A }>, 'action'>
 type Dispatch = <const C extends TagCommand>(command: C, options?: Options) => Promise<TagResponse<C>>
 
 export interface Tags {
@@ -15,6 +14,7 @@ export interface Tags {
   delete(input: Input<'delete'>, options?: Options): Promise<TagResult>
   assigned(input: Input<'assigned'>, options?: Options): Promise<TagResult>
   assign(input: Input<'assign'>, options?: Options): Promise<TagResult>
+  undo(input: Input<'undo'>, options?: Options): Promise<TagResult>
   remove(input: Input<'remove'>, options?: Options): Promise<TagResult>
   replace(input: Input<'replace'>, options?: Options): Promise<TagResult>
 }
@@ -32,6 +32,7 @@ export function tagFacade(dispatch: Dispatch): Tags {
     delete: (input, options) => dispatch({ ...input, action: 'delete' }, options),
     assigned: (input, options) => dispatch({ ...input, action: 'assigned' }, options),
     assign: (input, options) => dispatch({ ...input, action: 'assign' }, options),
+    undo: (input, options) => dispatch({ ...input, action: 'undo' }, options),
     remove: (input, options) => dispatch({ ...input, action: 'remove' }, options),
     replace: (input, options) => dispatch({ ...input, action: 'replace' }, options),
   })

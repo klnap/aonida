@@ -296,10 +296,33 @@ test('Playground preserves hierarchy order and limits traversal independently fr
 test('sort fields cannot repeat in opposite directions at either query level', () => {
   for (const patch of [
     { sort: ['slug', '-slug'] },
+    { sort: ['slug:nulls-first', '-slug:nulls-last'] },
+    { sort: 'slug:nulls-first:nulls-last' },
+    { sort: 'slug:nulls-other' },
     { select: { reviewers: { name: true, $sort: ['-name', 'name'] } } },
   ]) {
     const query = { model: 'news', ...patch }
     expect(() => createContentQueryPlan(schema, query)).toThrow(ContentError)
     expect.soft(() => validateQuery(query, visible)).toThrow('badSort')
+  }
+})
+
+test('Playground accepts null ordering suffixes in either sort direction', () => {
+  const articles = { version: 1, models: [model('articles', [text('title')])] }
+  const exposed = publicQuerySchema(articles, true, { locales: ['en'] })
+
+  for (const [sort, direction, nulls] of [
+    ['title:nulls-first', 'asc', 'first'],
+    ['title:nulls-last', 'asc', 'last'],
+    ['-title:nulls-first', 'desc', 'first'],
+    ['-title:nulls-last', 'desc', 'last'],
+  ]) {
+    const query = { model: 'articles', sort }
+    expect(createContentQueryPlan(articles, query).queries[0]?.sort[0]).toMatchObject({
+      path: ['title'],
+      direction,
+      nulls,
+    })
+    expect(() => validateQuery(query, exposed)).not.toThrow()
   }
 })

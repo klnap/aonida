@@ -178,26 +178,31 @@ const credential = {
   name: 'Reader', expiresInDays: 1, permissions: ['documents:read'], models: '*', locales: '*', fieldGrants: [],
 } as const
 const publishable = {
-  ...credential, kind: 'publishable', permissions: ['content:read'], fieldGrants: undefined,
+  name: 'Reader', expiresInDays: 1, models: '*', locales: '*', kind: 'publishable', permissions: ['content:read'],
   contentGrants: [{ model: 'post', locales: '*', operations: ['count'], fields: [] }],
 } as const
 
 test('invalid credential contracts stop before capacity lookup and provider issuance', async () => {
   const auth = createAuthentication(options)
   try {
+    const { fieldGrants: _fields, ...missingFields } = credential
+    const { contentGrants: _content, ...missingContent } = publishable
+    for (const incomplete of [missingFields, missingContent]) {
+      await expect(auth.createCredential('owner', incomplete)).rejects.toMatchObject({ name: 'RangeError' })
+    }
     for (const change of [
       { name: '  ' }, { name: 'x'.repeat(33) },
       ...[0, -1, 1.5, 366, NaN].map(expiresInDays => ({ expiresInDays })),
       ...[[], ['documents:read', 'unknown:read'], ['documents:read', 'documents:read'], ['content:draft']].map(permissions => ({ permissions })),
       { models: [] }, { locales: [] }, { models: Array(101).fill('post') }, { locales: Array(101).fill('en') },
-      { fieldGrants: undefined }, { contentGrants: [] },
+      { contentGrants: [] },
     ]) {
       await expect(auth.createCredential('owner', { ...credential, ...change })).rejects.toMatchObject({
         name: 'RangeError', message: expect.stringMatching(/\S/),
       })
     }
     for (const change of [
-      { fieldGrants: [] }, { contentGrants: [] }, { contentGrants: undefined },
+      { fieldGrants: [] }, { contentGrants: [] },
       { permissions: ['redirects:resolve'] }, { permissions: ['content:read', 'documents:read'] },
     ]) {
       await expect(auth.createCredential('owner', { ...publishable, ...change })).rejects.toMatchObject({
