@@ -93,6 +93,10 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
   return {
     ...(media ? { media: media.operations } : {}),
     leases: fieldLeases(executor),
+    async lockDraftKey(key) {
+      const result = await executor.execute(sql`SELECT pg_try_advisory_xact_lock(hashtextextended(${`content-draft-key/${key}`}, 0)) AS acquired`)
+      if (!firstRow(result)?.acquired) throw new OperationError('UNIQUE_CONFLICT', 'Another edit is reserving this value. Review the current document and retry.')
+    },
     integrity: {
       async lockModelReferences(model, exclusive) {
         const key = `tbd-content-reference-index/${model}`
@@ -1124,7 +1128,7 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
         ORDER BY array_position(${textArray(chain)}, candidate.locale) LIMIT 1
       ) AS l ON TRUE`
     : sql` FROM ${parents} AS p ${join} ${translations} AS l ON l.parent_id = p.id AND l.locale = ${locale}`
-  const predicates: SQL[] = [activeContent(input.model, sql`p.id`)]
+  const predicates: SQL[] = input.includeTrash ? [] : [activeContent(input.model, sql`p.id`)]
   const statuses = (field: '$translation' | '$publication', value: unknown) => statusPredicate(source, input, field, value)
   if (input.tags) predicates.push(tagPredicate(input.tags, input.model, sql`p.id`))
   if (input.where) predicates.push(predicateSql(input.where, model, statuses))
