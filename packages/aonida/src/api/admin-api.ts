@@ -2849,7 +2849,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           const path = allowed.get(row.key)
           if (!path) return []
           if (!row.fence) participants.set(participant.id, participant)
-          return [{ ...row, path, mine: Boolean(row.fence) }]
+          const mine = Boolean(row.fence)
+          const sameAccount = participant.id === 'user:' + editor.userId
+          return [{ ...row, path, mine,
+            ...(!mine ? { holder: { sameAccount, ...(!sameAccount ? { name: participant.name } : {}) } } : {}) }]
         })
         return { version, leases, participants: [...participants.values()], now: new Date().toISOString() }
       })

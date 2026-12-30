@@ -201,9 +201,9 @@ export function browserSessions({ options, methods, pool, secret, lifetime, pass
       if (current?.status !== 'active') return
       const identifier = challengeId(current.id, reset)
       await client.query('DELETE FROM public.verification WHERE identifier = $1', [identifier])
-      const issued = await client.query<{ expiresAt: Date }>(`INSERT INTO public.verification (id, identifier, value, "expiresAt")
+      const issued = await client.query<{ expiresAt: Date | string }>(`INSERT INTO public.verification (id, identifier, value, "expiresAt")
         VALUES ($1,$2,$3,clock_timestamp() + $4 * interval '1 second') RETURNING "expiresAt"`, [id, identifier, '0:' + proof, reset ? 3600 : 300])
-      return { ...current, expiresAt: issued.rows[0]!.expiresAt.toISOString() }
+      return { ...current, expiresAt: new Date(issued.rows[0]!.expiresAt).toISOString() }
     })
     if (!user) return response
     try {

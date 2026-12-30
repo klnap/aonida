@@ -43,7 +43,7 @@ const commands = [
   'docs search <term>  Search installed guidance.',
   'docs route "<task>" [paths...] [--expand=id]  Route application work offline.',
   'examples search <term>  Search public examples.',
-  'app:info            Inspect configured models, modules, and provider capabilities.',
+  'app:info            Inspect declarations and providers. Use --only modules --json for registration.',
   'model:create <name> [--apply revision]  Preview or create a model.',
   'module:create <name> [--move model] [--apply revision]  Preview or create a module.',
   'seed [--list] | seed <name> --plan [--seed integer]  List or preview local fixture scenarios without writing.',
@@ -225,6 +225,7 @@ async function run(): Promise<number> {
   if (maintenance ? !argument || (command === 'encryption:convert' ?
       !extra[0] || !['protect','disclose'].includes(extra[1] ?? '') || extra.length > 3 || extra.length === 3 && extra[2] !== '--apply' :
       extra.length > 0 && (command !== 'encryption:rotate' || extra.length !== 1 || extra[0] !== '--apply')) :
+      command === 'app:info' ? args.length > 1 && (!jsonOutput || argument !== '--only' || extra.length !== 1 || extra[0] !== 'modules') :
       command === 'models:inspect' ? !argument || !fieldPath && (extra.length > 1 || extra.length === 1 && !['--storage','--encryption','--indexes','--relationships','--database'].includes(extra[0]!)) :
       command === 'migration:review' ? argument?.startsWith('-') || extra.length > 1 || extra.length === 1 && extra[0] !== '--database' :
       command === 'migration:adopt' ? !argument || extra.length > 1 || extra.length === 1 && !['--dry-run','--baseline'].includes(extra[0]!) :
@@ -425,6 +426,15 @@ async function run(): Promise<number> {
   }
   if (command === 'app:info') {
     const schema = compileAppSchema(config)
+    const modules = activeModules.map(module => module.name).sort()
+    if (argument === '--only') {
+      const snapshot = { version: await installedVersion(), formatVersion: 1, kind: 'module-registration', modules }
+      // Include the line terminator in the offline reader's byte budget. Never truncate names.
+      if (Buffer.byteLength(JSON.stringify(snapshot)) + 1 > 1024 * 1024)
+        throw commandFailure('Module registration exceeds the 1 MiB snapshot limit.')
+      present(snapshot, 'Module registration')
+      return 0
+    }
     const email = config.providers?.email
     const emailAdapter = email ? ('send' in email ? email : email.adapter) : undefined
     const storageProviders = storageInventory(config.providers?.storage)
@@ -439,7 +449,7 @@ async function run(): Promise<number> {
       dependencies: activeModules.map(module => ({ name: module.name, required: module.modules?.required ?? [], optional: module.modules?.optional ?? [] })),
       checks: [...authChecks, ...moduleDependencyChecks(diagnosticModules), ...declaredStorageChecks(storageProviders)],
       owners: schema.owners?.map(entry => entry.owner) ?? [],
-      modules: activeModules.map(module => module.name).sort(),
+      modules,
       eventSchemas: activeModules.flatMap(module => (module.events ?? []).map(event => ({
         module: module.name, name: event.name, durable: event.durable === true, payload: describeParser(event.schema, 'input'),
       }))),
