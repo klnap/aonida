@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -67,7 +68,7 @@ export function verifyAudit(workflow) {
     ),
   )
   const audit = jobs.audit
-  const [base, candidate] = audit.steps.slice(-2)
+  const [group, base, candidate] = audit.steps.slice(-3)
   if (
     permissions.contents !== 'read' ||
     Object.keys(permissions).length !== 1 ||
@@ -75,6 +76,9 @@ export function verifyAudit(workflow) {
     audit.if ||
     audit['continue-on-error'] ||
     audit.steps.some((step) => step['continue-on-error']) ||
+    group?.if !== "github.event_name == 'merge_group'" ||
+    group.env?.BASE_SHA !== '${{ github.event.merge_group.base_sha }}' ||
+    group.run !== base.run ||
     base.if !== "github.event_name == 'pull_request'" ||
     base.env?.BASE_SHA !== '${{ github.event.pull_request.base.sha }}' ||
     base.run?.trim() !==
@@ -109,6 +113,7 @@ export function verifyJobs(id, sha, event, execute = execFileSync, allowSkip = f
     'integration',
     'quality',
     'consumers',
+    'browser',
     ...[1, 2, 3, 4].map((n) => 'postgres (' + n + ')'),
   ]
   for (const name of required) {
@@ -156,27 +161,9 @@ if (import.meta.main) {
     'gh', ['api', 'repos/klnap/aonida/commits/' + head + '/pulls'], { encoding: 'utf8' },
   )))
   git('merge-base', '--is-ancestor', base, sha)
-  const affected = git(
-    'diff',
-    '--name-only',
-    base,
-    sha,
-    '--',
-    'packages',
-    'scripts',
-    'docs/aonida',
-    'docs/third-party',
-    'skills/aonida',
-    'apps/playground',
-    '.github',
-    'tooling/maintainers',
-    '**/project.json',
-    'package.json',
-    'bun.lock',
-    'bunfig.toml',
-    'tsconfig*.json',
-    'vite.config.ts',
-    'nx.json',
-  )
+  const inputs = readFileSync(new URL('../../.github/consumer-inputs', import.meta.url), 'utf8').trim().split('\n')
+  if (!inputs[0]) throw Error('Empty consumer scope')
+  const affected = git('diff', '--name-only', base, sha, '--', '.github/consumer-inputs') ||
+    git('diff', '--no-renames', '--name-only', base, sha, '--', ...inputs)
   verifyJobs(id, sha, branch === 'main' ? 'push' : 'pull_request', execFileSync, !affected)
 }
