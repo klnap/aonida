@@ -17,12 +17,19 @@ Follow the [repository delivery standard](../AGENTS.md#delivery-standard). Inspe
 
 Follow the [Continuous Integration & Merge Management](../AGENTS.md#continuous-integration--merge-management) throughout the session. Reconcile all open PRs with the board at every pass. Give In Review and In Progress priority. Keep acting on pending PRs while other tasks proceed. Each contributor owns follow-up through verified completion or a documented blocker.
 
+Optimize for tasks merged and verified on main per hour. The integration coordinator manages capacity across all agents and subagents.
+
+- Follow explicit Project #3 priorities. Limit new work to what reviewers and CI can absorb. When the queue grows, shift capacity to fixing blockers, reviewing, merging and verifying existing work before starting more issues.
+- Before increasing concurrency, measure CPU load, available RAM, swap activity and free disk space. Check running builds, Nx processes, test services, Docker resource use and hosted CI capacity. Reduce heavy work under pressure. Keep independent reviews, triage and focused checks moving during builds and CI.
+- Assign one owner per build or test service. Reuse Nx affected results and valid cache entries for matching inputs. Share isolated test infrastructure only when fixtures cannot interfere. Avoid duplicate Nx runs, builds and services.
+- When work finishes, stop owned services and remove disposable files after their last consumer exits. Follow the [integration cleanup checks](#private-integration) before removing completed worktrees.
+
 ## Private integration
 
-The session lead owns integration or delegates it to one coordinator. Keep implementation parallel in isolated worktrees. Use Project #3 and GitHub directly. Measure progress by accepted issues in Done.
+Assign a dedicated integration subagent per session when available. Otherwise the session lead coordinates integration. Keep monitoring while implementation runs in isolated worktrees. Merge eligible green PRs before starting new work. Use Project #3 and GitHub directly. Measure progress by accepted issues in Done.
 
 1. Run `gh pr list --state open --limit 1000`. Match every open PR and In Review item to its issue. Inspect `gh pr view NUMBER`, unresolved threads, checks, assignments and blockers. Resume partial work. Resolve feedback before integration.
-2. Select the complete change that unblocks the most work, then the closest to completion. With strict freshness, refresh only the next merge candidate. Reassess the rest after each merge. Never refresh the entire queue just because main advanced.
+2. Respect dependencies and Project #3 priorities, then take the oldest eligible PR first. With strict freshness, refresh only the next merge candidate. Reassess the rest immediately after each merge. Never refresh the entire queue just because main advanced.
 3. For **Required to update**, run `gh pr update-branch NUMBER` or use the GitHub update-branch API with the expected head SHA. Resolve conflicts in the issue worktree against current origin/main. Inspect the resulting diff, repeat affected checks and independent review, push fixes, and confirm GitHub Actions started on the new SHA.
 4. Monitor `gh pr checks NUMBER` and inspect `gh run view RUN_ID --log-failed`. Fix causes on the same branch and verify the replacement run. Rerun only confirmed transient failures. While waiting, review other diffs, investigate failures and verify merged work.
 5. For a reviewed current head with only enforced checks pending, use `gh pr merge NUMBER --auto --squash --match-head-commit SHA`. Otherwise squash the verified ready head with the same SHA guard. Recheck the actual result and resume immediately if the head changes or auto-merge stops.

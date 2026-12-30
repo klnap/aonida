@@ -8,7 +8,7 @@ Follow [continuous improvement](docs/maintenance.md#continuous-improvement). Fix
 
 ### Continuous Integration & Merge Management
 
-Assign one [integration coordinator](docs/maintenance.md#private-integration) per active session. Others implement in parallel. At session start and end, after each merge, subagent completion or CI result, before new batches and every five minutes when feasible, fetch origin and reconcile all PRs, reviews, worktrees, GitHub Actions and Project #3.
+Assign one [integration coordinator](docs/maintenance.md#private-integration). [Check capacity](docs/maintenance.md#parallel-development). At session start and end, immediately after each merge, subagent completion or CI result, before new batches and at least every two minutes, fetch origin and reconcile PRs, reviews, worktrees, GitHub Actions and Project #3.
 
 Prioritize dependency unlocks and complete PRs. Handle Required to update one candidate at a time. Refresh against main, resolve conflicts and reviews, retest, monitor and fix failures. Merge promptly after independent review and required gates. Use native auto-merge for reviewed heads awaiting only enforced checks. Assess Merge Queue support.
 
