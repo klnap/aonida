@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { candidate, pack, previous } from './artifacts.mjs'
 import { prepareConsumer, replaceFramework } from './consumer.mjs'
+import { cli } from './review.mjs'
 
 test('the external catalog carries its public entry point and owned migration together', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'aonida-upgrade-catalog-'))
@@ -45,8 +46,13 @@ console.log(JSON.stringify({ revision: '${revision}' }))
     a.packages.push(zod)
     b.packages.push(zod)
     const prepared = await prepareConsumer(directory, a, url)
+    const originalLock = await readFile(join(prepared.consumer, 'bun.lock'))
+    const revision = () => cli(prepared.consumer, url, ['config:validate', '--json']).revision
+    expect(revision()).toBe(previous)
     await expect(replaceFramework(prepared, { ...a, revision: candidate }, url)).rejects.toThrow('different framework contents')
     const upgraded = await replaceFramework(prepared, b, url)
+    expect(revision()).toBe(candidate)
+    expect(await readFile(prepared.originalLock)).toEqual(originalLock)
     expect(upgraded.installed.at(-1)).toEqual(prepared.installed.installed.at(-1))
     expect(await readFile(join(prepared.consumer, 'node_modules/aonida/cli.js'), 'utf8')).toContain(candidate)
   } finally {

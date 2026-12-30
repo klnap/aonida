@@ -17,7 +17,9 @@ export async function prepareConsumer(directory, artifacts, databaseUrl) {
   await cp(join(directory, previous, 'migrations'), join(consumer, 'migrations'), { recursive: true })
   const installed = await install(consumer, artifacts, catalog)
   cli(consumer, databaseUrl, ['config:validate', '--json'])
-  return { consumer, catalog, installed }
+  const originalLock = join(directory, 'previous.bun.lock')
+  await copyFile(join(consumer, 'bun.lock'), originalLock)
+  return { consumer, catalog, installed, originalLock }
 }
 
 export async function replaceFramework({ consumer, catalog, installed }, artifacts, databaseUrl) {
