@@ -1,11 +1,11 @@
 import { describe, expect, test, vi } from 'vite-plus/test'
 import type { CompiledField, CompiledModel, CompiledSchema } from 'aonida/models/schema'
 import { createContentQueryPlan, isDraftResourceGranted } from './plan.js'
-import { ContentError } from './types.js'
+import { ContentError, type ContentFieldAccess } from './types.js'
 
 const text = (
   name: string,
-  access: { public: boolean; filter?: readonly string[]; sort?: boolean },
+  access: ContentFieldAccess,
 ): CompiledField => ({
   name,
   path: name,
@@ -20,6 +20,8 @@ const text = (
 
 const author: CompiledModel = {
   id: 'authors',
+  idPrefix: 'aut',
+  lifecycle: { drafts: { autosave: false }, revisions: false },
   singleton: false,
   publishing: true,
   contentPublic: true,
@@ -41,6 +43,8 @@ const relation = (name: string, many: boolean): CompiledField => ({
 })
 const article: CompiledModel = {
   id: 'articles',
+  idPrefix: 'art',
+  lifecycle: { drafts: { autosave: false }, revisions: false },
   singleton: false,
   publishing: true,
   contentPublic: true,

@@ -99,6 +99,7 @@ test('native Redirects uses the registered owner in and outside transactions and
         await preparePostgresSearch({ url, schema })
         expect(await backfillPostgresSearch({ url, schema })).toMatchObject({ rows: 1 })
         expect(await sql`SELECT normalized FROM public.aonida_search_entries WHERE field='title'`).toEqual([{ normalized: 'first' }])
+        if (story.version === undefined) throw new Error('Missing post version')
         await app.api.update({ model: post.name, id: story.id, expectedVersion: story.version, data: { title: 'Second' } })
         expect(await sql`SELECT normalized FROM public.aonida_search_entries WHERE field='title'`).toEqual([{ normalized: 'second' }])
         expect((await migrateOwner({ url, owner: 'module:editorial', folder: join(folder, 'owners/editorial') })).applied).toEqual([])
