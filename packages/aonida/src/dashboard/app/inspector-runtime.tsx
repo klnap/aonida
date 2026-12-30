@@ -56,7 +56,9 @@ export function DashboardInspectorRuntime({ resources, jobsScope, registrations 
     let disposed = false
     let queued = false
     setQueries(queryLifecycle(queryClient))
-    const unsubscribe = queryClient.getQueryCache().subscribe(() => {
+    const unsubscribe = queryClient.getQueryCache().subscribe(event => {
+      // Rendering RecentJobs updates observer options without changing lifecycle counts.
+      if (event?.type === 'observerOptionsUpdated') return
       // Query observers can report changes while the editor is rendering.
       if (queued) return
       queued = true
