@@ -115,6 +115,8 @@ test('dev surfaces a sanitized registration failure before startup and clears it
     })
     expect(failed).not.toHaveProperty('activeRevision')
 
+    // One save can emit several file events before validation starts.
+    writeFileSync(join(cwd, 'settings.ts'), 'export const enabled = true\n')
     writeFileSync(config, `export default { modules: '${sentinel}' }\n`)
     const cliResult = spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'config:validate', '--json'], {
       cwd, encoding: 'utf8',
@@ -128,8 +130,9 @@ test('dev surfaces a sanitized registration failure before startup and clears it
     expect(cliResult.stdout).not.toContain(sentinel)
 
     const rejectedRegistration = await waitForStatus(
-      (value) => value.revision === 2 && value.code === cliDiagnostic.diagnostic.code,
+      (value) => value.code === cliDiagnostic.diagnostic.code,
     )
+    expect(rejectedRegistration.revision).toBe(2)
     expect(JSON.stringify(rejectedRegistration)).not.toContain(sentinel)
     const failedStatus = await developmentStatus(cwd)
     expect(failedStatus).toMatchObject({

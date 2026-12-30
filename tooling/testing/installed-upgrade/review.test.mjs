@@ -21,6 +21,17 @@ test('migration history digests are stable and change when a saved migration cha
   }
 })
 
+test('malformed database URLs never appear in the error or its properties', () => {
+  expect.assertions(3)
+  try {
+    databaseDigest('/tmp/consumer', 'postgres://user:secret@localhost:bad-port/db')
+  } catch (error) {
+    expect(error.message).toBe('Expected a disposable local PostgreSQL database')
+    expect(error).not.toHaveProperty('input')
+    expect(error).not.toHaveProperty('cause')
+  }
+})
+
 test('database digest rejects non-local or non-disposable database URLs before running pg_dump', () => {
   for (const url of [
     'https://127.0.0.1/aonida_test_0123456789abcdef0123456789abcdef',
