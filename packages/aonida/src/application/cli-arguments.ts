@@ -76,7 +76,7 @@ export function checkCommandArguments(
     }
     case 'migration:adopt': {
       const mode = second
-      if (!first || first.startsWith('-') || rest.length || (mode !== undefined && mode !== '--dry-run' && mode !== '--baseline')) issue = invalid()
+      if (!first || !/^[a-zA-Z0-9_-]+$/.test(first) || first.startsWith('-') || rest.length || (mode !== undefined && mode !== '--dry-run' && mode !== '--baseline')) issue = invalid()
       const apply = mode === undefined
       effects = {
         applicationConfig: 'loads', localWrites: apply ? ['migration state'] : [],
@@ -94,6 +94,7 @@ export function checkCommandArguments(
     valid: !issue,
     issues: issue ? [issue] : [],
     effects: issue ? noEffects : effects,
+    applicationCodeEffects: issue || effects.applicationConfig !== 'none' ? 'unknown' : 'none',
     executed: false as const,
   }
 }

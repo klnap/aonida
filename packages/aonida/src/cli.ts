@@ -127,12 +127,13 @@ async function run(): Promise<number> {
       (argument !== undefined && (argument === 'describe' ? extra.length !== 1 : argument === 'check' ? extra.length < 1 : true))) {
       throw commandFailure('Expected commands [describe <command>|check <command> ...] --json.')
     }
+    const identity = { schemaVersion: 1, namespace: 'framework', packageVersion: await installedVersion() }
     if (argument === 'check') {
       const requested = extra[0]!
       const target = aliases.get(requested) ?? requested
       if (!commandNames.includes(target)) throw commandFailure('Unknown framework command.')
       const report = checkCommandArguments(requested, extra.slice(1), aliases)
-      console.log(JSON.stringify({ schemaVersion: 1, namespace: 'framework', ...report }))
+      console.log(JSON.stringify({ ...identity, ...report }))
       return report.valid ? 0 : 2
     }
     const requested = extra[0]
@@ -147,7 +148,7 @@ async function run(): Promise<number> {
         ...(target === undefined ? {} : { help: commands.filter(line => line.startsWith(name + ' ')) }),
       }))
     if (!entries.length) throw commandFailure('Unknown framework command.')
-    console.log(JSON.stringify({ schemaVersion: 1, namespace: 'framework', commands: entries }))
+    console.log(JSON.stringify({ ...identity, commands: entries }))
     return 0
   }
   if (offlineCommands.includes(command)) {

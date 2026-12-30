@@ -280,7 +280,8 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     const index = invoke('commands', '--json')
     expect(index.status).toBe(0)
     const report = JSON.parse(index.stdout)
-    expect(report).toMatchObject({ schemaVersion: 1, namespace: 'framework' })
+    const manifest = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8'))
+    expect(report).toMatchObject({ schemaVersion: 1, namespace: 'framework', packageVersion: manifest.version })
     const names = report.commands.flatMap((entry: { name: string, aliases: string[] }) => [entry.name, ...entry.aliases])
     const help = invoke('--help').stdout.split('\n\n')[2]!
     expect(new Set(names.filter((name: string) => !name.includes(' ')))).toEqual(new Set(help.split('\n').map(line => line.split(' ')[0])))
@@ -310,6 +311,8 @@ test('argument checks describe representative variants without importing or exec
   }
   try {
     writeFileSync(join(cwd, 'app.config.ts'), 'throw new Error("must not import app config")')
+    const manifest = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8'))
+    expect(check('app:info').report).toMatchObject({ packageVersion: manifest.version, applicationCodeEffects: 'unknown' })
     expect(check('models:list')).toMatchObject({ status: 0, report: { command: 'models', valid: true, executed: false } })
     expect(check('docs', 'search', 'no-match')).toMatchObject({ status: 0, report: { valid: true, executed: false } })
     expect(check('docs', 'search')).toMatchObject({ status: 2, report: { valid: false, executed: false } })
@@ -332,6 +335,8 @@ test('argument checks describe representative variants without importing or exec
     expect(check('migration:review', '--database')).toMatchObject({ status: 2, report: { valid: false } })
     expect(check('migration:adopt', 'catalog')).toMatchObject({ status: 0, report: { effects: { database: 'reads-writes', classification: 'write' } } })
     expect(check('migration:adopt', 'catalog', '--dry-run')).toMatchObject({ status: 0, report: { effects: { database: 'reads', localWrites: [] } } })
+    expect(check('migration:adopt', 'catalog', '--baseline')).toMatchObject({ status: 0, report: { effects: { database: 'reads', localWrites: [] } } })
+    expect(check('migration:adopt', '../private')).toMatchObject({ status: 2, report: { valid: false, executed: false } })
     expect(check('migration:adopt', 'catalog', '--dry-run', '--baseline')).toMatchObject({ status: 2, report: { valid: false } })
     expect(readdirSync(cwd)).toEqual(['app.config.ts'])
   } finally { rmSync(cwd, { force: true, recursive: true }) }
