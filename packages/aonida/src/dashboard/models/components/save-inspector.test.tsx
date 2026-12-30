@@ -83,6 +83,42 @@ test('field rule traces are opt-in and released when the Inspector closes', asyn
   }
 })
 
+test('a hidden field does not report a skipped read-only rule as editable', async () => {
+  const element = document.createElement('div')
+  const root = createRoot(element)
+  const trace = ruleObservations()
+  const unsubscribe = trace.subscribe(() => {})
+  let reveal!: () => void
+  function Editor() {
+    const form = useForm({ defaultValues: { enabled: false, locked: true, title: 'Private draft' } })
+    reveal = () => form.setValue('enabled', true)
+    return <EditorRuleTrace.Provider value={trace}><FormProvider {...form}>
+      <FieldRenderer field={{
+        name: 'title', path: 'title', label: 'Title', type: 'text', dataType: 'string',
+        required: false, localized: false,
+        admin: {
+          condition: { field: 'enabled', equals: true },
+          readOnly: { field: 'locked', equals: true },
+        },
+      }} disabled={false} modelId="articles" client={{} as never} />
+    </FormProvider></EditorRuleTrace.Provider>
+  }
+  try {
+    await act(async () => root.render(<Editor />))
+    expect(element.querySelector('#field-title')).toBeNull()
+    expect(trace.snapshot().at(-1)).toMatchObject({ kind: 'readOnly', result: 'skipped:hidden' })
+    await act(async () => reveal())
+    const title = element.querySelector<HTMLInputElement>('#field-title')
+    expect(title?.disabled).toBe(true)
+    expect(title?.value).toBe('Private draft')
+    expect(trace.snapshot().at(-1)).toMatchObject({ kind: 'readOnly', result: 'read-only' })
+    expect(JSON.stringify(trace.snapshot())).not.toContain('Private draft')
+  } finally {
+    unsubscribe()
+    await act(async () => root.unmount())
+  }
+})
+
 test('editor rule inspection preserves the required control state, saved payload and write count', async () => {
   type Result = { visible: boolean; required: boolean[]; writes: number; payloads: unknown[]; invalidFields: string[] }
   async function run(inspect: boolean, title = 'Ready'): Promise<Result> {
