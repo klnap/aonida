@@ -29,9 +29,9 @@ export function compileReadWhere(model: CompiledModel, where?: Where, stage?: Fi
   return compileReadWhereInternal(model, where, stage, resolve, false)
 }
 
-function compileReadWhereInternal(model: CompiledModel, where: Where | undefined, stage: FindInput['stage'], resolve: ReferenceResolver | undefined, validateDocumentIds: boolean) {
+function compileReadWhereInternal(model: CompiledModel, where: Where | undefined, stage: FindInput['stage'], resolve: ReferenceResolver | undefined, stored: boolean) {
   checkPredicateInput(where)
-  return compileGroup(model, where, stage, model.fields.some(field => field.name === 'not') ? 'legacy' : 'read', 'where', resolve, 0, validateDocumentIds)
+  return compileGroup(model, where, stage, model.fields.some(field => field.name === 'not') ? 'legacy' : 'read', 'where', resolve, 0, stored)
 }
 
 export function validateStoredPredicate(model: CompiledModel, value: unknown, resolve?: ReferenceResolver): Where {
@@ -41,14 +41,14 @@ export function validateStoredPredicate(model: CompiledModel, value: unknown, re
   return value as Where
 }
 
-function compileGroup(model: CompiledModel, where: Where | undefined, stage: FindInput['stage'], mode: 'grant' | 'legacy' | 'read', path: string, resolve?: ReferenceResolver, depth = 0, validateDocumentIds = false): DatabasePredicate | undefined {
+function compileGroup(model: CompiledModel, where: Where | undefined, stage: FindInput['stage'], mode: 'grant' | 'legacy' | 'read', path: string, resolve?: ReferenceResolver, depth = 0, stored = false): DatabasePredicate | undefined {
   if (where === undefined) return undefined
   if (!isRecord(where)) throw queryError('where must be an object')
   const predicates: DatabasePredicate[] = []
   for (const [key, value] of Object.entries(where)) {
     if (key === 'not' && mode === 'read') {
       if (!isRecord(value)) throw queryError(`${path}.not must be an object`)
-      const child = compileGroup(model, value as Where, stage, mode, path + '.not', resolve, depth, validateDocumentIds)
+      const child = compileGroup(model, value as Where, stage, mode, path + '.not', resolve, depth, stored)
       if (!child) throw queryError(`${path}.not cannot be empty`)
       predicates.push({ kind: 'not', predicates: [child] })
       continue
@@ -58,7 +58,7 @@ function compileGroup(model: CompiledModel, where: Where | undefined, stage: Fin
       if (value.length > 128 && mode !== 'grant') throw queryError(`${path}.${key} exceeds 128 branches`)
       const nested = value.map((child, index) => {
         if (!isRecord(child)) throw queryError(`${path}.${key}[${index}] must be an object`)
-        const compiled = compileGroup(model, child as Where, stage, mode, `${path}.${key}[${index}]`, resolve, depth, validateDocumentIds)
+        const compiled = compileGroup(model, child as Where, stage, mode, `${path}.${key}[${index}]`, resolve, depth, stored)
         if (!compiled) throw queryError(`${path}.${key}[${index}] cannot be empty`)
         return compiled
       })
@@ -77,7 +77,7 @@ function compileGroup(model: CompiledModel, where: Where | undefined, stage: Fin
       predicates.push({ kind: 'condition', path: [key], localized: false, operator: 'eq', value: expected })
       continue
     }
-    const relation = resolve && findField(model.fields, key)
+    const relation = resolve || stored ? findField(model.fields, key) : undefined
     if (relation?.type === 'polymorphicRelationship') throw queryError(`Polymorphic reference filters are unsupported at ${path}.${key}`)
     if (resolve && relation?.type === 'relationship' &&
       (relation.hasMany || Object.keys(value).some(name => !operators.has(name as QueryOperator)))) {
@@ -93,14 +93,19 @@ function compileGroup(model: CompiledModel, where: Where | undefined, stage: Fin
       const innerPath = relation.hasMany ? `${location}.${quantifier}` : location
       if (!isRecord(inner)) throw queryError(`${innerPath} must be an object`)
       const target = resolve(model, relation)
+      if (stored && target.model.id !== relation.relationTo) throw queryError(`Unavailable reference target at ${location}`)
       const child = compileGroup(target.model, inner as Where, target.visibility.stage,
-        target.model.fields.some(field => field.name === 'not') ? 'legacy' : 'read', innerPath, resolve, depth + 1, validateDocumentIds)
+        target.model.fields.some(field => field.name === 'not') ? 'legacy' : 'read', innerPath, resolve, depth + 1, stored)
       if (!child) throw queryError(`${innerPath} cannot be empty`)
       predicates.push({ kind: 'reference', field: key, target: target.model.id, many: !!relation.hasMany,
         localized: !!relation.localized, quantifier, predicates: [child], visibility: target.visibility })
       continue
     }
     const field = resolveQueryableField(model, key, path)
+    if (stored && relation?.type === 'relationship') {
+      if (relation.encrypted || !relation.relationTo || !resolve || resolve(model, relation).model.id !== relation.relationTo)
+        throw queryError(`Unavailable reference target at ${path}.${key}`)
+    }
     const conditions: DatabasePredicate[] = []
     for (const [rawOperator, rawValue] of Object.entries(value)) {
       let operatorName = rawOperator
@@ -116,7 +121,7 @@ function compileGroup(model: CompiledModel, where: Where | undefined, stage: Fin
       if (!operators.has(operatorName as QueryOperator)) throw queryError(`unknown operator "${operatorName}" at ${path}.${key}`)
       const operator = operatorName as QueryOperator
       validateOperator(field, operator, operand, `${path}.${key}.${operator}`)
-      if (validateDocumentIds && field.type === 'system' && key === 'id' && ['eq', 'ne', 'in', 'notIn'].includes(operator)) {
+      if (stored && field.type === 'system' && key === 'id' && ['eq', 'ne', 'in', 'notIn'].includes(operator)) {
         const ids = Array.isArray(operand) ? operand : [operand]
         if (ids.some(id => !isDocumentId(id))) throw queryError(`${path}.${key}.${operator} must use valid document IDs`)
       }

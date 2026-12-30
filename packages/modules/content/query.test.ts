@@ -108,3 +108,26 @@ test('stored system ID predicates require valid document IDs through relations a
     .toThrow('where.authors.some.not.id.ne must use valid document IDs')
   expect(() => compileReadWhere(owner, { authors: { some: { id: { eq: 'invalid' } } } }, undefined, resolve)).not.toThrow()
 })
+
+test('stored direct references recheck target availability even under negation', () => {
+  const owner: CompiledModel = {
+    ...model, id: 'articles',
+    fields: [{ name: 'author', path: 'author', type: 'relationship', dataType: 'relationship',
+      relationTo: 'authors', localized: false, required: false, unique: false, trackChanges: true }],
+  }
+  const predicate = { not: { author: { eq: 'authors_01h455vb4pex5vsknk084sn02q' } } }
+  const available = () => ({ model, visibility: { stage: 'draft' as const } })
+  expect(validateStoredPredicate(owner, predicate, available)).toBe(predicate)
+  expect(() => validateStoredPredicate(owner, predicate)).toThrow('where.not.author')
+  expect(() => validateStoredPredicate(owner, predicate, () => { throw new Error('Target disabled') }))
+    .toThrow('Target disabled')
+  const wrongTarget = () => ({ ...available(), model: owner })
+  expect(() => validateStoredPredicate(owner, predicate, wrongTarget)).toThrow('where.not.author')
+  expect(() => validateStoredPredicate(owner, { author: { name: { eq: 'A' } } }, wrongTarget))
+    .toThrow('where.author')
+  const protectedOwner: CompiledModel = { ...owner, fields: [{ ...owner.fields[0]!, sensitive: true }] }
+  expect(() => validateStoredPredicate(protectedOwner, predicate, () => { throw new Error('Unexpected resolution') }))
+    .toThrow('Sensitive fields cannot be filtered')
+  expect(validateStoredPredicate(owner, predicate, available)).toBe(predicate)
+  expect(() => compileReadWhere(owner, predicate)).not.toThrow()
+})
