@@ -66,14 +66,20 @@ const forbiddenResponses = []
 let controlledSaveFailure = false
 let controlledConflict = false
 let rejectingBootstrap = false
+let expectedBootstrap401ConsoleErrors = 0
 page.on('pageerror', error => errors.push(error.message))
 page.on('console', message => {
-  if (rejectingBootstrap &&
-      message.text().startsWith('Failed to load resource: the server responded with a status of 401')) return
+  if (rejectingBootstrap && expectedBootstrap401ConsoleErrors > 0 &&
+      message.text().startsWith('Failed to load resource: the server responded with a status of 401')) {
+    expectedBootstrap401ConsoleErrors--
+    return
+  }
   if (message.type() === 'error' && !(controlledSaveFailure && message.text().includes('503')) && !(controlledConflict && message.text().includes('409'))) consoleErrors.push(message.text())
   if (message.type() === 'warning' && message.text().includes('Media preview extraction failed')) console.error(message.text())
 })
 page.on('response', async response => {
+  if (rejectingBootstrap && new URL(response.url()).pathname === '/api/admin/bootstrap' && response.status() === 401)
+    expectedBootstrap401ConsoleErrors++
   if (response.status() === 403) forbiddenResponses.push(`${response.request().method()} ${new URL(response.url()).pathname} ${(await response.text().catch(() => '')).slice(0, 240)}`)
   if (response.status() >= 500) {
     const body = await response.text().catch(() => '')
