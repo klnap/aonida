@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, symlinkSync, mkdtempSync, readFileSync, statSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, symlinkSync, mkdtempSync, readFileSync, renameSync, statSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -88,6 +88,20 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
       }
       writeFileSync(join(dashboard, 'en.ts'), "export default { save: 'Store' }")
       await waitForCatalog(() => readFileSync(catalog, 'utf8').includes('Store'))
+      // Editors can move the original aside before renaming a temporary file into place.
+      const english = join(dashboard, 'en.ts')
+      const temporary = english + '.tmp'
+      const backup = english + '.bak'
+      writeFileSync(temporary, "export default { save: 'Save changes' }")
+      renameSync(english, backup)
+      renameSync(temporary, english)
+      rmSync(backup)
+      await waitForCatalog(() => readFileSync(catalog, 'utf8').includes('Save changes'))
+      expect(readFileSync(manifest, 'utf8')).toContain('dashboard/i18n/en.ts')
+      expect(await connections()).toEqual(originalPool)
+      expect(JSON.parse(readFileSync(status, 'utf8'))).toMatchObject({
+        workerPid: ready.workerPid, activeRevision: 1, revision: 1,
+      })
       const polish = join(dashboard, 'pl.ts')
       writeFileSync(polish, "export default { save: 'Zapisz' }")
       await waitForCatalog(() => readFileSync(manifest, 'utf8').includes('dashboard/i18n/pl.ts'))
