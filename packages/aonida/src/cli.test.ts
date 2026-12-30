@@ -397,3 +397,35 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     expect(readdirSync(cwd)).toEqual(['app.config.ts'])
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 15000)
+
+test('argument checks describe representative variants without importing or executing an application', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-command-check-'))
+  const invoke = (...args: string[]) => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'commands', 'check', ...args, '--json'], { cwd, encoding: 'utf8' })
+  const check = (...args: string[]) => {
+    const result = invoke(...args)
+    return { status: result.status, report: JSON.parse(result.stdout) }
+  }
+  try {
+    writeFileSync(join(cwd, 'app.config.ts'), 'throw new Error("must not import app config")')
+    expect(check('models:list')).toMatchObject({ status: 0, report: { command: 'models', valid: true, executed: false } })
+    expect(check('docs', 'search', 'no-match')).toMatchObject({ status: 0, report: { valid: true, executed: false } })
+    expect(check('docs', 'search')).toMatchObject({ status: 2, report: { valid: false, executed: false } })
+    expect(check('app:info')).toMatchObject({ status: 0, report: { effects: { applicationConfig: 'loads', database: 'none' } } })
+    expect(check('agents:update', '--check')).toMatchObject({ status: 0, report: { effects: { localWrites: [], classification: 'read-only' } } })
+    expect(check('agents:update')).toMatchObject({ status: 0, report: { effects: { localWrites: ['AGENTS.md'], classification: 'write' } } })
+    expect(check('types:generate')).toMatchObject({ status: 0, report: { effects: { localWrites: [], classification: 'read-only' } } })
+    expect(check('types:generate', 'private-path.ts')).toMatchObject({ status: 0, report: { effects: { localWrites: ['destination file'], classification: 'write' } } })
+    expect(check('types:generate', 'private-path.ts', '--check')).toMatchObject({ status: 0, report: { effects: { localWrites: [], classification: 'read-only' } } })
+    expect(check('model:create', 'Article')).toMatchObject({ status: 0, report: { effects: { localWrites: [], classification: 'read-only' } } })
+    expect(check('model:create', 'Article', '--apply', 'r1')).toMatchObject({ status: 0, report: { effects: { localWrites: ['model source file'], classification: 'write' } } })
+    expect(check('model:create', 'Article', '--apply')).toMatchObject({ status: 2, report: { valid: false } })
+    expect(check('model:create', 'Article', '--apply', 'r1', '--apply', 'r2')).toMatchObject({ status: 2, report: { valid: false } })
+    expect(check('migration:review')).toMatchObject({ status: 0, report: { effects: { database: 'none' } } })
+    expect(check('migration:review', 'baseline.json', '--database')).toMatchObject({ status: 0, report: { executed: false, effects: { database: 'conditional' } } })
+    expect(check('migration:review', '--database')).toMatchObject({ status: 2, report: { valid: false } })
+    expect(check('migration:adopt', 'catalog')).toMatchObject({ status: 0, report: { effects: { database: 'reads-writes', classification: 'write' } } })
+    expect(check('migration:adopt', 'catalog', '--dry-run')).toMatchObject({ status: 0, report: { effects: { database: 'reads', localWrites: [] } } })
+    expect(check('migration:adopt', 'catalog', '--dry-run', '--baseline')).toMatchObject({ status: 2, report: { valid: false } })
+    expect(readdirSync(cwd)).toEqual(['app.config.ts'])
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 30000)

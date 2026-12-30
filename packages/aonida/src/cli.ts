@@ -12,6 +12,7 @@ import { developmentStatus, recordDevelopment } from './application/development-
 import { DevelopmentHost } from './application/development-host.js'
 import { developmentChangeRequiresWorkerRestart, invalidateDevelopmentHostAfterFacadeReload } from './application/development-watch.js'
 import { describeParser, fieldCatalog, installedVersion } from './application/cli-discovery.js'
+import { checkCommandArguments } from './application/cli-arguments.js'
 import { discoverFeatures, featureDiagnostic, registeredModuleRoots, writeFeatureManifest, writeFeatureManifestTo } from './application/feature-discovery.js'
 import { catalogDiagnostic, mergeDashboardDefaults, validateTranslationCatalogs, writeTranslationCatalogs, type DashboardDefaults } from './application/translation-catalogs.js'
 import { ConfigurationError, OperationError } from './errors.js'
@@ -36,7 +37,7 @@ const commands = [
   'start               Start the built application behind an HTTPS reverse proxy.',
   'config:validate    Validate app.config.ts without connecting to PostgreSQL.',
   'auth:reset-password <email>  Recover a credential locally using password input on stdin.',
-  'commands [describe <command>] --json  Inspect installed framework help without loading a project.',
+  'commands [describe <command>|check <command> ...] --json  Inspect installed framework help without loading a project.',
   'capabilities        List installed capabilities and examples.',
   'components list     List reusable controls.',
   'docs search <term>  Search installed guidance.',
@@ -123,8 +124,16 @@ async function run(): Promise<number> {
   if (suggestedCommand) throw commandFailure(`Unknown command. Did you mean "${suggestedCommand}"?`)
   if (command === 'commands') {
     if (!jsonOutput || argv.filter(value => value === '--json').length !== 1 ||
-      (argument !== undefined && (argument !== 'describe' || extra.length !== 1))) {
-      throw commandFailure('Expected commands [describe <command>] --json.')
+      (argument !== undefined && (argument === 'describe' ? extra.length !== 1 : argument === 'check' ? extra.length < 1 : true))) {
+      throw commandFailure('Expected commands [describe <command>|check <command> ...] --json.')
+    }
+    if (argument === 'check') {
+      const requested = extra[0]!
+      const target = aliases.get(requested) ?? requested
+      if (!commandNames.includes(target)) throw commandFailure('Unknown framework command.')
+      const report = checkCommandArguments(requested, extra.slice(1), aliases)
+      console.log(JSON.stringify({ schemaVersion: 1, namespace: 'framework', ...report }))
+      return report.valid ? 0 : 2
     }
     const requested = extra[0]
     const target = requested === undefined ? undefined : aliases.get(requested) ?? requested
