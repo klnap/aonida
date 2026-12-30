@@ -67,6 +67,19 @@ jobs:
             await sql.query('COMMIT')
             const cache = new Redis(process.env.AONIDA_CACHE_REDIS_URL, {maxRetriesPerRequest: null})
             const valkey = new Redis(process.env.AONIDA_CACHE_VALKEY_URL)
+            const subscribers = []
+            if (mode === 'control' || mode === 'restart') {
+              for (const store of [cache, valkey]) {
+                const subscriber = store.duplicate()
+                const messages = []
+                subscriber.on('message', (_, value) => messages.push(value))
+                await subscriber.subscribe('same-channel')
+                assert.equal(await store.publish('same-channel', mode), 1)
+                await subscriber.ping()
+                assert.deepEqual(messages, [mode])
+                subscribers.push({ subscriber, messages })
+              }
+            }
             const queue = new Queue('same-name', {connection: cache})
             for (const store of [cache, valkey]) assert.equal(await store.set('sentinel', mode, 'NX'), 'OK')
             await queue.add('probe', {mode}, {jobId:'same-id'})
@@ -96,6 +109,20 @@ jobs:
               if (signal === 'timeout') throw Error('intentional timeout')
             }
             await check()
+            for (const { subscriber, messages } of subscribers) {
+              await subscriber.ping()
+              assert.deepEqual(messages, [mode])
+              await subscriber.quit()
+            }
+            if (mode === 'restart') {
+              await sql.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public')
+              assert.equal((await sql.query("SELECT to_regclass('public.sentinel') AS name")).rows[0].name, null)
+              for (const store of [cache, valkey]) {
+                assert.equal(await store.flushall(), 'OK')
+                assert.equal(await store.dbsize(), 0)
+              }
+              console.log('Isolated schema reset, FLUSHALL and subscriber checks passed')
+            }
             } finally {
               await queue.close()
               await Promise.all([sql.end(), cache.quit(), valkey.quit()])
@@ -147,7 +174,7 @@ jobs:
             echo "$mode exit: $status"
             grep '^disposed ' "$RUNNER_TEMP/$mode.log" || true
             case "$mode" in
-              restart) test "$status" = 0 ;;
+              restart) test "$status" = 0; grep '^Isolated schema reset' "$RUNNER_TEMP/$mode.log" ;;
               partial|assertion|timeout) test "$status" = 1; grep -q "intentional $mode" "$RUNNER_TEMP/$mode.log" ;;
               *) test "$status" -gt 128 ;;
             esac
