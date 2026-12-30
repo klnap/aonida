@@ -71,8 +71,21 @@ test('one host shares startup, retries a failed boot and drains admitted request
       expect(first.map(call => call.status)).toEqual(['rejected', 'rejected'])
       expect([starts, stops]).toEqual([1, 1])
       await drained()
-      const [a, b] = await Promise.all([1, 2].map(() => host.withRequest(request(), app => app.services)))
+      // All three requests join the same startup before the next microtask.
+      const controller = new AbortController()
+      let cancelledWork = false
+      const cancelled = host.withRequest(new Request(request(), { signal: controller.signal }), () => {
+        cancelledWork = true
+      })
+      const peers = [1, 2].map(() => host.withRequest(request(), app => app.services))
+      controller.abort()
+      const [, a, b] = await Promise.all([
+        expect(cancelled).rejects.toMatchObject({ name: 'AbortError' }),
+        ...peers,
+      ])
+      expect(cancelledWork).toBe(false)
       expect(a).toBe(b)
+      expect([starts, stops]).toEqual([2, 1])
       const identify = (cookie: string, locale?: string) =>
         host.withRequest(new Request(authentication.baseURL, { headers: { cookie } }),
           app => app.api.execute('base.requestIdentity', {}, locale ? { locale } : {}))
