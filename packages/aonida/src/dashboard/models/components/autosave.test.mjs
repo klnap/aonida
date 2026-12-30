@@ -117,7 +117,7 @@ test('save observations isolate editors, retain the submitted baseline and relea
   expect(notifications).toBe(44)
 })
 
-test('reopening the save inspector cannot attribute a later response to a previous subscription', () => {
+test('reopening the save inspector preserves in-flight attempt timing without retaining history', () => {
   let time = 10
   const trace = saveObservations(() => time)
   const first = trace.subscribe(() => {})
@@ -133,8 +133,25 @@ test('reopening the save inspector cannot attribute a later response to a previo
   time += 1000
   const close = trace.subscribe(() => {})
   trace.record('acknowledged', 8)
-  expect(trace.snapshot()).toEqual([{ phase: 'acknowledged', attempt: 0, baseline: 8, elapsed: 0 }])
+  expect(trace.snapshot()).toEqual([{ phase: 'acknowledged', attempt: 2, baseline: 7, elapsed: 1000 }])
   trace.record('sending', 8)
-  expect(trace.snapshot().at(-1)).toEqual({ phase: 'sending', attempt: 1, baseline: 8, elapsed: 0 })
+  expect(trace.snapshot().at(-1)).toEqual({ phase: 'sending', attempt: 3, baseline: 8, elapsed: 0 })
   close()
+})
+
+test('a completed attempt cannot lend its baseline to later observations', () => {
+  let time = 10
+  const trace = saveObservations(() => time)
+  const first = trace.subscribe(() => {})
+  trace.record('sending', 4)
+  first()
+  time += 12
+  trace.record('acknowledged', 4)
+
+  const second = trace.subscribe(() => {})
+  trace.record('pending', 9)
+  expect(trace.snapshot()).toEqual([{ phase: 'pending', attempt: 1, baseline: 9, elapsed: 0 }])
+  trace.record('sending', 9)
+  expect(trace.snapshot().at(-1)).toEqual({ phase: 'sending', attempt: 2, baseline: 9, elapsed: 0 })
+  second()
 })
