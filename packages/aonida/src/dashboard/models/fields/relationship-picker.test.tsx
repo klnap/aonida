@@ -6,7 +6,7 @@ import { expect, test, vi } from 'vite-plus/test'
 import { RelationshipPicker } from './relationship-picker.js'
 
 const fixtures = vi.hoisted(() => ({
-  client: { listDocuments: vi.fn() },
+  client: { listDocuments: vi.fn(), resolveSearchReferences: vi.fn() },
   bootstrap: { accessScope: 'first', locales: ['en'], defaultLocale: 'en', models: [{ id: 'authors', label: 'Author', titleField: 'name', fields: [], searchable: true }] },
 }))
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -66,11 +66,16 @@ test('relationship search isolates late results and cached options across access
     await new Promise(resolve => setTimeout(resolve, 25))
     expect(element.textContent).toContain('New result')
     expect(element.textContent).not.toContain('Stale result')
+    fixtures.client.resolveSearchReferences.mockResolvedValue({ references: [] })
+    await act(async () => element.querySelector<HTMLElement>('[role="radio"]')!.click())
+    expect(value).toBe('author-new')
     fixtures.bootstrap.accessScope = 'second'
     await act(async () => render())
     expect(fixtures.client.listDocuments).toHaveBeenCalledTimes(4)
     expect(element.textContent).not.toContain('New result')
     await act(async () => { third.resolve({ results: [], pagination: false }); await third.promise })
+    await expect.poll(() => queryClient.isFetching()).toBe(0)
+    await expect.poll(() => element.textContent).toContain('editor.relationships.targetUnavailable')
     await expect.poll(() => element.textContent).not.toContain('New result')
   } finally {
     await act(async () => root.unmount())

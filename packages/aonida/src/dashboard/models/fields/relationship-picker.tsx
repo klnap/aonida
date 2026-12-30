@@ -154,7 +154,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
     const timer = setTimeout(() => setSettled(query.search), 220)
     return () => clearTimeout(timer)
   }, [query.search])
-  const [pickedLabels, setPickedLabels] = useState<Record<string, string>>({})
+  const [pickedLabels, setPickedLabels] = useState<{ scope: string; labels: Record<string, string> }>()
   const results = useQuery({
     queryKey: ['dashboard', 'collection', model, 'relationship', accessScope, targetLocale, query.search, pagination, filters, stage],
     enabled: query.search === settled && canBrowse && !disabled && !gallery && Boolean(target) && target?.hierarchy !== true,
@@ -203,7 +203,10 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
     const title = (target?.titleField ? record[target.titleField] : undefined) ?? record.title ?? record.name ?? record.label
     return typeof title === 'string' && title.trim() ? title : record.id
   }
-  const rememberLabel = (record: DashboardDocument) => setPickedLabels(previous => ({ ...previous, [record.id]: name(record) }))
+  const rememberLabel = (record: DashboardDocument) => setPickedLabels(previous => ({
+    scope: scopeKey,
+    labels: { ...(previous?.scope === scopeKey && previous.labels), [record.id]: name(record) },
+  }))
   const currentIds = () => {
     const current = getCurrent ? getCurrent() : value
     return Array.isArray(current) ? current.filter((entry): entry is string => typeof entry === 'string') : []
@@ -318,8 +321,10 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
     const resolved = resolvedReferences.data?.find(reference => reference.model === model && reference.id === recordId)
     if (resolvedReferences.isError || resolved?.available === false) return t('editor.relationships.targetUnavailable')
     if (resolved?.available) return resolved.title ?? recordId
-    if (selected.includes(recordId) && resolvedReferences.isPending && !target?.upload) return t('editor.relationships.checkingReference')
-    return available ? pickedLabels[recordId] ?? node?.title ?? (match ? name(match) : recordId) : t('editor.relationships.targetUnavailable')
+    if (selected.includes(recordId) && !target?.upload) return resolvedReferences.isPending
+      ? t('editor.relationships.checkingReference') : t('editor.relationships.targetUnavailable')
+    const remembered = pickedLabels?.scope === scopeKey ? pickedLabels.labels[recordId] : undefined
+    return available ? remembered ?? node?.title ?? (match ? name(match) : recordId) : t('editor.relationships.targetUnavailable')
   }
   const present = (content: ReactNode) => renderSurface ? renderSurface(content, gallery) : content
   const rows = docs.map((record, index) => {
