@@ -1222,6 +1222,36 @@ test('asset usage redacts restricted paths and counts only authorized owners bef
   )
 }, 60000)
 
+test('a sole hidden reference blocks retirement without disclosing the owner or field', () => {
+  const gallery = Model({
+    name: 'gallery',
+    localization: 'none',
+    access: { read: { title: { eq: 'Visible' } } },
+    schema: { title: text({ required: false }), privateCover: mediaField({ required: false }) },
+  })
+  return library(async ({ host, media, options, upload }) => {
+    const asset = await upload('private-cover.png', 'Cover')
+    const owner = await host.services.api.create({
+      model: 'gallery',
+      data: { title: 'Private', privateCover: { model: asset.model, assetId: asset.id } },
+    })
+    expect(await media.usage(asset, options)).toMatchObject({
+      total: 1, docs: [{ id: owner.id, path: 'privateCover' }],
+    })
+    expect((await media.reconcile({}, options)).issues).toEqual([])
+    const restricted = host.services.media
+    expect(await restricted.usage(asset)).toMatchObject({
+      ready: true, total: 0, documents: 0, working: 0, docs: [],
+    })
+    const result = await restricted.deleteMany([asset])
+    expect(result).toEqual([{
+      ...asset, status: 'blocked', reason: 'assetReferenced',
+      errorCode: 'RELATIONSHIP_CONFLICT', errorReason: 'mediaDeleteReferences',
+    }])
+    expect(await media.stat(asset, options)).not.toBeNull()
+  }, undefined, [gallery])
+}, 60000)
+
 test('localized asset usage preserves the same occurrence independently in each stored locale', () => {
   const localized = Model({
     name: 'localizedUsageStory',
