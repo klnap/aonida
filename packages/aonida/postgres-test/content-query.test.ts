@@ -3,6 +3,7 @@ import { postgres } from '../src/database/postgres/index.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { compilePostgresSchema } from '../src/database/postgres/schema.js'
 import { buildEntitySchemas } from '../src/database/postgres/entities.js'
+import { createContentHTTPAPI } from '../src/api/content-api.js'
 import { MikroORM } from '@mikro-orm/postgresql'
 import { describe, expect, test } from 'vite-plus/test'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
@@ -29,7 +30,7 @@ describe('PostgreSQL public Content query semantics', () => {
           content: { public: true },
           localization: 'none',
           fields: [
-            { name: 'title', type: 'text', content: { public: true, sort: true } },
+            { name: 'title', type: 'text', required: false, content: { public: true, sort: true } },
             {
               name: 'author',
               type: 'relationship',
@@ -81,7 +82,42 @@ describe('PostgreSQL public Content query semantics', () => {
             model: 'query_articles',
             data: { title: 'Other', author: bob.id, reviewers: [ada.id, bob.id] },
           }),
+          runtime.api.create({
+            model: 'query_articles',
+            data: { author: bob.id, reviewers: [] },
+          }),
         ])
+
+        const http = createContentHTTPAPI(
+          runtime,
+          { actor: async () => ({ status: 'unauthenticated' }) },
+          (actor, source, work) => runtime.execution.run({ context: { source } }, () => work(actor)),
+        )
+        const publicOrder = async (sort: string) => {
+          const response = await http.request('/api/content/v1/query', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              operation: 'find',
+              model: 'query_articles',
+              sort,
+              select: { id: true, title: true },
+            }),
+          })
+          expect(response.status).toBe(200)
+          return (await response.json() as { results: { id: string; title: string | null }[] }).results
+        }
+        const ascendingNullFirst = await publicOrder('title:nulls-first')
+        const ascendingNullLast = await publicOrder('title:nulls-last')
+        const descendingNullFirst = await publicOrder('-title:nulls-first')
+        const descendingNullLast = await publicOrder('-title:nulls-last')
+        const nullArticle = articles[4]!
+        expect(ascendingNullFirst[0]).toMatchObject({ id: nullArticle.id, title: null })
+        expect(ascendingNullLast.at(-1)).toMatchObject({ id: nullArticle.id, title: null })
+        expect(descendingNullFirst[0]).toMatchObject({ id: nullArticle.id, title: null })
+        expect(descendingNullLast.at(-1)).toMatchObject({ id: nullArticle.id, title: null })
+        expect(ascendingNullFirst.find(item => item.title !== null)?.title).toBe('Other')
+        expect(descendingNullFirst.find(item => item.title !== null)?.title).toBe('Same')
 
         const whereAda = { author: { name: { equals: 'Ada' } } }
         const firstPage = (await runtime.content.query({
