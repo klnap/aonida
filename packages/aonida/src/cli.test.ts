@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, symlinkSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { developmentStatus } from './application/development-status.js'
 import { expect, test } from 'vite-plus/test'
 
 test('generator help and options are handled before opening a project or writing files', () => {
@@ -82,7 +83,7 @@ test('read-only JSON inspections withhold import output and exceptions even for 
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 30000)
 
-test('dev supervision recovers from an invalid edit and advances the serving attempt', async () => {
+test('dev surfaces a sanitized registration failure before startup and clears it after repair', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'aonida-dev-recovery-'))
   const config = join(cwd, 'app.config.ts')
   const status = join(cwd, '.aonida', 'development.json')
@@ -100,6 +101,7 @@ test('dev supervision recovers from an invalid edit and advances the serving att
   let child: ReturnType<typeof spawn> | undefined
   let exited: Promise<unknown> | undefined
   try {
+    const sentinel = 'registration-secret-sentinel'
     writeFileSync(config, 'export default {\n')
     child = spawn('bun', [join(import.meta.dirname, 'cli.ts'), 'dev'], {
       cwd,
@@ -113,19 +115,96 @@ test('dev supervision recovers from an invalid edit and advances the serving att
     })
     expect(failed).not.toHaveProperty('activeRevision')
 
+    writeFileSync(config, `export default { modules: '${sentinel}' }\n`)
+    const cliResult = spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'config:validate', '--json'], {
+      cwd, encoding: 'utf8',
+    })
+    expect(cliResult.status).toBe(1)
+    const cliDiagnostic = JSON.parse(cliResult.stdout)
+    expect(cliDiagnostic).toMatchObject({
+      phase: 'configuration',
+      diagnostic: { code: 'INVALID_CONFIG', message: 'The application configuration is invalid.' },
+    })
+    expect(cliResult.stdout).not.toContain(sentinel)
+
+    const rejectedRegistration = await waitForStatus(
+      (value) => value.revision === 2 && value.code === cliDiagnostic.diagnostic.code,
+    )
+    expect(JSON.stringify(rejectedRegistration)).not.toContain(sentinel)
+    const failedStatus = await developmentStatus(cwd)
+    expect(failedStatus).toMatchObject({
+      status: 'failed',
+      phase: 'configuration',
+      code: cliDiagnostic.diagnostic.code,
+      diagnostic: {
+        code: cliDiagnostic.diagnostic.code,
+        severity: 'error',
+        capability: 'application',
+        status: 'misconfigured',
+      },
+    })
+    expect(JSON.stringify(failedStatus)).not.toContain(sentinel)
+    expect(rejectedRegistration).not.toHaveProperty('activeRevision')
+
     const replacement = join(cwd, 'app.config.ts.next')
     writeFileSync(replacement, 'export default {}\n')
     renameSync(replacement, config)
-    const recovered = await waitForStatus((value) => value.revision === 2 && value.phase !== 'configuration')
-    expect(recovered).toMatchObject({ revision: 2 })
+    const recovered = await waitForStatus((value) => value.revision === 3 && value.phase !== 'configuration')
+    expect(recovered).toMatchObject({ revision: 3 })
+    expect(recovered).toMatchObject({ code: 'CONNECTION_UNAVAILABLE' })
+    expect(recovered.code).not.toBe(cliDiagnostic.diagnostic.code)
     expect(recovered.phase).toMatch(/startup|dashboard|ready/)
+    const resolved = await developmentStatus(cwd)
+    expect(resolved).toMatchObject({ status: 'failed', code: 'CONNECTION_UNAVAILABLE' })
+    expect(resolved).not.toMatchObject({
+      diagnostic: { code: cliDiagnostic.diagnostic.code, message: 'The application configuration is invalid.' },
+    })
+    expect(JSON.stringify(resolved)).not.toContain(sentinel)
     await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(JSON.parse(readFileSync(status, 'utf8'))).toMatchObject({ revision: 2 })
+    expect(JSON.parse(readFileSync(status, 'utf8'))).toMatchObject({ revision: 3 })
   } finally {
     if (child && child.exitCode === null) child.kill('SIGTERM')
     await exited
     rmSync(cwd, { force: true, recursive: true })
   }
+}, 35000)
+
+test('doctor reports a sanitized provider failure and recovers after an explicit CLI repair', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-doctor-provider-repair-'))
+  const sentinel = 'provider-probe-secret-sentinel'
+  const writeConfig = (probe: string) => writeFileSync(join(cwd, 'app.config.ts'), [
+    "export default { database: { url: 'postgres://127.0.0.1:1/aonida_test' },",
+    'providers: { storage: { media: {',
+    "id: 'media-probe', capabilities: { rangeReads: false, directUpload: false, imageTransformations: false, videoTransformations: false, signedDelivery: false },",
+    `probe: ${probe}, put: async () => { throw Error('unused') }, get: async () => null, stat: async () => null, delete: async () => {},`,
+    '} } } }',
+  ].join('\n'))
+  const doctor = () => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'doctor', '--json'], {
+    cwd, encoding: 'utf8', timeout: 15000,
+  })
+  try {
+    writeConfig(`async () => { throw new Error('${sentinel}') }`)
+    const failed = doctor()
+    expect(failed.status).toBe(1)
+    expect(failed.stderr).toBe('')
+    expect(failed.stdout).not.toContain(sentinel)
+    const unavailable = JSON.parse(failed.stdout)
+    expect(unavailable.checks).toContainEqual(expect.objectContaining({
+      capability: 'storage.media', status: 'unavailable', evidence: 'probed',
+    }))
+    expect(unavailable.checks).toContainEqual(expect.objectContaining({
+      capability: 'database', status: 'unavailable',
+    }))
+
+    writeConfig('async () => {}')
+    const repaired = doctor()
+    expect(repaired.status).toBe(1)
+    expect(repaired.stderr).toBe('')
+    expect(repaired.stdout).not.toContain(sentinel)
+    expect(JSON.parse(repaired.stdout).checks).toContainEqual(expect.objectContaining({
+      capability: 'storage.media', status: 'healthy', evidence: 'probed',
+    }))
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 35000)
 
 test('offline discovery distinguishes missing results, bad flags and incompatible snapshots without importing the project', () => {
