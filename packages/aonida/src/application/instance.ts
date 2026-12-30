@@ -168,6 +168,7 @@ interface ModelActions {
   discardDraft(input: Parameters<AppContext['documents']['discardDraft']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['discardDraft']>
   deleteLocale(input: Parameters<AppContext['documents']['deleteLocale']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['deleteLocale']>
   restoreTrash(input: Parameters<AppContext['documents']['restoreTrash']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['restoreTrash']>
+  previewRevisionRestore(input: Parameters<AppContext['documents']['previewRevisionRestore']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['previewRevisionRestore']>
   restoreRevision(input: Parameters<AppContext['documents']['restoreRevision']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['restoreRevision']>
 }
 export interface AppAPI extends ModelActions {
@@ -730,6 +731,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       discardDraft: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.discardDraft(input)),
       deleteLocale: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.deleteLocale(input)),
       restoreTrash: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.restoreTrash(input)),
+      previewRevisionRestore: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.previewRevisionRestore(input), true),
       restoreRevision: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.restoreRevision(input)),
       count: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.count(input), true),
       aggregate: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.aggregate(input), true),
