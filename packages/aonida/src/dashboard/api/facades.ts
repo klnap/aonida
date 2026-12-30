@@ -48,7 +48,7 @@ export const api = Object.freeze({
 
 interface Metadata {
   readonly name: string
-  readonly fields: readonly { readonly name: string; readonly type: string; readonly required: boolean }[]
+  readonly fields: readonly { readonly name: string; readonly type: string; readonly required: boolean; readonly choices?: readonly string[] }[]
 }
 
 export function bindQuery<Input, Output>(metadata: Metadata) {
