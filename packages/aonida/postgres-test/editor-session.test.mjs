@@ -1,4 +1,5 @@
 import { expect, test } from 'vite-plus/test'
+import { Model, group, richText, text } from '../src/models/declarations.js'
 import { scenario } from './testing/management.mjs'
 
 const model = 'categories',
@@ -329,6 +330,95 @@ test('a localized lease survives intermediate saves until its editor finishes', 
     } finally { await first.close(); await second.close() }
   })
 }, 30000)
+
+test('localized leases allow disjoint saves and contend on shared or whole-value fields', async () => {
+  const { FieldEditing } = await import('../src/dashboard/models/components/field-editing.js')
+  const article = Model({
+    name: 'leasearticle', localization: 'field', lifecycle: { drafts: true, revisions: true },
+    schema: {
+      title: text({ localized: true, required: false }),
+      description: text({ localized: true, required: false }),
+      cover: text({ required: false }),
+      details: group({ required: false, fields: {
+        left: text({ required: false }), right: text({ required: false }),
+      } }),
+      body: richText({ required: false }),
+    },
+  })
+  await scenario(async ({ dashboard, sql }) => {
+    const first = await dashboard(), second = await dashboard()
+    const created = (await first.createDocument('leasearticle', {
+      locale: 'en', data: { title: 'Town', description: 'English', cover: 'cover-a' },
+    })).document
+    const translated = (await first.createLocale('leasearticle', created.id, {
+      locale: 'pl', expectedVersion: created.version, data: { title: 'Miasto', description: 'Polski' },
+    })).document
+    const id = created.id
+    const owner = new FieldEditing(first, 'leasearticle', id, 'pl')
+    const english = new FieldEditing(second, 'leasearticle', id, 'en')
+    const polish = new FieldEditing(second, 'leasearticle', id, 'pl')
+    const shared = new FieldEditing(first, 'leasearticle', id, 'pl')
+    const otherShared = new FieldEditing(second, 'leasearticle', id, 'en')
+    const left = new FieldEditing(first, 'leasearticle', id, 'pl')
+    const right = new FieldEditing(second, 'leasearticle', id, 'pl')
+    const richTextOwner = new FieldEditing(first, 'leasearticle', id, 'pl')
+    const richTextOther = new FieldEditing(second, 'leasearticle', id, 'en')
+    const leases = () => sql`SELECT path, client_id::text AS client, fence::text AS fence
+      FROM public.field_leases WHERE model='leasearticle' AND document_id=${id} ORDER BY path`
+    try {
+      const ownerProof = await owner.proof([['title']])
+      const englishProof = await english.proof([['title']])
+      const polishProof = await polish.proof([['description']])
+      const titlePl = JSON.stringify(['pl', 'title'])
+      const titleEn = JSON.stringify(['en', 'title'])
+      const descriptionPl = JSON.stringify(['pl', 'description'])
+      expect(await leases()).toEqual([
+        { path: titleEn, client: englishProof.clientId, fence: englishProof.fences[titleEn] },
+        { path: descriptionPl, client: polishProof.clientId, fence: polishProof.fences[descriptionPl] },
+        { path: titlePl, client: ownerProof.clientId, fence: ownerProof.fences[titlePl] },
+      ])
+
+      const englishSaved = await second.updateDocument('leasearticle', id, {
+        locale: 'en', scope: 'localized', expectedVersion: translated.version,
+        data: { title: 'City' }, edit: englishProof,
+      })
+      const polishDescriptionSaved = await second.updateDocument('leasearticle', id, {
+        locale: 'pl', scope: 'localized', expectedVersion: englishSaved.document.version,
+        data: { description: 'Opis' }, edit: polishProof,
+      })
+      const polishTitleSaved = await first.updateDocument('leasearticle', id, {
+        locale: 'pl', scope: 'localized', expectedVersion: translated.version,
+        data: { title: 'Warszawa' }, edit: ownerProof,
+      })
+      const rows = await sql`SELECT locale, snapshot->>'title' AS title, snapshot->>'description' AS description
+        FROM leasearticle_revisions WHERE document_id=${id} AND status='draft' ORDER BY locale`
+      expect(rows).toEqual([
+        { locale: 'en', title: 'City', description: 'English' },
+        { locale: 'pl', title: 'Warszawa', description: 'Opis' },
+      ])
+      expect(polishTitleSaved.document.version).toBe(polishDescriptionSaved.document.version + 1)
+
+      const sharedProof = await shared.proof([['cover']])
+      await expect(otherShared.proof([['cover']])).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      const coverKey = JSON.stringify([null, 'cover'])
+      expect(await leases()).toContainEqual({ path: coverKey, client: sharedProof.clientId, fence: sharedProof.fences[coverKey] })
+
+      const leftProof = await left.proof([['details', 'left']])
+      const rightProof = await right.proof([['details', 'right']])
+      expect(leftProof.fences).toHaveProperty(JSON.stringify([null, 'details.left']))
+      expect(rightProof.fences).toHaveProperty(JSON.stringify([null, 'details.right']))
+      const richTextProof = await richTextOwner.proof([['body']])
+      await expect(richTextOther.proof([['body']])).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      expect(await leases()).toContainEqual({
+        path: JSON.stringify([null, 'body']), client: richTextProof.clientId,
+        fence: richTextProof.fences[JSON.stringify([null, 'body'])],
+      })
+    } finally {
+      await Promise.all([owner.close(), english.close(), polish.close(), shared.close(), otherShared.close(),
+        left.close(), right.close(), richTextOwner.close(), richTextOther.close()])
+    }
+  }, [], undefined, undefined, undefined, { models: [article] })
+}, 60000)
 
 test('coordination labels visible lease holders and omits fields outside current grants', async () => {
   await scenario(async ({ dashboard, request, anonymous, deliveries, login, password }) => {
