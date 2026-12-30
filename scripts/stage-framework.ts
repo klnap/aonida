@@ -206,6 +206,7 @@ await writeFile(
 
 await Promise.all([
   cp(join(root, 'docs/aonida'), join(dist, 'docs'), { recursive: true }),
+  cp(join(root, 'docs/third-party/pwdb-MIT.txt'), join(dist, 'third-party/pwdb-MIT.txt')),
   cp(
     join(root, 'docs/third-party/payload-redirect-MIT.txt'),
     join(dist, 'third-party/payload-redirect-MIT.txt'),
