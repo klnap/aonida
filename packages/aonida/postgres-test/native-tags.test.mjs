@@ -46,6 +46,34 @@ test('organizational hierarchy, concurrent edits and filtered pages respect docu
   })
 },60000)
 
+test('bulk assignment reports only new pairs for a mixed selection', async () => {
+  await scenario(async ({ dashboard, sql }) => {
+    const client = await dashboard()
+    const model = 'categories', locale = 'en'
+    const { tags:[tag] } = await client.tags({ action:'create',name:'Batch',color:'#abcdef' })
+    const documents = []
+    for (let index = 0; index < 20; index++) {
+      const name = `batch-${index}`
+      documents.push((await client.createDocument(model,{ locale,data:{ name,slug:name,identifier:name } })).document)
+    }
+    const documentIds = documents.map(document => document.id)
+    const beforeIds = documentIds.slice(0,8).sort()
+    await client.tags({ action:'assign',model,locale,documentIds:beforeIds,ids:[tag.id] })
+    const persisted = async () => sql`SELECT model,document_id,tag_id FROM public.aonida_tag_assignments
+      WHERE model=${model} ORDER BY document_id,tag_id`
+    expect(await persisted()).toEqual(beforeIds.map(document_id => ({ model,document_id,tag_id:tag.id })))
+
+    const result = await client.tags({ action:'assign',model,locale,documentIds,ids:[tag.id] })
+    const expected = documentIds.sort().map(document_id => ({ model,document_id,tag_id:tag.id }))
+    expect(result.changed).toBe(12)
+    expect(Object.values(result.assignments).flat()).toHaveLength(20)
+    expect(await persisted()).toEqual(expected)
+
+    expect((await client.tags({ action:'assign',model,locale,documentIds,ids:[tag.id] })).changed).toBe(0)
+    expect(await persisted()).toEqual(expected)
+  })
+},60000)
+
 test('tags follow resource identity through publication, Trash and purge without modifying revisions or media', async () => {
   const models = [
     Model({ singleton: true, name:'settings', localization:'none', schema:{ title:text({ required: false }) }, lifecycle:{ actions:{ update:false } } }),
