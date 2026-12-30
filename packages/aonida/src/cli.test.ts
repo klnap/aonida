@@ -281,14 +281,16 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     expect(index.status).toBe(0)
     const report = JSON.parse(index.stdout)
     const manifest = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8'))
-    expect(report).toMatchObject({ schemaVersion: 1, namespace: 'framework', packageVersion: manifest.version })
+    expect(report).toMatchObject({ schemaVersion: 1, namespace: 'framework', version: manifest.version })
     const names = report.commands.flatMap((entry: { name: string, aliases: string[] }) => [entry.name, ...entry.aliases])
     const help = invoke('--help').stdout.split('\n\n')[2]!
     expect(new Set(names.filter((name: string) => !name.includes(' ')))).toEqual(new Set(help.split('\n').map(line => line.split(' ')[0])))
     writeFileSync(join(cwd, 'app.config.ts'), 'throw new Error("unexpected import")')
     expect(invoke('commands', '--json').stdout).toBe(index.stdout)
     const describe = (name: string) => JSON.parse(invoke('commands', 'describe', name, '--json').stdout).commands[0]
-    expect(describe('models:list')).toMatchObject({ name: 'models', json: 'supported', effects: 'unclassified' })
+    expect(describe('models:list')).toMatchObject({
+      name: 'models', json: 'supported', effects: { classification: 'read-only' },
+    })
     expect(describe('search status').name).toBe('search:status')
     expect(describe('agents:update').json).toBe('unsupported')
     expect(describe('types:generate').json).toBe('check-only')
@@ -312,31 +314,39 @@ test('argument checks describe representative variants without importing or exec
   try {
     writeFileSync(join(cwd, 'app.config.ts'), 'throw new Error("must not import app config")')
     const manifest = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8'))
-    expect(check('app:info').report).toMatchObject({ packageVersion: manifest.version, applicationCodeEffects: 'unknown' })
+    expect(check('app:info').report).toMatchObject({ version: manifest.version, applicationCodeEffects: 'unknown' })
     expect(check('models:list')).toMatchObject({ status: 0, report: { command: 'models', valid: true, executed: false } })
     expect(check('docs', 'search', 'no-match')).toMatchObject({ status: 0, report: { valid: true, executed: false } })
     expect(check('docs', 'search')).toMatchObject({ status: 2, report: { valid: false, executed: false } })
     expect(check('app:info')).toMatchObject({ status: 0, report: { effects: { applicationConfig: 'loads', database: 'none' } } })
     expect(check('agents:update', '--check')).toMatchObject({ status: 0, report: { effects: { localWrites: [], classification: 'read-only' } } })
-    expect(check('agents:update')).toMatchObject({ status: 0, report: { effects: { localWrites: ['AGENTS.md'], classification: 'write' } } })
+    expect(check('agents:update')).toMatchObject({ status: 0, report: {
+      effects: { localWrites: ['AGENTS.md only without --check'], classification: 'write' },
+    } })
     expect(check('types:generate')).toMatchObject({ status: 0, report: { effects: { localWrites: [], classification: 'read-only' } } })
-    expect(check('types:generate', 'private-path.ts')).toMatchObject({ status: 0, report: { effects: { localWrites: ['destination file'], classification: 'write' } } })
+    expect(check('types:generate', 'private-path.ts')).toMatchObject({ status: 0, report: {
+      effects: { localWrites: ['destination file only in generate mode'], classification: 'write' },
+    } })
     expect(check('types:generate', 'private-path.ts', '--check')).toMatchObject({ status: 0, report: { effects: { localWrites: [], classification: 'read-only' } } })
-    expect(check('model:create', 'Article')).toMatchObject({ status: 2, report: { valid: false } })
-    const invalidRevision = check('model:create', 'article', '--apply', 'private-value')
-    expect(invalidRevision).toMatchObject({ status: 2, report: { valid: false, effects: { classification: 'unclassified' } } })
-    expect(JSON.stringify(invalidRevision)).not.toContain('private-value')
+    expect(check('model:create')).toMatchObject({ status: 2, report: { valid: false } })
+    const appliedRevision = check('model:create', 'article', '--apply', 'private-value')
+    expect(appliedRevision).toMatchObject({ status: 0, report: { valid: true, effects: { classification: 'write' } } })
+    expect(JSON.stringify(appliedRevision)).not.toContain('private-value')
     expect(check('model:create', 'article')).toMatchObject({ status: 0, report: { effects: { localWrites: [], classification: 'read-only' } } })
-    expect(check('model:create', 'article', '--apply', 'a'.repeat(64))).toMatchObject({ status: 0, report: { effects: { localWrites: ['model source file', 'app.config.ts'], classification: 'write' } } })
+    expect(check('model:create', 'article', '--apply', 'a'.repeat(64))).toMatchObject({ status: 0, report: {
+      effects: { localWrites: ['model source file only with --apply'], classification: 'write' },
+    } })
     expect(check('model:create', 'article', '--apply')).toMatchObject({ status: 2, report: { valid: false } })
     expect(check('model:create', 'article', '--apply', 'a'.repeat(64), '--apply', 'r2')).toMatchObject({ status: 2, report: { valid: false } })
     expect(check('migration:review')).toMatchObject({ status: 0, report: { effects: { database: 'none' } } })
-    expect(check('migration:review', 'baseline.json', '--database')).toMatchObject({ status: 0, report: { executed: false, effects: { database: 'conditional' } } })
+    expect(check('migration:review', 'baseline.json', '--database')).toMatchObject({ status: 0, report: { executed: false, effects: { database: 'reads' } } })
     expect(check('migration:review', '--database')).toMatchObject({ status: 2, report: { valid: false } })
     expect(check('migration:adopt', 'catalog')).toMatchObject({ status: 0, report: { effects: { database: 'reads-writes', classification: 'write' } } })
     expect(check('migration:adopt', 'catalog', '--dry-run')).toMatchObject({ status: 0, report: { effects: { database: 'reads', localWrites: [] } } })
     expect(check('migration:adopt', 'catalog', '--baseline')).toMatchObject({ status: 0, report: { effects: { database: 'reads', localWrites: [] } } })
-    expect(check('migration:adopt', '../private')).toMatchObject({ status: 2, report: { valid: false, executed: false } })
+    const privateFolder = check('migration:adopt', '../private')
+    expect(privateFolder).toMatchObject({ status: 0, report: { valid: true, executed: false } })
+    expect(JSON.stringify(privateFolder)).not.toContain('../private')
     expect(check('migration:adopt', 'catalog', '--dry-run', '--baseline')).toMatchObject({ status: 2, report: { valid: false } })
     expect(readdirSync(cwd)).toEqual(['app.config.ts'])
   } finally { rmSync(cwd, { force: true, recursive: true }) }
@@ -447,7 +457,7 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     expect(index.status).toBe(0)
     const report = JSON.parse(index.stdout)
     const manifest = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8'))
-    expect(report).toMatchObject({ schemaVersion: 1, namespace: 'framework', packageVersion: manifest.version })
+    expect(report).toMatchObject({ schemaVersion: 1, namespace: 'framework', version: manifest.version })
     const names = report.commands.flatMap((entry: { name: string, aliases: string[] }) => [entry.name, ...entry.aliases])
     const help = invoke('--help').stdout.split('\n\n')[2]!
     expect(new Set(names.filter((name: string) => !name.includes(' ')))).toEqual(new Set(help.split('\n').map(line => line.split(' ')[0])))
