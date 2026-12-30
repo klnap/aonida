@@ -13,7 +13,7 @@ test('Escape closes a popup inside a modal and returns focus to its trigger', as
 
   try {
     await act(async () => root.render(
-      <FocusModal open>
+      <FocusModal defaultOpen>
         <FocusModal.Content>
           <Popover>
             <Popover.Trigger />
@@ -28,15 +28,19 @@ test('Escape closes a popup inside a modal and returns focus to its trigger', as
     const trigger = document.querySelector<HTMLButtonElement>('[data-slot="popover-trigger"]')
     expect(trigger).toBeTruthy()
     await act(async () => trigger?.click())
-    expect(document.querySelector('[data-slot="popover-content"]')).toBeTruthy()
+    const popup = document.querySelector('[data-slot="popover-content"]')
+    expect(popup?.contains(document.activeElement)).toBe(true)
 
-    await act(async () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    const escape = () => act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     })
 
+    await escape()
     expect(document.querySelector('[data-slot="popover-content"]')).toBeNull()
     expect(document.querySelector('[data-slot="focus-modal"]')).toBeTruthy()
     expect(document.activeElement).toBe(trigger)
+    await escape()
+    expect(document.querySelector('[data-slot="focus-modal"]')).toBeNull()
   } finally {
     await act(async () => root.unmount())
     host.remove()
