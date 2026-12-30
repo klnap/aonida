@@ -4,16 +4,22 @@ set -euo pipefail
 : "${ROOT:?}" "${WORKSPACE:?}"
 umask 077
 test "$(psql -XAtc 'show cluster_name')" = "${BENCH_CLUSTER:?}"
-printf 'export AONIDA_AUTH_SECRET=%s BENCH_PASSWORD=%s PAYLOAD_TELEMETRY_DISABLED=true\n' "$(openssl rand -hex 36)" "$(openssl rand -hex 22)" >"$ROOT/env"
+# Stage 11 needs the matching consumer API, dependency graph and workload.
+fixtures="$ROOT/fixtures"
+mkdir "$fixtures"
+git archive 122b8b53af5330a8a1b8bbe83cb93b781a234d9b:benchmarks/cms \
+  app stable beta payload.mjs work.mjs writes.mjs extra.mjs profile.mjs arrivals.mjs |
+  tar -xf - -C "$fixtures"
+printf 'export BETTER_AUTH_SECRET=%s BENCH_PASSWORD=%s PAYLOAD_TELEMETRY_DISABLED=true\n' "$(openssl rand -hex 36)" "$(openssl rand -hex 22)" >"$ROOT/env"
 source "$ROOT/env"
 (cd "$WORKSPACE/packages/aonida"; bun pm pack --filename "$ROOT/aonida.tgz" > "$ROOT/pack")
-cp benchmarks/cms/app/{host,native}.mjs "$WORKSPACE/"
+cp "$fixtures"/app/{host,native}.mjs "$WORKSPACE/"
 for v in app stable beta;do
   createdb "stage12_$v"
   mkdir "$ROOT/$v"
-  cp "benchmarks/cms/$v/"{package.json,bun.lock} benchmarks/cms/{runner,payload,work,writes,extra,profile,arrivals}.mjs "$ROOT/$v/"
+  cp "$fixtures/$v/"{package.json,bun.lock} "$fixtures"/{payload,work,writes,extra,profile,arrivals}.mjs benchmarks/cms/runner.mjs "$ROOT/$v/"
   if [[ "$v" == app ]];then
-    cp benchmarks/cms/app/app.config.ts "$ROOT/app/"
+    cp "$fixtures/app/app.config.ts" "$ROOT/app/"
     cp -r "$WORKSPACE/packages/create-aonida/starter/migrations" "$ROOT/app/"
   fi
   (

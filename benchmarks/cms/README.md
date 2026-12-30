@@ -19,6 +19,7 @@ set -euo pipefail
 export ROOT=$(mktemp -d)
 export WORKSPACE="$ROOT/source"
 mkdir "$WORKSPACE"
+# prepare.sh also requires the matching benchmark fixtures from 122b8b53af5330a8a1b8bbe83cb93b781a234d9b.
 git archive f1f561c3931d59b674c5a9d00b8364f482fa251e | tar -xf - -C "$WORKSPACE"
 (cd "$WORKSPACE"; unset DATABASE_URL; bun install --ignore-scripts --frozen-lockfile; bun run build)
 bash benchmarks/cms/prepare.sh
