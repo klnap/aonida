@@ -13,6 +13,9 @@ test('queued save grading rejects stale, missing, reordered and duplicate effect
     [later, first],
     [first, { ...later, data: first.data }],
     [first, { ...later, expectedVersion: 17 }],
+    [{ ...first, expectedVersion: 0 }, { ...later, expectedVersion: 1 }],
+    [first, { ...later, expectedVersion: 0 }],
+    [{ ...first, expectedVersion: -1 }, { ...later, expectedVersion: 0 }],
     [first, { ...later, mode: 'manual' }],
   ]) expect(() => grade(writes)).toThrow()
 })
