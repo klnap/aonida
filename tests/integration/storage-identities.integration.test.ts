@@ -12,6 +12,11 @@ import { Model, text } from '../../packages/aonida/src/models/declarations.js'
 import { fakeStorage } from '../../packages/aonida/src/testing/fakes.js'
 import { playgroundMigrations, withDatabase } from '../../tooling/testing/postgres/support.js'
 
+const imageBytes = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  'base64',
+)
+
 test('media reads keep the recorded provider after the default changes across restart', async () => {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
@@ -102,12 +107,14 @@ test('media reads keep the recorded provider after the default changes across re
     let replacedSourceVersion: string
     let replacedSourceKey: string
     let sharedId: string
+    let renditionId: string
+    let renditionKey: string
     try {
       await first.authentication.provisionSuperAdmin({ name: 'Storage Owner', ...credentials })
       const actor = await signIn(first)
-      const bytes = Buffer.from('original provider bytes')
+      const bytes = imageBytes
       const uploaded = await first.app.media.upload(
-        { file: new File([bytes], 'original.txt', { type: 'text/plain' }) },
+        { file: new File([bytes], 'original.png', { type: 'image/png' }) },
         { actor },
       )
       id = uploaded.document.id
@@ -117,6 +124,15 @@ test('media reads keep the recorded provider after the default changes across re
       if (!record || typeof record.object_key !== 'string')
         throw Error('Expected persisted original key')
       key = record.object_key
+      const rendition = await first.app.media.createRendition({
+        model: 'asset', id, recipe: { kind: 'image', output: { format: 'image/png' } },
+        body: new File([imageBytes], 'preview.png', { type: 'image/png' }).stream(), filename: 'preview.png',
+      }, { actor })
+      renditionId = rendition.renditionId
+      const [storedRendition] = await sql`SELECT storage, object_key FROM public.media_renditions WHERE model = 'asset' AND asset_id = ${id} AND rendition_id = ${renditionId}`
+      expect(storedRendition?.storage).toBe('storage-original')
+      if (typeof storedRendition?.object_key !== 'string') throw Error('Expected persisted rendition key.')
+      renditionKey = storedRendition.object_key
       const unmigrated = await first.app.media.upload(
         {
           file: new File([Buffer.from('unmigrated original bytes')], 'unmigrated.txt', {
@@ -144,6 +160,13 @@ test('media reads keep the recorded provider after the default changes across re
         filename: 'collision.txt',
         maxBytes: 1024,
       })
+      await next.put({
+        key: renditionKey,
+        body: new Blob(['different rendition bytes']).stream(),
+        contentType: 'image/png',
+        filename: 'collision.png',
+        maxBytes: 1024,
+      })
     } finally {
       await first.close()
     }
@@ -154,13 +177,22 @@ test('media reads keep the recorded provider after the default changes across re
       const stored = await restarted.app.media.get({ model: 'asset', id: id! }, { actor })
       expect(stored).not.toBeNull()
       expect(Buffer.from(await new Response(stored!.body).arrayBuffer())).toEqual(
-        Buffer.from('original provider bytes'),
+        imageBytes,
       )
+      const storedRendition = await restarted.app.media.get({ model: 'asset', id: id!, renditionId: renditionId! }, { actor })
+      expect(storedRendition).not.toBeNull()
+      expect(Buffer.from(await new Response(storedRendition!.body).arrayBuffer())).toEqual(imageBytes)
       expect(originalBacking.calls.all).toContainEqual(
         expect.objectContaining({ method: 'get', key: key! }),
       )
+      expect(originalBacking.calls.all).toContainEqual(
+        expect.objectContaining({ method: 'get', key: renditionKey! }),
+      )
       expect(
         nextBacking.calls.all.filter((call) => call.method === 'get' && call.key === key!),
+      ).toEqual([])
+      expect(
+        nextBacking.calls.all.filter((call) => call.method === 'get' && call.key === renditionKey!),
       ).toEqual([])
 
       originalBacking.calls.clear()
@@ -214,6 +246,7 @@ test('media reads keep the recorded provider after the default changes across re
         { actor },
       )
       expect(migrated.status).toBe('migrated')
+      expect(nextBacking.calls.all.filter(call => call.method === 'put' && call.key === migrated.destinationKey)).toHaveLength(1)
       const [migratedRecord] =
         await sql`SELECT storage, object_key FROM public.media WHERE model = 'asset' AND id = ${id}`
       expect(migratedRecord).toEqual({
@@ -222,7 +255,7 @@ test('media reads keep the recorded provider after the default changes across re
       })
       const migratedBytes = await restarted.app.media.get({ model: 'asset', id: id! }, { actor })
       expect(Buffer.from(await new Response(migratedBytes!.body).arrayBuffer())).toEqual(
-        Buffer.from('original provider bytes'),
+        imageBytes,
       )
       const copiesAfterFirst = nextBacking.calls.all.filter(call => call.method === 'put').length
       const sharedSource = inventory.find(item => item.id === sharedId)!
@@ -318,7 +351,18 @@ test('media reads keep the recorded provider after the default changes across re
       const actor = await signIn(deniedSourceHost)
       const inaccessibleInventory = await deniedSourceHost.app.media.planStorageMigration({ destination: 'storage-next' }, { actor })
       expect(inaccessibleInventory.find(item => item.id === unmigratedId)?.status).toBe('source-unavailable')
+      const [sourceRecord] = await sql`SELECT object_key FROM public.media WHERE model = 'asset' AND id = ${unmigratedId}`
+      if (typeof sourceRecord?.object_key !== 'string') throw new Error('Missing inaccessible source key.')
+      const accessibleSourceMetadata = await original.stat(sourceRecord.object_key)
+      if (!accessibleSourceMetadata) throw new Error('Expected source fixture metadata.')
+      await expect(deniedSourceHost.app.media.migrateStorage({
+        model: 'asset', id: unmigratedId!, destination: 'storage-next',
+        sourceStorage: 'storage-original', sourceKey: sourceRecord.object_key,
+        expectedSourceVersion: mediaSourceVersion(accessibleSourceMetadata),
+      }, { actor })).rejects.toThrow('Storage provider could not complete migration verification.')
       expect(nextBacking.calls.all.filter(call => call.method === 'put' || call.method === 'delete')).toEqual([])
+      const [unchanged] = await sql`SELECT storage, object_key FROM public.media WHERE model = 'asset' AND id = ${unmigratedId}`
+      expect(unchanged).toEqual({ storage: 'storage-original', object_key: sourceRecord.object_key })
     } finally {
       await deniedSourceHost.close()
     }
@@ -330,7 +374,7 @@ test('media reads keep the recorded provider after the default changes across re
       const migrated = await unavailable.app.media.get({ model: 'asset', id: id! }, { actor })
       expect(migrated).not.toBeNull()
       expect(Buffer.from(await new Response(migrated!.body).arrayBuffer())).toEqual(
-        Buffer.from('original provider bytes'),
+        imageBytes,
       )
       const untouched = await next.get({ key: key! })
       expect(Buffer.from(await new Response(untouched!.body).arrayBuffer())).toEqual(
@@ -372,6 +416,36 @@ test('media reads keep the recorded provider after the default changes across re
       )
     } finally {
       await unavailable.close()
+    }
+
+    const replacementHost = await open(retryableNext, { original })
+    try {
+      const actor = await signIn(replacementHost)
+      const replacementKeyRecord = await sql`SELECT object_key FROM public.media WHERE model = 'asset' AND id = ${unmigratedId}`
+      const replacementKey = replacementKeyRecord[0]?.object_key
+      if (typeof replacementKey !== 'string') throw new Error('Missing current replacement object key.')
+      const replacementMetadata = await original.stat(replacementKey)
+      if (!replacementMetadata) throw new Error('Missing current replacement source metadata.')
+      const migratedReplacement = await replacementHost.app.media.migrateStorage({
+        model: 'asset', id: unmigratedId!, destination: 'storage-next',
+        sourceStorage: 'storage-original', sourceKey: replacementKey,
+        expectedSourceVersion: mediaSourceVersion(replacementMetadata),
+      }, { actor })
+      expect(migratedReplacement.status).toBe('migrated')
+      const currentReplacement = await replacementHost.app.media.get({ model: 'asset', id: unmigratedId! }, { actor })
+      expect(currentReplacement).not.toBeNull()
+      expect(Buffer.from(await new Response(currentReplacement!.body).arrayBuffer())).toEqual(
+        Buffer.from('concurrent replacement bytes'),
+      )
+      const retainedRevision = await replacementHost.app.media.get({
+        model: 'asset', id: unmigratedId!, sourceVersion: replacedSourceVersion!,
+      }, { actor })
+      expect(retainedRevision).not.toBeNull()
+      expect(Buffer.from(await new Response(retainedRevision!.body).arrayBuffer())).toEqual(
+        Buffer.from('unmigrated original bytes'),
+      )
+    } finally {
+      await replacementHost.close()
     }
   })
 }, 30_000)
