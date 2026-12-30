@@ -1,0 +1,156 @@
+name: Container isolation evidence
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/container-evidence.yml']
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: 36ce2d8fcbeed7abbf94e166e9d8f38de619f73c
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - name: Check isolated clients, interruptions and recovery
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          docker version --format '{{.Server.Version}}'
+          node --version
+          bun --version
+          bun install --frozen-lockfile
+          docker pull postgres:18
+          docker pull redis:7-alpine
+          docker pull valkey/valkey:8-alpine
+          docker image inspect --format '{{.RepoDigests}}' postgres:18 redis:7-alpine valkey/valkey:8-alpine
+          control=$(docker run -d --rm redis:7-alpine)
+          trap 'docker stop "$control" >/dev/null' EXIT
+          docker exec "$control" redis-cli set sentinel neighbour
+          inventory() {
+            { docker ps -aq; docker network ls -q; docker volume ls -q; } | sort
+          }
+          inventory > "$RUNNER_TEMP/baseline"
+          cat > packages/providers/jobs/bullmq/probe.mjs <<'JS'
+          import assert from 'node:assert/strict'
+          import { Client } from 'pg'
+          import { Redis } from 'ioredis'
+          import { Queue, Worker } from 'bullmq'
+          import { LocalRedis } from '../../../../tooling/testing/local-containers.mjs'
+          import setup from '../../../../tooling/testing/services.mjs'
+          import { writeFileSync } from 'node:fs'
+          const mode = process.argv[2]
+          if (mode === 'partial') {
+            LocalRedis.prototype.start = async () => {
+              console.log('Test containers: PostgreSQL started before injected failure')
+              writeFileSync(`${process.env.RUNNER_TEMP}/${mode}`, 'ready')
+              throw Error('intentional partial')
+            }
+          }
+          const stop = await setup()
+          await import('../../../../tooling/testing/require-services.mjs')
+          try {
+            const sql = new Client({connectionString: process.env.AONIDA_TEST_POSTGRES_ADMIN_URL})
+            await sql.connect()
+            await sql.query('BEGIN; CREATE TABLE sentinel(value text);')
+            await sql.query('INSERT INTO sentinel VALUES ($1)', [mode])
+            await sql.query('COMMIT')
+            const cache = new Redis(process.env.AONIDA_CACHE_REDIS_URL, {maxRetriesPerRequest: null})
+            const valkey = new Redis(process.env.AONIDA_CACHE_VALKEY_URL)
+            const queue = new Queue('same-name', {connection: cache})
+            for (const store of [cache, valkey]) assert.equal(await store.set('sentinel', mode, 'NX'), 'OK')
+            await queue.add('probe', {mode}, {jobId:'same-id'})
+            const worker = new Worker('same-name', async job => job.data.mode, {connection: cache, autorun: false})
+            const delivered = new Promise((resolve, reject) => {
+              worker.once('completed', (_, result) => resolve(result))
+              worker.once('failed', (_, error) => reject(error))
+            })
+            const running = worker.run()
+            assert.equal(await delivered, mode)
+            await worker.close()
+            await running
+            async function check() {
+              assert.deepEqual((await sql.query('SELECT * FROM sentinel')).rows, [{value: mode}])
+              for (const store of [cache, valkey]) assert.equal(await store.get('sentinel'), mode)
+              assert.equal((await queue.getJob('same-id')).data.mode, mode)
+            }
+            await check()
+            writeFileSync(`${process.env.RUNNER_TEMP}/${mode}`, 'ready')
+            if (mode === 'assertion') assert.fail('intentional assertion')
+            if (mode !== 'restart') {
+              const signal = await new Promise(resolve => {
+                if (mode === 'control') process.once('SIGUSR2', () => resolve('done'))
+                if (mode === 'timeout') setTimeout(() => resolve('timeout'), 500)
+              })
+              if (signal === 'timeout') throw Error('intentional timeout')
+            }
+            await check()
+            await queue.close()
+            await Promise.all([sql.end(), cache.quit(), valkey.quit()])
+          } finally {
+            await stop()
+            console.log('disposed', mode)
+          }
+          JS
+          export AONIDA_TEST_SERVICES=cache
+          start() {
+            node packages/providers/jobs/bullmq/probe.mjs "$1" >"$RUNNER_TEMP/$1.log" 2>&1 &
+            pid=$!
+            for n in {1..120}; do
+              if test -f "$RUNNER_TEMP/$1"; then
+                grep '^Test containers:' "$RUNNER_TEMP/$1.log"
+                return
+              fi
+              kill -0 "$pid" || return 1
+              sleep 1
+            done
+            return 1
+          }
+          restored() {
+            for n in {0..90}; do
+              if diff -u "$1" <(inventory) >"$RUNNER_TEMP/delta"; then
+                echo "$2 cleanup: ${n}s; no resource delta"
+                test "$(docker exec "$control" redis-cli get sentinel)" = neighbour
+                return
+              fi
+              sleep 1
+            done
+            cat "$RUNNER_TEMP/delta"
+            return 1
+          }
+          for mode in partial assertion timeout INT TERM KILL restart; do
+            rm -f "$RUNNER_TEMP/control"
+            start control
+            peer=$pid
+            docker ps --format '{{.ID}} {{.Image}} {{.Ports}}'
+            docker ps --format '{{.Image}}' | grep ryuk
+            inventory > "$RUNNER_TEMP/peer"
+            start "$mode"
+            case "$mode" in
+              INT|TERM|KILL) kill -s "$mode" "$pid" ;;
+            esac
+            status=0
+            wait "$pid" || status=$?
+            case "$mode" in
+              restart) test "$status" = 0 ;;
+              partial|assertion|timeout) test "$status" = 1; grep -q "intentional $mode" "$RUNNER_TEMP/$mode.log" ;;
+              *) test "$status" -gt 128 ;;
+            esac
+            # Testcontainers Node shares Ryuk until its last client disconnects.
+            case "$mode" in
+              INT|TERM|KILL) diff -u "$RUNNER_TEMP/peer" <(inventory) || true ;;
+              *) restored "$RUNNER_TEMP/peer" "$mode" ;;
+            esac
+            kill -USR2 "$peer"
+            wait "$peer"
+            restored "$RUNNER_TEMP/baseline" "$mode and peer"
+          done
