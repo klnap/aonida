@@ -382,6 +382,21 @@ test('Management generation shares wire names, pagination and exposure with Open
     ] },
   ])
   expect(managementClientSource(shipment).javascript).not.toContain('private-reference')
+  const unsupported = register({ ...save, input: z.strictObject({
+    carrier: z.strictObject({ routes: z.array(z.string()).describe('private-routes') }),
+    customs: z.strictObject({ codes: z.array(z.string()) }).optional(),
+    parcel: z.strictObject({ extra: z.strictObject({ tags: z.array(z.string()) }).optional() }),
+    items: z.array(z.string()),
+    notes: z.array(z.string()).optional(),
+  }) })
+  expect(managementContracts(unsupported)[0].unsupportedRequired).toEqual([
+    { path: 'carrier.routes', optionalParents: [] },
+    { path: 'customs.codes', optionalParents: ['customs'] },
+    { path: 'parcel.extra.tags', optionalParents: ['parcel.extra'] },
+    { path: 'parcel', optionalParents: [] },
+    { path: 'items', optionalParents: [] },
+  ])
+  expect(managementClientSource(unsupported).javascript).not.toContain('private-routes')
   const registry = register(save, list, hidden)
   const contracts = managementContracts(registry)
   expect(contracts.map(item => item.name)).toEqual(['stock.list', 'stock.save'])

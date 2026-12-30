@@ -1,5 +1,6 @@
 import { useContext, useRef, type ReactNode } from 'react'
-import { FormProvider, useForm as useStore, type DefaultValues, type FieldValues, type Path, type UseFormReturn } from 'react-hook-form'
+import { useTranslation } from 'react-i18next'
+import { FormProvider, get, useForm as useStore, useFormState, useWatch, type DefaultValues, type FieldValues, type Path, type UseFormReturn } from 'react-hook-form'
 import { DashboardRequestError, type DashboardModel } from 'aonida/contracts/dashboard'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { bindMutation } from '../api/facades.js'
@@ -94,6 +95,15 @@ function omitEmptyGroups(fields: DashboardModel['fields'], values: FieldValues, 
   }
 }
 
+function UnsupportedInput({ path, optionalParents }: { path: string; optionalParents: readonly string[] }) {
+  const { t } = useTranslation('dashboard')
+  const [value, ...groups] = useWatch({ name: [path, ...optionalParents] })
+  const { defaultValues } = useFormState()
+  if (value !== undefined || groups.some((group, index) =>
+    emptyGroupValue(group) && get(defaultValues, optionalParents[index]!) === undefined)) return null
+  return <p role="alert">{path}: {t('validation.unsupportedValue')}</p>
+}
+
 function OperationForm<T extends FieldValues, O>(props: OperationProps<T, O>) {
   const { operation } = props
   const client = useDashboardClient()
@@ -124,6 +134,8 @@ function OperationForm<T extends FieldValues, O>(props: OperationProps<T, O>) {
   return <FormProvider {...store}>
     <EditorState.Provider value={{ model, dirty: store.formState.isDirty, readOnly: false, locked, submit }}>
       <form onSubmit={submit}>
+        {props.children == null && operation.unsupportedRequired?.map(input =>
+          <UnsupportedInput key={input.path} {...input} />)}
         <Composition.Provider value={<Body {...props} />}>
           <Composer fields={model.fields} renderField={renderField}>{model.fields.map(renderField)}</Composer>
         </Composition.Provider>

@@ -45,6 +45,34 @@ test('operation validation issues from both contracts map only to declared paths
   ])
 })
 
+test('a generated form reports only unbound required inputs without a renderer', async () => {
+  const { use: _use, ...operation } = bindMutation({
+    name: 'orders.dispatch', idempotent: true, fields: [], unsupportedRequired: [
+      { path: 'carrier.routes', optionalParents: [] },
+      { path: 'customs.codes', optionalParents: ['customs'] },
+      { path: 'parcel.tags', optionalParents: ['parcel'] },
+      { path: 'items', optionalParents: [] },
+    ],
+  })
+  const queryClient = new QueryClient()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(h(QueryClientProvider, { client: queryClient },
+      h(DashboardClientContext.Provider, { value: {} as DashboardClient }, h(Form, { operation, defaultValues: { items: [], parcel: {} } })))))
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(2)
+    expect(host.textContent).toContain('parcel.tags')
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('carrier.routes')
+    await act(async () => root.render(h(QueryClientProvider, { client: queryClient },
+      h(DashboardClientContext.Provider, { value: {} as DashboardClient },
+        h(Form, { operation }, h('input', { name: 'carrier.routes' }))))))
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+    queryClient.clear()
+  }
+})
+
 test.each([
   { defaults: {}, expected: {} },
   { defaults: { carrier: { address: { street: 'Main' } } }, expected: { carrier: { address: { street: 'Main' } } } },

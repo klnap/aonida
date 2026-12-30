@@ -106,7 +106,10 @@ export function bindPages<Input extends { pagination?: object }, Output extends 
   })
 }
 
-export function bindMutation<Input, Output>(metadata: Metadata & { idempotent: boolean }) {
+export function bindMutation<Input, Output>(metadata: Metadata & {
+  idempotent: boolean
+  unsupportedRequired?: readonly { path: string; optionalParents: readonly string[] }[]
+}) {
   const options = (client: DashboardClient, queries: QueryClient, idempotencyKey?: string) => mutationOptions({
     mutationKey: ['dashboard', 'operation', metadata.name] as const,
     retry: false,
