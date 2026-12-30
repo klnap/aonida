@@ -57,6 +57,13 @@ const article: CompiledModel = {
 }
 const schema: CompiledSchema = { version: 1, models: [author, article] }
 
+const schemaWithTitleAccess = (access: ContentFieldAccess): CompiledSchema => ({
+  ...schema,
+  models: schema.models.map(model => model.id === 'articles'
+    ? { ...model, fields: model.fields.map(field => field.name === 'title' ? text('title', access) : field) }
+    : model),
+})
+
 describe('Content query relationship planning', () => {
   test('normalizes canonical page, cursor, and disabled pagination requests', () => {
     expect(createContentQueryPlan(schema, { model: 'articles' }).queries[0]?.pagination).toMatchObject({
@@ -99,6 +106,16 @@ describe('Content query relationship planning', () => {
     })
   })
 
+  test('rejects nested filters when the relationship target model is removed', () => {
+    const articlesOnly: CompiledSchema = { ...schema, models: [article] }
+
+    expect(() => createContentQueryPlan(articlesOnly, {
+      operation: 'find',
+      model: 'articles',
+      where: { author: { name: { equals: 'Ada' } } },
+    })).toThrow(expect.objectContaining({ code: 'INVALID_FILTER' }))
+  })
+
   test('requires explicit quantifiers for many-reference filters', () => {
     const planned = createContentQueryPlan(schema, {
       operation: 'find',
@@ -132,6 +149,30 @@ describe('Content query relationship planning', () => {
       ).toThrow(expect.objectContaining({ code: 'INVALID_SORT' }))
     }
   })
+})
+
+test('rejects a public field request when only its matching capability is removed', () => {
+  const original = schemaWithTitleAccess({ public: true, filter: ['equals', 'contains'], sort: true })
+  const selectTitle = { model: 'articles', select: { title: true } }
+  const filterTitle = { model: 'articles', where: { title: { contains: 'A' } } }
+  const sortTitle = { model: 'articles', sort: 'title' }
+
+  expect(() => createContentQueryPlan(original, selectTitle)).not.toThrow()
+  expect(() => createContentQueryPlan(original, filterTitle)).not.toThrow()
+  expect(() => createContentQueryPlan(original, sortTitle)).not.toThrow()
+
+  expect(() => createContentQueryPlan(
+    schemaWithTitleAccess({ public: true, filter: ['equals', 'contains'], sort: false }),
+    sortTitle,
+  )).toThrow(expect.objectContaining({ code: 'INVALID_SORT' }))
+  expect(() => createContentQueryPlan(
+    schemaWithTitleAccess({ public: true, filter: ['equals'], sort: true }),
+    filterTitle,
+  )).toThrow(expect.objectContaining({ code: 'INVALID_FILTER' }))
+  expect(() => createContentQueryPlan(
+    schemaWithTitleAccess({ public: false, filter: ['equals', 'contains'], sort: true }),
+    selectTitle,
+  )).toThrow(expect.objectContaining({ code: 'INVALID_SELECTION' }))
 })
 
 test('single queries require matching model cardinality and reject obsolete target keys', () => {

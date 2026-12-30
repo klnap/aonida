@@ -1,5 +1,14 @@
+import { passwordBaseline } from './password-baseline.js'
+
 // Configuration is also loaded by offline tooling. Never echo digests or secret values.
-export function validateExclusions(digests: readonly string[] | undefined) {
+export function validateExclusions(digests: readonly string[] | undefined, replacement?: readonly string[]) {
+  if (replacement !== undefined) {
+    if (!Array.isArray(replacement)) throw new TypeError('Expected an array in authentication.passwordBlocklistSha256.')
+    const supplied = new Set(replacement)
+    if (replacement.some(value => typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) ||
+      passwordBaseline.some(value => !supplied.has(value)))
+      throw new TypeError('authentication.passwordBlocklistSha256 must contain the complete baseline and only lowercase SHA-256 digests.')
+  }
   if (digests === undefined) return
   if (!Array.isArray(digests)) throw new TypeError('authentication.blockedPasswordSha256 must be an array of lowercase SHA-256 digests.')
   for (const digest of digests) {

@@ -43,6 +43,7 @@ export async function scenario(
     apiPath = '/api',
     contentAPI,
     accessManagement,
+    receiptScope,
   } = {},
 ) {
   await withDatabase(async (url, sql) => {
@@ -62,7 +63,7 @@ export async function scenario(
         ...(translationDrift ? { translationDrift } : {}),
         ...(delivery ? { delivery } : {}),
         ...(providers ? { providers } : {}),
-        database: { url, migrations: playgroundMigrations },
+        database: { url, migrations: playgroundMigrations, ...(receiptScope ? { receiptScope } : {}) },
         authentication: { baseURL: origin, secret: crypto.randomUUID() },
       },
       { root: aonidaRepositoryRoot, production: false },
