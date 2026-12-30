@@ -1,0 +1,86 @@
+import { expect, test } from 'vite-plus/test'
+import {
+  transitionEditorialReview,
+  type EditorialReviewCandidate,
+  type EditorialReviewState,
+} from './review-state.js'
+
+const policy = { rejectionReason: 'required' } as const
+const draftState: EditorialReviewState = { runVersion: 0, round: 0, status: 'draft' }
+const candidate = (overrides: Partial<EditorialReviewCandidate> = {}): EditorialReviewCandidate => ({
+  model: 'articles',
+  documentId: 'article-1',
+  version: 4,
+  locale: 'pl',
+  source: { kind: 'draft' },
+  ...overrides,
+})
+const transition = (state: EditorialReviewState, action: 'submit' | 'resubmit' | 'approve' | 'request-changes',
+  reviewed = candidate(), extra: { reason?: string } = {}) => {
+  const command = { expectedRunVersion: state.runVersion, candidate: reviewed }
+  if (action === 'request-changes')
+    return transitionEditorialReview(state, { ...command, action, ...extra }, policy)
+  if (action === 'approve')
+    return transitionEditorialReview(state, { ...command, action }, policy)
+  return transitionEditorialReview(state, { ...command, action }, policy)
+}
+
+test('submission pins the saved candidate, locale, and source through approval', () => {
+  const submitted = transition(draftState, 'submit')
+  expect(submitted).toMatchObject({
+    ok: true,
+    state: { runVersion: 1, round: 1, status: 'in-review', candidate: candidate() },
+  })
+  if (!submitted.ok) return
+  const approved = transition(submitted.state, 'approve')
+  expect(approved).toMatchObject({
+    ok: true,
+    state: { runVersion: 2, round: 1, status: 'approved', candidate: candidate() },
+  })
+  expect(draftState).toEqual({ runVersion: 0, round: 0, status: 'draft' })
+})
+
+test('rejects votes for another version, locale, source, document, or stale run', () => {
+  expect(transition(draftState, 'submit', candidate({ version: 0 })))
+    .toEqual({ ok: false, error: 'invalid-candidate' })
+  const submitted = transition(draftState, 'submit')
+  if (!submitted.ok) throw new Error('Expected submission to succeed.')
+  for (const mismatched of [
+    candidate({ version: 5 }),
+    candidate({ locale: 'en' }),
+    candidate({ source: { kind: 'revision', id: 'revision-4' } }),
+    candidate({ documentId: 'article-2' }),
+  ]) {
+    expect(transition(submitted.state, 'approve', mismatched)).toEqual({ ok: false, error: 'candidate-mismatch' })
+  }
+  expect(transitionEditorialReview(submitted.state, {
+    action: 'approve', expectedRunVersion: 0, candidate: candidate(),
+  }, policy)).toEqual({ ok: false, error: 'stale-state' })
+})
+
+test('requires a configured change reason and resubmits only a new candidate in the same scope', () => {
+  const submitted = transition(draftState, 'submit')
+  if (!submitted.ok) throw new Error('Expected submission to succeed.')
+  expect(transition(submitted.state, 'request-changes')).toEqual({ ok: false, error: 'reason-required' })
+  const returned = transition(submitted.state, 'request-changes', candidate(), { reason: 'Correct the title.' })
+  expect(returned).toMatchObject({ ok: true, state: { runVersion: 2, round: 1, status: 'changes-requested' } })
+  if (!returned.ok) return
+  expect(transition(returned.state, 'resubmit')).toEqual({ ok: false, error: 'candidate-unchanged' })
+  const nextCandidate = candidate({ version: 5 })
+  const resubmitted = transition(returned.state, 'resubmit', nextCandidate)
+  expect(resubmitted).toMatchObject({
+    ok: true,
+    state: { runVersion: 3, round: 2, status: 'in-review', candidate: nextCandidate },
+  })
+  expect(transition(returned.state, 'resubmit', candidate({ locale: 'en', version: 5 })))
+    .toEqual({ ok: false, error: 'candidate-mismatch' })
+})
+
+test('retained revisions remain distinct candidates even when they share a version and content scope', () => {
+  const revision = candidate({ source: { kind: 'revision', id: 'revision-a' } })
+  const submitted = transition(draftState, 'submit', revision)
+  if (!submitted.ok) throw new Error('Expected revision submission to succeed.')
+  expect(transition(submitted.state, 'approve', candidate({
+    source: { kind: 'revision', id: 'revision-b' },
+  }))).toEqual({ ok: false, error: 'candidate-mismatch' })
+})

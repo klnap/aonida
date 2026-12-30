@@ -1,0 +1,122 @@
+import type { EditorialStepDefinition } from './definitions.js'
+
+export type EditorialReviewSource =
+  | { readonly kind: 'draft' }
+  | { readonly kind: 'revision'; readonly id: string }
+
+export interface EditorialReviewCandidate {
+  readonly model: string
+  readonly documentId: string
+  readonly version: number
+  /** `null` identifies the shared or unlocalized scope. */
+  readonly locale: string | null
+  readonly source: EditorialReviewSource
+}
+
+export type EditorialReviewStatus = 'draft' | 'in-review' | 'changes-requested' | 'approved'
+
+export interface EditorialReviewState {
+  readonly runVersion: number
+  readonly round: number
+  readonly status: EditorialReviewStatus
+  readonly candidate?: EditorialReviewCandidate
+}
+
+export type EditorialReviewCommand =
+  | { readonly action: 'submit' | 'resubmit'; readonly expectedRunVersion: number; readonly candidate: EditorialReviewCandidate }
+  | { readonly action: 'approve'; readonly expectedRunVersion: number; readonly candidate: EditorialReviewCandidate }
+  | { readonly action: 'request-changes'; readonly expectedRunVersion: number; readonly candidate: EditorialReviewCandidate; readonly reason?: string }
+
+type EditorialReviewTransitionPolicy = Pick<EditorialStepDefinition, 'rejectionReason'>
+
+export type EditorialReviewTransitionError =
+  | 'stale-state'
+  | 'invalid-candidate'
+  | 'invalid-transition'
+  | 'candidate-mismatch'
+  | 'candidate-unchanged'
+  | 'reason-required'
+  | 'invalid-reason'
+
+export type EditorialReviewTransitionResult =
+  | { readonly ok: true; readonly state: EditorialReviewState }
+  | { readonly ok: false; readonly error: EditorialReviewTransitionError }
+
+function validCandidate(candidate: EditorialReviewCandidate): boolean {
+  if (!candidate || typeof candidate !== 'object' || !candidate.source || typeof candidate.source !== 'object')
+    return false
+  return Boolean(typeof candidate.model === 'string' && candidate.model.trim() &&
+    typeof candidate.documentId === 'string' && candidate.documentId.trim() &&
+    Number.isSafeInteger(candidate.version) && candidate.version > 0 &&
+    (candidate.locale === null || typeof candidate.locale === 'string' && candidate.locale.trim()) &&
+    (candidate.source.kind === 'draft' || candidate.source.kind === 'revision' &&
+      typeof candidate.source.id === 'string' && candidate.source.id.trim()))
+}
+
+function sameCandidate(left: EditorialReviewCandidate, right: EditorialReviewCandidate): boolean {
+  if (left.model !== right.model || left.documentId !== right.documentId ||
+    left.version !== right.version || left.locale !== right.locale ||
+    left.source.kind !== right.source.kind) return false
+  return left.source.kind === 'draft' || right.source.kind === 'revision' && left.source.id === right.source.id
+}
+
+function sameScope(left: EditorialReviewCandidate, right: EditorialReviewCandidate): boolean {
+  return left.model === right.model && left.documentId === right.documentId && left.locale === right.locale
+}
+
+function snapshot(candidate: EditorialReviewCandidate): EditorialReviewCandidate {
+  return Object.freeze({
+    ...candidate,
+    source: Object.freeze({ ...candidate.source }),
+  })
+}
+
+/** Apply one optimistic, scope-bound transition without mutating its current state. */
+export function transitionEditorialReview(
+  current: EditorialReviewState,
+  command: EditorialReviewCommand,
+  policy: EditorialReviewTransitionPolicy,
+): EditorialReviewTransitionResult {
+  if (!Number.isSafeInteger(command.expectedRunVersion) || command.expectedRunVersion !== current.runVersion ||
+    current.runVersion < 0 || current.runVersion === Number.MAX_SAFE_INTEGER)
+    return { ok: false, error: 'stale-state' }
+  if (!validCandidate(command.candidate)) return { ok: false, error: 'invalid-candidate' }
+
+  if (command.action === 'submit' || command.action === 'resubmit') {
+    const initial = command.action === 'submit' && current.status === 'draft' && current.candidate === undefined
+    const returning = command.action === 'resubmit' && current.status === 'changes-requested' && current.candidate !== undefined
+    if (!initial && !returning) return { ok: false, error: 'invalid-transition' }
+    if (returning && current.candidate) {
+      if (!sameScope(current.candidate, command.candidate)) return { ok: false, error: 'candidate-mismatch' }
+      if (sameCandidate(current.candidate, command.candidate)) return { ok: false, error: 'candidate-unchanged' }
+    }
+    return {
+      ok: true,
+      state: {
+        runVersion: current.runVersion + 1,
+        round: current.round + 1,
+        status: 'in-review',
+        candidate: snapshot(command.candidate),
+      },
+    }
+  }
+
+  if (command.action !== 'approve' && command.action !== 'request-changes') return { ok: false, error: 'invalid-transition' }
+  if (current.status !== 'in-review' || !current.candidate)
+    return { ok: false, error: 'invalid-transition' }
+  if (!sameCandidate(current.candidate, command.candidate))
+    return { ok: false, error: 'candidate-mismatch' }
+  if (command.action === 'request-changes') {
+    if (command.reason !== undefined && (typeof command.reason !== 'string' || !command.reason.trim())) return { ok: false, error: 'invalid-reason' }
+    if (policy.rejectionReason === 'required' && !command.reason?.trim())
+      return { ok: false, error: 'reason-required' }
+  }
+  return {
+    ok: true,
+    state: {
+      ...current,
+      runVersion: current.runVersion + 1,
+      status: command.action === 'approve' ? 'approved' : 'changes-requested',
+    },
+  }
+}
