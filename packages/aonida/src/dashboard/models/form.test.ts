@@ -45,6 +45,30 @@ test('operation validation issues from both contracts map only to declared paths
   ])
 })
 
+test.each([
+  { defaults: { carrier: { routes: [] } }, missing: '["carrier.routes"]' },
+  { defaults: { 'carrier.routes': [] }, missing: 'carrier.routes' },
+])('distinguishes literal and nested required inputs: $missing', async ({ defaults, missing }) => {
+  const { use: _use, ...operation } = bindMutation({
+    name: 'orders.dispatch', idempotent: true, fields: [], unsupportedRequired: [
+      { path: 'carrier.routes', optionalParents: [] },
+      { path: '["carrier.routes"]', segments: ['carrier.routes'], optionalParents: [] },
+    ],
+  })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const queryClient = new QueryClient()
+  try {
+    await act(async () => root.render(h(QueryClientProvider, { client: queryClient },
+      h(DashboardClientContext.Provider, { value: {} as DashboardClient }, h(Form, { operation, defaultValues: defaults })))))
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1)
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(`${missing}:`)
+  } finally {
+    await act(async () => root.unmount())
+    queryClient.clear()
+  }
+})
+
 test('a generated form reports only unbound required inputs without a renderer', async () => {
   const { use: _use, ...operation } = bindMutation({
     name: 'orders.dispatch', idempotent: true, fields: [], unsupportedRequired: [

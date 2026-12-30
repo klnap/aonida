@@ -1,6 +1,6 @@
 import { useContext, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { FormProvider, get, useForm as useStore, useFormState, useWatch, type DefaultValues, type FieldValues, type Path, type UseFormReturn } from 'react-hook-form'
+import { FormProvider, useForm as useStore, useFormState, useWatch, type DefaultValues, type FieldValues, type Path, type UseFormReturn } from 'react-hook-form'
 import { DashboardRequestError, type DashboardModel } from 'aonida/contracts/dashboard'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { bindMutation } from '../api/facades.js'
@@ -95,12 +95,22 @@ function omitEmptyGroups(fields: DashboardModel['fields'], values: FieldValues, 
   }
 }
 
-function UnsupportedInput({ path, optionalParents }: { path: string; optionalParents: readonly string[] }) {
+function ownValue(value: unknown, segments: readonly string[]): unknown {
+  for (const key of segments) {
+    if (!value || typeof value !== 'object' || !Object.hasOwn(value, key)) return undefined
+    value = (value as Record<string, unknown>)[key]
+  }
+  return value
+}
+
+function UnsupportedInput({ path, segments, optionalParents }: { path: string; segments?: readonly string[]; optionalParents: readonly string[] }) {
   const { t } = useTranslation('dashboard')
-  const [value, ...groups] = useWatch({ name: [path, ...optionalParents] })
+  const values = useWatch()
   const { defaultValues } = useFormState()
-  if (value !== undefined || groups.some((group, index) =>
-    emptyGroupValue(group) && get(defaultValues, optionalParents[index]!) === undefined)) return null
+  if (ownValue(values, segments ?? path.split('.')) !== undefined || optionalParents.some(parent => {
+    const keys = parent.split('.')
+    return emptyGroupValue(ownValue(values, keys)) && ownValue(defaultValues, keys) === undefined
+  })) return null
   return <p role="alert">{path}: {t('validation.unsupportedValue')}</p>
 }
 

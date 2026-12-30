@@ -397,6 +397,16 @@ test('Management generation shares wire names, pagination and exposure with Open
     { path: 'items', optionalParents: [] },
   ])
   expect(managementClientSource(unsupported).javascript).not.toContain('private-routes')
+  const collision = register({ ...save, input: z.strictObject({
+    carrier: z.strictObject({ routes: z.array(z.string()) }),
+    'carrier.routes': z.array(z.string()),
+    '': z.array(z.string()),
+  }) })
+  expect(managementContracts(collision)[0].unsupportedRequired).toEqual([
+    { path: 'carrier.routes', optionalParents: [] },
+    { path: '["carrier.routes"]', segments: ['carrier.routes'], optionalParents: [] },
+    { path: '[""]', segments: [''], optionalParents: [] },
+  ])
   const registry = register(save, list, hidden)
   const contracts = managementContracts(registry)
   expect(contracts.map(item => item.name)).toEqual(['stock.list', 'stock.save'])
