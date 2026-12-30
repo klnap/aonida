@@ -56,7 +56,7 @@ export interface DatabaseMediaOperations {
   sharedKey(input: DocumentReference & { storage: string; objectKey: string }, owner: "object" | "history" | { renditionId: string }): Promise<boolean>
   bindStagedSource(input: MediaObjectRecord, key: string): Promise<void>
   archiveSource(input: DocumentReference & { readonly storage: string; readonly objectKey: string; readonly version: string }): Promise<void>
-  retainedSources(input?: DocumentReference): Promise<readonly { storage: string; objectKey: string; version: string }[]>
+  retainedSources(input?: DocumentReference): Promise<readonly (DocumentReference & { storage: string; objectKey: string; version: string })[]>
   removeSources(input: DocumentReference): Promise<void>
   listCatalog(input: MediaCatalogQuery & { readonly searchFields: ReadonlyMap<string, readonly string[]>; readonly models: readonly string[]; readonly plan: NormalizedPagination; readonly cursorSecret?: string; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate }[] }): Promise<MediaCatalogPage>
   listUsage(input: DocumentReference & { readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[]; readonly visibility?: readonly import('./catalog.js').MediaUsageVisibility[] }): Promise<MediaUsagePage>
