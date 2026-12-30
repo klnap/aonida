@@ -64,8 +64,11 @@ const failedResponses = []
 const forbiddenResponses = []
 let controlledSaveFailure = false
 let controlledConflict = false
+let rejectingBootstrap = false
 page.on('pageerror', error => errors.push(error.message))
 page.on('console', message => {
+  if (rejectingBootstrap && message.location().url === origin + '/api/admin/bootstrap' &&
+      message.text().startsWith('Failed to load resource: the server responded with a status of 401')) return
   if (message.type() === 'error' && !(controlledSaveFailure && message.text().includes('503')) && !(controlledConflict && message.text().includes('409'))) consoleErrors.push(message.text())
   if (message.type() === 'warning' && message.text().includes('Media preview extraction failed')) console.error(message.text())
 })
@@ -766,10 +769,35 @@ try {
     assert(headingText && !/not found|unavailable/i.test(headingText), `Native Dashboard route did not resolve: ${path} (${headingText})`)
   }
 
+  await open()
+  await waitForTitle('Original Polish')
+  assert.equal(await title.inputValue(), 'Original Polish', 'The authenticated marker must be visible before session rejection.')
+  const unrelatedPreference = 'browser-test-unrelated-preference'
+  await page.evaluate(key => localStorage.setItem(key, 'keep'), unrelatedPreference)
+  const rejectBootstrap = route => route.fulfill({
+    status: 401,
+    json: { error: { code: 'UNAUTHENTICATED', message: 'Session is no longer valid.' } },
+  })
+  await page.route('**/api/admin/bootstrap', rejectBootstrap)
+  rejectingBootstrap = true
+  try {
+    const rejected = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/admin/bootstrap' && response.status() === 401)
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    assert.equal((await rejected).status(), 401)
+    await title.waitFor({ state: 'hidden' })
+    assert.equal(await title.count(), 0, 'Confirmed authentication rejection must remove the prior account view.')
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), unrelatedPreference), 'keep',
+      'Authentication cleanup must not wipe unrelated origin preferences.')
+  } finally {
+    rejectingBootstrap = false
+    await page.unroute('**/api/admin/bootstrap', rejectBootstrap)
+  }
+
   assert.deepEqual(errors, [])
   assert.deepEqual(consoleErrors, [])
   assert.deepEqual(failedResponses, [])
-  console.log('Browser regression passed: save queue, rejected saves, context switches, version conflict, localization, missing translation, nested form persistence, relationships, stable IDs and revision restore.')
+  console.log('Browser regression passed: save queue, rejected saves, context switches, version conflict, localization, missing translation, nested form persistence, relationships, stable IDs, revision restore and auth rejection cleanup.')
 } catch (error) {
   console.error(page.url())
   console.error('Page errors:', errors)
