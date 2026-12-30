@@ -47,7 +47,7 @@ import { inspectReferences, hasOpaqueReferences, referenceKey } from '../../../m
 import { documentTitle, indexedReferences, verifyReindexPage, inspectIncoming, integrityScanLimit, referenceIndexFingerprint, referenceIssues, referenceProjections, requireIntegrity } from '../../../modules/content/integrity.js'
 import type { Dependency } from '../../../modules/content/integrity.js'
 import type { ImpactInput, ImpactResult, IntegrityIssue, IntegrityTarget, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '../../../modules/content/integrity-types.js'
-import { ModelNotFoundError, OperationError, isValidOperationMessage } from "aonida/errors"
+import { ModelNotFoundError, OperationError, isOperationError, isValidOperationMessage } from "aonida/errors"
 import { createDocumentId, createLocalizedDocumentId, createOperationId, createOperationRecordId, isDocumentId } from 'aonida/models/identity'
 import type { CompiledField, CompiledModel, CompiledSchema } from "aonida/models/schema"
 import type { DatabaseAdapter, DatabaseOperations, DatabaseTransaction } from "aonida/database"
@@ -1444,7 +1444,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       const prepared = await prepareRestore(connection, input)
       return { effect, changes: restoreChanges(prepared, input.includeShared), issues: [], impactToken: prepared.impactToken }
     } catch (error) {
-      if (!(error instanceof OperationError)) throw error
+      if (!isOperationError(error)) throw error
       if (error.issues?.length && (error.code === 'RELATIONSHIP_CONFLICT' || error.code === 'UNIQUE_CONFLICT'))
         return { effect, changes: [], issues: error.issues }
       if (!['INVALID_OPERATION', 'VALIDATION_FAILED', 'RESERVED_FIELD'].includes(error.code)) throw error
