@@ -12,6 +12,13 @@ Read the [development skill](skills/aonida-development/SKILL.md) directly. The s
 
 ## Offline discovery
 
+Run `bun run aonida docs route "add a permission-checked approval action to a list" --json`.
+Append up to eight relative target paths. Use `--expand=operation` or `--expand=dashboard`
+to inspect one example. Model, migration and test routes point to examples in installed guides.
+Routing checks the manifest, versioned catalogue, installed development skill and each selected guide without loading configuration.
+Only run suggested checks after trusting the application. Missing evidence or an unavailable index requires checking the installed
+version and its declarations. Never substitute documentation from another release.
+
 These commands read the installed catalogue without loading project configuration, starting services or executing examples.
 
 ```sh

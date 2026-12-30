@@ -40,6 +40,7 @@ const commands = [
   'capabilities        List installed capabilities and examples.',
   'components list     List reusable controls.',
   'docs search <term>  Search installed guidance.',
+  'docs route "<task>" [paths...] [--expand=id]  Route application work offline.',
   'examples search <term>  Search public examples.',
   'app:info            Inspect configured models, modules, and provider capabilities.',
   'model:create <name> [--apply revision]  Preview or create a model.',
@@ -86,7 +87,7 @@ const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
 const offlineCommands = ['capabilities', 'components', 'docs', 'examples']
 const jsonCommands = new Set([...offlineCommands, 'seed', 'model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
-const jsonOutput = !watchWorker && argv[0] !== 'management' && (suggestedCommand || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
+const jsonOutput = !watchWorker && argv[0] !== 'management' && (Boolean(suggestedCommand) || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
 const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
 
@@ -113,6 +114,12 @@ async function run(): Promise<number> {
   }
   if (suggestedCommand) throw commandFailure(`Unknown command. Did you mean "${suggestedCommand}"?`)
   if (offlineCommands.includes(command)) {
+    if (command === 'docs' && argument === 'route') {
+      const { applicationRoute, printRoute } = await import('./application/task-route.js')
+      const report = await applicationRoute(argv.slice(2), commandNames)
+      printRoute(report, jsonOutput)
+      return report.status === 'ok' || report.status === 'no_matches' ? 0 : 1
+    }
     const { discoverOffline } = await import('./application/offline-search.js')
     const report = await discoverOffline(command, argv.slice(1), await installedVersion())
     if (jsonOutput) present(report, 'Catalogue')

@@ -1,7 +1,9 @@
 import { chmod, cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
+import { catalogue } from '../packages/aonida/src/application/offline-catalogue.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const dist = resolve(root, 'packages/aonida/dist')
@@ -158,7 +160,12 @@ for (const name of (await readdir(join(root, 'docs/aonida'))).sort()) {
     .split(/^```/m)
     .filter((_, index) => index % 2 === 0)
     .flatMap((section) => Array.from(section.matchAll(/^#{1,3} (.+)$/gm), (match) => match[1]))
-  documents.push({ name, headings, imports: guideImports(name, body) })
+  documents.push({
+    name,
+    headings,
+    imports: guideImports(name, body),
+    sha256: createHash('sha256').update(body).digest('hex'),
+  })
 }
 // Check the declarations actually shipped by each subpath without importing runtime code.
 const program = ts.createProgram([...declarations.values()], {
@@ -181,9 +188,20 @@ for (const [entry, file] of declarations) {
         )
     }
 }
+const developmentSkill = await readFile(
+  join(root, 'docs/aonida/skills/aonida-development/SKILL.md'),
+)
 await writeFile(
   join(dist, 'packages/aonida/src/application/guidance.json'),
-  JSON.stringify({ formatVersion: 2, version, documents }),
+  JSON.stringify({
+    formatVersion: 2,
+    version,
+    documents,
+    catalogueSha256: createHash('sha256')
+      .update(JSON.stringify([version, catalogue]))
+      .digest('hex'),
+    developmentSkillSha256: createHash('sha256').update(developmentSkill).digest('hex'),
+  }),
 )
 
 await Promise.all([

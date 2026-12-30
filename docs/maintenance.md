@@ -1,5 +1,11 @@
 # Development workflow
 
+For framework work run `bun tooling/maintainers/route.mjs "review a Dashboard action" packages/aonida/src/dashboard --json`.
+From a nested directory use the relative path to that script and targets relative to your launch directory.
+Leading `../` segments may reach sibling packages within the same checkout.
+Use `--expand=dashboard` to locate a single heading. Inspect shadowed instructions and resolve conflicting
+requirements with the owner. The route leaves editor precedence unchanged. Use `aonida docs route` for application work.
+
 ## Continuous improvement
 
 Every agent owns project quality, stability, security and maintainability beyond the current issue. Verify findings against code, tests and observed behavior. Distinguish defects from technical debt, missing features, possible optimizations and personal preferences. Require concrete impact before opening work or rewriting working code.
