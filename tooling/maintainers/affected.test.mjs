@@ -46,10 +46,11 @@ test('SDK changes reach transitive consumers through the native task graph', () 
   expect(plan.tasks.map((task) => task.id)).toContain('@aonida/playground:typecheck')
 }, 30000)
 
-test('a BullMQ integration edit requires both live backends before the Nx tasks', () => {
+test('a BullMQ integration edit requires both live backends and built packages', () => {
   const path = 'packages/providers/jobs/bullmq/test/jobs-postgres.integration.test.ts'
   const plan = discover({ paths: [path] })
   expect(plan.tasks.map((task) => task.id)).toContain('@aonida/jobs-bullmq:test')
+  expect(plan.tasks.map((task) => task.id)).toContain('aonida:build')
   expect(plan.services).toEqual(['disposable PostgreSQL', 'Redis'])
   const focused = plan.checks.find((check) => check.args[1] === 'test' && check.args.includes(path))
   expect(focused?.serviceProfile).toBe('redis')

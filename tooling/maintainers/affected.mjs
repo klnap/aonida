@@ -223,7 +223,7 @@ export function createPlan({
   const checks = fastChecks(paths, selected.graph.nodes, taskIds)
   const services = []
   const bullmq = taskIds.has('@aonida/jobs-bullmq:test')
-  // Focused tests run before Nx, outside the package scripts that set the profile.
+  // Focused tests run outside the package scripts that set the profile.
   const focused = checks.find(({ args }) => args[1] === 'test')
   const files = focused?.args ?? []
   if (files.some((path) => path.startsWith('packages/aonida/postgres-test/')))
@@ -269,6 +269,9 @@ export function createPlan({
 }
 
 function execute(plan) {
+  // Service suites import built workspace packages even on a fresh checkout.
+  const buildFirst = plan.checks.some((check) => check.serviceProfile)
+  if (buildFirst) executeNx(plan)
   for (const check of plan.checks) {
     const result = spawnSync(check.args[0], check.args.slice(1), {
       cwd: root,
@@ -281,6 +284,10 @@ function execute(plan) {
     if (result.status !== 0)
       throw Error(`${check.reason} failed (${result.status ?? result.signal}).`)
   }
+  if (!buildFirst) executeNx(plan)
+}
+
+function executeNx(plan) {
   const args = nxArgs(plan._execution.targets, plan._execution.all)
   const commandArgs = [resolve(root, 'tooling/maintainers/workspace-build.mjs'), ...args]
   const result = spawnSync(process.execPath, commandArgs, {
