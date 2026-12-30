@@ -111,6 +111,7 @@ function InspectorJobs({ scope, registrations }: { scope: string; registrations:
 function RecentJobs({ scope, registrations }: { scope: string; registrations: Registrations }) {
   const client = useDashboardClient()
   const { t } = useTranslation('dashboard')
+  const [selectedId, setSelectedId] = useState<string>()
   const jobs = useQuery({
     queryKey: ['dashboard', 'inspector', 'jobs', scope],
     queryFn: async ({ signal }) => {
@@ -124,12 +125,16 @@ function RecentJobs({ scope, registrations }: { scope: string; registrations: Re
     gcTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     refetchInterval: false,
     retry: false,
   })
   return <>
       <header className="flex items-center justify-between gap-2">
-        <button type="button" disabled={jobs.isFetching} onClick={() => void jobs.refetch()}>
+        <button type="button" disabled={jobs.isFetching} onClick={() => {
+          setSelectedId(undefined)
+          void jobs.refetch()
+        }}>
           {t(jobs.isFetching ? 'extensionInspector.jobsRefreshing' : 'extensionInspector.jobsRefresh')}
         </button>
       </header>
@@ -154,8 +159,53 @@ function RecentJobs({ scope, registrations }: { scope: string; registrations: Re
                   <dt>{t('extensionInspector.jobScheduled')}</dt>
                   <dd>{job.scheduledAt}</dd>
                 </dl>
+                <button type="button" aria-expanded={selectedId === job.id}
+                  onClick={() => setSelectedId(selectedId === job.id ? undefined : job.id)}>
+                  {t('extensionInspector.lastAttempt')}<span className="sr-only"> {job.id}</span>
+                </button>
+                {selectedId === job.id && <LastAttempt scope={scope} id={job.id} />}
               </li>)}
               </ul>
             </>}
   </>
+}
+
+function LastAttempt({ scope, id }: { scope: string; id: string }) {
+  const client = useDashboardClient()
+  const { t } = useTranslation('dashboard')
+  const detail = useQuery({
+    queryKey: ['dashboard', 'inspector', 'jobs', scope, id],
+    queryFn: async ({ signal }) => {
+      const { attemptHistory } = await client.getJob(id, signal).catch(() => {
+        throw new Error('Job attempt unavailable')
+      })
+      if (!Array.isArray(attemptHistory)) return null
+      const last = attemptHistory.at(-1)
+      if (!last || !Number.isSafeInteger(last.attempt) || last.attempt < 1 ||
+        !['running', 'succeeded', 'retrying', 'failed', 'cancelled', 'lease_lost'].includes(last.status)) return null
+      return {
+        attempt: last.attempt, status: last.status,
+        startedAt: attemptTime(last.startedAt), finishedAt: attemptTime(last.finishedAt),
+      }
+    },
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    refetchInterval: false,
+    retry: false,
+  })
+  if (detail.isPending) return <p role="status">{t('common.status.loading')}</p>
+  if (detail.isError) return <p role="alert">{t('settings.jobs.loadFailed')}</p>
+  if (!detail.data) return <p>{t('extensionInspector.jobUnknown')}</p>
+  const { attempt, status, startedAt, finishedAt } = detail.data
+  return <div className="break-words text-xs">
+    <p>#{attempt} · {status === 'retrying' ? t('extensionInspector.jobRetrying')
+      : status === 'lease_lost' ? t('extensionInspector.jobLeaseLost') : t(`settings.jobs.statuses.${status}`)}</p>
+    <p>{t('extensionInspector.jobStarted')}: {startedAt ?? t('extensionInspector.jobUnknown')}</p>
+    <p>{t('extensionInspector.jobFinished')}: {finishedAt ?? t('extensionInspector.jobUnknown')}</p>
+  </div>
+}
+
+function attemptTime(value: unknown) {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : undefined
 }
