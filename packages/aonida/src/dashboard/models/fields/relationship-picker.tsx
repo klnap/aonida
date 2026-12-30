@@ -18,7 +18,7 @@ import { Heading, Text } from '../../components/ui/typography.js'
 import { Skeleton } from '../../components/ui/skeleton.js'
 import type { DashboardClient } from '../../api/client.js'
 import type { DashboardDocument } from 'aonida/contracts/dashboard'
-import { useBootstrap } from '../../api/dashboard-queries.js'
+import { dashboardAccessScope, useBootstrap } from '../../api/dashboard-queries.js'
 import { resolveLocaleScope } from '../../workspace/locale-scope.js'
 import type { ReactNode } from 'react'
 import { EditorialFields } from '../components/editorial-navigation.js'
@@ -127,6 +127,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
   const related = useContext(RelatedDocuments)
   const bootstrap = useBootstrap().data
   const target = bootstrap?.models.find(candidate => candidate.id === model)
+  const accessScope = bootstrap ? dashboardAccessScope(bootstrap) : undefined
   const sortable = Boolean(ordered && multiple && !linkOnly)
   const gallery = sortable && Boolean(target?.upload)
   const editorial = useContext(EditorialFields)
@@ -145,7 +146,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
   const selected = multiple
     ? Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
     : typeof value === 'string' ? [value] : []
-  const scopeKey = JSON.stringify([model, targetLocale, filters, stage])
+  const scopeKey = JSON.stringify([model, accessScope, targetLocale, filters, stage])
   const [query, setQuery] = useState<{ search: string; scope?: string; pagination?: import('@aonida/sdk/contracts').PaginationInput }>({ search: '' })
   const pagination = query.scope === scopeKey ? query.pagination : undefined
   const [settled, setSettled] = useState('')
@@ -153,9 +154,9 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
     const timer = setTimeout(() => setSettled(query.search), 220)
     return () => clearTimeout(timer)
   }, [query.search])
-  const [pickedLabels, setPickedLabels] = useState<Record<string, string>>({})
+  const [pickedLabels, setPickedLabels] = useState<{ scope: string; labels: Record<string, string> }>()
   const results = useQuery({
-    queryKey: ['dashboard', 'collection', model, 'relationship', targetLocale, query.search, pagination, filters, stage],
+    queryKey: ['dashboard', 'collection', model, 'relationship', accessScope, targetLocale, query.search, pagination, filters, stage],
     enabled: query.search === settled && canBrowse && !disabled && !gallery && Boolean(target) && target?.hierarchy !== true,
     staleTime: 20_000, gcTime: 30_000,
     refetchOnWindowFocus: false,
@@ -170,7 +171,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
     setQuery({ search: query.search, scope: scopeKey, pagination })
   }
   const resolvedReferences = useQuery({
-    queryKey: ['dashboard', 'relationship-references', model, selected, targetLocale, stage],
+    queryKey: ['dashboard', 'relationship-references', model, selected, accessScope, targetLocale, stage],
     enabled: selected.length > 0 && Boolean(target) && !target?.upload,
     staleTime: 0,
     refetchOnWindowFocus: true,
@@ -191,7 +192,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
     },
   })
   const hierarchy = useQuery({
-    queryKey: ['dashboard', 'hierarchy', model, targetLocale, stage],
+    queryKey: ['dashboard', 'hierarchy', model, accessScope, targetLocale, stage],
     enabled: !disabled && target?.hierarchy === true,
     staleTime: 20_000,
     queryFn: ({ signal }) => client.hierarchy(model, { locale: targetLocale, stage }, signal),
@@ -202,7 +203,10 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
     const title = (target?.titleField ? record[target.titleField] : undefined) ?? record.title ?? record.name ?? record.label
     return typeof title === 'string' && title.trim() ? title : record.id
   }
-  const rememberLabel = (record: DashboardDocument) => setPickedLabels(previous => ({ ...previous, [record.id]: name(record) }))
+  const rememberLabel = (record: DashboardDocument) => setPickedLabels(previous => ({
+    scope: scopeKey,
+    labels: { ...(previous?.scope === scopeKey && previous.labels), [record.id]: name(record) },
+  }))
   const currentIds = () => {
     const current = getCurrent ? getCurrent() : value
     return Array.isArray(current) ? current.filter((entry): entry is string => typeof entry === 'string') : []
@@ -317,8 +321,10 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
     const resolved = resolvedReferences.data?.find(reference => reference.model === model && reference.id === recordId)
     if (resolvedReferences.isError || resolved?.available === false) return t('editor.relationships.targetUnavailable')
     if (resolved?.available) return resolved.title ?? recordId
-    if (selected.includes(recordId) && resolvedReferences.isPending && !target?.upload) return t('editor.relationships.checkingReference')
-    return available ? pickedLabels[recordId] ?? node?.title ?? (match ? name(match) : recordId) : t('editor.relationships.targetUnavailable')
+    if (selected.includes(recordId) && !target?.upload) return resolvedReferences.isPending
+      ? t('editor.relationships.checkingReference') : t('editor.relationships.targetUnavailable')
+    const remembered = pickedLabels?.scope === scopeKey ? pickedLabels.labels[recordId] : undefined
+    return available ? remembered ?? node?.title ?? (match ? name(match) : recordId) : t('editor.relationships.targetUnavailable')
   }
   const present = (content: ReactNode) => renderSurface ? renderSurface(content, gallery) : content
   const rows = docs.map((record, index) => {
