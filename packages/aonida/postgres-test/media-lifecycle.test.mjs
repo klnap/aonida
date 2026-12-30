@@ -1545,13 +1545,6 @@ test('named uploads reject private and ambiguous targets and read by persisted s
       expect([images, documents, transfer, publicStore].flatMap(store => store.calls.all.filter(call => call.method === 'put'))).toEqual([])
       id = (await upload('images')).document.id
     } finally { await first.close() }
-    const offline = await open({ media: stores.documents }, [asset([])])
-    try {
-      const options = { actor: await login(offline, credentials.email, credentials.password) }
-      expect(await offline.app.media.get({ model: 'asset', id }, options)).toBeNull()
-      await expect(offline.app.media.upload({ file: image('disabled.png') }, options)).rejects.toThrow('allowed upload destination')
-      expect(documents.calls.all.filter(call => ['put', 'get'].includes(call.method))).toEqual([])
-    } finally { await offline.close() }
     const second = await open({ ...stores, media: stores.documents })
     try {
       const options = { actor: await login(second, credentials.email, credentials.password) }
@@ -1564,6 +1557,15 @@ test('named uploads reject private and ambiguous targets and read by persisted s
       expect(Buffer.from(await new Response(file.body).arrayBuffer())).toEqual(bytes)
       expect(images.calls.all.some(call => call.method === 'get')).toBe(true)
     } finally { await second.close() }
+    const disabled = await open({ media: stores.documents }, [asset([])])
+    try {
+      const options = { actor: await login(disabled, credentials.email, credentials.password) }
+      const before = documents.calls.all.length
+      expect(await disabled.app.media.get({ model: 'asset', id }, options)).toBeNull()
+      await disabled.app.media.deleteMany([{ model: 'asset', id }], options)
+      await expect(disabled.app.media.upload({ file: image('disabled.png') }, options)).rejects.toThrow('allowed upload destination')
+      expect(documents.calls.all.slice(before).filter(call => ['get', 'delete', 'put'].includes(call.method))).toEqual([])
+    } finally { await disabled.close() }
   })
 }, 30000)
 
