@@ -4,6 +4,7 @@ import type { AccessContext, AccessRule } from './authorization.js'
 import type { CompiledField } from "aonida/models/schema"
 import type { TrustedActor } from 'aonida/contracts/actor'
 import type { Field, Module, Model, PermissionDefinition } from 'aonida/models/types'
+import { permissionNamespace } from './permission-owners.js'
 
 const labels: Readonly<Record<string, string>> = {
   'tags:read': 'Read tags',
@@ -64,9 +65,9 @@ export class PermissionRegistry {
       }
       for (const field of model.fields) addFieldPermissions(entries, model.id, field, field.name)
     }
-    for (const module of modules) for (const [action, label] of Object.entries(module.permissions ?? {})) {
+    for (const module of modules) for (const [action, label] of Object.entries(module.enabled === false ? {} : module.permissions ?? {})) {
       // The persisted transfer namespace predates the package identifier.
-      const resource = module.name === 'content-transfer' ? 'transfer' : module.name
+      const resource = module.name === 'content-transfer' ? 'transfer' : permissionNamespace(module)
       const definition = { resource, action, id: resource + ':' + action, label,
         group: module.name === 'content-transfer' ? 'content' : module.name }
       if (!module.name || action in Object.prototype || action === 'then' || action === 'prototype' ||

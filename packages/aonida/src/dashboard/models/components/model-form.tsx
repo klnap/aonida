@@ -2922,7 +2922,9 @@ function ConditionalField(props: FieldRendererProps) {
   const optional = useUnavailableCondition(requirement ? [{ path, condition: requirement }] : [], scope, scope ? 'shared' : undefined)
   const visibilityResult = condition ? unavailable?.condition === condition ? 'hidden' : 'visible' : undefined
   const requiredResult = requirement ? optional ? 'not-required' : 'required' : undefined
-  const readOnlyResult = readOnlyCondition ? unavailable?.condition === readOnlyCondition ? 'read-only' : 'editable' : undefined
+  const readOnlyResult = !readOnlyCondition ? undefined
+    : visibilityResult === 'hidden' ? 'skipped:hidden'
+    : unavailable?.condition === readOnlyCondition ? 'read-only' : 'editable'
   const readOnlyRule = typeof readOnly === 'object' ? readOnly : undefined
   const dependencies = JSON.stringify([condition && comparisons(condition).map(item => item.field), requirement && comparisons(requirement).map(item => item.field), readOnlyRule && comparisons(readOnlyRule).map(item => item.field)])
   useEffect(() => {

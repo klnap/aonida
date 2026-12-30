@@ -12,9 +12,10 @@ import type { TranslationProvider } from '../../../modules/localization/translat
 import { fakeEmail, fakeEvents, fakeNotifications, fakeQueue, fakeStorage, fakeTranslation } from './fakes.js'
 import type { FakeEmail, FakeEvents, FakeNotifications, FakeQueue, FakeStorage, FakeTranslation } from './fakes.js'
 import type { JobsAPI } from '../../../modules/jobs/jobs.js'
+import { loadSeedScenario, type SeedScenarioOptions } from './seed-plan.js'
 
 export { fakeEmail, fakeEvents, fakeNotifications, fakeQueue, fakeStorage, fakeTranslation } from './fakes.js'
-export type { SeedScenario } from './seed-plan.js'
+export type { SeedScenario, SeedScenarioOptions } from './seed-plan.js'
 export type { FixtureBatch, FixtureOutcome } from './fixture-run.js'
 export type { FixtureFile, FixtureRecord, FixtureStep } from './fixture-plan.js'
 export { factories } from './factories.js'
@@ -37,6 +38,8 @@ export interface CreateTestAppOptions {
   readonly fixtures?: TestDatabase
   /** Project root used for ordinary configuration-relative resources. */
   readonly root?: string
+  /** Optional project directory containing local named seed scenarios. */
+  readonly seedRoot?: string
   /** Explicit provider replacements take precedence over the corresponding fake. */
   readonly providers?: Partial<NonNullable<AppConfig['providers']>>
   /** Override selected lifecycle options while retaining application composition. */
@@ -47,6 +50,7 @@ export interface CreateTestAppOptions {
 export interface TestApp extends App {
   readonly fake: TestFakes
   applyFixtures(request: Request, batch: FixtureBatch): Promise<readonly FixtureOutcome[]>
+  applySeedScenario(request: Request, name: string, options?: SeedScenarioOptions): Promise<readonly FixtureOutcome[]>
   createFixture(request: Request, fixture: Pick<CreateInput, 'model' | 'data'>, options?: Pick<CreateInput, 'locale' | 'mode'>): Promise<LocalDocument>
   /** Authenticate the supplied request through the real authentication boundary and execute with its verified Actor. */
   as(request: Request, operationName: string, input: unknown, options?: TestExecutionOptions): Promise<unknown>
@@ -69,6 +73,7 @@ type RequestInput<Input, Raw> = unknown extends Raw ? Input : Raw
  */
 export async function createTestApp(config: AppConfig, options: CreateTestAppOptions = {}): Promise<TestApp> {
   const target = options.fixtures
+  const seedRoot = options.seedRoot ?? options.root ?? process.cwd()
   const database = { ...config.database }
   if (target !== undefined) {
     assertFixtureTarget(target, database.url)
@@ -129,6 +134,18 @@ export async function createTestApp(config: AppConfig, options: CreateTestAppOpt
       if (result.status !== 'ok') throw new Error('Fixture writes require an authenticated request.')
       return applyFixtures(target, database.url, config.models, host.app.api, result.actor, batch,
         async model => (await host.app.locale.getModelLocalePolicy(model)).effectiveLocales, host.app.media)
+    },
+    async applySeedScenario(request: Request, name: string, seedOptions: SeedScenarioOptions = {}) {
+      assertFixtureTarget(target, database.url)
+      const result = await host.app.auth.authenticate(request)
+      if (result.status !== 'ok') throw new Error('Fixture writes require an authenticated request.')
+      assertFixtureTarget(target, database.url)
+      const loaded = await loadSeedScenario(seedRoot, name, seedOptions)
+      assertFixtureTarget(target, database.url)
+      return applyFixtures(target, database.url, config.models, host.app.api, result.actor,
+        { scenario: loaded.scenario, records: loaded.records },
+        async model => (await host.app.locale.getModelLocalePolicy(model)).effectiveLocales,
+        host.app.media)
     },
     async createFixture(request: Request, fixture: Pick<CreateInput, 'model' | 'data'>, input?: Pick<CreateInput, 'locale' | 'mode'>) {
       assertFixtureTarget(target, database.url)

@@ -10,6 +10,7 @@ const field = (name: string, type: string, extra: Partial<CompiledField> = {}): 
 
 const model = (id: string, fields: readonly CompiledField[]): CompiledModel => ({
   id, idPrefix: id, singleton: false, publishing: false, contentPublic: false, localization: 'none', fields,
+  lifecycle: { drafts: false, revisions: false },
 })
 
 test('complex values have one field boundary and cannot become scalar filter paths', () => {

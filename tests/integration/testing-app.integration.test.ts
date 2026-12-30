@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vite-plus/test'
+import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { createTestApp, createTestDatabase, factories, fakeEvents } from '../../packages/aonida/src/testing/index.js'
 import { Client } from 'pg'
@@ -269,8 +270,36 @@ describe('createTestDatabase', () => {
         }), '127.0.0.1')
         const cookie = signedIn.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
         const request = new Request(baseURL, { headers: { cookie } })
-        const app = await createTestApp(config, { fixtures: database, root: aonidaRepositoryRoot })
+        const seedRoot = await mkdtemp(join(tmpdir(), 'aonida-named-seed-'))
+        await mkdir(join(seedRoot, 'seeds'))
+        await writeFile(join(seedRoot, 'seeds', 'blog.ts'), `
+          import { Model, text, reference } from ${JSON.stringify(join(import.meta.dirname, '../../packages/aonida/src/models/declarations.ts'))}
+          export default run => {
+            const author = Model({ name: 'fixtureAuthor', schema: { name: text() } })
+            const article = Model({ name: 'fixtureArticle', schema: { title: text(), author: reference('fixtureAuthor') } })
+            const writer = run.define(author, ({ key }) => ({ name: key })).build()
+            const posts = run.define(article, ({ key }) => ({ title: key, author: writer.key })).buildMany(20)
+            return [writer, ...posts]
+          }
+        `)
+        const app = await createTestApp(config, { fixtures: database, root: aonidaRepositoryRoot, seedRoot })
         try {
+          await expect(app.applySeedScenario(new Request(baseURL), 'blog', { seed: 42 })).rejects.toThrow('authenticated')
+          const authenticated = await app.auth.authenticate(request)
+          if (authenticated.status !== 'ok') throw new Error('Expected the signed-in fixture owner.')
+          const plan = JSON.parse(execFileSync('bun', [
+            join(aonidaRepositoryRoot, 'packages/aonida/src/cli.ts'), 'seed', 'blog', '--plan', '--seed', '42', '--json',
+          ], { cwd: seedRoot, encoding: 'utf8' }))
+          expect(plan).toMatchObject({ scenario: 'blog', seed: 42 })
+          expect(plan.records).toHaveLength(21)
+          for (const model of [author.id, article.id]) {
+            const empty = await app.api.find({ model, pagination: { total: true } }, { actor: authenticated.actor })
+            expect(empty.pagination).toMatchObject({ total: { items: 0 } })
+          }
+          const seeded = await app.applySeedScenario(request, 'blog', { seed: 42 })
+          expect(plan.records).toEqual(seeded.map(({ key }) => expect.objectContaining({ key, status: 'planned' })))
+          expect(seeded.every(result => result.status === 'created')).toBe(true)
+          expect((await app.applySeedScenario(request, 'blog', { seed: 42 })).every(result => result.status === 'unchanged')).toBe(true)
           const run = factories({ seed: 42, now: '2026-01-01T00:00:00Z' })
           const sample = run.define(author, ({ key }) => ({ name: key })).build()
           await expect(app.createFixture(new Request(baseURL), sample)).rejects.toThrow('authenticated')
@@ -282,7 +311,7 @@ describe('createTestDatabase', () => {
           }
           expect(app.fake.email.calls.all).toHaveLength(0)
           expect(app.fake.queue.calls.all).toHaveLength(0)
-        } finally { await app.cleanup() }
+        } finally { await app.cleanup(); await rm(seedRoot, { recursive: true, force: true }) }
       } finally { await bootstrap.close() }
     } finally { await database.dispose() }
     await expect(createTestApp(config, { fixtures: database })).rejects.toThrow('live matching')

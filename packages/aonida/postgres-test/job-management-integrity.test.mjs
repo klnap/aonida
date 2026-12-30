@@ -187,6 +187,71 @@ exercise(
   },
 )
 
+test('a superadmin retry of a delegated job keeps the initiating user authority', async () => {
+  let initiatingUser
+  let authorized = true
+  const checkedActors = []
+  let handlerCalls = 0
+  const report = Job({
+    name: 'reports.delegatedManualRetry',
+    input: z.strictObject({}),
+    maxAttempts: 1,
+    manualRetry: true,
+    async authorize({ actor }) {
+      checkedActors.push(actor.id)
+      return actor.id === initiatingUser && authorized
+    },
+    async run() {
+      handlerCalls++
+      throw new Error('controlled first attempt failure')
+    },
+  })
+  await scenario(async ({ services, request, anonymous, password, deliveries, dashboard }) => {
+    const { role } = await request('access/roles', 'POST', {
+      name: 'Delegated job caller',
+      permissions: [],
+    }, 201)
+    const email = 'delegated-job@example.test'
+    await request('access/invitations', 'POST', {
+      email, roleIds: [role.id], expiresInDays: 1,
+    }, 201)
+    await anonymous('/api/invitations/accept', 'POST', {
+      token: deliveries.at(-1).token,
+      password,
+      firstName: 'Delegated',
+      lastName: 'Caller',
+    }, 201)
+    const [user] = await services.accessManagement.lookupActiveUsers({ query: email, limit: 1 })
+    expect(user).toBeTruthy()
+    initiatingUser = user.id
+    const job = await services.jobs.enqueue(report.name, {}, {
+      actor: { type: 'user', id: user.id },
+    })
+    expect(await services.jobs.processBatch()).toMatchObject({ failed: 1 })
+    expect(await services.jobs.get(job.id)).toMatchObject({
+      actor: { type: 'user', id: user.id },
+      status: 'failed',
+      attempts: 1,
+      retryAvailable: true,
+    })
+
+    authorized = false
+    const operator = await dashboard()
+    expect(await operator.retryJob(job.id)).toMatchObject({ changed: true })
+    expect(await services.jobs.processBatch()).toMatchObject({ failed: 1, completed: 0 })
+    expect(await services.jobs.get(job.id)).toMatchObject({
+      actor: { type: 'user', id: user.id },
+      status: 'failed',
+      attempts: 2,
+      retryAvailable: true,
+      error: { code: 'INVALID_OPERATION' },
+    })
+    expect(checkedActors).toEqual([user.id, user.id])
+    expect(handlerCalls).toBe(1)
+    expect(await services.jobs.processBatch()).toMatchObject({ claimed: 0 })
+  }, [{ name: 'reports', jobs: [report] }])
+}, 60000)
+
 test('retry and cancellation recheck a revoked grant on the native path', async () => {
   const report = Job({
     name: 'reports.revoked',

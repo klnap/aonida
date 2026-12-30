@@ -34,6 +34,35 @@ An overflowing or expired wait returns HTTP 503 with `QUERY_LIMIT`. The query's 
 
 Start with the default five-connection application pool. Account separately for authentication and other workers across all instances. Use bounded client fan-out, coalesce duplicate reads, and back off with jitter within a caller deadline on transient overload. A query validation error needs a corrected request. Check readiness and database connectivity on persistent failures. A 503 is not a request rate quota. Keep deployment rate and body limits in place.
 
+## Localized static routes
+
+The SDK exports `localizedStaticPaths` for Astro `getStaticPaths()`. Pass a typed `client.paginate()` read for each public locale and select the record ID and localized slug. Keep `draft: false` so build output contains published content only.
+
+```ts
+import { localizedStaticPaths } from '@aonida/sdk'
+import { client } from '../../content/client' // ContentClient<ContentSchema>
+
+export async function getStaticPaths() {
+  return localizedStaticPaths({
+    model: 'articles',
+    locales: ['en', 'fr'],
+    read: locale => client.paginate({
+      model: 'articles',
+      locale,
+      draft: false,
+      select: { id: true, slug: true },
+      sort: 'slug',
+      pagination: { mode: 'cursor', limit: 100 },
+    }),
+    slug: record => record.slug,
+  })
+}
+
+const { id, locale, slug } = Astro.props
+```
+
+The helper sorts routes independently of API page order, skips records without a public slug and rejects duplicate routes within a locale with both record IDs in the diagnostic. The same slug may appear in separate locales. Invalid path segments and encoded traversal are rejected. `getStaticPaths()` can pass the returned `params` and `props` directly to an Astro route such as `src/pages/[locale]/articles/[slug].astro`. See Astro's [static route generation guide](https://docs.astro.build/en/reference/routing-reference/#getstaticpaths).
+
 ## Contract inventory and recovery
 
 | Boundary | Authoritative input and successful result | Failure or recovery |
