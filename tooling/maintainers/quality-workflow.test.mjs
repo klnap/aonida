@@ -115,14 +115,26 @@ test('the aggregate check rejects failed, skipped, cancelled and unconfirmed res
 })
 
 test('shards cover the full suite and service jobs target disposable loopback databases', () => {
+  const scripts = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url))).scripts
+  expect(scripts('../../packages/aonida/package.json')['test:postgres']).toContain(
+    'AONIDA_TEST_SERVICES=cache',
+  )
+  expect(scripts('../../package.json')['test:migrations']).toContain('AONIDA_TEST_SERVICES=postgres')
+  expect(scripts('../../package.json')['test:runtime']).toContain('AONIDA_TEST_SERVICES=redis')
+  expect(scripts('../../packages/modules/package.json')['test:integration']).toContain(
+    'AONIDA_TEST_SERVICES=postgres',
+  )
+  expect(scripts('../../packages/providers/jobs/bullmq/package.json').test).toContain(
+    'AONIDA_TEST_SERVICES=redis',
+  )
   const shards = jobs.postgres.strategy.matrix.shard
   expect(shards).toEqual(Array.from(shards, (_, index) => index + 1))
   expect(jobs.postgres.strategy['fail-fast']).toBe(false)
   for (const job of [jobs.postgres, jobs.integration]) {
-    expect(job.services.postgres.image).toMatch(/^postgres:/)
-    const admin = new URL(job.env.AONIDA_TEST_POSTGRES_ADMIN_URL)
-    expect(admin.hostname).toBe('127.0.0.1')
-    expect(admin.pathname).toBe('/postgres')
+    expect(job.services?.postgres).toBeUndefined()
+    expect(job.services?.redis).toBeUndefined()
+    expect(job.services?.valkey).toBeUndefined()
+    expect(job.env?.AONIDA_TEST_POSTGRES_ADMIN_URL).toBeUndefined()
     expect(job.needs).toBe('build')
   }
 })
@@ -138,7 +150,7 @@ test('required delivery runs exercise both Auth and queued notifications against
   })
   for (const run of [
     'bun run --filter @aonida/modules test:integration',
-    'node_modules/.bin/vp test --maxWorkers=1 tests/integration',
+    'bun run test:runtime',
   ]) {
     expect(steps).toContainEqual({ if: "!cancelled() && steps.prepared.outcome == 'success'", run })
   }

@@ -4,6 +4,12 @@ export default defineConfig({
   fmt: { semi: false, singleQuote: true },
   lint: { options: { typeAware: true } },
   test: {
+    globalSetup: process.env.AONIDA_TEST_SERVICES
+      ? [`${import.meta.dirname}/tooling/testing/services.mjs`]
+      : [],
+    setupFiles: process.env.AONIDA_TEST_SERVICES
+      ? [`${import.meta.dirname}/tooling/testing/require-services.mjs`]
+      : [],
     include: ['**/*.test.{ts,tsx,js,mjs,cjs}', '**/*.spec.{ts,tsx,js,mjs,cjs}'],
     exclude: ['**/node_modules/**', '**/dist/**', '**/.aonida/**'],
     maxWorkers: 2,

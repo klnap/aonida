@@ -8,7 +8,8 @@ const a = who === 'app'
 const [mode, sizeText, trial] = process.argv.slice(2)
 const size = Number(sizeText)
 const url = new URL(process.env.DATABASE_URL)
-assert.equal(url.host, '127.0.0.1:55443')
+assert(['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
+assert.equal(url.port, process.env.PGPORT)
 assert.equal(url.pathname, '/stage12_app')
 assert(!url.search && !url.hash)
 url.pathname =
@@ -20,8 +21,8 @@ const log = (record) =>
   console.log('RESULT ' + JSON.stringify({ who, size, trial, mode, ...record }))
 const seed = mode === 'seed'
 assert.equal(
-  (await sql.query('show data_directory')).rows[0].data_directory,
-  process.env.ROOT + '/data',
+  (await sql.query('show cluster_name')).rows[0].cluster_name,
+  process.env.BENCH_CLUSTER,
 )
 const { open } = await import(a ? process.env.WORKSPACE + '/host.mjs' : './payload.mjs')
 const host = await open(url.href, seed, process.env.BENCH_PASSWORD, mode)
