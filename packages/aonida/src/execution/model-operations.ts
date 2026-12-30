@@ -2750,7 +2750,8 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       if (input.operation === 'trash' && published.length) add('REFERENCE_UNAVAILABLE', 'Unpublish every published locale before moving this document to Trash.', 'TRASH_PUBLISHED')
       if (input.operation === 'unpublish' && !published.includes(removalLocale ?? '')) add('REFERENCE_UNAVAILABLE', 'There is no published version in this scope.', 'UNPUBLISH_NO_VERSION')
       const incoming = await inspectIncoming(db, schema, identity, uploadModels, referenceFree, {
-        ...(input.operation === 'unpublish' ? { stage: 'published' as const } : {}), ...(removalLocale ? { locale: removalLocale } : {}), limit: 26,
+        ...(input.operation === 'unpublish' ? { stage: 'published' as const } : {}), ...(removalLocale ? { locale: removalLocale } : {}),
+        ...(input.operation === 'trash' ? { includeTrash: true } : {}), limit: 26,
       })
       dependencies = incoming.entries.slice(0, 25)
       if (dependencies.length) add('REFERENCE_UNAVAILABLE', input.operation === 'unpublish'
@@ -2766,7 +2767,11 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const status = unavailable ? 'unavailable' : distinct.some(issue => issue.severity === 'blocking') ? 'blocked' : distinct.length ? 'warnings' : 'ready'
     const token = createHash('sha256').update(JSON.stringify([input.operation, input.model, input.id, input.locale, input.includeShared,
       snapshot.working.version, snapshot.working.updatedAt, observedTrash, locales, sharedImpact, distinct, dependencies, permanentDeletion, historicalReferences])).digest('hex')
-    return { token, status, issues: distinct, locales, sharedImpact, dependencies, ...(permanentDeletion ? { permanentDeletion } : {}), ...(snapshot.working.version === undefined ? {} : { version: snapshot.working.version }) }
+    const visibleDependencies = input.operation === 'trash' && input.context?.authorization?.superAdmin !== true
+      ? dependencies.filter(dependency => !dependency.sourceTrashed)
+      : dependencies
+    return { token, status, issues: distinct, locales, sharedImpact, dependencies: visibleDependencies,
+      ...(permanentDeletion ? { permanentDeletion } : {}), ...(snapshot.working.version === undefined ? {} : { version: snapshot.working.version }) }
   }
 
   async function listTrash(input: Parameters<LocalTransactionAPI['listTrash']>[0], tx?: DatabaseTransaction): ReturnType<LocalTransactionAPI['listTrash']> {
