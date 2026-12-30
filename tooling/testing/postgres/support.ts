@@ -4,7 +4,6 @@ import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { Pool, type PoolClient } from 'pg'
-import { playgroundPostgres, playgroundPostgresBinding } from '../../../apps/playground/local-postgres.js'
 
 export const aonidaRepositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 export const playgroundMigrations = resolve(aonidaRepositoryRoot, 'apps/playground/migrations')
@@ -12,12 +11,12 @@ export const playgroundAdminUrl = testAdminUrl()
 
 function testAdminUrl(): string {
   const configured = process.env.AONIDA_TEST_POSTGRES_ADMIN_URL
-  if (!configured) return playgroundPostgres.adminUrl
+  if (!configured) throw new Error('Run with AONIDA_TEST_SERVICES=postgres for Vitest or node tooling/testing/run-services.mjs postgres for standalone checks.')
   let url: URL
   try { url = new URL(configured) } catch { throw new Error('AONIDA_TEST_POSTGRES_ADMIN_URL must be a PostgreSQL admin URL.') }
   if (!['postgres:', 'postgresql:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
-      !['/postgres', '/template1'].includes(url.pathname) || url.search || url.hash) {
-    throw new Error('The disposable PostgreSQL admin URL must target the local postgres or template1 database without query options.')
+      !url.port || !url.password || url.pathname !== '/postgres' || url.search || url.hash) {
+    throw new Error('Expected the local PostgreSQL Testcontainers admin endpoint.')
   }
   return configured
 }
@@ -76,11 +75,8 @@ function createTestSQL(client: Pool | PoolClient, close?: () => Promise<void>): 
   return tagged
 }
 
-/** Creates and drops a uniquely named database in the labelled local Playground container. */
+/** Creates and drops a uniquely named database in the test container. */
 export async function withDatabase<T>(run: (url: string, sql: TestSQL) => Promise<T>): Promise<T> {
-  if (!process.env.AONIDA_TEST_POSTGRES_ADMIN_URL && playgroundPostgresBinding() !== `true true ${playgroundPostgres.host}:${playgroundPostgres.port}`) {
-    throw new Error('Start the labelled local Playground PostgreSQL container with bun run db:up, or set AONIDA_TEST_POSTGRES_ADMIN_URL to a loopback disposable cluster.')
-  }
   const name = `aonida_test_${crypto.randomUUID().replaceAll('-', '')}`
   const admin = new Pool({ connectionString: playgroundAdminUrl, max: 1 })
   try {

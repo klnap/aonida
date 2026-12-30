@@ -1,9 +1,40 @@
-import { checkpointName, compareCheckpoint } from './fast-evidence.mjs'
+import { checkpointName, compareCheckpoint, evidence, spawnCheck } from './fast-evidence.mjs'
 import { expect, test } from 'vite-plus/test'
 import { directImporters } from './fast-types.mjs'
-import { collectChangedPaths, planChecks } from './check-fast.mjs'
+import { checksForPaths, collectChangedPaths, planChecks } from './check-fast.mjs'
 
 const commands = (paths, options) => planChecks(paths, options).map(({ args }) => args.join(' '))
+
+test('only focused service tests select a profile, covering all selected backends', () => {
+  const migration = 'tests/migrations/migration.test.ts'
+  const runtime = 'tests/integration/application-paths.integration.test.ts'
+  const cache = 'packages/aonida/postgres-test/framework-cache.test.ts'
+  const profiles = (...paths) =>
+    checksForPaths(paths)
+      .filter((check) => check.serviceProfile)
+      .map(({ args, serviceProfile }) => [args[1], serviceProfile])
+  expect(profiles('tooling/maintainers/check-fast.test.mjs')).toEqual([])
+  expect(profiles(migration)).toEqual([['test', 'postgres']])
+  expect(profiles(migration, runtime)).toEqual([['test', 'redis']])
+  expect(profiles(migration, runtime, cache)).toEqual([['test', 'cache']])
+})
+
+test('ordinary and JSON execution pass the profile and block on unavailable Docker', () => {
+  const paths = ['tests/migrations/migration.test.ts']
+  const focused = checksForPaths(paths).find(({ args }) => args[1] === 'test')
+  const probe = 'if (process.env.AONIDA_TEST_SERVICES !== "postgres") process.exit(2)'
+  const check = { ...focused, args: [process.execPath, '-e', probe] }
+  expect(spawnCheck(check).status).toBe(0)
+  check.args[2] += '; console.error("Service tests require local Docker"); process.exit(1)'
+  const report = evidence({ paths, base: '', explicit: true, checks: [check] })
+  expect(report.checks[0]).toMatchObject({
+    requires: ['workspace', 'docker'],
+    serviceProfile: 'postgres',
+    status: 'unavailable',
+    failure: 'missing-docker',
+  })
+  expect(report.verification.result).toBe('blocked')
+})
 
 test('only existing tooling entrypoints receive a read-only format check', () => {
   const paths = ['vite.config.ts', 'packages/sdk/vite.config.ts', 'packages/sdk/src/index.ts']
