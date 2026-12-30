@@ -12,7 +12,12 @@ test('the external catalog carries its public entry point and owned migration to
   try {
     const catalog = await pack(fileURLToPath(new URL('./catalog/', import.meta.url)), join(directory, 'catalog.tgz'))
     expect(catalog.name).toBe('@fixture/catalog')
-    expect(catalog.files).toEqual(['index.js', 'migrations/orm/Migration20261221000000_initial.js', 'package.json'])
+    expect(catalog.files).toEqual([
+      'index.js',
+      'migrations/orm/Migration20261221000000_initial.js',
+      'migrations/orm/Migration20261230051252_products.js',
+      'package.json',
+    ])
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
