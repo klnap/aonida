@@ -214,6 +214,7 @@ test('media reads keep the recorded provider after the default changes across re
         { actor },
       )
       expect(migrated.status).toBe('migrated')
+      expect(nextBacking.calls.all.filter(call => call.method === 'put' && call.key === migrated.destinationKey)).toHaveLength(1)
       const [migratedRecord] =
         await sql`SELECT storage, object_key FROM public.media WHERE model = 'asset' AND id = ${id}`
       expect(migratedRecord).toEqual({
