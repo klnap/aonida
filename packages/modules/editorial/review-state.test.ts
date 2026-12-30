@@ -84,3 +84,22 @@ test('retained revisions remain distinct candidates even when they share a versi
     source: { kind: 'revision', id: 'revision-b' },
   }))).toEqual({ ok: false, error: 'candidate-mismatch' })
 })
+
+test('pins effective media bytes and distinguishes a replacement from an unresolved dependency', () => {
+  const versions = { cover: 'file-A/v1', logo: 'file-B/v2' }
+  const submitted = transition(draftState, 'submit', candidate({ mediaVersions: versions }))
+  if (!submitted.ok) throw new Error('Expected submission to succeed.')
+  versions.cover = 'file-A/v2'
+  for (const mediaVersions of [versions, { logo: 'file-B/v2' }, undefined]) {
+    expect(transition(submitted.state, 'approve', candidate(mediaVersions ? { mediaVersions } : {})))
+      .toEqual({ ok: false, error: 'candidate-mismatch' })
+  }
+  const unresolved = candidate({ mediaVersions: { cover: null, logo: 'file-B/v2' } })
+  expect(transition(submitted.state, 'approve', unresolved))
+    .toEqual({ ok: false, error: 'dependency-unavailable' })
+  expect(transition(draftState, 'submit', unresolved))
+    .toEqual({ ok: false, error: 'dependency-unavailable' })
+  // Regenerating a thumbnail or editing metadata leaves the pinned bytes unchanged.
+  const pinned = candidate({ mediaVersions: { logo: 'file-B/v2', cover: 'file-A/v1' } })
+  expect(transition(submitted.state, 'approve', pinned)).toMatchObject({ ok: true, state: { status: 'approved' } })
+})
