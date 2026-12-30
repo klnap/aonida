@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
 # Start with a new private directory and a built disposable source copy.
 set -euo pipefail
-: "${ROOT:?}" "${WORKSPACE:?}" "${P:?}"
-test ! -e "$ROOT/data"
+: "${ROOT:?}" "${WORKSPACE:?}"
 umask 077
-export PGHOST=127.0.0.1 PGPORT=55443 PGDATABASE=postgres
-"$P/initdb" -D "$ROOT/data" --no-locale -E UTF8 -A trust > "$ROOT/init"
-"$P/pg_ctl" -D "$ROOT/data" -o "-h 127.0.0.1 -p 55443 -k $ROOT -c shared_preload_libraries=pg_stat_statements" -l "$ROOT/pg.log" start
-test "$(psql -Atc 'show data_directory')" = "$ROOT/data"
+test "$(psql -XAtc 'show cluster_name')" = "${BENCH_CLUSTER:?}"
 printf 'export AONIDA_AUTH_SECRET=%s BENCH_PASSWORD=%s PAYLOAD_TELEMETRY_DISABLED=true\n' "$(openssl rand -hex 36)" "$(openssl rand -hex 22)" >"$ROOT/env"
-printf 'export DATABASE_URL=postgres://%s@127.0.0.1:55443/stage12_app\n' "$(whoami)" >>"$ROOT/env"
 source "$ROOT/env"
 (cd "$WORKSPACE/packages/aonida"; bun pm pack --filename "$ROOT/aonida.tgz" > "$ROOT/pack")
 cp benchmarks/cms/app/{host,native}.mjs "$WORKSPACE/"

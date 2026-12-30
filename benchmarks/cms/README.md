@@ -12,12 +12,11 @@ Run closed-loop clients at 1, 5, 10, 25, 50 and 100 where feasible. Report achie
 
 ## Reproduce
 
-Use Bash on a private single-user Linux host with Git, Python 3, OpenSSL, GNU time, Node, Bun and PostgreSQL 18 tools including the contrib extensions. Reserve port 55443. The cluster uses loopback trust for synthetic data. Do not run on a shared machine. Each source tree below is an archive outside the checkout. The build, installs and generated migrations must stay there. Use absolute paths without spaces. Run from the repository root.
+Use Bash on a private single-user Linux host with Git, Python 3, OpenSSL, GNU time, Node, Bun and PostgreSQL 18 client tools. Install the root workspace dependencies and use local Docker with Ryuk enabled. Run all blocks inside the same disposable shell opened by `node benchmarks/cms/session.mjs`. Do not run on a shared machine. Each source tree below is an archive outside the checkout. The build, installs and generated migrations must stay there. Use absolute paths without spaces. Run from the repository root.
 
 ```bash
 set -euo pipefail
 export ROOT=$(mktemp -d)
-export P=$(pg_config --bindir)
 export WORKSPACE="$ROOT/source"
 mkdir "$WORKSPACE"
 git archive f1f561c3931d59b674c5a9d00b8364f482fa251e | tar -xf - -C "$WORKSPACE"
@@ -59,7 +58,6 @@ Archive this separate run's raw files before stopping the 1k instance. Use the s
 On the 100k cluster, use the commands below. Each write or supplemental trial clones the corresponding database and drops its own clone on exit. Keep all other connections closed during cloning. The SQL plan file has three reference plans per participant and two additional aonida page shapes. The plan output is a sequence of JSON arrays.
 
 ```bash
-export PGHOST=127.0.0.1 PGPORT=55443 PGDATABASE=postgres
 for v in app stable beta; do
   flag=false
   if [[ $v == app ]]; then flag=true; fi
@@ -94,4 +92,4 @@ cp benchmarks/cms/app/host.mjs "$WORKSPACE/"
 python3 benchmarks/cms/report.py "$ROOT/raw" "$ROOT/results"
 ```
 
-For each temporary root, confirm `psql -h 127.0.0.1 -p 55443 -d postgres -Atc 'show data_directory'` matches `$ROOT/data`. Stop only that instance with `"$P/pg_ctl" -D "$ROOT/data" stop -m smart`. Retain reviewed measurements separately, then remove the private temporary root, including its credentials. Never remove the canonical checkout. See the [assessment](../../docs/architecture/comparative-performance.md).
+Exit the shell to stop and remove the Testcontainers cluster. Retain reviewed measurements separately, then remove the private temporary root, including its credentials. Never remove the canonical checkout. See the [assessment](../../docs/architecture/comparative-performance.md).

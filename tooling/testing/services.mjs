@@ -1,0 +1,61 @@
+import { randomUUID } from 'node:crypto'
+import { LocalPostgres, LocalRedis } from './local-containers.mjs'
+import { Wait } from 'testcontainers'
+
+// Vitest snapshots process.env for workers after global setup, before test collection.
+export default async function setup() {
+  const resources = new AsyncDisposableStack()
+  const profile = process.env.AONIDA_TEST_SERVICES
+  if (!['postgres', 'redis', 'cache'].includes(profile))
+    throw new Error('Invalid AONIDA_TEST_SERVICES')
+  const env = {}
+  const containers = []
+  function track(service, container) {
+    resources.use(container)
+    containers.push(`${service}:${container.getId().slice(0, 12)}`)
+    return container
+  }
+  try {
+    const postgres = track('postgres',
+      await new LocalPostgres('postgres:18')
+        .withDatabase('postgres')
+        .withUsername('postgres')
+        .withPassword(randomUUID())
+        .start(),
+    )
+    env.AONIDA_TEST_POSTGRES_ADMIN_URL = postgres.getConnectionUri()
+
+    if (profile === 'redis' || profile === 'cache') {
+      const redis = track('redis',
+        await new LocalRedis('redis:7-alpine').withPassword(randomUUID()).start(),
+      )
+      env.AONIDA_CACHE_REDIS_URL = env.AONIDA_JOBS_REDIS_URL = redis.getConnectionUrl()
+    }
+    if (profile === 'cache') {
+      const valkey = track('valkey',
+        await new LocalRedis('valkey/valkey:8-alpine')
+          .withCommand(['valkey-server'])
+          .withPassword(randomUUID())
+          .withWaitStrategy(Wait.forListeningPorts())
+          .start(),
+      )
+      env.AONIDA_CACHE_VALKEY_URL = valkey.getConnectionUrl()
+    }
+    for (const [key, value] of Object.entries(env)) {
+      if (!['localhost', '127.0.0.1', '[::1]'].includes(new URL(value).hostname)) {
+        throw new Error('Service tests require local Docker')
+      }
+      const original = process.env[key]
+      resources.defer(() => {
+        if (original === undefined) delete process.env[key]
+        else process.env[key] = original
+      })
+      process.env[key] = value
+    }
+    console.info('Test containers:', containers.join(' '))
+    return () => resources.disposeAsync()
+  } catch (error) {
+    await resources.disposeAsync()
+    throw error
+  }
+}
