@@ -26,6 +26,10 @@ const architectureRoots = [
 ]
 
 const rootPath = resolve(import.meta.dirname, '../..')
+const toolingFiles = new Set(
+  JSON.parse(readFileSync(resolve(rootPath, 'package.json'), 'utf8'))
+    .scripts['check:tooling'].split(' ').slice(2),
+)
 const testPath = (path) => /(?:^|\/)[^/]+\.(?:test|spec)\.(?:[cm]?[jt]sx?)$/.test(path)
 const sourcePath = (path) => /\.(?:[cm]?[jt]sx?)$/.test(path) && !testPath(path)
 const quote = (arg) => JSON.stringify(arg)
@@ -74,10 +78,18 @@ export function planChecks(
       ? !existingFiles || existingFiles.has(path)
       : existsSync(resolve(rootPath, path))
   const currentPaths = paths.filter(isCurrent)
+  const formatFiles = currentPaths.filter((path) => toolingFiles.has(path))
+  if (formatFiles.length)
+    add(['node_modules/.bin/vp', 'fmt', '--check', ...formatFiles], 'changed tooling formatting')
   const sources = currentPaths.filter(sourcePath)
   const importPaths = validatePaths(importers).filter(isCurrent)
   const affected = [...new Set([...currentPaths, ...importPaths])]
-  const lintFiles = currentPaths.filter((path) => /\.[cm]?[jt]sx?$/.test(path))
+  const lintFiles = currentPaths.filter((path) =>
+    /\.[cm]?[jt]sx?$/.test(path) &&
+    !path.startsWith('apps/medusa-reference/') &&
+    !/(?:^|\/)(?:dist|node_modules|vendor|vendored|\.generated)\//.test(path) &&
+    !/\.generated\.[cm]?[jt]sx?$/.test(path),
+  )
   if (lintFiles.length)
     add(['node_modules/.bin/vp', 'lint', ...lintFiles], 'changed source and test lint')
 
