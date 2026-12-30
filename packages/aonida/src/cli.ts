@@ -461,6 +461,10 @@ async function run(): Promise<number> {
         const checks = [...authChecks, ...moduleDependencyChecks(diagnosticModules),
           diagnosticCheck('authentication', 'unknown', 'Live account readiness is unverified.'),
           diagnosticCheck('database', 'unavailable', 'Database initialization failed.', failure.remediation, failure.code),
+          ...['schema', 'migrations', 'queue', 'references', 'search', 'scheduling', 'worker', 'outbox'].map(capability => ({
+            ...diagnosticCheck(capability, 'unknown', 'Not checked because database initialization failed.'),
+            evidence: 'not-probed' as const,
+          })),
           ...await inspectStorage(config.providers?.storage)]
         present({ database: 'unavailable', schema: 'unknown', project: 'unknown', diagnostic: failure, checks,
           development: await developmentStatus(root) }, 'Diagnostics')
@@ -493,11 +497,7 @@ async function run(): Promise<number> {
       const diagnostics = { ...report, checks }
       const development = await developmentStatus(root)
       const pending = development.status === 'failed' || development.status === 'starting'
-      if (jsonOutput) present({ ...diagnostics, development }, 'Diagnostics')
-      else {
-        if (pending) p.log.warn(`Development ${development.status}: ${development.phase}`)
-        p.note(diagnostics.checks.map(item => `${item.status.padEnd(14)} ${item.severity.toUpperCase().padEnd(7)} ${item.code} ${item.capability}: ${item.message}${item.location ? `\n  At: ${item.location.file}:${item.location.line}:${item.location.column}` : ''}${item.remediation ? `\n  Next: ${item.remediation}` : ''}${item.correlationId ? `\n  Correlation: ${item.correlationId}` : ''}`).join('\n'), 'Application diagnostics')
-      }
+      present({ ...diagnostics, development }, 'Diagnostics')
       return pending || diagnostics.checks.some(item => item.severity === 'error' || item.status === 'degraded') ? 1 : 0
     } finally { await database.close() }
   }
@@ -940,7 +940,22 @@ function showModels(report: Awaited<ReturnType<typeof import('./database/postgre
   if (extra[0] === '--field') present(rows[0], 'Field')
 }
 
-// Keep consumer import side effects and runtime logs off machine stdout, including native writes.
+function showDoctor(checks: ReturnType<typeof diagnosticCheck>[], development?: Awaited<ReturnType<typeof developmentStatus>>) {
+  if (development?.status === 'failed' || development?.status === 'starting') p.log.warn(`Development ${development.status}: ${development.phase}`)
+  p.note(checks.map(item => [
+    `${item.status.padEnd(14)} ${item.severity.toUpperCase().padEnd(7)} ${item.code} ${item.capability}: ${item.message}`,
+    item.phase && `Phase: ${item.phase}`,
+    item.owner && `Owner: ${item.owner}`,
+    item.declarationPath && `Declaration: ${item.declarationPath}`,
+    item.dependencyChain && `Dependency: ${item.dependencyChain.join(' → ')}`,
+    item.evidence && `Evidence: ${item.evidence}`,
+    item.location && `At: ${item.location.file}:${item.location.line}:${item.location.column}`,
+    item.remediation && `Next: ${item.remediation}`,
+    item.correlationId && `Correlation: ${item.correlationId}`,
+  ].filter(Boolean).join('\n  ')).join('\n'), 'Application diagnostics')
+}
+
+// Keep consumer import side effects and runtime logs out of inspection output, including native writes.
 async function isolatedInspection() {
   const directory = await mkdtemp(join(tmpdir(), 'aonida-inspect-'))
   const file = join(directory, 'result.json')
@@ -951,6 +966,8 @@ async function isolatedInspection() {
     if (child.status !== 0 && child.status !== 1 && !(command === 'migration:review' && child.status === 2)) throw commandFailure('Inspection failed.')
     const result = JSON.parse(readFileSync(file, 'utf8'))
     if (jsonOutput) console.log(JSON.stringify(result))
+    else if (command === 'doctor' && result.checks) showDoctor(result.checks, result.development)
+    else if (command === 'doctor') showFailure(result.diagnostic)
     else if (result.diagnostic) present(result.diagnostic, 'Diagnostics')
     else showModels(result)
     return child.status
@@ -960,8 +977,8 @@ async function isolatedInspection() {
 try {
   const modelInspection = command === 'models:inspect' || command === 'models' || command === 'models:audit'
   const help = argument === '--help' || argument === '-h'
-  const isolated = modelInspection && (jsonOutput || !help) ||
-    jsonOutput && ['config:validate', 'app:info', 'doctor', 'migration:status', 'migration:adopt', 'migration:review'].includes(command ?? '')
+  const isolated = (modelInspection || command === 'doctor') && (jsonOutput || !help) ||
+    jsonOutput && ['config:validate', 'app:info', 'migration:status', 'migration:adopt', 'migration:review'].includes(command ?? '')
   const exitCode = isolated && !resultFile ? await isolatedInspection() : await run()
   // Bun's watch loop remains active after the application has closed its resources.
   if (watchWorker) process.exit(exitCode)
@@ -974,23 +991,25 @@ try {
       ...(Number.isSafeInteger(revision) && revision > 0 ? { revision } : {}) }, root)
   }
   if (jsonOutput) present({ diagnostic: result, phase, development: await developmentStatus(root) }, 'Diagnostics')
-  else {
-    p.log.error(`${result.code}: ${result.message}`)
-    if (result.subject) p.log.message(`Declaration: ${result.subject}`)
-    if (result.owner) p.log.message(`Owner: ${result.owner}`)
-    if (result.declarationPath) p.log.message(`Declaration: ${result.declarationPath}`)
-    if (result.dependencyChain) p.log.message(`Dependency: ${result.dependencyChain.join(' → ')}`)
-    if (result.suggestion) p.log.message(`Did you mean "${result.suggestion}"?`)
-    if (result.causeCode) p.log.message(`Cause: ${result.causeCode}`)
-    if (result.location) {
-      const { file, line, column } = result.location
-      p.log.message(`${file}:${line}:${column}`)
-      // A position-only frame preserves the compiler offset without printing project secrets.
-      if (result.code === 'SOURCE_SYNTAX_ERROR' && column <= 120) p.log.message(`${line} | ${' '.repeat(column - 1)}^`)
-    }
-    for (const frame of result.frames?.slice(1) ?? []) p.log.message(`  at ${frame.file}:${frame.line}:${frame.column}`)
-    p.log.message(`Recovery: ${result.remediation}`)
-  }
+  else showFailure(result)
   if (watchWorker) process.exit(75)
   process.exitCode = 1
+}
+
+function showFailure(result: ReturnType<typeof diagnosticFromError>) {
+  p.log.error(`${result.code}: ${result.message}`)
+  if (result.subject) p.log.message(`Declaration: ${result.subject}`)
+  if (result.owner) p.log.message(`Owner: ${result.owner}`)
+  if (result.declarationPath) p.log.message(`Declaration: ${result.declarationPath}`)
+  if (result.dependencyChain) p.log.message(`Dependency: ${result.dependencyChain.join(' → ')}`)
+  if (result.suggestion) p.log.message(`Did you mean "${result.suggestion}"?`)
+  if (result.causeCode) p.log.message(`Cause: ${result.causeCode}`)
+  if (result.location) {
+    const { file, line, column } = result.location
+    p.log.message(`${file}:${line}:${column}`)
+    // A position-only frame preserves the compiler offset without printing project secrets.
+    if (result.code === 'SOURCE_SYNTAX_ERROR' && column <= 120) p.log.message(`${line} | ${' '.repeat(column - 1)}^`)
+  }
+  for (const frame of result.frames?.slice(1) ?? []) p.log.message(`  at ${frame.file}:${frame.line}:${frame.column}`)
+  p.log.message(`Recovery: ${result.remediation}`)
 }

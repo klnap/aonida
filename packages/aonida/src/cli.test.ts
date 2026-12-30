@@ -172,21 +172,55 @@ test('dev surfaces a sanitized registration failure before startup and clears it
   }
 }, 35000)
 
+test('doctor reports unattempted probes when database initialization rejects', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-doctor-init-'))
+  try {
+    writeFileSync(join(cwd, 'bunfig.toml'), 'preload = ["./reject.ts"]\n')
+    writeFileSync(join(cwd, 'reject.ts'), `
+      import { mock } from 'bun:test'
+      mock.module(${JSON.stringify(join(import.meta.dirname, 'database/postgres/index.ts'))}, () => ({
+        postgres: () => ({ initialize: async () => {
+          throw Object.assign(new Error('init-secret-sentinel'), { code: 'ECONNREFUSED' })
+        } }),
+      }))
+    `)
+    writeFileSync(join(cwd, 'app.config.ts'), "export default { database: { url: 'postgres://127.0.0.1:1/aonida_test' } }")
+    const result = spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'doctor', '--json'], { cwd, encoding: 'utf8', timeout: 15000 })
+    expect(result.status).toBe(1)
+    expect(result.stdout + result.stderr).not.toContain('init-secret-sentinel')
+    const { checks, diagnostic } = JSON.parse(result.stdout)
+    expect(diagnostic.code).toBe('CONNECTION_UNAVAILABLE')
+    const text = spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'doctor'], { cwd, encoding: 'utf8', timeout: 15000 })
+    expect(text.status).toBe(1)
+    expect(text.stdout + text.stderr).not.toContain('init-secret-sentinel')
+    expect(text.stdout).toContain('CONNECTION_UNAVAILABLE')
+    expect(text.stdout).toContain('Evidence: not-probed')
+    for (const capability of ['schema', 'migrations', 'queue', 'references', 'search', 'scheduling', 'worker', 'outbox']) {
+      expect(checks).toContainEqual(expect.objectContaining({
+        capability, status: 'unknown', severity: 'info', evidence: 'not-probed',
+      }))
+    }
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 20000)
+
 test('doctor reports a sanitized provider failure and recovers after an explicit CLI repair', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'aonida-doctor-provider-repair-'))
   const sentinel = 'provider-probe-secret-sentinel'
   const writeConfig = (probe: string) => writeFileSync(join(cwd, 'app.config.ts'), [
+    "import { appendFileSync } from 'node:fs'",
+    `console.error('${sentinel}')`,
     "export default { database: { url: 'postgres://127.0.0.1:1/aonida_test' },",
+    "modules: [{ name: 'catalog', modules: { optional: ['reviews'] } }],",
     'providers: { storage: { media: {',
     "id: 'media-probe', capabilities: { rangeReads: false, directUpload: false, imageTransformations: false, videoTransformations: false, signedDelivery: false },",
     `probe: ${probe}, put: async () => { throw Error('unused') }, get: async () => null, stat: async () => null, delete: async () => {},`,
     '} } } }',
   ].join('\n'))
-  const doctor = () => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'doctor', '--json'], {
+  const doctor = (json = true) => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'doctor', ...(json ? ['--json'] : [])], {
     cwd, encoding: 'utf8', timeout: 15000,
   })
   try {
-    writeConfig(`async () => { throw new Error('${sentinel}') }`)
+    writeConfig(`async () => { appendFileSync('probes', 'x'); throw new Error('${sentinel}') }`)
     const failed = doctor()
     expect(failed.status).toBe(1)
     expect(failed.stderr).toBe('')
@@ -198,6 +232,16 @@ test('doctor reports a sanitized provider failure and recovers after an explicit
     expect(unavailable.checks).toContainEqual(expect.objectContaining({
       capability: 'database', status: 'unavailable',
     }))
+
+    const text = doctor(false)
+    expect(text.status).toBe(1)
+    expect(text.stdout + text.stderr).not.toContain(sentinel)
+    expect(text.stdout).not.toContain(cwd)
+    for (const detail of ['REFERENCES_UNKNOWN', 'SEARCH_UNKNOWN', 'Evidence: not-probed', 'Evidence: probed',
+      'Owner: catalog', 'Declaration: modules.optional', 'Dependency: catalog → reviews', 'Next: Check provider credentials']) {
+      expect(text.stdout).toContain(detail)
+    }
+    expect(readFileSync(join(cwd, 'probes'), 'utf8')).toBe('xx')
 
     writeConfig('async () => {}')
     const repaired = doctor()
