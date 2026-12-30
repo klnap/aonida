@@ -10,7 +10,7 @@ Follow [continuous improvement](docs/maintenance.md#continuous-improvement). Fix
 
 Use one [integration coordinator](docs/maintenance.md#private-integration) and enforce [global capacity limits](docs/maintenance.md#parallel-development). At session start and end, immediately after each merge, subagent completion or CI result, before new batches and at least every two minutes, reconcile PRs, reviews, worktrees, GitHub Actions and Project #3.
 
-Unblock dependencies. Handle Required to update one candidate at a time. Refresh, resolve conflicts and reviews, retest and fix failures. Merge promptly after independent review and gates. Use native auto-merge when only enforced checks remain. Assess Merge Queue support.
+Unblock dependencies. Handle Required to update one candidate at a time. Resolve conflicts and reviews. Fix failures and retest. Merge promptly after independent review and gates. Use native auto-merge when only enforced checks remain. Assess Merge Queue support. Count verified merges.
 
 Own every started issue through Done.
 - **Backlog** until specified and any new product scope approved.
