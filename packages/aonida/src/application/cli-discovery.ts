@@ -1,4 +1,5 @@
 import type { CompiledField } from '../models/schema.js'
+import type { Module } from '../models/types.js'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -46,4 +47,60 @@ export function describeParser(parser: unknown, io: 'input' | 'output') {
   }
   try { return shape(parser.toJSONSchema({ io, unrepresentable: 'any' }), 0) }
   catch { return opaque }
+}
+
+const operationLimit = 32
+
+/** Return a bounded, data-only view of installed module operations. */
+export function inspectOperations(modules: readonly Module[], query: { module?: string; operation?: string }) {
+  const active = new Set(modules.filter(module => module.enabled !== false).map(module => module.name))
+  const selected = query.module ? modules.find(module => module.name === query.module) : undefined
+  if (query.module && !selected) return { status: 'unknown', complete: true, module: query.module, operations: [] }
+  if (selected?.enabled === false) return { status: 'disabled', complete: true, module: selected.name, operations: [] }
+
+  const candidates = modules.filter(module => module.enabled !== false && (!query.module || module.name === query.module))
+    .flatMap(module => (module.operations ?? []).filter(operation => !query.operation || operation.name === query.operation)
+      .map(operation => ({ module, operation })))
+  if (query.operation && candidates.length === 0) return { status: 'unknown', complete: true, ...(query.module ? { module: query.module } : {}), operation: query.operation, operations: [] }
+  if (query.operation && candidates.length > 1) {
+    const complete = candidates.length <= operationLimit
+    return {
+      status: 'ambiguous', complete, operation: query.operation, total: candidates.length,
+      candidates: candidates.slice(0, operationLimit).map(({ module, operation }) => ({ module: module.name, operation: operation.name })),
+    }
+  }
+
+  const total = candidates.length
+  const complete = total <= operationLimit
+  const operations = candidates.slice(0, operationLimit).map(({ module, operation }) => {
+    const required = [...module.modules?.required ?? []].sort()
+    const optional = [...module.modules?.optional ?? []].sort()
+    const missing = required.filter(name => !active.has(name))
+    return {
+      module: module.name,
+      name: operation.name,
+      kind: operation.kind,
+      input: describeParser(operation.input, 'input'),
+      output: describeParser(operation.output, 'output') ?? { type: 'opaque' },
+      dependencies: { status: missing.length ? 'incomplete' : 'registered', required, optional,
+        missing, missingOptional: optional.filter(name => !active.has(name)), activeOptional: optional.filter(name => active.has(name)), },
+      status: missing.length ? 'incomplete' : 'found',
+    }
+  })
+  const found = operations[0]
+  if (query.operation && found && found.status === 'found' &&
+      ((found.input as { type?: string } | null)?.type === 'opaque' || (found.output as { type?: string } | null)?.type === 'opaque')) {
+    found.status = 'opaque'
+  }
+  const result = {
+    status: !complete || operations.some(operation => operation.dependencies.status === 'incomplete') ? 'incomplete' :
+      query.operation ? operations[0]?.status ?? 'unknown' : 'registered',
+    complete,
+    ...(query.module ? { module: query.module } : {}),
+    ...(query.operation ? { operation: query.operation } : {}),
+    nextCheck: operations.some(operation => operation.dependencies.status === 'incomplete') ? 'aonida config:validate --json' : 'aonida doctor --json',
+    total,
+    operations: complete ? operations : [],
+  }
+  return result
 }

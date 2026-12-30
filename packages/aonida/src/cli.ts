@@ -11,7 +11,7 @@ import { watch, writeFileSync, readFileSync } from 'node:fs'
 import { developmentStatus, recordDevelopment } from './application/development-status.js'
 import { DevelopmentHost } from './application/development-host.js'
 import { developmentChangeRequiresWorkerRestart, invalidateDevelopmentHostAfterFacadeReload } from './application/development-watch.js'
-import { describeParser, fieldCatalog, installedVersion } from './application/cli-discovery.js'
+import { describeParser, fieldCatalog, installedVersion, inspectOperations } from './application/cli-discovery.js'
 import { discoverFeatures, featureDiagnostic, registeredModuleRoots, writeFeatureManifest, writeFeatureManifestTo } from './application/feature-discovery.js'
 import { catalogDiagnostic, mergeDashboardDefaults, validateTranslationCatalogs, writeTranslationCatalogs, type DashboardDefaults } from './application/translation-catalogs.js'
 import { ConfigurationError, OperationError } from './errors.js'
@@ -41,7 +41,7 @@ const commands = [
   'docs search <term>  Search installed guidance.',
   'docs route "<task>" [paths...] [--expand=id]  Route application work offline.',
   'examples search <term>  Search public examples.',
-  'app:info            Inspect declarations and providers. Use --only modules --json for registration.',
+  'app:info            Inspect declarations and providers. Use --only modules, --module <id> or --operation <name> with --json.',
   'model:create <name> [--apply revision]  Preview or create a model.',
   'module:create <name> [--move model] [--apply revision]  Preview or create a module.',
   'seed [--list] | seed <name> --plan [--seed integer]  List or preview local fixture scenarios without writing.',
@@ -177,6 +177,10 @@ async function run(): Promise<number> {
   if (!unnamedReview && (command === 'migration:create' || command === 'types:generate') && argument?.startsWith('-')) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
   const acceptsArgument = command === 'auth:reset-password' || command === 'references:reindex' || command === 'app:contract' || command === 'migration:create' || command === 'migration:recover' || command === 'types:generate' || command === 'jobs:process' || localPreview
   const searchModel = command === 'search:reindex' && extra.length === 1 && argument === '--model' ? extra[0] : undefined
+  const validAppInfo = args.length === 1 || jsonOutput && argument === '--only' && extra.length === 1 && extra[0] === 'modules' ||
+    jsonOutput && argument === '--module' && extra.length === 1 && Boolean(extra[0] && !extra[0].startsWith('-')) ||
+    jsonOutput && argument === '--operation' && (extra.length === 1 && Boolean(extra[0] && !extra[0].startsWith('-')) ||
+      extra.length === 3 && Boolean(extra[0] && !extra[0].startsWith('-')) && extra[1] === '--module' && Boolean(extra[2] && !extra[2].startsWith('-')))
   if ((command === 'search:status' && (argument || extra.length)) || (command === 'search:reindex' && ((argument !== undefined || extra.length) && !searchModel))) {
     throw commandFailure('Use search:status or search:reindex [--model model-id].')
   }
@@ -188,7 +192,7 @@ async function run(): Promise<number> {
   if (maintenance ? !argument || (command === 'encryption:convert' ?
       !extra[0] || !['protect','disclose'].includes(extra[1] ?? '') || extra.length > 3 || extra.length === 3 && extra[2] !== '--apply' :
       extra.length > 0 && (command !== 'encryption:rotate' || extra.length !== 1 || extra[0] !== '--apply')) :
-      command === 'app:info' ? args.length > 1 && (!jsonOutput || argument !== '--only' || extra.length !== 1 || extra[0] !== 'modules') :
+      command === 'app:info' ? !validAppInfo :
       command === 'models:inspect' ? !argument || !fieldPath && (extra.length > 1 || extra.length === 1 && !['--storage','--encryption','--indexes','--relationships','--database'].includes(extra[0]!)) :
       command === 'migration:review' ? argument?.startsWith('-') || extra.length > 1 || extra.length === 1 && extra[0] !== '--database' :
       command === 'migration:adopt' ? !argument || extra.length > 1 || extra.length === 1 && !['--dry-run','--baseline'].includes(extra[0]!) :
@@ -390,7 +394,6 @@ async function run(): Promise<number> {
     return 0
   }
   if (command === 'app:info') {
-    const schema = compileAppSchema(config)
     const modules = activeModules.map(module => module.name).sort()
     if (argument === '--only') {
       const snapshot = { version: await installedVersion(), formatVersion: 1, kind: 'module-registration', modules }
@@ -400,6 +403,17 @@ async function run(): Promise<number> {
       present(snapshot, 'Module registration')
       return 0
     }
+    if (argument === '--module' || argument === '--operation') {
+      const operation = argument === '--operation' ? extra[0] : undefined
+      const module = argument === '--module' ? extra[0] : argument === '--operation' && extra[1] === '--module' ? extra[2] : undefined
+      const inspection = inspectOperations(config.modules ?? [], { ...(module ? { module } : {}), ...(operation ? { operation } : {}) })
+      const report = { version: await installedVersion(), formatVersion: 1, kind: 'operation-inspection', ...inspection }
+      if (Buffer.byteLength(JSON.stringify(report)) + 1 > 1024 * 1024)
+        throw commandFailure('Operation inspection exceeds the 1 MiB result limit. Query one operation by name.')
+      present(report, 'Operation inspection')
+      return inspection.status === 'unknown' || inspection.status === 'ambiguous' ? 2 : 0
+    }
+    const schema = compileAppSchema(config)
     const email = config.providers?.email
     const emailAdapter = email ? ('send' in email ? email : email.adapter) : undefined
     const storageProviders = storageInventory(config.providers?.storage)
@@ -1028,7 +1042,8 @@ async function isolatedInspection() {
     const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...argv, ...(jsonOutput ? [] : ['--json'])], {
       env: { ...process.env, AONIDA_CLI_RESULT: file }, stdio: 'ignore', timeout: 45_000, killSignal: 'SIGKILL',
     })
-    if (child.status !== 0 && child.status !== 1 && !(command === 'migration:review' && child.status === 2)) throw commandFailure('Inspection failed.')
+    if (child.status !== 0 && child.status !== 1 && !(child.status === 2 && ['app:info', 'migration:review'].includes(command ?? '')))
+      throw commandFailure('Inspection failed.')
     const result = JSON.parse(readFileSync(file, 'utf8'))
     if (jsonOutput) console.log(JSON.stringify(result))
     else if (command === 'doctor') {
