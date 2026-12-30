@@ -30,6 +30,7 @@ import type { StorageAdapter, StorageAPI, StorageInstances } from '../providers/
 import type { EmailService } from '../providers/email/index.js'
 import type { Authentication } from '../../../modules/auth/authentication.js'
 import type { OperationAccess } from '../../../modules/auth/authorization.js'
+import { bindOwnerExecution } from '../database/postgres/owner-stores.js'
 import { authorizeAccess } from '../../../modules/auth/authorization.js'
 import { importExportAuthorization } from '@aonida/modules/content-transfer'
 import type { ImportExportAPI } from '../../../modules/content-transfer/contracts.js'
@@ -454,6 +455,10 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       return services.execution.run(scope, async () => {
         const live = () => services.execution.current() === scope && executionView(application) === app && !!parent.isActive?.()
         const ctx = Object.freeze({ ...makeContext(parent.transaction!, parent.context, base.actor, base.locale, live, owner, operation.name), app })
+        if (owner && parent.operationDatabase && (operation.kind === 'query' || parent.tagTransaction)) {
+          bindOwnerExecution(ctx, { owner, operation: operation.name, database: parent.operationDatabase,
+            models: services.schema.models, options: services.modules.get(owner)?.options, live })
+        }
         return executeBusinessOperation(operation, ctx, owner, input, execution.idempotencyKey, services.protection,
           parent.receipts, operation.idempotent ? authentication.sessionId(base.actor) : undefined, () => invokeOperation(operation, { input, app, ctx }))
       })
@@ -484,6 +489,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
           }
           checkCancellation()
           const result = await services.execution.run({ ...services.execution.current(), actor, context, ...(execution.locale && { locale: execution.locale }), transaction,
+            operationDatabase: database,
             ...(!readOnly && { tagTransaction: callback => transaction.participate(() => callback(transaction, database)) }),
             ...(database.receipts && { receipts: database.receipts }), ...(database.outbox && { outbox: database.outbox }), isActive: () => contextActive }, () =>
             transaction.participate(() => work(ctx)))

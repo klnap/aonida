@@ -1,6 +1,6 @@
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Database, Executor } from 'aonida/database/postgres/types'
-import type { EditorialChange, EditorialRecord, EditorialStore } from '../persistence.js'
+import { cloneDraft, type EditorialChange, type EditorialRecord, type EditorialStore } from '../persistence.js'
 
 function change(row: { draft: EditorialChange['draft']; action: EditorialChange['action']; actor: string; changed_at: Date | string }): EditorialChange {
   return { draft: row.draft, action: row.action, actor: row.actor, changedAt: new Date(row.changed_at).toISOString() }
@@ -63,9 +63,8 @@ function postgresEditorial(db: Database): EditorialStore {
 
           const initial = action === 'create' || action === 'clone'
           const version = initial ? 1 : source.expectedVersion + 1
-          const draft = { ...('draft' in command ? command.draft : current!.current.draft),
-            ...(command.action === 'clone' && { id: command.newId, name: command.name, modelIds: [] }),
-            expectedVersion: version }
+          const draft = command.action === 'clone' ? cloneDraft(current!.current.draft, command)
+            : { ...('draft' in command ? command.draft : current!.current.draft), expectedVersion: version }
           const id = draft.id
           if (initial) {
             const inserted = await tx.execute(sql`INSERT INTO public.editorial_definition (id, version)

@@ -4,6 +4,29 @@ import type { DatabaseAdapter, DatabaseTransaction } from '../types.js'
 import type { Database } from './types.js'
 import { fail } from '../../errors.js'
 
+interface OwnerExecution {
+  readonly owner: string
+  readonly operation: string
+  readonly database: DatabaseTransaction
+  readonly models: CompiledSchema['models']
+  readonly options?: Module['options']
+  readonly live: () => boolean
+}
+
+// Only package composition can give a native handler this lookup. AppContext stays capability-free.
+const executions = new WeakMap<object, OwnerExecution>()
+
+export function bindOwnerExecution(context: object, execution: OwnerExecution) {
+  executions.set(context, execution)
+}
+
+export function ownerExecution(context: object, owner: string, operation: string) {
+  const execution = executions.get(context)
+  if (execution?.owner !== owner || execution.operation !== operation || !execution.live())
+    fail('RECORD_ACCESS_DENIED', 'This operation requires its registered module execution.')
+  return execution
+}
+
 type Binding = (context: DatabaseAdapter | DatabaseTransaction, database: Database) => void
 const packages = new Map<string, { name: string; url: URL; persistedName: string; bind: Binding }>()
 const applications = new WeakMap<CompiledSchema, readonly Binding[]>()

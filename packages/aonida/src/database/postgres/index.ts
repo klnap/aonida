@@ -153,11 +153,19 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
     documents,
     async readDocumentSnapshot(read) {
       // Preserve an ambient unit of work, including any uncommitted changes.
-      if (orm.em.isInTransaction()) return read(documents)
+      if (orm.em.isInTransaction()) {
+        const scoped = { ...documents, accessControl: postgresAccessControl(db) }
+        bindOwnerStores(logical, scoped, db)
+        return read(scoped)
+      }
       try {
         return await db.transaction(tx => {
           const executor = observeQueries(tx, options.onQuery)
-          return readSnapshot(makeOperations(executor, models, operation => operation(executor)), read)
+          return readSnapshot(makeOperations(executor, models, operation => operation(executor)), scoped => {
+            const snapshot = { ...scoped, accessControl: postgresAccessControl(tx) }
+            bindOwnerStores(logical, snapshot, tx)
+            return read(snapshot)
+          })
         }, { isolationLevel: 'repeatable read', readOnly: true })
       } catch (error) {
         if (error instanceof Error && !('code' in error)) throw error

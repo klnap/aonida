@@ -15,13 +15,14 @@ export { deeplTranslationProvider } from '@aonida/translation-deepl'
 export type { DeepLTranslationOptions } from '@aonida/translation-deepl'
 export { importExportModule, executeImport, exportContent, parseImportExportJson, parseImportExportCsv, serializeImportExportJson, serializeImportExportCsv } from '@aonida/modules/content-transfer'
 export { redirectsModule } from '@aonida/modules/redirects'
-import { reviewsModule as reviewsDescriptor } from '../../modules/editorial/module.js'
+import { createReviewsModule } from '../../modules/editorial/module.js'
 import { bindEditorialStore } from '../../modules/editorial/postgres/definitions.js'
-import { nativeModule } from './database/postgres/owner-stores.js'
+import { nativeModule, ownerExecution } from './database/postgres/owner-stores.js'
 import { retainPermissionNamespace } from '../../modules/auth/permission-owners.js'
+import { resolveReviewerPool } from '../../modules/auth/reviewer-pools.js'
 
 const reviewsNamespace = 'editorial'
-export const reviewsModule = nativeModule(reviewsDescriptor, bindEditorialStore, reviewsNamespace)
+export const reviewsModule = nativeModule(createReviewsModule(ownerExecution, resolveReviewerPool), bindEditorialStore, reviewsNamespace)
 retainPermissionNamespace(reviewsModule, reviewsNamespace)
 /** @deprecated Register reviewsModule instead. Both exports share the same registration. */
 export const editorialModule = reviewsModule
