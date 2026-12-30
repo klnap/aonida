@@ -122,8 +122,9 @@ export function validateQuery(input: unknown, schema: PublicQuerySchema): void {
     if (!Array.isArray(list) || !list.length) return fail('badSort')
     const seen = new Set<string>()
     for (const entry of list) {
-      if (typeof entry !== 'string') return fail('badSort')
-      const name = entry.replace(/^-/, '')
+      if (typeof entry !== 'string' || entry.length > 200) return fail('badSort')
+      const raw = entry.replace(/^-/, '')
+      const name = raw.endsWith(':nulls-first') || raw.endsWith(':nulls-last') ? raw.slice(0, raw.lastIndexOf(':')) : raw
       if (seen.has(name)) fail('badSort')
       seen.add(name)
       const path = name.split('.')
