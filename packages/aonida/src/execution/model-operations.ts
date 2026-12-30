@@ -56,10 +56,9 @@ import type { Module, OperationHook, OperationHookContext, OperationName, Public
 import type { FieldRegistry } from 'aonida/models/registry'
 import type { RichTextFeatureRegistry } from '../../../modules/content/rich-text/features.js'
 import { normalizePagination, pageMetadata } from '../models/pagination.js'
-import { isRoleQueryablePath, permissionSegment, roleFieldScope } from '../../../modules/auth/field-access.js'
 import { checkPredicateInput, predicateFields } from '../models/predicate-input.js'
 import { measurementOutput, compileSort, compileReadWhere, compileWhere, includesMissingLocale, validateFindInput } from '../../../modules/content/query.js'
-import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
+import { canQueryRecordField, matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
 import { mergePublication } from '../../../modules/content/snapshot.js'
 import { enforceControlledWrite, isBusinessActivity } from '../../../modules/content/controlled.js'
 import { diffContent } from '../../../modules/content/diff.js'
@@ -1523,7 +1522,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
           auth.models && auth.models !== '*' && !auth.models.includes(target.id) ||
           human && stage === 'published' && (!has('publication:publish') || !has(resource + ':publish')) ||
           !human && !auth.unrestrictedSecretFields && stage === 'draft' && !has('content:draft')) denied()
-        if (!auth.unrestrictedSecretFields && !isRoleQueryablePath(owner.id, owner.fields, field.path, auth.permissions, true)) denied()
+        if (!auth.unrestrictedSecretFields && !canQueryRecordField(owner, field.path, auth.permissions, true)) denied()
       }
       const visibility = targets.get(target) ?? { stage }
       targets.set(target, visibility)
@@ -1540,8 +1539,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
         const path = node.path.join('.')
         if (fieldAtPath(owner.fields, path)?.type === 'relationship') denied()
         if (!nested || ['id', 'createdAt', 'updatedAt'].includes(path)) return
-        const grants = human ? roleFieldScope(owner, schema.models, auth.permissions) : auth.permissions
-        if (!isRoleQueryablePath(owner.id, owner.fields, path, grants)) denied()
+        if (!canQueryRecordField(owner, path, auth.permissions, false, human ? schema.models : undefined)) denied()
       }
       checkFields(model, predicate, false)
     }
@@ -3025,6 +3023,12 @@ function capitalize(value: string): string { return value[0]!.toUpperCase() + va
 function integrityPage(value = 1): number {
   if (!Number.isSafeInteger(value) || value < 1 || value > 1000) throw new OperationError('QUERY_VALIDATION_ERROR', 'Integrity page must be between 1 and 1000.')
   return value
+}
+
+function permissionSegment(value: string): string {
+  let segment = value.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
+  if (!/^[a-z]/.test(segment)) segment = `x-${segment}`
+  return segment
 }
 
 function uniqueIssues<T extends import("../errors.js").FieldIssue>(issues: readonly T[]): T[] {

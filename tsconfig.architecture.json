@@ -275,9 +275,6 @@
       "aonida/execution/pagination-cursor": [
         "./packages/aonida/src/execution/pagination-cursor.ts"
       ],
-      "aonida/database/postgres": [
-        "./packages/aonida/src/database/postgres/index.ts"
-      ],
       "aonida/database/postgres/orm/sql": [
         "./packages/aonida/src/database/postgres/orm/sql.ts"
       ],
