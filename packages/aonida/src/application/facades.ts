@@ -45,6 +45,7 @@ export const api: Runtime['api'] = methods(() => resolveApp('api').api, {
   deleteLocale: true,
   restoreTrash: true,
   restoreRevision: true,
+  previewRevisionRestore: true,
   count: true,
   aggregate: true,
   findById: true,

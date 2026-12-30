@@ -43,6 +43,7 @@ export interface DatabaseOperations extends DocumentDatabaseOperations {
 export interface DatabaseConnectionContext extends DatabaseOperations {
   /** Transaction-scoped native identity directory access for validating stable user references. */
   readonly accessControl?: Pick<AccessControlDatabaseOperations, 'isActiveUser' | 'listEligibleUsers' | 'getUserAuthorization'>
+    & Partial<Pick<AccessControlDatabaseOperations, 'listUsers'>>
   readonly notifications?: NotificationStorage
 }
 

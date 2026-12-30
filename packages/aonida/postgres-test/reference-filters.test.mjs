@@ -6,16 +6,22 @@ import { Model, reference, text } from '../src/models/declarations.js'
 import { customScenario, scenario } from './testing/management.mjs'
 
 const optional = { required: false }
-const facet = Model({ name: 'facet', localization: 'none', schema: { code: text() } })
+const publicContent = { public: true }
+const publicFilter = { ...publicContent, filter: ['equals'] }
+const facet = Model({ name: 'facet', localization: 'none', content: publicContent,
+  schema: { code: text({ content: publicFilter }) } })
 const variant = Model({ name: 'variant', localization: 'none',
   access: { read: () => ({ code: { ne: 'hidden' } }) },
-  schema: { code: text(), size: text(optional), facet: reference('facet', optional) } })
-const many = reference('variant', { ...optional, many: true })
+  content: publicContent,
+  schema: { code: text({ content: publicFilter }), size: text({ ...optional, content: publicFilter }),
+    facet: reference('facet', { ...optional, content: { ...publicContent, filter: ['equals', 'exists'] } }) } })
+const many = reference('variant', { ...optional, many: true, content: { ...publicContent, filter: ['equals', 'exists'] } })
 const model = 'exhibit'
-const exhibit = Model({ name: model, localization: 'none', schema: { title: text(), variants: many, alternatives: many } })
+const exhibit = Model({ name: model, localization: 'none', content: publicContent,
+  schema: { title: text(), variants: many, alternatives: many } })
 
 test('quantifies visible rows before pagination, including transaction-local changes', () =>
-  scenario(async ({ services: { api }, sql, request, dashboard }) => {
+  scenario(async ({ services: { api, content }, sql, request, dashboard }) => {
     const material = await api.create({ model: 'facet', data: { code: 'material' } })
     const add = (code, size) => api.create({ model: 'variant', data: { code, size, facet: material.id } })
     const gold = await add('gold', 'S')
@@ -25,7 +31,7 @@ test('quantifies visible rows before pagination, including transaction-local cha
     const rows = []
     for (const children of [[], [hidden], [gold, hidden], [gold, ring], [gold, unknown]]) {
       const title = String(rows.length)
-      const row = await api.create({ model, data: { title, variants: children.map(child => child.id), alternatives: [ring.id] } })
+      const row = await api.create({ model, data: { title, variants: children.map(child => child.id), alternatives: children.includes(ring) ? [] : [ring.id] } })
       rows.push({ row, visible: children.filter(child => child !== hidden) })
     }
     const some = inner => ({ variants: { some: inner } })
@@ -46,6 +52,15 @@ test('quantifies visible rows before pagination, including transaction-local cha
       items => items.some(item => item.code === 'gold' && item.size === 'M'))
     await verify({ variants: { every: { size: { eq: 'S' } } } }, items => items.every(item => item.size === 'S'))
     await verify({ variants: { none: { not: { code: { eq: 'gold' } } } } }, items => items.every(item => item.code === 'gold'))
+    // The row with both gold and ring in variants has no alternatives.
+    const acrossRelations = operator => ({
+      variants: { some: { code: { [operator]: 'gold' } } },
+      alternatives: { some: { size: { [operator]: 'M' } } },
+    })
+    const expected = rows.filter(({ visible }) => visible.includes(gold) && !visible.includes(ring)).map(({ row }) => row.id)
+    expect((await api.find({ model, where: acrossRelations('eq'), sort: 'title' })).results.map(doc => doc.id)).toEqual(expected)
+    const published = await content.query({ operation: 'find', model, select: { id: true }, where: acrossRelations('equals') })
+    expect(published.results.map(doc => doc.id).sort((a, b) => a.localeCompare(b))).toEqual([...expected].sort((a, b) => a.localeCompare(b)))
     await verify({ not: { not: some({ facet: { code: { eq: 'material' } } }) } }, items => items.length > 0)
     await verify({ alternatives: { some: { id: { eq: gold.id } } } }, () => false)
     const where = { not: { variants: { none: { code: { eq: 'gold' } } } } }

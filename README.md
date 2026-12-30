@@ -255,7 +255,7 @@ The framework owns these entrypoints in one installable package; the SDK remains
 
 ## Maintainer workspace
 
-Follow the [engineering verification policy](docs/quality-gates.md) for every change. Start with focused tests and relevant type and static checks. Verify affected core guarantees locally. Required PR and integrated main CI run the full offline gates.
+Follow the [engineering verification policy](docs/quality-gates.md) for every change. The lightweight local default is `bun run check:fast`; optionally inspect its plan with `bun run check:fast --plan --json` or provide explicit paths for a focused diagnostic. GitHub Actions is authoritative for required builds, service-backed integration, browser regression, package installation and full repository validation. Continue independent implementation while CI runs. `bun run check:full` is available for explicitly requested full local verification.
 
 The Bun workspace contains framework packages in `packages/`, the reference consumer in `apps/playground/`, the website in `apps/web/`, and the example module in `modules/example/`. The default starter is owned by `packages/create-aonida/starter/`. Main distributed packages are `aonida`, `@aonida/sdk` and the creator `create-aonida`; `aonida` ships the app foundation, API, CLI, MCP, Dashboard, native modules and providers. See [Architecture foundation](docs/architecture/foundation.md), [Notifications and Inbox](docs/notifications.md) and [AGENTS.md](AGENTS.md) for maintainer boundaries and verification guidance.
 

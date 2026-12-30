@@ -96,7 +96,7 @@ type Localized<C, M> = M extends { technical: true } | { upload: true | object }
 type LocaleOperation = 'createLocale' | 'deleteLocale' | 'getTranslationCounts' | 'getLocalization' | 'getTranslations' | 'publishAll'
 type OperationAllowed<C, M, K extends string> =
   K extends 'publishAll' ? Allowed<C, M, 'publish'> :
-  K extends 'restoreRevision' | 'restoreTrash' ? Allowed<C, M, 'update'> extends false ? false : Allowed<C, M, 'restore'> :
+  K extends 'restoreRevision' | 'previewRevisionRestore' | 'restoreTrash' ? Allowed<C, M, 'update'> extends false ? false : Allowed<C, M, 'restore'> :
   K extends 'createLocale' ? Allowed<C, M, 'update'> :
   K extends 'deleteLocale' ? Allowed<C, M, 'update'> extends false ? false : Allowed<C, M, 'delete'> :
   // One singleton method initializes a missing record or patches an existing one.
@@ -107,7 +107,7 @@ type Eligible<C, M, K extends string> = M extends { id: infer N extends string }
     : K extends (Localized<C, M> extends false ? LocaleOperation : never) ? never
     : K extends 'publish' | 'publishAll' | 'unpublish' | 'discardDraft' | 'getLifecycleMetadata'
       ? Capability<C, M, 'drafts'> extends false ? never : N
-    : K extends 'findRevision' | 'findRevisions' | 'restoreRevision'
+    : K extends 'findRevision' | 'findRevisions' | 'restoreRevision' | 'previewRevisionRestore'
       ? Capability<C, M, 'revisions'> extends false ? never : N
     : K extends 'get' | 'getSingletonIdentity' ? IsSingleton<C, M> extends true ? N : never
     : K extends 'restoreTrash' ? IsSingleton<C, M> extends true ? never : M extends { upload: true | object } ? never : N
