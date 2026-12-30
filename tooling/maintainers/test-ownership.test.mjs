@@ -128,7 +128,7 @@ test('real runner discovery detects a lost PostgreSQL case and executes the rest
     writeFileSync(join(root, to), source)
     for (const [i, args] of [dedicated, full, focused(to)].entries())
       expect(compareCases(before[i], inventory(args), from, to)).toMatchObject({ removed: [], added: [], reassigned: false })
-    const failure = run(focused(to), 'cache')
+    const failure = run(focused(to), process.env.AONIDA_TEST_SERVICES === 'cache' ? 'cache' : '')
     expect(failure.status).toBe(1)
     expect(failure.stdout + failure.stderr).toContain('intentional failure')
   } finally { rmSync(root, { recursive: true, force: true }) }
