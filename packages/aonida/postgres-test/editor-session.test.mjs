@@ -548,3 +548,45 @@ for (const replica of [false, true]) test(`an expired tab cannot renew, save or 
     expect(await stored()).toEqual([])
   })
 }, 30000)
+
+test('revoking a session fences its late writes and releases on another host', async () => {
+  await scenario(async ({ dashboard, replicaDashboard, password, sql }) => {
+    const original = await dashboard(), replacement = await replicaDashboard()
+    const { id, version } = await create(original)
+    const paths = [['name']]
+    const acquire = async client => {
+      const clientId = crypto.randomUUID()
+      const { leases } = await client.coordinateDocument(model, id, { clientId, locale, action: 'acquire', paths })
+      expect(leases).toHaveLength(1)
+      const [lease] = leases
+      expect(lease.fence).toBeTruthy()
+      return { clientId, fences: { [lease.key]: lease.fence } }
+    }
+    const stale = await acquire(original)
+    const session = (await original.listSessions()).find(item => item.current)
+    await replacement.revokeSession(session.token, password)
+    await expect(original.coordinateDocument(model, id, { ...stale, locale, action: 'sync' }))
+      .rejects.toMatchObject({ status: 401 })
+    // Revocation denies the old session immediately. Its lease still has the original server deadline.
+    await expect(acquire(replacement)).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    await sql`UPDATE public.field_leases SET expires_at = clock_timestamp() - interval '1 second'
+      WHERE model=${model} AND document_id=${id} AND client_id=${stale.clientId}`
+    const next = await acquire(replacement)
+    expect(next.fences).not.toEqual(stale.fences)
+    const stored = () => sql`SELECT client_id::text AS client, fence::text AS proof, expires_at
+      FROM public.field_leases WHERE model=${model} AND document_id=${id}`
+    const held = await stored()
+    expect(held).toMatchObject([{ client: next.clientId, proof: Object.values(next.fences)[0] }])
+    await expect(original.coordinateDocument(model, id, { ...stale, locale, action: 'sync' }))
+      .rejects.toMatchObject({ status: 401 })
+    await expect(original.updateDocument(model, id, { locale, expectedVersion: version,
+      scope: 'localized', data: { name: 'Revoked' }, edit: stale })).rejects.toMatchObject({ status: 401 })
+    await expect(original.coordinateDocument(model, id, { ...stale, locale, action: 'release', paths }))
+      .rejects.toMatchObject({ status: 401 })
+    expect(await stored()).toEqual(held)
+    const saved = await replacement.updateDocument(model, id, { locale, expectedVersion: version,
+      scope: 'localized', data: { name: 'New owner' }, edit: { ...next, releaseOnSave: true } })
+    expect(saved.document.name).toBe('New owner')
+    expect(await stored()).toEqual([])
+  })
+}, 30000)
