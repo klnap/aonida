@@ -861,6 +861,7 @@ test(
       expect(await execute()).toMatchObject({ failed: 1, completed: 0 })
       expect(await services.jobs.get(job.id)).toMatchObject({ status: 'failed', attempts: 1 })
       expect((await all()).map((row) => row.name)).toEqual(['First'])
+      expect((await services.api.find({ model, locale, stage: 'published' })).results).toEqual([])
       expect(await execute()).toMatchObject({ claimed: 0 })
     }),
   30000,
