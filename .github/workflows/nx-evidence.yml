@@ -1,0 +1,58 @@
+name: Nx service evidence
+on:
+  pull_request:
+    paths: ['.github/workflows/nx-evidence.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NX_DAEMON: 'false'
+      NX_TUI: 'false'
+      NX_PARALLEL: '2'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/workspace
+        with:
+          build: 'false'
+      - name: Compare planned and executed tasks with an isolated cache
+        run: |
+          set -euo pipefail
+          export NX_CACHE_DIRECTORY="$RUNNER_TEMP/nx"
+          git rev-parse HEAD
+          for file in packages/aonida/src/index.ts packages/sdk/src/index.ts packages/providers/storage/local/src/index.ts packages/sdk/test/models.test.ts; do
+            echo "Input: $file"
+            cp "$file" "$RUNNER_TEMP/original"
+            echo >> "$file"
+            node --input-type=module - "$file" <<'JS'
+          import { discover } from './tooling/maintainers/affected.mjs'
+          const plan = discover({paths:[process.argv[2]]})
+          console.log('Selected', plan.tasks.length, plan.tasks.map(task => task.id).join(' '))
+          JS
+            printf '%s\n' "$file" | node tooling/maintainers/workspace-build.mjs affected --targets=build,test,lint,typecheck --stdin --output-style=static
+            cp "$RUNNER_TEMP/original" "$file"
+          done
+      - name: Exercise focused BullMQ service setup before Nx
+        run: |
+          set -euo pipefail
+          export NX_CACHE_DIRECTORY="$RUNNER_TEMP/nx"
+          echo >> packages/providers/jobs/bullmq/test/jobs-postgres.integration.test.ts
+          bun run check:affected | tee "$RUNNER_TEMP/affected"
+          grep -E 'Test containers: postgres:[a-f0-9]{12} redis:[a-f0-9]{12}' "$RUNNER_TEMP/affected"
+      - name: Prove repeated service tests reach distinct containers
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          export NX_CACHE_DIRECTORY="$RUNNER_TEMP/nx"
+          for run in 1 2; do
+            node tooling/maintainers/workspace-build.mjs run @aonida/jobs-bullmq:test --output-style=static | tee "$RUNNER_TEMP/run-$run"
+          done
+          for backend in postgres redis; do
+            ids=$(grep -hoE "$backend:[a-f0-9]{12}" "$RUNNER_TEMP"/run-{1,2} | sort -u)
+            test "$(wc -l <<< "$ids")" = 2
+          done
