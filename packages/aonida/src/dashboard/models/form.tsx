@@ -45,7 +45,8 @@ export function operationSchema<T, O>(operation: Mutation<T, O>): DashboardModel
     id: operation.name, label: operation.name, localization: 'none', singleton: false, publishing: false,
     fields: operation.fields.map(field => ({
       ...field, dataType: field.type, localized: false, path: field.name,
-      type: field.type === 'boolean' ? 'checkbox' : field.type === 'string' ? 'text' : field.type,
+      ...(field.choices && { options: field.choices.map(value => ({ value, label: value })) }),
+      type: field.choices ? 'select' : field.type === 'boolean' ? 'checkbox' : field.type === 'string' ? 'text' : field.type,
     })),
   }
 }
