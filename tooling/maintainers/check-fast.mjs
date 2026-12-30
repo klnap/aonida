@@ -87,7 +87,7 @@ export function planChecks(
   const lintFiles = currentPaths.filter((path) =>
     /\.[cm]?[jt]sx?$/.test(path) &&
     !path.startsWith('apps/medusa-reference/') &&
-    !/(?:^|\/)(?:dist|node_modules|vendor|vendored|\.generated)\//.test(path) &&
+    !/(?:^|\/)(?:dist|node_modules|vendor|vendored|\.generated|\.next|\.aonida)\//.test(path) &&
     !/\.generated\.[cm]?[jt]sx?$/.test(path),
   )
   if (lintFiles.length)

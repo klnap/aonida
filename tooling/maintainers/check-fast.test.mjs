@@ -16,6 +16,8 @@ test('only existing tooling entrypoints receive a read-only format check', () =>
 test('focused style checks leave generated files, build output and vendored sources alone', () => {
   const checks = commands([
     'apps/web/src/cms/schema.generated.ts',
+    'apps/web/.next/types/routes.ts',
+    '.aonida/client.js',
     'apps/medusa-reference/src/index.ts',
     'packages/sdk/dist/index.js',
     'vendor/example.ts',
