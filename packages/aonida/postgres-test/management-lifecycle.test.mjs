@@ -660,3 +660,118 @@ test(
     }),
   120000,
 )
+
+test('locale omission preserves published and draft translations and a stale exclusion cannot remove them', () =>
+  scenario(async ({ request, dashboard }) => {
+    const client = await dashboard()
+    const model = 'categories'
+    const current = async () => (await request('configuration')).configuration
+    const plan = async configuration => (await request('configuration/plan', 'POST', { configuration })).plan
+    const initial = await current()
+    const change = {
+      version: 1,
+      localization: { locales: [{ code: 'nl', label: 'Dutch' }] },
+      models: { categories: { locales: { mode: 'selected', locales: ['en'] } } },
+    }
+    const before = await plan(change)
+    expect(before.eligible).toBe(true)
+    const { document } = await client.createDocument(model, {
+      locale: 'en', data: { name: 'City', slug: 'city', identifier: 'stable' },
+    })
+    const { id } = document
+    const translation = await client.createLocale(model, id, {
+      locale: 'pl', expectedVersion: document.version, data: { name: 'Miasto', slug: 'miasto' },
+    })
+    await client.publishAll(model, id, translation.document.version, true)
+    const live = (await client.getDocument(model, id, 'pl')).document
+    await client.updateDocument(model, id, {
+      locale: 'pl', scope: 'localized', expectedVersion: live.version, data: { name: 'Projekt' },
+    })
+    const snapshot = async () => {
+      const read = async (locale, stage) => (await client.getDocument(model, id, locale, undefined, stage)).document
+      const revisions = await request('models/categories/documents/' + id + '/revisions?locale=pl')
+      return {
+        english: await read('en', 'published'),
+        live: await read('pl', 'published'),
+        draft: await read('pl', 'draft'),
+        history: revisions.result,
+      }
+    }
+    const saved = await snapshot()
+    expect(saved).toMatchObject({
+      english: { id, name: 'City', slug: 'city' },
+      live: { id, name: 'Miasto', slug: 'miasto' },
+      draft: { id, name: 'Projekt', slug: 'miasto' },
+    })
+    const omitted = await plan({ version: 1, localization: { locales: [{ code: 'en' }] } })
+    expect((await request('configuration/apply', 'POST', { plan: omitted })).result.status).toBe('no-op')
+    expect(await current()).toEqual(initial)
+    expect(await snapshot()).toEqual(saved)
+    const denied = await request('configuration/apply', 'POST', { plan: before }, 409)
+    expect(denied.error.code).toBe('LOCALE_IN_USE')
+    expect((await plan(change)).blockers).toContainEqual(expect.objectContaining({ code: 'LOCALE_IN_USE' }))
+    expect(await current()).toEqual(initial)
+    expect(await snapshot()).toEqual(saved)
+
+    const policy = {
+      version: 1,
+      localization: { locales: [{ code: 'pl', label: 'Polish' }] },
+      models: { categories: { locales: { mode: 'selected', locales: ['en', 'pl'] } } },
+    }
+    const inclusivePolicy = await plan(policy)
+    expect(inclusivePolicy.eligible).toBe(true)
+    expect((await request('configuration/apply', 'POST', { plan: inclusivePolicy })).result.status).toBe('applied')
+    expect((await current()).models.categories.locales).toEqual({ mode: 'selected', locales: ['en', 'pl'] })
+    expect(await snapshot()).toEqual(saved)
+    const repeated = await plan(policy)
+    expect(repeated).toMatchObject({ eligible: true, changesRequired: false, changes: [] })
+    expect((await request('configuration/apply', 'POST', { plan: repeated })).result.status).toBe('no-op')
+    expect(await snapshot()).toEqual(saved)
+  }), 60000)
+
+test('locale plan rechecks concurrent registry and publication changes atomically', () =>
+  scenario(async ({ request, dashboard }) => {
+    const client = await dashboard()
+    const model = 'categories'
+    const current = async () => (await request('configuration')).configuration
+    const plan = async configuration => (await request('configuration/plan', 'POST', { configuration })).plan
+    const apply = async (value, status = 200) => request('configuration/apply', 'POST', { plan: value }, status)
+    const initial = await current()
+    const change = {
+      version: 1,
+      localization: { locales: [{ code: 'nl', label: 'Dutch' }] },
+      models: { categories: { locales: { mode: 'selected', locales: ['en'] } } },
+    }
+    const stale = await plan(change)
+    expect(stale.eligible).toBe(true)
+
+    await client.registerLocale({ code: 'nl', label: 'Dutch' })
+    const { document } = await client.createDocument(model, {
+      locale: 'en', data: { name: 'Weather', slug: 'weather', identifier: 'stable' },
+    })
+    const { document: translation } = await client.createLocale(model, document.id, {
+      locale: 'pl', expectedVersion: document.version, data: { name: 'Pogoda', slug: 'pogoda' },
+    })
+    const publication = await client.publishAll(model, document.id, translation.version, true)
+    expect(publication.publishedLocales.sort()).toEqual(['en', 'pl'])
+    const concurrentConfiguration = await current()
+    const published = async () => Promise.all(['en', 'pl'].map(async locale =>
+      (await client.getDocument(model, document.id, locale, undefined, 'published')).document))
+    const concurrentDocuments = await published()
+    expect(concurrentDocuments.map(item => [item.id, item.name, item.slug])).toEqual([
+      [document.id, 'Weather', 'weather'], [document.id, 'Pogoda', 'pogoda'],
+    ])
+
+    const conflict = await apply(stale, 409)
+    expect(conflict.error.code).toBe('CONCURRENCY_CONFLICT')
+    expect(await current()).toEqual(concurrentConfiguration)
+    expect(await published()).toEqual(concurrentDocuments)
+
+    const revalidated = await plan(change)
+    expect(revalidated.eligible).toBe(false)
+    expect(revalidated.blockers).toContainEqual(expect.objectContaining({ code: 'LOCALE_IN_USE' }))
+    expect(await apply(revalidated, 400)).toMatchObject({ error: { code: 'INVALID_OPERATION' } })
+    expect(await current()).toEqual(concurrentConfiguration)
+    expect(await published()).toEqual(concurrentDocuments)
+    expect(concurrentConfiguration).not.toEqual(initial)
+  }), 60000)
