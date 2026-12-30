@@ -1,0 +1,73 @@
+name: Worker budget evidence
+on:
+  pull_request:
+    paths: ['.github/workflows/worker-evidence.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: 26047497814366e8cde25f7974669f1756aa9db9
+          persist-credentials: false
+      - uses: ./.github/actions/workspace
+        with:
+          build: 'false'
+      - name: Prepare identical worktrees and warm image layers
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          nproc
+          free -m
+          git worktree add --detach "$RUNNER_TEMP/peer" HEAD
+          export NX_DAEMON=false
+          bun run build:packages
+          (cd "$RUNNER_TEMP/peer"; bun install --ignore-scripts --frozen-lockfile; bun run build:packages)
+          time docker pull postgres:18
+          time docker pull redis:7-alpine
+          time docker pull testcontainers/ryuk:0.14.0
+      - name: Measure one and two concurrent BullMQ suites
+        run: |
+          set -euo pipefail
+          inventory() {
+            docker ps -aq | sort
+            docker volume ls -q | sort
+            docker network ls -q | sort
+          }
+          inventory > "$RUNNER_TEMP/baseline"
+          for trees in 1 2; do
+            for sample in 1 2 3; do
+              echo "trees=$trees sample=$sample"
+              grep -E '^pswp(in|out)' /proc/vmstat
+              grep '^cpu ' /proc/stat
+              start=$(date +%s%3N)
+              (
+                while true; do
+                  awk '/MemAvailable:/ {print "available_kib=" $2}' /proc/meminfo
+                  docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}'
+                  sleep 0.25
+                done
+              ) &
+              sampler=$!
+              pids=()
+              for tree in "$PWD" "$RUNNER_TEMP/peer"; do
+                (cd "$tree"; /usr/bin/time -f 'user=%U sys=%S maxrss=%M' bun run --filter @aonida/jobs-bullmq test) &
+                pids+=("$!")
+                if [[ ${#pids[@]} == "$trees" ]]; then break; fi
+              done
+              for pid in "${pids[@]}"; do wait "$pid"; done
+              echo "wall_ms=$(($(date +%s%3N) - start))"
+              kill "$sampler"
+              wait "$sampler" || test "$?" = 143
+              grep -E '^pswp(in|out)' /proc/vmstat
+              grep '^cpu ' /proc/stat
+              for _ in {1..60}; do
+                if diff -q "$RUNNER_TEMP/baseline" <(inventory); then break; fi
+                sleep 1
+              done
+              diff -u "$RUNNER_TEMP/baseline" <(inventory)
+            done
+          done
