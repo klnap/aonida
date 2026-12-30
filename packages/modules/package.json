@@ -145,8 +145,8 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
-    "test": "AONIDA_TEST_SERVICES=postgres vp test --config ../../vite.config.ts --maxWorkers=2 auth comments content content-transfer jobs localization media notifications ordering redirects taxonomy",
-    "test:integration": "AONIDA_TEST_SERVICES=postgres vp test --config ../../vite.config.ts --maxWorkers=1 auth",
+    "test": "AONIDA_TEST_SERVICES=postgres vp test --config ../../vite.config.ts --maxWorkers=2",
+    "test:integration": "AONIDA_TEST_SERVICES=postgres vp test --config ../../vite.config.ts --maxWorkers=1 .integration.",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
