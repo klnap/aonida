@@ -415,7 +415,7 @@ test('argument checks describe representative variants without importing or exec
     expect(JSON.stringify(appliedRevision)).not.toContain('private-value')
     expect(check('model:create', 'article')).toMatchObject({ status: 0, report: { effects: { localWrites: [], classification: 'read-only' } } })
     expect(check('model:create', 'article', '--apply', 'a'.repeat(64))).toMatchObject({ status: 0, report: {
-      effects: { localWrites: ['model source file only with --apply'], classification: 'write' },
+      effects: { localWrites: ['model source file', 'app.config.ts with --apply'], classification: 'write' },
     } })
     expect(check('model:create', 'article', '--apply')).toMatchObject({ status: 2, report: { valid: false } })
     expect(check('model:create', 'article', '--apply', 'a'.repeat(64), '--apply', 'r2')).toMatchObject({ status: 2, report: { valid: false } })
