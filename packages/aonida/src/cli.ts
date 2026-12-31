@@ -24,7 +24,7 @@ import { declaredStorageChecks, storageInventory, inspectStorage } from './execu
 import { randomBytes, randomUUID } from 'node:crypto'
 import { agentRulesCurrent, InvalidAgentMarkers, UnsafeAgentFile, updateAgentRules } from './application/agent-rules.js'
 import * as p from '@clack/prompts'
-import { collectDiagnostics, diagnosticCheck, diagnosticFromError, moduleDependencyChecks } from './execution/health.js'
+import { bounded, collectDiagnostics, diagnosticCheck, diagnosticFromError, moduleDependencyChecks } from './execution/health.js'
 
 const commands = frameworkCommands
 
@@ -586,8 +586,9 @@ async function run(): Promise<number> {
     const { referenceIndexProbe, searchRequested } = await import('./application/app-services.js')
     const schema = compileAppSchema(config)
     const migration = migrationOptions(config, root)
-    const database = await postgres({ url: migration.url, maintenance: true, migrations: { folder: migration.folder },
-      ...(config.delivery?.outbox ? { outbox: { ...config.delivery.outbox, logger: () => undefined } } : {}) }).initialize(schema, config.encryption && protection(config.encryption)).catch(async error => {
+    const initialization = postgres({ url: migration.url, maintenance: true, migrations: { folder: migration.folder },
+      ...(config.delivery?.outbox ? { outbox: { ...config.delivery.outbox, logger: () => undefined } } : {}) }).initialize(schema, config.encryption && protection(config.encryption))
+    const database = await bounded(initialization, () => Object.assign(new Error('Database initialization timed out.'), { code: 'ETIMEDOUT' })).catch(async error => {
         const failure = diagnostic(error)
         if (failure.status !== 'unavailable') throw error
         const checks = [...authChecks, ...moduleDependencyChecks(diagnosticModules),
@@ -1137,8 +1138,8 @@ try {
     jsonOutput && ['config:validate', 'app:info', 'app:contract', 'migration:status', 'migration:adopt', 'migration:review'].includes(command ?? '') ||
     jsonOutput && command === 'query:check' && argv.length === 2 && argv[1] === '--json'
   const exitCode = isolated && !resultFile ? await isolatedInspection() : await run()
-  // Bun's watch loop remains active after the application has closed its resources.
-  if (watchWorker) process.exit(exitCode)
+  // Bun's watch loop and a stalled database driver can retain handles after the result is written.
+  if (watchWorker || (resultFile && command === 'doctor')) process.exit(exitCode)
   process.exitCode = exitCode
 } catch (error) {
   const result = diagnostic(error)
