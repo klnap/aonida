@@ -70,6 +70,31 @@ test('previews a module in its owner and applies its public registration once', 
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
+test('model and module declarations use package public imports across repeated generation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'declarations-'))
+  const config = join(root, 'app.config.ts')
+  try {
+    await writeFile(config, "import { Config } from 'aonida'\nexport default Config({ models: [], modules: [] })\n")
+    for (const [kind, name, file, sourceImport, appImport, registration] of [
+      ['model', 'article', 'models/article.ts', "from 'aonida/fields'", "'./models/article.js'", 'models: [Article]'],
+      ['module', 'editorial', 'modules/editorial/index.ts', "from 'aonida'", "'./modules/editorial/index.js'", 'modules: [Editorial]'],
+    ] as const) {
+      const preview = await generateDeclaration(root, kind, name)
+      if (!('revision' in preview)) throw Error('Expected generator preview')
+      expect(preview).toMatchObject({ file, imported: expect.stringContaining(appImport), registration })
+      expect(preview.content).toContain(sourceImport)
+      expect(preview.content).not.toContain('packages/aonida/src')
+      await generateDeclaration(root, kind, name, undefined, preview.revision)
+      expect(await generateDeclaration(root, kind, name)).toMatchObject({ status: 'unchanged', file })
+    }
+    const registered = await readFile(config, 'utf8')
+    expect(registered.match(/import Article from '\.\/models\/article\.js'/g)).toHaveLength(1)
+    expect(registered.match(/import Editorial from '\.\/modules\/editorial\/index\.js'/g)).toHaveLength(1)
+    expect(registered.match(/models:\s*\[Article\]/g)).toHaveLength(1)
+    expect(registered.match(/modules:\s*\[Editorial\]/g)).toHaveLength(1)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
 test('preserves computed, stale and symlinked targets', async () => {
   const root = await mkdtemp(join(tmpdir(), 'declarations-'))
   const config = join(root, 'app.config.ts')
