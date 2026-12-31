@@ -55,6 +55,84 @@ test('a nested field thread stays with its verified row and hides when that row 
   }), undefined, { models: [selectionStory] })
 )
 
+test('a nested selection detaches on ambiguous copy and stays detached after revision restore', () =>
+  scenario(async ({ dashboard, services }) => {
+    const client = await dashboard()
+    const phrase = 'A duplicate phrase from 1923.'
+    const richText = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: phrase }] }] }
+    const { document } = await client.createDocument('selectionStory', { locale: 'pl', data: {
+      title: 'Selection fixture', sections: [{ body: richText }, { body: richText }],
+    } })
+    const original = document.sections
+    const selected = original[1]
+    const current = (await client.getDocument('selectionStory', document.id, 'pl')).document
+    const block = current.sections.find(row => row.id === selected.id).body.content[0]
+    const anchor = { scope: 'localized', locale: 'pl', path: ['sections', '@' + selected.id, 'body'], selection: {
+      version: 1, sourceVersion: current.version, sourceUpdatedAt: current.updatedAt,
+      start: { blockId: block.attrs.id, offset: 0 }, end: { blockId: block.attrs.id, offset: phrase.length },
+      quote: phrase, before: '', after: '',
+    } }
+    const { threadId } = await client.changeComment('selectionStory', document.id, 'draft', {
+      action: 'create', anchor, content: [{ type: 'text', text: 'Discuss the second occurrence.' }],
+    }, 'pl')
+    const thread = async () => (await client.commentThread('selectionStory', document.id, 'draft', threadId, undefined, 'pl')).thread
+    const revisions = await services.api.findRevisions({ model: 'selectionStory', id: document.id, locale: 'pl' })
+    const initialRevision = revisions.results.find(revision => revision.version === current.version && revision.locale === 'pl')
+    expect(initialRevision).toBeTruthy()
+
+    const mappingKey = JSON.stringify(['localized', 'pl', anchor.path])
+    const reordered = await client.updateDocument('selectionStory', document.id, {
+      locale: 'pl', scope: 'localized', expectedVersion: current.version,
+      data: { sections: [...original].reverse() },
+      selectionMappingKeys: [mappingKey],
+      selectionMappings: [{ key: mappingKey, threadId, selection: {
+        start: anchor.selection.start, end: anchor.selection.end,
+        quote: phrase, before: '', after: '',
+      } }],
+    })
+    const afterReorder = (await client.getDocument('selectionStory', document.id, 'pl')).document
+    const reorderedThread = await thread()
+    expect(afterReorder.sections.map(row => row.id)).toEqual([selected.id, original[0].id])
+    expect(reorderedThread.anchor.selection).toMatchObject({
+      sourceVersion: reordered.document.version,
+      sourceUpdatedAt: reordered.document.updatedAt,
+      start: { blockId: block.attrs.id, offset: 0 }, end: { blockId: block.attrs.id, offset: phrase.length }, quote: phrase,
+    })
+    expect(reorderedThread.detached).not.toBe(true)
+
+    const copied = await services.api.update({ model: 'selectionStory', id: document.id, locale: 'pl',
+      expectedVersion: afterReorder.version,
+      data: { sections: [afterReorder.sections[0], { body: richText }, afterReorder.sections[1]] },
+    })
+    const copiedRows = (await client.getDocument('selectionStory', document.id, 'pl')).document.sections
+    expect(copiedRows).toHaveLength(3)
+    expect(copiedRows[0].id).toBe(selected.id)
+    expect(copiedRows[1].id).not.toBe(selected.id)
+    expect(copiedRows[2].id).toBe(original[0].id)
+    const detachedAfterCopy = await thread()
+    expect(detachedAfterCopy).toMatchObject({ detached: true, originalQuote: phrase, anchor: { scope: 'localized', path: anchor.path } })
+    expect(detachedAfterCopy.anchor).not.toHaveProperty('selection')
+
+    const moved = await services.api.update({ model: 'selectionStory', id: document.id, locale: 'pl',
+      expectedVersion: copied.version, data: { sections: [...copiedRows].reverse() },
+    })
+    expect(await thread()).toMatchObject({ detached: true, originalQuote: phrase })
+    const removed = await services.api.update({ model: 'selectionStory', id: document.id, locale: 'pl',
+      expectedVersion: moved.version,
+      data: { sections: copiedRows.slice(1).reverse() },
+    })
+    expect(await thread()).toMatchObject({ detached: true, originalQuote: phrase })
+    const restored = await client.restoreRevision('selectionStory', document.id, initialRevision.id, {
+      locale: 'pl', expectedVersion: removed.version,
+    })
+    expect(restored.document.sections.map(row => row.id)).toEqual([original[0].id, selected.id])
+    expect((await thread())).toMatchObject({ detached: true, originalQuote: phrase })
+    expect((await thread()).anchor).not.toHaveProperty('selection')
+  }, [], undefined, (_request, actor) => ({
+    actor: { id: actor.id, name: actor.name }, allows: () => true, mentionable: async () => [],
+  }), undefined, { models: [selectionStory] })
+)
+
 test('selection mentions disappear from the inbox when the recipient loses document access', () => {
   let recipientId
   return scenario(async ({ dashboard, services, owner, authentication, password, login }) => {
