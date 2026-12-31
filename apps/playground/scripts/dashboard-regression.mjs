@@ -38,10 +38,13 @@ const pickPerspective = async name => {
   }
 }
 const saved = () => page.getByRole('status').filter({ hasText: /^Saved$/ }).waitFor()
-const request = (path, method = 'GET', body) => page.evaluate(async ({ path, method, body, origin }) => {
-  const response = await fetch(new URL(path, origin), { method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) })
+const request = (path, method = 'GET', body, headers) => page.evaluate(async ({ path, method, body, origin, headers }) => {
+  const response = await fetch(new URL(path, origin), { method,
+    headers: body ? { 'content-type': 'application/json', ...headers } : headers,
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  })
   return { status: response.status, data: await response.json() }
-}, { path, method, body, origin })
+}, { path, method, body, origin, headers })
 const patchResponse = ok => page.waitForResponse(response => response.url().includes(endpoint) && response.request().method() === 'PATCH' && response.ok() === ok)
 const read = async (locale = 'pl', stage = 'draft') => (await request(`${endpoint}?locale=${locale}&stage=${stage}`)).data.document
 const waitForTitle = async (value, field = title) => {
@@ -145,6 +148,111 @@ async function contrast(locator) {
 
 try {
   await open()
+  if (process.env.AONIDA_COMMENT_SELECTION_ONLY === '1') {
+    const phrase = '1923'
+    const text = 'In 1923 and again in 1923.'
+    const baseline = await read()
+    const seed = await request(endpoint, 'PATCH', {
+      locale: 'pl', scope: 'localized', expectedVersion: baseline.version,
+      data: { richContent: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] } },
+    })
+    assert.equal(seed.status, 200)
+    const source = await read()
+    const block = source.richContent.content[0]
+    const offset = text.lastIndexOf(phrase)
+    const position = offset => ({ blockId: block.attrs.id, offset })
+    const comments = endpoint + '/comments?stage=draft&locale=pl'
+    const anchor = { scope: 'localized', locale: 'pl', path: ['richContent'], selection: {
+      version: 1, sourceVersion: source.version, sourceUpdatedAt: source.updatedAt,
+      start: position(offset), end: position(offset + phrase.length), quote: phrase,
+      before: text.slice(0, offset), after: '.',
+    } }
+    const created = await request(comments, 'POST', {
+      action: 'create', anchor, content: [{ type: 'text', text: 'Discuss the second year.' }],
+    })
+    assert.equal(created.data.ok, true, JSON.stringify(created.data))
+    const thread = () => request(comments + '&view=thread&thread=' + created.data.threadId)
+    const story = page.getByRole('tab', { name: 'Story', exact: true })
+    const body = page.locator('[contenteditable=true][id$=".richContent"]')
+    const highlight = body.locator('.bg-ui-bg-highlight')
+    let prefix = ''
+    const assertHighlight = async () => {
+      await highlight.waitFor()
+      assert.equal(await highlight.count(), 1)
+      assert.equal(await highlight.textContent(), phrase)
+      assert.equal(await highlight.evaluate(node => node.previousSibling?.textContent), prefix + text.slice(0, offset))
+    }
+    await open()
+    await story.click()
+    await assertHighlight()
+    const insert = async addition => {
+      await body.press('Control+Home')
+      await page.keyboard.insertText(addition)
+      prefix = addition + prefix
+    }
+    const assertPersisted = async version => {
+      const current = await read()
+      const { data } = await thread()
+      assert.equal(current.version, version)
+      assert.deepEqual(data.thread.anchor.selection.start, position(offset + prefix.length))
+      assert.equal(data.thread.anchor.selection.sourceVersion, current.version)
+      assert.equal(current.richContent.content[0].content[0].text, prefix + text)
+    }
+
+    const held = await holdUpdate()
+    const second = page.waitForResponse(response => response.ok() && response.request().method() === 'PATCH' &&
+      match(new URL(response.url())) && response.request().postDataJSON().data.richContent?.content[0].content[0].text === 'Second. First. ' + text)
+    let lateThread
+    try {
+      await insert('First. ')
+      const first = await timed(held.arrived)
+      assert.equal(first.selectionMappings[0].selection.start.offset, offset + 'First. '.length)
+      const posted = await request(comments, 'POST', { action: 'create', anchor,
+        content: [{ type: 'text', text: 'Added between autosaves.' }],
+      }, { 'x-aonida-fixture-reviewer': '1' })
+      assert.equal(posted.data.ok, true)
+      lateThread = posted.data.threadId
+      const replied = await request(comments, 'POST', { action: 'reply', threadId: lateThread,
+        content: [{ type: 'text', text: 'Keep this reply.' }],
+      })
+      assert.equal(replied.data.ok, true)
+      await insert('Second. ')
+      assert.equal((await read()).version, source.version)
+    } finally { held.release() }
+    await second
+    await saved()
+    await assertPersisted(source.version + 2)
+    await assertHighlight()
+
+    const serverResponse = latch()
+    const loseResponse = async route => {
+      if (route.request().method() !== 'PATCH') return route.fallback()
+      try {
+        const response = await route.fetch()
+        serverResponse.release(response.status())
+        await route.abort('failed')
+      } finally { await page.unroute(match, loseResponse) }
+    }
+    await page.route(match, loseResponse)
+    await insert('Committed. ')
+    assert.equal(await timed(serverResponse.promise), 200)
+    await page.getByRole('alert').filter({ hasText: /result couldn’t be confirmed/i }).waitFor()
+    await assertPersisted(source.version + 3)
+    await open()
+    await story.click()
+    await assertHighlight()
+    await assertPersisted(source.version + 3)
+    const late = (await request(comments + '&view=replies&thread=' + lateThread)).data
+    assert.equal(late.thread.root.author.id, 'user:fixture-reviewer')
+    assert.equal(late.thread.detached, true)
+    assert.equal(late.thread.anchor.selection, undefined)
+    assert.equal(late.thread.originalQuote, phrase)
+    assert.deepEqual(late.items.map(reply => reply.content), [[{ type: 'text', text: 'Keep this reply.' }]])
+    assert.deepEqual(errors, [])
+    console.log('Passed duplicate Rich Text selection mapping through queued autosaves, a lost response and a fresh reload.')
+    await browser.close()
+    process.exit(0)
+  }
   if (process.env.AONIDA_LEASE_LIFECYCLE_ONLY === '1') {
     await waitForTitle('Original Polish')
     const baseline = await read()

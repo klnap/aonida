@@ -1,5 +1,10 @@
+import type { Editor } from '@tiptap/core'
+import { Extension } from '@tiptap/core'
+import { isHistoryTransaction } from '@tiptap/pm/history'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
 import type { Transaction } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 
 const maxSelectedTextLength = 2048
 const inlineAtomMarker = '\ufffc'
@@ -51,11 +56,19 @@ export function mapRichTextSelection(range: RichTextSelectionRange, transaction:
   for (const [index, map] of transaction.mapping.maps.entries()) {
     const after = transaction.docs[index + 1] ?? transaction.doc
     let coversSelection = false
-    map.forEach((oldStart, oldEnd) => {
-      if (oldEnd > oldStart && oldStart <= from && oldEnd >= to) coversSelection = true
+    let replacementInsideSelection = false
+    let nextFrom = map.map(from, 1)
+    let nextTo = map.map(to, -1)
+    map.forEach((oldStart, oldEnd, newStart, newEnd) => {
+      if (oldEnd > oldStart && oldStart <= from && oldEnd >= to) {
+        coversSelection = true
+        replacementInsideSelection ||= newEnd > newStart
+      } else if (newEnd > newStart) {
+        if (oldStart > from && oldEnd < to) selectionWasReplaced = true
+        if (oldStart <= from && oldEnd > from) nextFrom = Math.max(nextFrom, newEnd)
+        if (oldStart < to && oldEnd >= to) nextTo = Math.min(nextTo, newStart)
+      }
     })
-    const nextFrom = map.map(from, 1)
-    const nextTo = map.map(to, -1)
     if (coversSelection) {
       const blocks = textBlocksById(after, [current.start.blockId, current.end.blockId])
       if (!blocks.has(current.start.blockId) || !blocks.has(current.end.blockId)) {
@@ -64,8 +77,7 @@ export function mapRichTextSelection(range: RichTextSelectionRange, transaction:
         selectionWasReplaced = true
       } else if (blocks.get(current.start.blockId)?.count === 1 && blocks.get(current.end.blockId)?.count === 1) {
         const mapped = captureRichTextSelection(after, nextFrom, nextTo)
-        if (mapped.status !== 'attached' || mapped.range.selectedText !== current.selectedText)
-          selectionWasReplaced = true
+        if (replacementInsideSelection || mapped.status !== 'attached') selectionWasReplaced = true
       }
     }
     from = nextFrom
@@ -83,7 +95,7 @@ export function mapRichTextSelection(range: RichTextSelectionRange, transaction:
 }
 
 /** Resolves the same identified blocks after a same-field document replacement or structural move. */
-export function recoverRichTextSelection(range: RichTextSelectionRange, doc: ProseMirrorNode): RichTextSelectionRecovery {
+export function recoverRichTextSelection(range: Pick<RichTextSelectionRange, 'start' | 'end' | 'selectedText'>, doc: ProseMirrorNode): RichTextSelectionRecovery {
   const blocks = textBlocksById(doc, [range.start.blockId, range.end.blockId])
   const start = blocks.get(range.start.blockId)
   const end = blocks.get(range.end.blockId)
@@ -126,4 +138,91 @@ function textBlocksById(doc: ProseMirrorNode, ids: readonly string[]): Map<strin
 
 function detached(reason: Extract<RichTextSelectionRecovery, { status: 'detached' }>['reason']): RichTextSelectionRecovery {
   return { status: 'detached', reason }
+}
+
+export type SavedEditorSelection = Pick<RichTextSelectionRange, 'start' | 'end' | 'selectedText'> & { readonly threadId: string; readonly sourceVersion: number; readonly sourceUpdatedAt: string }
+
+type TrackedSelection = {
+  readonly saved: SavedEditorSelection
+  readonly current: RichTextSelectionRecovery
+  readonly previous?: { readonly document: ProseMirrorNode; readonly selection: RichTextSelectionRecovery }
+}
+const discussionSelectionKey = new PluginKey<readonly TrackedSelection[]>('aonidaDiscussionSelections')
+
+function sameSelection(a: SavedEditorSelection, b: SavedEditorSelection) {
+  return a.threadId === b.threadId && a.sourceVersion === b.sourceVersion && a.sourceUpdatedAt === b.sourceUpdatedAt && a.start.blockId === b.start.blockId && a.start.offset === b.start.offset &&
+    a.end.blockId === b.end.blockId && a.end.offset === b.end.offset && a.selectedText === b.selectedText
+}
+
+export const richTextDiscussionSelections = Extension.create({
+  name: 'aonidaDiscussionSelections',
+  addProseMirrorPlugins() {
+    return [new Plugin<readonly TrackedSelection[]>({
+      key: discussionSelectionKey,
+      state: {
+        init: () => [],
+        apply(transaction, state) {
+          const next = transaction.getMeta(discussionSelectionKey) as readonly SavedEditorSelection[] | undefined
+          if (next) {
+            const previous = new Map(state.map(entry => [entry.saved.threadId, entry]))
+            return next.map(saved => {
+              const known = previous.get(saved.threadId)
+              return known && sameSelection(known.saved, saved) ? known : {
+                saved, current: recoverRichTextSelection(saved, transaction.doc),
+              }
+            })
+          }
+          if (!transaction.docChanged || !state.length) return state
+          const history = isHistoryTransaction(transaction)
+          return state.map(entry => {
+            const previous = { document: transaction.before, selection: entry.current }
+            if (history && entry.previous?.document.eq(transaction.doc))
+              return { ...entry, current: entry.previous.selection, previous }
+            if (entry.current.status === 'attached')
+              return { ...entry, current: mapRichTextSelection(entry.current.range, transaction), previous }
+            return entry
+          })
+        },
+      },
+      props: {
+        decorations(state) {
+          const tracked = discussionSelectionKey.getState(state)
+          if (!tracked?.length) return DecorationSet.empty
+          return DecorationSet.create(state.doc, tracked.flatMap(({ current }) => current.status === 'attached'
+            ? [Decoration.inline(current.range.from, current.range.to, { class: 'bg-ui-bg-highlight' })] : []))
+        },
+      },
+    })]
+  },
+})
+
+export function setRichTextDiscussionSelections(editor: Editor, selections: readonly SavedEditorSelection[]) {
+  editor.view.dispatch(editor.state.tr.setMeta(discussionSelectionKey, selections))
+}
+
+export interface MappedDiscussionSelection {
+  readonly threadId: string
+  readonly selection: { readonly start: RichTextSelectionRange['start']; readonly end: RichTextSelectionRange['end']; readonly quote: string; readonly before: string; readonly after: string } | null
+}
+
+export function mappedRichTextDiscussionSelections(editor: Editor): readonly MappedDiscussionSelection[] {
+  const tracked = discussionSelectionKey.getState(editor.state) ?? []
+  return tracked.map(({ saved, current }) => {
+    if (current.status !== 'attached' || current.range.start.blockId !== current.range.end.blockId)
+      return { threadId: saved.threadId, selection: null }
+    const blockPosition = current.range.from - current.range.start.offset - 1
+    const block = editor.state.doc.nodeAt(blockPosition)
+    if (!block || block.attrs.id !== current.range.start.blockId ||
+      !['paragraph', 'heading'].includes(block.type.name) || current.range.selectedText.length > 240)
+      return { threadId: saved.threadId, selection: null }
+    const text = block.textBetween(0, block.content.size, '', node => node.type.name === 'hardBreak' ? '\n' : inlineAtomMarker)
+    const start = current.range.start.offset
+    const end = current.range.end.offset
+    if (text.includes(inlineAtomMarker)) return { threadId: saved.threadId, selection: null }
+    // A context window may end at half of an emoji even when the selection is valid.
+    const before = text.slice(Math.max(0, start - 16), start).replace(/^[\uDC00-\uDFFF]/u, '')
+    const after = text.slice(end, end + 16).replace(/[\uD800-\uDBFF]$/u, '')
+    return { threadId: saved.threadId, selection: { start: current.range.start, end: current.range.end,
+      quote: current.range.selectedText, before, after } }
+  })
 }

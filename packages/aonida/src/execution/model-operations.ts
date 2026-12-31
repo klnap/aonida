@@ -944,6 +944,20 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!updated) throw new OperationError('DATABASE_OPERATION_ERROR', 'Updated document could not be read back.')
     const document = composeDocument(model, updated, nextVersion)
+    const selectionMappingKeys = 'selectionMappingKeys' in input ? input.selectionMappingKeys ?? [] : []
+    const selectionMappings = 'selectionMappings' in input ? input.selectionMappings ?? [] : []
+    if (selectionMappingKeys.length || selectionMappings.length) {
+      if (!connection.comments?.mapSelections || version === undefined || nextVersion === undefined)
+        throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This database cannot atomically map inline discussion selections.')
+      const authorize = 'authorizeSelectionMapping' in input ? input.authorizeSelectionMapping : undefined
+      await connection.comments.mapSelections({
+        model: model.id, id: input.id, definition: model,
+        before: currentData, after: contentData(model, document), changedFields: Object.keys(materialized),
+        ...(locale ? { locale } : {}), ...(authorize ? { authorize } : {}),
+        sourceVersion: version, targetVersion: nextVersion, targetUpdatedAt: document.updatedAt,
+        keys: selectionMappingKeys, mapped: selectionMappings,
+      })
+    }
     await runAfterHooks(after, connection, model.id, 'update', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
     return document
   }
