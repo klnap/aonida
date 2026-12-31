@@ -82,6 +82,7 @@ export const operationErrorReasons = [
   'commentMentionUnavailable',
   'commentContentUnsupported',
   'commentFieldUnavailable',
+  'commentSelectionStale',
   'localeTranslationSourceProtected',
   'localeDefaultCannotDelete',
   'localeFinalCannotDelete',
