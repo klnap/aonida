@@ -354,10 +354,17 @@ row.notADeclaredField
     artifactBytes = emit.outputFiles.reduce((sum, output) => sum + Buffer.byteLength(output.text), 0)
     compressedArtifactBytes = emit.outputFiles.reduce((sum, output) => sum + gzipSync(output.text).byteLength, 0)
     if (emit.emitSkipped) {
+      const program = service.getProgram()
+      const declarationDiagnostics = program.getDeclarationDiagnostics(program.getSourceFile(file)).map(error => ({
+        code: error.code,
+        message: ts.flattenDiagnosticMessageText(error.messageText, '\n'),
+      }))
       failedSamples.push({
         phase: 'declaration-emit',
         status: 'failed',
-        diagnostics: publicDiagnostics.length ? publicDiagnostics : [{ code: null, message: 'TypeScript skipped declaration output without a diagnostic.' }],
+        diagnostics: declarationDiagnostics.length
+          ? declarationDiagnostics
+          : [{ code: null, message: 'TypeScript skipped declaration output without a diagnostic.' }],
       })
     }
     let fieldMs = null
