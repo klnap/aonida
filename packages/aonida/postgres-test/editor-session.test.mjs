@@ -1,4 +1,5 @@
 import { expect, test } from 'vite-plus/test'
+import { Model, group, richText, text } from '../src/models/declarations.js'
 import { scenario } from './testing/management.mjs'
 
 const model = 'categories',
@@ -263,17 +264,35 @@ test(
 
 test('Dashboard editors share fenced leases across sessions and release after a save', async () => {
   const { FieldEditing } = await import('../src/dashboard/models/components/field-editing.js')
-  await scenario(async ({ dashboard }) => {
-    const a = await dashboard(), b = await dashboard()
+  await scenario(async ({ dashboard, replicaDashboard, sql }) => {
+    const a = await dashboard(), b = await replicaDashboard()
     const { id, version } = await create(a)
     const first = new FieldEditing(a, model, id, locale)
     const second = new FieldEditing(b, model, id, locale)
     try {
       const edit = await first.proof([['name']])
-      await expect(second.proof([['name']])).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
-      const saved = await a.updateDocument(model, id, { locale, expectedVersion: version,
+      const stored = () => sql`SELECT r.version::int AS version, r.snapshot->>'name' AS name,
+        l.client_id::text AS client, l.fence::text AS proof
+        FROM categories_revisions r JOIN public.field_leases l ON l.document_id=r.document_id
+        WHERE r.document_id=${id} AND r.locale=${locale} AND r.status='draft' AND l.model=${model}`
+      const save = () => a.updateDocument(model, id, { locale, expectedVersion: version,
         scope: 'localized', data: { name: 'Updated' }, edit })
-      expect(saved.document.name).toBe('Updated')
+      const before = await stored()
+      expect(before).toEqual([{ version, name: 'City', client: edit.clientId, proof: Object.values(edit.fences)[0] }])
+      const [write, acquisition] = await Promise.allSettled([save(), second.proof([['name']])])
+      expect(acquisition).toMatchObject({ status: 'rejected',
+        reason: { code: expect.stringMatching(/^(CONCURRENCY_CONFLICT|REFERENCE_BUSY)$/) } })
+      if (write.status === 'rejected') {
+        expect(write.reason).toMatchObject({ code: 'REFERENCE_BUSY' })
+        expect(await stored()).toEqual(before)
+        await save()
+      }
+      const committed = await stored()
+      expect(committed).toEqual([{ ...before[0], version: version + 1, name: 'Updated' }])
+      await expect(a.updateDocument(model, id, { locale, expectedVersion: version, scope: 'localized',
+        data: { name: 'Stale' }, edit: { ...edit, releaseOnSave: true } }))
+        .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      expect(await stored()).toEqual(committed)
       await first.close()
       const next = new FieldEditing(b, model, id, locale)
       try { expect((await next.proof([['name']])).fences).not.toEqual(edit.fences) }
@@ -329,6 +348,95 @@ test('a localized lease survives intermediate saves until its editor finishes', 
     } finally { await first.close(); await second.close() }
   })
 }, 30000)
+
+test('localized leases allow disjoint saves and contend on shared or whole-value fields', async () => {
+  const { FieldEditing } = await import('../src/dashboard/models/components/field-editing.js')
+  const article = Model({
+    name: 'leasearticle', localization: 'field', lifecycle: { drafts: true, revisions: true },
+    schema: {
+      title: text({ localized: true, required: false }),
+      description: text({ localized: true, required: false }),
+      cover: text({ required: false }),
+      details: group({ required: false, fields: {
+        left: text({ required: false }), right: text({ required: false }),
+      } }),
+      body: richText({ required: false }),
+    },
+  })
+  await scenario(async ({ dashboard, sql }) => {
+    const first = await dashboard(), second = await dashboard()
+    const created = (await first.createDocument('leasearticle', {
+      locale: 'en', data: { title: 'Town', description: 'English', cover: 'cover-a' },
+    })).document
+    const translated = (await first.createLocale('leasearticle', created.id, {
+      locale: 'pl', expectedVersion: created.version, data: { title: 'Miasto', description: 'Polski' },
+    })).document
+    const id = created.id
+    const owner = new FieldEditing(first, 'leasearticle', id, 'pl')
+    const english = new FieldEditing(second, 'leasearticle', id, 'en')
+    const polish = new FieldEditing(second, 'leasearticle', id, 'pl')
+    const shared = new FieldEditing(first, 'leasearticle', id, 'pl')
+    const otherShared = new FieldEditing(second, 'leasearticle', id, 'en')
+    const left = new FieldEditing(first, 'leasearticle', id, 'pl')
+    const right = new FieldEditing(second, 'leasearticle', id, 'pl')
+    const richTextOwner = new FieldEditing(first, 'leasearticle', id, 'pl')
+    const richTextOther = new FieldEditing(second, 'leasearticle', id, 'en')
+    const leases = () => sql`SELECT path, client_id::text AS client, fence::text AS fence
+      FROM public.field_leases WHERE model='leasearticle' AND document_id=${id} ORDER BY path`
+    try {
+      const ownerProof = await owner.proof([['title']])
+      const englishProof = await english.proof([['title']])
+      const polishProof = await polish.proof([['description']])
+      const titlePl = JSON.stringify(['pl', 'title'])
+      const titleEn = JSON.stringify(['en', 'title'])
+      const descriptionPl = JSON.stringify(['pl', 'description'])
+      expect(await leases()).toEqual([
+        { path: titleEn, client: englishProof.clientId, fence: englishProof.fences[titleEn] },
+        { path: descriptionPl, client: polishProof.clientId, fence: polishProof.fences[descriptionPl] },
+        { path: titlePl, client: ownerProof.clientId, fence: ownerProof.fences[titlePl] },
+      ])
+
+      const englishSaved = await second.updateDocument('leasearticle', id, {
+        locale: 'en', scope: 'localized', expectedVersion: translated.version,
+        data: { title: 'City' }, edit: englishProof,
+      })
+      const polishDescriptionSaved = await second.updateDocument('leasearticle', id, {
+        locale: 'pl', scope: 'localized', expectedVersion: englishSaved.document.version,
+        data: { description: 'Opis' }, edit: polishProof,
+      })
+      const polishTitleSaved = await first.updateDocument('leasearticle', id, {
+        locale: 'pl', scope: 'localized', expectedVersion: translated.version,
+        data: { title: 'Warszawa' }, edit: ownerProof,
+      })
+      const rows = await sql`SELECT locale, snapshot->>'title' AS title, snapshot->>'description' AS description
+        FROM leasearticle_revisions WHERE document_id=${id} AND status='draft' ORDER BY locale`
+      expect(rows).toEqual([
+        { locale: 'en', title: 'City', description: 'English' },
+        { locale: 'pl', title: 'Warszawa', description: 'Opis' },
+      ])
+      expect(polishTitleSaved.document.version).toBe(polishDescriptionSaved.document.version + 1)
+
+      const sharedProof = await shared.proof([['cover']])
+      await expect(otherShared.proof([['cover']])).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      const coverKey = JSON.stringify([null, 'cover'])
+      expect(await leases()).toContainEqual({ path: coverKey, client: sharedProof.clientId, fence: sharedProof.fences[coverKey] })
+
+      const leftProof = await left.proof([['details', 'left']])
+      const rightProof = await right.proof([['details', 'right']])
+      expect(leftProof.fences).toHaveProperty(JSON.stringify([null, 'details.left']))
+      expect(rightProof.fences).toHaveProperty(JSON.stringify([null, 'details.right']))
+      const richTextProof = await richTextOwner.proof([['body']])
+      await expect(richTextOther.proof([['body']])).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      expect(await leases()).toContainEqual({
+        path: JSON.stringify([null, 'body']), client: richTextProof.clientId,
+        fence: richTextProof.fences[JSON.stringify([null, 'body'])],
+      })
+    } finally {
+      await Promise.all([owner.close(), english.close(), polish.close(), shared.close(), otherShared.close(),
+        left.close(), right.close(), richTextOwner.close(), richTextOther.close()])
+    }
+  }, [], undefined, undefined, undefined, { models: [article] })
+}, 60000)
 
 test('coordination labels visible lease holders and omits fields outside current grants', async () => {
   await scenario(async ({ dashboard, request, anonymous, deliveries, login, password }) => {
@@ -403,13 +511,14 @@ test('releasing one field with a complete proof leaves the sibling renewable', a
   })
 }, 30000)
 
-test('an expired tab cannot renew, save or release its replacement lease', async () => {
-  await scenario(async ({ dashboard, sql }) => {
+for (const replica of [false, true]) test(`an expired tab cannot renew, save or release its replacement lease on ${replica ? 'another host' : 'the same host'}`, async () => {
+  await scenario(async ({ dashboard, replicaDashboard, sql }) => {
     const client = await dashboard()
     const { id, version } = await create(client)
-    const acquire = async () => {
+    const other = replica ? await replicaDashboard() : client
+    const acquire = async editor => {
       const clientId = crypto.randomUUID()
-      const { leases } = await client.coordinateDocument(model, id, {
+      const { leases } = await editor.coordinateDocument(model, id, {
         clientId, locale, action: 'acquire', paths: [['name']],
       })
       expect(leases).toHaveLength(1)
@@ -417,10 +526,10 @@ test('an expired tab cannot renew, save or release its replacement lease', async
       expect(lease.fence).toBeTruthy()
       return { clientId, fences: { [lease.key]: lease.fence } }
     }
-    const stale = await acquire()
+    const stale = await acquire(client)
     await sql`UPDATE public.field_leases SET expires_at = clock_timestamp() - interval '1 second'
       WHERE model=${model} AND document_id=${id} AND client_id=${stale.clientId}`
-    const current = await acquire()
+    const current = await acquire(other)
     expect(current.fences).not.toEqual(stale.fences)
     const stored = () => sql`SELECT client_id::text AS client, fence::text AS proof, expires_at
       FROM public.field_leases WHERE model=${model} AND document_id=${id}`
@@ -433,9 +542,51 @@ test('an expired tab cannot renew, save or release its replacement lease', async
       .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
     await client.coordinateDocument(model, id, { ...stale, locale, action: 'release', paths: [['name']] })
     expect(await stored()).toEqual(replacement)
-    const saved = await client.updateDocument(model, id, { locale, expectedVersion: version,
+    const saved = await other.updateDocument(model, id, { locale, expectedVersion: version,
       scope: 'localized', data: { name: 'Current tab' }, edit: { ...current, releaseOnSave: true } })
     expect(saved.document.name).toBe('Current tab')
+    expect(await stored()).toEqual([])
+  })
+}, 30000)
+
+test('revoking a session fences its late writes and releases on another host', async () => {
+  await scenario(async ({ dashboard, replicaDashboard, password, sql }) => {
+    const original = await dashboard(), replacement = await replicaDashboard()
+    const { id, version } = await create(original)
+    const paths = [['name']]
+    const acquire = async client => {
+      const clientId = crypto.randomUUID()
+      const { leases } = await client.coordinateDocument(model, id, { clientId, locale, action: 'acquire', paths })
+      expect(leases).toHaveLength(1)
+      const [lease] = leases
+      expect(lease.fence).toBeTruthy()
+      return { clientId, fences: { [lease.key]: lease.fence } }
+    }
+    const stale = await acquire(original)
+    const session = (await original.listSessions()).find(item => item.current)
+    await replacement.revokeSession(session.token, password)
+    await expect(original.coordinateDocument(model, id, { ...stale, locale, action: 'sync' }))
+      .rejects.toMatchObject({ status: 401 })
+    // Revocation denies the old session immediately. Its lease still has the original server deadline.
+    await expect(acquire(replacement)).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    await sql`UPDATE public.field_leases SET expires_at = clock_timestamp() - interval '1 second'
+      WHERE model=${model} AND document_id=${id} AND client_id=${stale.clientId}`
+    const next = await acquire(replacement)
+    expect(next.fences).not.toEqual(stale.fences)
+    const stored = () => sql`SELECT client_id::text AS client, fence::text AS proof, expires_at
+      FROM public.field_leases WHERE model=${model} AND document_id=${id}`
+    const held = await stored()
+    expect(held).toMatchObject([{ client: next.clientId, proof: Object.values(next.fences)[0] }])
+    await expect(original.coordinateDocument(model, id, { ...stale, locale, action: 'sync' }))
+      .rejects.toMatchObject({ status: 401 })
+    await expect(original.updateDocument(model, id, { locale, expectedVersion: version,
+      scope: 'localized', data: { name: 'Revoked' }, edit: stale })).rejects.toMatchObject({ status: 401 })
+    await expect(original.coordinateDocument(model, id, { ...stale, locale, action: 'release', paths }))
+      .rejects.toMatchObject({ status: 401 })
+    expect(await stored()).toEqual(held)
+    const saved = await replacement.updateDocument(model, id, { locale, expectedVersion: version,
+      scope: 'localized', data: { name: 'New owner' }, edit: { ...next, releaseOnSave: true } })
+    expect(saved.document.name).toBe('New owner')
     expect(await stored()).toEqual([])
   })
 }, 30000)
