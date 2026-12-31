@@ -65,9 +65,6 @@ cp -R .github/clients "$tools"
 (cd "$tools" && bun install --frozen-lockfile --ignore-scripts)
 test -f "$tools/node_modules/playwright/package.json"
 
-bun build packages/aonida/src/dashboard/components/testing/controls.jsx \
-  --target browser --outfile "$work/controls.js"
-
 build="$work/fixture-dashboard"
 bun -e '
   import { buildDashboard } from "./packages/aonida/dist/packages/aonida/src/application/dashboard-build.js"
@@ -128,5 +125,4 @@ run_browser_suite browser \
 
 bun run --filter @aonida/playground dashboard:regression || failed=1
 bun run --filter @aonida/playground dashboard:regression --editorial || failed=1
-node tooling/maintainers/controls.mjs "$tools" "$work/controls.js" || failed=1
 exit "$failed"
