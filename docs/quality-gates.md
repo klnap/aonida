@@ -122,7 +122,7 @@ The denominator includes production sources without test imports. The [coverage 
 
 ## Hosted execution
 
-Follow the [integration coordinator procedure](maintenance.md#private-integration) for stale branches, failures and acceptance. Compare queue delay, duration, distinct head SHAs and run attempts separately. Preserve Nx affected selection and local caching.
+Apply the [complete issue checks](maintenance.md#complete-issue-checks) before any PR, including drafts. Follow the [integration procedure](maintenance.md#private-integration) for stale branches, failures and acceptance. Compare queue delay, duration, distinct head SHAs and run attempts separately. Preserve Nx affected selection and local caching.
 
 The workflow keeps the `quality.yml` identity, `Quality gates` name and required `quality` job. Only a newer revision of the same PR cancels obsolete work. Every push to main runs independently. The final job requires success from every remaining dependency and accepts a skipped consumer job only after an explicit negative scope decision. Dashboard UI browser testing is not an automatic job.
 

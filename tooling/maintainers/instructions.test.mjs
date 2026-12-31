@@ -290,12 +290,15 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   expect(root).toContain('<type>/<number>-<description>')
   expect(root).toContain('GitHub Actions')
   expect(root).toContain('### Continuous Integration & Merge Management')
-  for (const trigger of ['session start and end', 'immediately after each merge', 'subagent completion', 'CI result', 'before new batches', 'at least every two minutes'])
-    expect(root).toContain(trigger)
   expect(root).toContain('docs/maintenance.md#parallel-development')
   expect(maintenance).toContain('oldest eligible PR first')
-  expect(maintenance).toContain('verified on main per hour')
-  expect(root).toContain('integration coordinator')
+  expect(root).toContain('Maximize fully accepted issues verified on main')
+  expect(root).toContain('Never open a PR, including a draft')
+  expect(root).toContain('Partial work never qualifies for In Review or Done')
+  expect(root).toContain('Never return unfinished work to Ready because a PR merged')
+  for (const guidance of [root, quality, files.get('.agents/skills/aonida-verify/SKILL.md')])
+    expect(guidance).toContain('maintenance.md#complete-issue-checks')
+  expect(root + maintenance + quality).not.toMatch(/integration coordinator|implementation slots?|at most six implementation|count verified merges|at least every two minutes/i)
   expect(root).toContain('docker info')
   expect(root).toContain('[Testcontainers](docs/quality-gates.md#ownership-and-isolation)')
   expect(quality).toContain('node tooling/testing/run-services.mjs')
@@ -305,23 +308,21 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   expect(root).toContain('native auto-merge')
   expect(root).toContain('Merge Queue')
   expect(maintenance).toContain('../AGENTS.md#continuous-integration--merge-management')
-  expect(maintenance).toContain('In Progress and In Review')
   for (const rule of [
-    'at most six implementation tasks at once',
-    'Active PR fixes consume implementation slots',
-    'There is no fixed limit on In Review issues, open PRs or pending CI',
-    'Assign at most one integration coordinator',
-    'Opening a PR and moving its issue to In Review releases that implementation slot while CI runs',
-    'Track each PR internally as `pending`',
-    'not as Project columns',
-    'Merge eligible PRs first',
-    'Redirect workers to actionable PR failures before resuming unfinished implementations',
-    'Pending CI, epics and tracking issues consume no implementation slots',
+    '## Complete issue checks',
+    'Read the full original issue, acceptance criteria, dependencies and discussion',
+    'Verify every acceptance criterion against the actual implementation through its intended entry points',
+    'Run required local verification and obtain independent review',
+    'Only heavy verification delegated to CI may remain pending',
+    'Never submit partial or incremental PRs',
+    'must fulfill the entire original issue',
+    'Never reduce scope, rewrite acceptance criteria, split issues artificially or create follow-ups',
+    'Prioritize unfinished issues',
+    'Adapt concurrency and delegation',
+    'resume actionable requirements in In Progress',
     'Allowed branch prefixes are `feat`, `fix`, `refactor`, `test`, `docs`, `ci` and `chore`',
-    'never appoint a second coordinator',
   ])
     expect(maintenance).toContain(rule)
-  expect(root).toContain('enforce [global capacity limits](docs/maintenance.md#parallel-development)')
   for (const rule of [
     'disposable loopback Mailpit endpoints via `MAILPIT_SMTP_PORT` and `MAILPIT_API_URL`',
     'Dashboard UI browser suites are excluded from automatic required CI',

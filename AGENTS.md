@@ -8,17 +8,19 @@ Follow [continuous improvement](docs/maintenance.md#continuous-improvement). Fix
 
 ### Continuous Integration & Merge Management
 
-Use one [integration coordinator](docs/maintenance.md#private-integration) and enforce [global capacity limits](docs/maintenance.md#parallel-development). At session start and end, immediately after each merge, subagent completion or CI result, before new batches and at least every two minutes, reconcile PRs, reviews, worktrees, GitHub Actions and Project #3.
+Maximize fully accepted issues verified on main. Own every started issue through Done.
+Never open a PR, including a draft, before [complete issue checks](docs/maintenance.md#complete-issue-checks). Normally one PR per issue.
 
-Unblock dependencies. Handle Required to update one candidate at a time. Resolve conflicts and reviews. Fix failures and retest. Merge promptly after independent review and gates. Use native auto-merge when only enforced checks remain. Assess Merge Queue support. Count verified merges.
+[Finish started work first](docs/maintenance.md#parallel-development). Continue during GitHub Actions. Handle Required to update one candidate at a time. See [integration](docs/maintenance.md#private-integration) for native auto-merge and Merge Queue.
 
-Own every started issue through Done.
-- **Backlog** until specified and any new product scope approved.
-- **Ready** when unblocked. Break ties by Epic priority, Dashboard UI/UX last.
-- **In Progress** for implementation. Check assignments and assign first. Return idle work to Ready with notes.
-- **In Review** during PRs, CI and integration.
-- **Blocked** for real obstacles. Link and recheck.
-- **Done** after full acceptance, tests, review, merge, verification on main and issue closure. Resume incomplete work and reassess dependents.
+- **Backlog** outside the approved queue.
+- **Ready** actionable, awaiting implementation.
+- **In Progress** active implementation including internal work. Assign first.
+- **In Review** fully implemented, awaiting review, CI, integration or final verification.
+- **Blocked** concrete dependency or external obstacle prevents progress.
+- **Done** after full acceptance, required checks, review, merge, verification on main and issue closure.
+
+Partial work never qualifies for In Review or Done. Never return unfinished work to Ready because a PR merged. Resume it and recheck dependents.
 
 Use one isolated worktree per issue with branch names `<type>/<number>-<description>`. Use Conventional Commits.
 
