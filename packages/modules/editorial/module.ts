@@ -10,6 +10,6 @@ export function createReviewsModule(execution: ReviewExecution, resolve: Paramet
     migrations: new URL('./postgres/migrations/', import.meta.url),
     permissions: { administer: 'Manage review definitions', participate: 'Participate in reviews' },
     options: z.strictObject({ allowedModelIds: z.array(z.string().min(1).max(120)).optional() }),
-    api: reviewOperations(execution, editorialStore, reviewValidator(resolve)),
+    api: reviewOperations(execution, editorialStore, reviewValidator(resolve), resolve),
   })
 }

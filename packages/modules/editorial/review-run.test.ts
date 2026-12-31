@@ -62,6 +62,37 @@ test('rechecks staffing and authorization, and pins definition and candidate sna
   expect(submitted.run.events[0]).toMatchObject({ action: 'submit', actorId: 'author' })
 })
 
+test('author approval still requires membership in the configured reviewer pool', () => {
+  const authorApprover = { ...run, definition: { ...definition,
+    steps: [{ ...definition.steps[0]!, authorMayApprove: true }] } }
+  const submitted = transitionEditorialRun(authorApprover, command('submit', 1), context('author'))
+  if (!submitted.ok) throw new Error('Expected submission.')
+  expect(transitionEditorialRun(submitted.run, command('approve', 2), context('author')))
+    .toEqual({ ok: false, error: 'ineligible' })
+  const listedAuthor = transitionEditorialRun(submitted.run, command('approve', 2),
+    context('author', new Set(['author', 'reviewer-1', 'reviewer-2'])))
+  expect(listedAuthor).toMatchObject({ ok: true, run: { status: 'in-review', votes: [{ userId: 'author' }] } })
+})
+
+test('a material edit after Ready starts a fresh review round and keeps the prior timeline', () => {
+  const submitted = transitionEditorialRun(run, command('submit', 1), context('author'))
+  if (!submitted.ok) throw new Error('Expected submission.')
+  const firstVote = transitionEditorialRun(submitted.run, command('approve', 2), context('reviewer-1'))
+  if (!firstVote.ok) throw new Error('Expected the first review vote.')
+  const secondVote = transitionEditorialRun(firstVote.run, command('approve', 3), context('reviewer-2'))
+  if (!secondVote.ok) throw new Error('Expected the first step to advance.')
+  const ready = transitionEditorialRun(secondVote.run, command('approve', 4), context('reviewer-1'))
+  if (!ready.ok) throw new Error('Expected review to reach Ready.')
+  expect(ready.run.status).toBe('ready')
+
+  const resubmitted = transitionEditorialRun(ready.run, {
+    action: 'resubmit', expectedVersion: 5,
+    candidate: { ...ready.run.candidate, version: 5, contentDigest: 'a'.repeat(64) },
+  }, context('author'))
+  expect(resubmitted).toMatchObject({ ok: true, run: { status: 'in-review', round: 2, stepIndex: 0, votes: [],
+    events: [{ action: 'submit' }, { action: 'approve' }, { action: 'approve' }, { action: 'approve' }, { action: 'resubmit' }] } })
+})
+
 test('uses expected versions to reject concurrent commands and retains audit after cancellation', () => {
   const submitted = transitionEditorialRun(run, command('submit', 1), context('author'))
   if (!submitted.ok) throw new Error('Expected submission.')

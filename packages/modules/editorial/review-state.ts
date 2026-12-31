@@ -11,6 +11,8 @@ export interface EditorialReviewCandidate {
   readonly version: number
   /** `null` identifies the shared or unlocalized scope. */
   readonly locale: string | null
+  /** Explicit set of localized candidates covered by a joint review. */
+  readonly locales?: readonly string[]
   readonly source: EditorialReviewSource
   /** Hash of the exact localized/shared candidate data resolved by Content. */
   readonly contentDigest?: string
@@ -60,6 +62,10 @@ function validCandidate(candidate: EditorialReviewCandidate): boolean {
     (candidate.contentDigest === undefined || /^[a-f0-9]{64}$/.test(candidate.contentDigest)) &&
     Number.isSafeInteger(candidate.version) && candidate.version > 0 &&
     (candidate.locale === null || typeof candidate.locale === 'string' && candidate.locale.trim()) &&
+    (candidate.locales === undefined || candidate.locale === null && candidate.locales.length > 0 &&
+      candidate.locales.every(locale => typeof locale === 'string' && locale.trim()) &&
+      new Set(candidate.locales).size === candidate.locales.length &&
+      candidate.locales.every((locale, index) => index === 0 || candidate.locales![index - 1]! < locale)) &&
     (candidate.source.kind === 'draft' || candidate.source.kind === 'revision' &&
       typeof candidate.source.id === 'string' && candidate.source.id.trim() ||
       candidate.source.kind === 'campaign' && typeof candidate.source.id === 'string' && candidate.source.id.trim() &&
@@ -70,6 +76,9 @@ export function sameEditorialCandidate(left: EditorialReviewCandidate, right: Ed
   if (left.model !== right.model || left.documentId !== right.documentId || left.locale !== right.locale ||
     left.source.kind !== right.source.kind) return false
   if (left.contentDigest !== right.contentDigest) return false
+  const leftLocales = left.locales ?? []
+  const rightLocales = right.locales ?? []
+  if (leftLocales.length !== rightLocales.length || leftLocales.some((locale, index) => locale !== rightLocales[index])) return false
   if (left.contentDigest === undefined && left.version !== right.version) return false
   if (left.source.kind !== 'draft' && left.version !== right.version) return false
   const versions = Object.entries(left.mediaVersions ?? {})
@@ -82,7 +91,8 @@ export function sameEditorialCandidate(left: EditorialReviewCandidate, right: Ed
 }
 
 function sameScope(left: EditorialReviewCandidate, right: EditorialReviewCandidate): boolean {
-  return left.model === right.model && left.documentId === right.documentId && left.locale === right.locale
+  return left.model === right.model && left.documentId === right.documentId && left.locale === right.locale &&
+    JSON.stringify(left.locales ?? []) === JSON.stringify(right.locales ?? [])
 }
 
 function snapshot(candidate: EditorialReviewCandidate): EditorialReviewCandidate {

@@ -28,6 +28,11 @@ export interface EditorialReviewRun {
   readonly votes: readonly EditorialRunVote[]
   readonly events: readonly EditorialRunEvent[]
 }
+export type EditorialReviewAction = 'approve' | 'request-changes' | 'resubmit' | 'reassign' | 'cancel'
+export interface EditorialReviewRunView extends EditorialReviewRun {
+  readonly candidateCurrent: boolean
+  readonly permittedActions: readonly EditorialReviewAction[]
+}
 export type EditorialRunCommand =
   | { readonly action: 'submit'; readonly expectedVersion: number }
   | { readonly action: 'resubmit'; readonly expectedVersion: number; readonly candidate: EditorialReviewCandidate }
@@ -41,7 +46,7 @@ export interface EditorialRunContext {
   readonly now: string
 }
 export type EditorialRunResult = { readonly ok: true; readonly run: EditorialReviewRun } | {
-  readonly ok: false; readonly error: 'stale' | 'invalid' | 'ineligible' | 'unstaffed' | 'reason-required' | 'complete' | 'candidate-unchanged'
+  readonly ok: false; readonly error: 'stale' | 'invalid' | 'ineligible' | 'unstaffed' | 'reason-required' | 'complete' | 'candidate-unchanged' | 'dependency-unavailable'
 }
 
 const event = (run: EditorialReviewRun, action: EditorialRunEvent['action'], context: EditorialRunContext,
@@ -61,7 +66,7 @@ export function transitionEditorialRun(run: EditorialReviewRun, command: Editori
     return { ok: false, error: 'stale' }
   if (context.actor.type !== 'user' || !context.actor.id || !Number.isFinite(Date.parse(context.now)))
     return { ok: false, error: 'ineligible' }
-  if (run.version < 1 || run.definitionVersion < 1 || !run.definition.steps.length ||
+  if (run.version < 0 || run.status !== 'draft' && run.version < 1 || run.definitionVersion < 1 || !run.definition.steps.length ||
     !run.definition.steps.every(step => step.approvalThreshold > 0) || run.stepIndex < 0 ||
     run.stepIndex > run.definition.steps.length) return { ok: false, error: 'invalid' }
   const step = run.definition.steps[run.stepIndex]
@@ -72,9 +77,12 @@ export function transitionEditorialRun(run: EditorialReviewRun, command: Editori
   if (command.action === 'submit' || command.action === 'resubmit') {
     const initial = command.action === 'submit' && run.status === 'draft'
     const returning = command.action === 'resubmit' && run.status === 'changes-requested'
-    if (!initial && !returning) return { ok: false, error: 'invalid' }
-    if (returning && !run.authors.includes(context.actor.id)) return { ok: false, error: 'ineligible' }
-    if (returning) {
+    const changedDuringReview = command.action === 'resubmit' && (run.status === 'in-review' || run.status === 'ready')
+    if (!initial && !returning && !changedDuringReview) return { ok: false, error: 'invalid' }
+    if (Object.values(command.action === 'resubmit' ? command.candidate.mediaVersions ?? {} : run.candidate.mediaVersions ?? {}).includes(null))
+      return { ok: false, error: 'dependency-unavailable' }
+    if ((returning || changedDuringReview) && !run.authors.includes(context.actor.id)) return { ok: false, error: 'ineligible' }
+    if (returning || changedDuringReview) {
       if (command.action !== 'resubmit') return { ok: false, error: 'invalid' }
       const source = command.candidate.source
       const priorSource = run.candidate.source
@@ -83,15 +91,16 @@ export function transitionEditorialRun(run: EditorialReviewRun, command: Editori
       if (source.kind === 'campaign' && priorSource.kind === 'campaign')
         sameSource = source.id === priorSource.id && source.version === priorSource.version
       if (command.candidate.model !== run.candidate.model || command.candidate.documentId !== run.candidate.documentId ||
-        command.candidate.locale !== run.candidate.locale || !sameSource) return { ok: false, error: 'invalid' }
+        command.candidate.locale !== run.candidate.locale || JSON.stringify(command.candidate.locales ?? []) !== JSON.stringify(run.candidate.locales ?? []) ||
+        !sameSource) return { ok: false, error: 'invalid' }
       if (sameEditorialCandidate(command.candidate, run.candidate)) return { ok: false, error: 'candidate-unchanged' }
     }
-    const first = command.action === 'submit' ? 0 : run.stepIndex
+    const first = command.action === 'submit' || changedDuringReview ? 0 : run.stepIndex
     if (!Number.isSafeInteger(first) || first < 0 || first >= run.definition.steps.length) return { ok: false, error: 'invalid' }
     const firstStep = run.definition.steps[first]
     if (!firstStep || eligible(firstStep, run, context.eligibleUserIds).size < firstStep.approvalThreshold)
       return { ok: false, error: 'unstaffed' }
-    const next = { ...run, ...(returning && { candidate: command.candidate }), version: nextVersion, status: 'in-review' as const, round: run.round + 1,
+    const next = { ...run, ...((returning || changedDuringReview) && { candidate: command.candidate }), version: nextVersion, status: 'in-review' as const, round: run.round + 1,
       stepIndex: first, votes: [], events: addEvent(command.action, run.definition.steps[first]?.id) }
     return { ok: true, run: next }
   }

@@ -1,4 +1,5 @@
 import { expect, test } from 'vite-plus/test'
+import { Client } from 'pg'
 import { createAppHost } from '../../packages/aonida/src/application/instance.js'
 import { login } from '../../packages/aonida/postgres-test/testing/workflows.js'
 import { editorialStore } from '../../packages/modules/editorial/postgres/definitions.js'
@@ -6,6 +7,7 @@ import { validateEditorialDraft } from '../../packages/modules/editorial/validat
 import { config as playground } from '../../apps/playground/config.js'
 import { authorizeModuleAccess, editorialModule, reviewsModule, PermissionRegistry, Workflow } from '../../packages/aonida/src/index.js'
 import { migrateRegisteredOwners, moduleOwner } from '../../packages/aonida/src/database/postgres/registered-owners.js'
+import { compilePostgresSchema } from '../../packages/aonida/src/database/postgres/schema.js'
 import { migrate, postgres } from '../../packages/aonida/src/database/postgres/index.js'
 import { compileAppSchema, createAppServices } from '../../packages/aonida/src/application/app-services.js'
 import Categories from '../../apps/playground/models/categories.js'
@@ -244,6 +246,7 @@ test('registered review commands edit drafts but even a super admin cannot activ
       const actor = await login(host, credentials.email, credentials.password)
       const access = host.services.accessManagement
       const [owner] = await access.lookupActiveUsers({ query: credentials.email, limit: 1 })
+      if (!owner?.id) throw new Error('Expected the provisioned reviewer identity.')
       const actorId = owner.id
       async function invite(permission) {
         const role = await access.createRole({ name: permission, actorId, permissions: [`editorial:${permission}`] })
@@ -288,6 +291,111 @@ test('registered review commands edit drafts but even a super admin cannot activ
       expect(await run('read', { id: 'blocked' })).toBeNull()
       expect(await run('archive', { ...revision, expectedVersion: 3 })).toMatchObject({ archived: true })
     } finally { await host.close() }
+  }), 30000)
+
+test('review runs keep their original definition version while an unbound definition advances', () =>
+  withDatabase(async url => {
+    await migrate({ url, folder })
+    const config = {
+      models: [Categories], modules: [reviewsModule], database: { url, migrations: folder },
+      authentication: { baseURL: 'http://127.0.0.1:4178', secret: crypto.randomUUID() },
+    }
+    await migrateRegisteredOwners(compileAppSchema(config), { url, folder })
+    const host = await createAppHost(config, { production: false })
+    const database = await connect(url)
+    const client = new Client({ connectionString: url })
+    await client.connect()
+    const store = editorialStore(database)
+    try {
+      const credentials = { name: 'Owner', email: 'review-run@example.test', password: crypto.randomUUID() }
+      await host.authentication.provisionSuperAdmin(credentials)
+      const actor = await login(host, credentials.email, credentials.password)
+      const access = host.services.accessManagement
+      const [owner] = await access.lookupActiveUsers({ query: credentials.email, limit: 1 })
+      const categoryModel = compileAppSchema(config).models.find(model => model.id === 'categories')
+      if (!categoryModel) throw new Error('Expected the category model.')
+      const role = await access.createRole({ name: 'reviewer', actorId: owner.id, permissions: [
+        'editorial:participate', 'documents:read', 'model.categories:read',
+        ...categoryModel.fields.map(field => `field.categories.${field.name}:read`),
+      ] })
+      const email = 'reviewer-run@example.test', password = crypto.randomUUID()
+      const invitation = await access.createInvitation({ email, roleIds: [role.id], expiresInDays: 2, actorId: owner.id })
+      const names = { firstName: 'Test', lastName: 'Reviewer' }
+      const reviewerId = await host.authentication.establishInvitedAccount({ email, password, ...names })
+      await access.acceptInvitation({ token: invitation.token, userId: reviewerId, ...names })
+      const reviewer = await login(host, email, password)
+      await host.app.locale.initialize({ projectName: 'Editorial run', locale: { code: 'en' } })
+      const created = await host.app.api.create({ model: 'categories', locale: 'en', data: {
+        name: 'Review item', slug: 'review-item', identifier: 'review-item',
+      } }, { actor })
+      const definition = version => ({ id: 'run-contract', name: 'Run contract', expectedVersion: version, modelIds: [],
+        languageReview: 'joint',
+        steps: [{ id: version === 1 ? 'verify-v1' : 'verify-v2', name: 'Verify', reviewers: [{ type: 'user', id: reviewer.id }],
+          approvalThreshold: 1, editPolicy: 'no-edit', authorMayApprove: true, returnTo: 'draft', rejectionReason: 'required',
+          tasks: { enabled: false, notifications: false } }] })
+      await store.write({ action: 'create', draft: definition(1) }, actor.id)
+      await store.write({ action: 'activate', id: 'run-contract', expectedVersion: 1 }, actor.id)
+      const start = input => host.app.api.execute('reviews.startRun', input, { actor })
+      await expect(start({ id: 'review-missing-locale', definitionId: 'run-contract', model: 'categories', documentId: created.id,
+        locale: null, locales: ['en', 'pl'], source: { kind: 'draft' } })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      const first = await start({ id: 'review-v1', definitionId: 'run-contract', model: 'categories', documentId: created.id,
+        locale: null, locales: ['en'], source: { kind: 'draft' } })
+      expect(first).toMatchObject({ definitionVersion: 2, status: 'in-review', definition: { steps: [{ id: 'verify-v1' }] } })
+      expect(await host.app.api.execute('reviews.getRun', { id: first.id }, { actor }))
+        .toMatchObject({ candidateCurrent: true, permittedActions: ['cancel'] })
+
+      await store.write({ action: 'save', draft: definition(2) }, actor.id)
+      await store.write({ action: 'activate', id: 'run-contract', expectedVersion: 3 }, actor.id)
+      const second = await start({ id: 'review-v2', definitionId: 'run-contract', model: 'categories', documentId: created.id,
+        locale: null, locales: ['en'], source: { kind: 'draft' } })
+      expect(second).toMatchObject({ definitionVersion: 4, definition: { steps: [{ id: 'verify-v2' }] } })
+
+      await expect(host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'draft' }, { actor: reviewer }))
+        .resolves.toMatchObject({ name: 'Review item' })
+      await expect(host.app.api.execute('reviews.getRun', { id: first.id }, { actor: reviewer }))
+        .resolves.toMatchObject({ candidateCurrent: true, permittedActions: expect.arrayContaining(['approve']) })
+      const decide = input => host.app.api.execute('reviews.actOnRun', input, { actor: reviewer })
+      let releaseEdit
+      let editLocked
+      const editGate = new Promise(resolve => { releaseEdit = resolve })
+      const locked = new Promise(resolve => { editLocked = resolve })
+      const categoryTables = compilePostgresSchema(compileAppSchema(config)).models.find(model => model.model.id === 'categories')
+      if (!categoryTables?.revisionTable) throw new Error('Expected the category draft revision table.')
+      const edit = (async () => {
+        await client.query('BEGIN')
+        await client.query(`SELECT id FROM "${categoryTables.document.name}" WHERE id=$1 FOR UPDATE`, [created.id])
+        const updated = await client.query(`UPDATE "${categoryTables.revisionTable}"
+          SET snapshot = jsonb_set(snapshot, '{name}', to_jsonb($1::text))
+          WHERE document_id=$2 AND locale=$3 AND status='draft'`, ['Updated review item', created.id, 'en'])
+        if (updated.rowCount !== 1) throw new Error('Expected the English draft to change.')
+        editLocked()
+        await editGate
+        await client.query('COMMIT')
+      })()
+      await locked
+      const staleDecision = decide({ action: 'approve', id: 'review-v1', expectedVersion: 1 })
+      await new Promise(resolve => setTimeout(resolve, 25))
+      releaseEdit()
+      await edit
+      const staleResult = await staleDecision.then(() => undefined, error => error)
+      expect(staleResult).toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      expect(await store.readRun('review-v1')).toMatchObject({ version: 1, votes: [] })
+      expect(await host.app.api.execute('reviews.getRun', { id: first.id }, { actor }))
+        .toMatchObject({ candidateCurrent: false, permittedActions: ['resubmit', 'cancel'] })
+
+      const resubmitted = await host.app.api.execute('reviews.actOnRun', {
+        action: 'resubmit', id: first.id, expectedVersion: 1,
+      }, { actor })
+      expect(resubmitted).toMatchObject({ round: 2, version: 2, definitionVersion: 2, status: 'in-review' })
+      const vote = { action: 'approve', id: first.id, expectedVersion: 2 }
+      const submissions = await Promise.allSettled([decide(vote), decide(vote)])
+      expect(submissions.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+      expect(await store.readRun(first.id)).toMatchObject({
+        version: 3, status: 'ready', votes: [{ userId: reviewer.id, round: 2, stepId: 'verify-v1' }],
+      })
+      expect(await store.readRun(second.id)).toMatchObject({ version: 1, definitionVersion: 4, votes: [] })
+      expect(await host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'published' }, { actor })).toBeNull()
+    } finally { await client.end(); await database.close(); await host.close() }
   }), 30000)
 
 test('registering Reviews preserves published content and leaves an unbound model publishable', () =>
