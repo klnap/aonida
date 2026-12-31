@@ -351,6 +351,17 @@ test('review runs keep their original definition version while an unbound defini
         locale: null, locales: ['en'], source: { kind: 'draft' } })
       expect(second).toMatchObject({ definitionVersion: 4, definition: { steps: [{ id: 'verify-v2' }] } })
 
+      const polish = await host.app.api.createLocale({ model: 'categories', id: created.id, locale: 'pl',
+        expectedVersion: created.version, data: { name: 'Polish review item' } }, { actor })
+      const joint = await start({ id: 'review-both-languages', definitionId: 'run-contract', model: 'categories',
+        documentId: created.id, locale: null, locales: ['en', 'pl'], source: { kind: 'draft' } })
+      await host.app.api.update({ model: 'categories', id: created.id, locale: 'pl',
+        expectedVersion: polish.version, data: { name: 'Changed Polish review item' } }, { actor })
+      await expect(host.app.api.execute('reviews.getRun', { id: first.id }, { actor }))
+        .resolves.toMatchObject({ candidateCurrent: true })
+      await expect(host.app.api.execute('reviews.getRun', { id: joint.id }, { actor }))
+        .resolves.toMatchObject({ candidateCurrent: false })
+
       await access.assignRoles({ actorId: owner.id, userId: reviewerId, roleIds: [restricted.id] })
       const limitedReviewer = await login(host, email, password)
       await expect(host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'draft' }, { actor: limitedReviewer }))
@@ -402,6 +413,11 @@ test('review runs keep their original definition version while an unbound defini
         version: 3, status: 'ready', votes: [{ userId: reviewer.id, round: 2, stepId: 'verify-v1' }],
       })
       expect(await store.readRun(second.id)).toMatchObject({ version: 1, definitionVersion: 4, votes: [] })
+      const current = await host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'draft' }, { actor })
+      await host.app.api.update({ model: 'categories', id: created.id, locale: 'en',
+        expectedVersion: current.version, data: { identifier: 'changed-shared-identifier' } }, { actor })
+      await expect(host.app.api.execute('reviews.getRun', { id: first.id }, { actor }))
+        .resolves.toMatchObject({ candidateCurrent: false, permittedActions: ['resubmit'] })
       expect(await host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'published' }, { actor })).toBeNull()
     } finally { await client.end(); await database.close(); await host.close() }
   }), 30000)
