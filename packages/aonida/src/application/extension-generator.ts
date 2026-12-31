@@ -373,7 +373,8 @@ export async function generateProvider(root: string, kind: keyof typeof provider
     try { change = providerRegistration(configSource, kind, name, symbol, `./providers/${name}.js`) }
     catch { change = undefined }
   }
-  const status = current === undefined ? 'new' : current === content ? 'unchanged' : 'conflict'
+  const fileStatus = current === undefined ? 'new' : current === content ? 'unchanged' : 'conflict'
+  const status = fileStatus === 'unchanged' && change?.edits.length ? 'resume' : fileStatus
   const revision = createHash('sha256').update(JSON.stringify([current, content, configSource, change?.edits])).digest('hex')
   const result = {
     status,
@@ -383,15 +384,17 @@ export async function generateProvider(root: string, kind: keyof typeof provider
       ? { status: change.edits.length ? 'update' : 'unchanged', guidance: 'Review the exact app.config.ts registration edit.' }
       : { status: 'manual', guidance: `Import the provider from './providers/${name}.js' and configure it explicitly in app.config.ts.` },
     files: [
-      { path: `providers/${name}.ts`, status, content },
-      ...(change ? [{ path: 'app.config.ts', status: change.edits.length ? 'update' : 'unchanged', content: change.updated }] : []),
+      { path: `providers/${name}.ts`, status: fileStatus, content },
+      ...(change ? [{ path: 'app.config.ts', status: change.edits.length ? 'update' : 'unchanged' }] : []),
     ],
     ...(change ? { edits: change.edits } : {}),
     revision,
   }
   if (status === 'conflict' || status === 'unchanged' || apply === undefined) return result
   if (apply !== revision) throw new Error('Stale provider preview.')
-  if (directoryInfo === undefined) await mkdir(directory)
+  if (directoryInfo === undefined)
+    await mkdir(directory).catch((error) => { if (error.code !== 'EEXIST') throw error })
+  if (!(await lstat(directory)).isDirectory()) throw new Error('Unsafe provider directory.')
   if (await existing(targetPath) !== current || await existing(configPath) !== configSource) throw new Error('Provider changed during generation.')
   if (current === undefined) await writeFile(targetPath, content, { flag: 'wx' })
   if (change?.edits.length) {

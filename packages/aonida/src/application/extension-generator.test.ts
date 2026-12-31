@@ -155,19 +155,30 @@ test('previews typed email and storage providers without activating them', async
   }
 })
 
-test('provider previews include and apply exact static Config registration edits', async () => {
+test('provider previews disclose only registration edits and resume interrupted registration', async () => {
   const root = await mkdtemp(join(process.cwd(), '.aonida-provider-config-'))
   try {
     const config = join(root, 'app.config.ts')
-    const source = "import { Config } from 'aonida'\nexport default Config({ modules: [] })\n"
+    const sentinel = 'synthetic-source-secret'
+    const source = `import { Config } from 'aonida'\nexport default Config({ modules: [], authentication: { secret: '${sentinel}' } })\n`
     await writeFile(config, source)
     const preview = await generateProvider(root, 'email', 'mailbox')
     expect(preview.registration.status).toBe('update')
-    expect(preview.files[1]?.content).toContain("import MailboxProvider from './providers/mailbox.js'")
-    expect(preview.files[1]?.content).toContain('providers: { email: MailboxProvider }')
+    expect(preview.edits?.map(edit => edit.text).join('')).toContain("import MailboxProvider from './providers/mailbox.js'")
+    expect(preview.edits?.map(edit => edit.text).join('')).toContain('providers: { email: MailboxProvider }')
+    expect(JSON.stringify(preview)).not.toContain(sentinel)
     expect(await readdir(root)).toEqual(['app.config.ts'])
-    await generateProvider(root, 'email', 'mailbox', preview.revision)
-    expect((await readFile(config, 'utf8'))).toContain('providers: { email: MailboxProvider }')
+
+    await mkdir(join(root, 'providers'))
+    await writeFile(join(root, 'providers/mailbox.ts'), preview.files[0]!.content!)
+    await expect(generateProvider(root, 'email', 'mailbox', preview.revision)).rejects.toThrow('Stale')
+    expect(await readFile(config, 'utf8')).toBe(source)
+    const resumed = await generateProvider(root, 'email', 'mailbox')
+    expect(resumed.status).toBe('resume')
+    expect(await generateProvider(root, 'email', 'mailbox', resumed.revision)).toMatchObject({ status: 'created' })
+    const registered = await readFile(config, 'utf8')
+    expect(registered).toContain('providers: { email: MailboxProvider }')
+    expect(registered).toContain(sentinel)
     expect((await generateProvider(root, 'email', 'mailbox')).registration.status).toBe('unchanged')
   } finally {
     await rm(root, { recursive: true, force: true })
