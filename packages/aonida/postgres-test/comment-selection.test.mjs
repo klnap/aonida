@@ -407,7 +407,7 @@ test('inline and field discussions share field counts and keep stable paged thre
 )
 
 test('Rich Text comment mapping commits with its source version and rolls back invalid mappings', () =>
-  scenario(async ({ dashboard }) => {
+  scenario(async ({ dashboard, replicaDashboard, services: { api } }) => {
     const client = await dashboard()
     const body = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Keep 1923 here.' }] }] }
     const { document } = await client.createDocument('selectionStory', { locale: 'pl', data: { title: 'Mapped selection', body } })
@@ -448,6 +448,29 @@ test('Rich Text comment mapping commits with its source version and rolls back i
       selectionMappings: [{ key, threadId, selection: { start: { blockId: block.attrs.id, offset: 0 }, end: { blockId: block.attrs.id, offset: 4 }, quote: '1923', before: '', after: '' } }],
     })).rejects.toThrow()
     expect((await client.getDocument('selectionStory', document.id, 'pl')).document).toMatchObject({ version: before.version, body: before.body })
+
+    const duplicate = { type: 'paragraph', content: [{ type: 'text', text: '1923' }] }
+    await api.update({ model: 'selectionStory', id: document.id, locale: 'pl', expectedVersion: before.version,
+      data: { body: { type: 'doc', content: [duplicate, { ...duplicate }] } } })
+    const replica = await replicaDashboard()
+    const ambiguous = (await replica.commentThread('selectionStory', document.id, 'draft', threadId, undefined, 'pl')).thread
+    expect(ambiguous).toMatchObject({ detached: true, originalQuote: '1923' })
+    expect(ambiguous.anchor).not.toHaveProperty('selection')
+    const after = (await replica.getDocument('selectionStory', document.id, 'pl')).document
+    const chosen = after.body.content[1].attrs.id
+    expect(chosen).not.toBe(after.body.content[0].attrs.id)
+    const reattach = {
+      action: 'reattach', threadId, version: ambiguous.version,
+      anchor: { ...anchor, selection: { ...anchor.selection, sourceVersion: after.version, sourceUpdatedAt: after.updatedAt,
+        start: { blockId: chosen, offset: 0 }, end: { blockId: chosen, offset: 4 }, before: '', after: '' } },
+    }
+    const race = await Promise.allSettled([client.changeComment('selectionStory', document.id, 'draft', reattach, 'pl'),
+      replica.changeComment('selectionStory', document.id, 'draft', reattach, 'pl')])
+    expect(race.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+    expect(race.find(result => result.status === 'rejected')?.reason).toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    const recovered = (await replica.commentThread('selectionStory', document.id, 'draft', threadId, undefined, 'pl')).thread
+    expect(recovered).toMatchObject({ id: threadId, anchor: reattach.anchor, root: { content: [{ type: 'text', text: 'Keep this highlight.' }] } })
+    expect((await replica.getDocument('selectionStory', document.id, 'pl')).document.version).toBe(after.version)
   }, [], undefined, (_request, actor) => ({
     actor: { id: actor.id, name: actor.name }, allows: () => true, mentionable: async () => [],
   }), undefined, { models: [selectionStory] })
