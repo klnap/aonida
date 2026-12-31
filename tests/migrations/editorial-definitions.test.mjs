@@ -314,10 +314,11 @@ test('review runs keep their original definition version while an unbound defini
       const [owner] = await access.lookupActiveUsers({ query: credentials.email, limit: 1 })
       const categoryModel = compileAppSchema(config).models.find(model => model.id === 'categories')
       if (!categoryModel) throw new Error('Expected the category model.')
-      const role = await access.createRole({ name: 'reviewer', actorId: owner.id, permissions: [
-        'editorial:participate', 'documents:read', 'model.categories:read',
-        ...categoryModel.fields.map(field => `field.categories.${field.name}:read`),
-      ] })
+      const permissions = ['editorial:participate', 'documents:read', 'model.categories:read',
+        ...categoryModel.fields.map(field => `field.categories.${field.name}:read`)]
+      const role = await access.createRole({ name: 'reviewer', actorId: owner.id, permissions })
+      const restricted = await access.createRole({ name: 'limited-reviewer', actorId: owner.id,
+        permissions: permissions.filter(grant => grant !== 'field.categories.slug:read') })
       const email = 'reviewer-run@example.test', password = crypto.randomUUID()
       const invitation = await access.createInvitation({ email, roleIds: [role.id], expiresInDays: 2, actorId: owner.id })
       const names = { firstName: 'Test', lastName: 'Reviewer' }
@@ -350,8 +351,15 @@ test('review runs keep their original definition version while an unbound defini
         locale: null, locales: ['en'], source: { kind: 'draft' } })
       expect(second).toMatchObject({ definitionVersion: 4, definition: { steps: [{ id: 'verify-v2' }] } })
 
-      await expect(host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'draft' }, { actor: reviewer }))
+      await access.assignRoles({ actorId: owner.id, userId: reviewerId, roleIds: [restricted.id] })
+      const limitedReviewer = await login(host, email, password)
+      await expect(host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'draft' }, { actor: limitedReviewer }))
         .resolves.toMatchObject({ name: 'Review item' })
+      await expect(host.app.api.execute('reviews.getRun', { id: first.id }, { actor: limitedReviewer })).resolves.toBeNull()
+      await expect(host.app.api.execute('reviews.actOnRun', { action: 'approve', id: first.id, expectedVersion: 1 }, { actor: limitedReviewer }))
+        .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await access.assignRoles({ actorId: owner.id, userId: reviewerId, roleIds: [role.id] })
+
       await expect(host.app.api.execute('reviews.getRun', { id: first.id }, { actor: reviewer }))
         .resolves.toMatchObject({ candidateCurrent: true, permittedActions: expect.arrayContaining(['approve']) })
       const decide = input => host.app.api.execute('reviews.actOnRun', input, { actor: reviewer })

@@ -5,6 +5,8 @@ import type { CompiledModel } from 'aonida/models/schema'
 import { z } from 'zod'
 import { createHash } from 'node:crypto'
 import { inspectReferences } from '@aonida/modules/content'
+import { isRoleSupportedField, permissionSegment, roleCanReadRelationshipTargets } from '../auth/field-access.js'
+import { roleHasEveryFieldGrant } from '../auth/permissions.js'
 import type { EditorialDefinitionDraft, EditorialValidationIssue } from './definitions.js'
 import { cloneDraft, type EditorialStore, type EditorialWrite } from './persistence.js'
 import type { reviewValidator } from './review-validation.js'
@@ -54,10 +56,23 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
   const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable) : value && typeof value === 'object'
     ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)).map(([key, item]) => [key, stable(item)])) : value
 
+  function candidateModel(ctx: AppContext, models: readonly CompiledModel[],
+    input: Pick<EditorialReviewCandidate, 'model' | 'locale' | 'locales'>): CompiledModel {
+    const model = models.find(item => item.id === input.model)
+    const actor = ctx.actor
+    const scopes = input.locales ?? [input.locale]
+    const fields = model?.fields.filter(field => scopes.some(locale => locale !== null) || !field.localized)
+    if (!model || !fields || actor.type !== 'user' || !actor.superAdmin && (
+      !actor.permissions.includes(`model.${permissionSegment(model.id)}:read`) ||
+      !fields.every(isRoleSupportedField) || !roleHasEveryFieldGrant(model.id, fields, actor.permissions, 'read') ||
+      !roleCanReadRelationshipTargets(fields, models, actor.permissions)
+    )) throw new OperationError('RECORD_ACCESS_DENIED', 'Review candidate unavailable.')
+    return model
+  }
+
   async function resolveCandidate(ctx: AppContext, models: readonly CompiledModel[], input: Pick<EditorialReviewCandidate, 'model' | 'documentId' | 'locale' | 'locales' | 'source'>,
     requireEditPermission = false): Promise<EditorialReviewCandidate> {
-    const model = models.find(item => item.id === input.model)
-    if (!model) throw new OperationError('RECORD_ACCESS_DENIED', 'Review candidate unavailable.')
+    const model = candidateModel(ctx, models, input)
     if (input.source.kind === 'campaign')
       throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Campaign review sources are unavailable until the source resolver is active.')
     const scopes = input.locales ?? [input.locale]
@@ -191,9 +206,10 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
     return { actor, database, store, models, accessControl: database.accessControl, eligible }
   }
 
-  async function canReadCandidate(ctx: AppContext, candidate: EditorialReviewCandidate): Promise<boolean> {
+  async function canReadCandidate(ctx: AppContext, models: readonly CompiledModel[], candidate: EditorialReviewCandidate): Promise<boolean> {
     const locales = candidate.locales ?? [candidate.locale]
     try {
+      candidateModel(ctx, models, candidate)
       for (const locale of locales) {
         if (candidate.source.kind === 'draft') {
           const current = await ctx.documents.findById({ model: candidate.model, id: candidate.documentId,
@@ -220,7 +236,7 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
         const users = await Promise.all(run.definition.steps.map(step => Promise.all(step.reviewers.map(selector =>
           resolvePool(api.accessControl as Parameters<typeof resolvePool>[0], selector, 'editorial:participate')))))
         const canRead = run.authors.includes(api.actor.id) || actorIds(users.flat()).includes(api.actor.id)
-        if (!canRead || !await canReadCandidate(ctx, run.candidate)) return null
+        if (!canRead || !await canReadCandidate(ctx, api.models, run.candidate)) return null
         let candidateCurrent = false
         try { candidateCurrent = sameEditorialCandidate(run.candidate, await resolveCandidate(ctx, api.models, run.candidate)) }
         catch (error) {
@@ -316,7 +332,7 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
             throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter cannot lock the reviewed document during a decision.')
           await api.database.lockDocument({ model: current.candidate.model, id: current.candidate.documentId })
         }
-        if (!await canReadCandidate(ctx, current.candidate)) throw new OperationError('RECORD_ACCESS_DENIED', 'Review unavailable.')
+        if (!await canReadCandidate(ctx, api.models, current.candidate)) throw new OperationError('RECORD_ACCESS_DENIED', 'Review unavailable.')
         const latestCandidate = input.action === 'cancel' ? current.candidate :
           await resolveCandidate(ctx, api.models, current.candidate, input.action === 'resubmit')
         if (input.action !== 'resubmit' && input.action !== 'cancel' && !sameEditorialCandidate(current.candidate, latestCandidate))
