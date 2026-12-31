@@ -68,8 +68,8 @@ type CommandEffects = {
   localWrites: readonly string[]
   database: 'none' | 'reads' | 'writes' | 'reads-writes' | 'unknown'
   externalCalls: 'none' | 'provider' | 'database' | 'server' | 'unknown'
-  backgroundWork: boolean
-  longRunning: boolean
+  backgroundWork: boolean | 'unknown'
+  longRunning: boolean | 'unknown'
   classification: 'read-only' | 'write' | 'mixed' | 'unclassified'
 }
 
@@ -79,8 +79,8 @@ const effects = (value: Partial<CommandEffects>): CommandEffects => ({
   localWrites: value.localWrites ?? [],
   database: value.database ?? 'unknown',
   externalCalls: value.externalCalls ?? 'unknown',
-  backgroundWork: value.backgroundWork ?? false,
-  longRunning: value.longRunning ?? false,
+  backgroundWork: value.backgroundWork ?? 'unknown',
+  longRunning: value.longRunning ?? 'unknown',
   classification: value.classification ?? 'unclassified',
 })
 
@@ -140,7 +140,7 @@ const commandDetails: Record<string, {
     mutuallyExclusive: [], input: 'arguments', outputFormat: 'framework.declaration-plan.v1',
     exits: [{ code: 0, meaning: 'preview or apply accepted' }, { code: 1, meaning: 'conflict, manual review or generation failure' }],
     prerequisites: ['app.config.ts'], documentation: 'docs/aonida/cli-and-diagnostics.md',
-    effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts'], localWrites: ['model source file only with --apply'], database: 'none', externalCalls: 'none', classification: 'mixed' }),
+    effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts'], localWrites: ['model source file', 'app.config.ts with --apply'], database: 'none', externalCalls: 'none', classification: 'mixed' }),
   },
   'migration:review': {
     arguments: [{ name: 'baseline', type: 'string', required: false }, { name: 'database', type: 'boolean', required: false, value: '--database' }],
@@ -194,7 +194,7 @@ export function validateFrameworkArguments(name: string, argv: readonly string[]
   switch (canonical) {
     case 'models':
     case 'app:info':
-      if (argv.length) invalid()
+      if (argv.length && !(canonical === 'app:info' && argv.length === 2 && argv[0] === '--only' && argv[1] === 'modules')) invalid()
       break
     case 'docs':
       if (first === 'route') {
@@ -212,7 +212,12 @@ export function validateFrameworkArguments(name: string, argv: readonly string[]
     case 'types:generate':
       if (first?.startsWith('-') || argv.length > 2 || (argv.length === 2 && second !== '--check')) invalid()
       break
-    case 'model:create':
+    case 'model:create': {
+      const flags = argv.slice(1)
+      if (flags[0] === '--apply' && flags[1] && !flags[1].startsWith('-')) flags.splice(0, 2)
+      if (!first || first.startsWith('-') || flags.length) invalid()
+      break
+    }
     case 'module:create': {
       const flags = argv.slice(1)
       if (flags[0] === '--move' && flags[1] && !flags[1].startsWith('-')) flags.splice(0, 2)

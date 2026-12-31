@@ -480,6 +480,9 @@ test('static discovery mirrors help and normalizes aliases without importing a p
       outputFormat: 'framework.declaration-plan.v1',
       mutuallyExclusive: [],
     })
+    expect(describe('jobs:worker')).toMatchObject({
+      effects: { backgroundWork: 'unknown', longRunning: 'unknown' },
+    })
     expect(describe('migration:adopt')).toMatchObject({
       name: 'migration:adopt',
       mutuallyExclusive: [['--dry-run', '--baseline']],
@@ -495,6 +498,10 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     expect(check('migration:adopt', 'catalog')).toMatchObject({ effects: { database: 'reads-writes', classification: 'write' } })
     expect(check('migration:adopt', 'catalog', '--dry-run')).toMatchObject({ effects: { database: 'reads', localWrites: [] } })
     expect(check('model:create', 'Post', '--apply', 'revision')).toMatchObject({ effects: { classification: 'write' } })
+    expect(check('model:create', 'Post', '--apply', 'revision')).toMatchObject({
+      effects: { localWrites: ['model source file', 'app.config.ts with --apply'] },
+    })
+    expect(check('model:create', 'Post', '--move', 'existing')).toMatchObject({ valid: false })
     expect(check('model:create', 'Post')).toMatchObject({ effects: { localWrites: [], classification: 'read-only' } })
     expect(check('docs', 'search')).toMatchObject({ valid: false })
     expect(check('docs', 'search', 'offline')).toMatchObject({ valid: true, executed: false })
@@ -503,6 +510,9 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     expect(check('types:generate', 'content.ts', '--check')).toMatchObject({ valid: true })
     expect(check('types:generate')).toMatchObject({ valid: true })
     expect(check('model:create', 'Post')).toMatchObject({ valid: true })
+    expect(check('module:create', 'editorial', '--move', 'Post')).toMatchObject({ valid: true })
+    expect(check('app:info', '--only', 'modules')).toMatchObject({ valid: true, executed: false })
+    expect(check('app:info', '--only', 'unknown')).toMatchObject({ valid: false })
     expect(check('model:create')).toMatchObject({ valid: false })
     expect(check('migration:adopt', 'catalog', '--dry-run', '--baseline')).toMatchObject({ valid: false })
     expect(check('migration:review', '--database')).toMatchObject({ valid: false })
@@ -510,6 +520,7 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     expect(check('types:generate', '--check', 'content.ts')).toMatchObject({ valid: false })
     expect(check('model:create', 'Post', '--apply')).toMatchObject({ valid: false })
     expect(check('models', 'unexpected')).toMatchObject({ valid: false })
+    expect(check('models', '--only', 'modules')).toMatchObject({ valid: false })
     expect(check('dev')).toMatchObject({ valid: false, executed: false })
     const management = JSON.parse(invoke('commands', 'management', '--json').stdout)
     expect(management.namespace).toBe('management')
