@@ -580,9 +580,17 @@ export function DocumentEditor(props: {
     return () => cancelAnimationFrame(frame)
   }, [reveal, form.setFocus])
   const [commentContext, setCommentContext] = useState<CommentTarget | null>(null)
+  const [visibleCommentSelections, setVisibleCommentSelections] = useState<{
+    scope: string; selections: readonly VisibleCommentSelection[]
+  }>()
   const commentOpener = useRef<HTMLElement | null>(null)
   const commentStage: 'draft' | 'published' = props.readOnly ? 'published' : 'draft'
   const commentIdentity = { model: props.model.id, documentId: props.document.id, stage: commentStage, locale: props.locale } as const
+  const commentSession = JSON.stringify([schema?.workspaceIdentity, props.recoveryIdentity, props.model.id, props.document.id, commentStage])
+  const commentSelectionScope = JSON.stringify([commentSession, props.resetKey, props.locale])
+  const receiveVisibleCommentSelections = useCallback((selections: readonly VisibleCommentSelection[]) => {
+    setVisibleCommentSelections({ scope: commentSelectionScope, selections })
+  }, [commentSelectionScope])
   useEffect(() => {
     if (!props.commentsEnabled || props.onCloseGuard) return
     const message = parseCommentLink(hash)
@@ -601,8 +609,12 @@ export function DocumentEditor(props: {
     commentOpener.current = opener
     setCommentContext(target)
   }
+  const currentCommentSelections = useMemo(() => {
+    if (!commentContext || visibleCommentSelections?.scope !== commentSelectionScope) return []
+    return visibleCommentSelections.selections.filter(({ anchor }) => anchor.selection?.sourceVersion === props.document.version)
+  }, [commentContext, visibleCommentSelections, commentSelectionScope, props.document.version])
   const fieldComments = props.commentsEnabled
-    ? { counts: commentCounts.data?.fields ?? {}, open: openComments, workspace: isMultilingual } : undefined
+    ? { counts: commentCounts.data?.fields ?? {}, open: openComments, workspace: isMultilingual, selections: currentCommentSelections } : undefined
   const { errors: fieldErrors } = useFormState({ control: form.control })
   const unparsed = hasUnparsedField(fieldErrors)
   const lifecycleInFlight = useRef(false)
@@ -1799,9 +1811,9 @@ export function DocumentEditor(props: {
           }
         }} />
     })()}
-    {props.commentsEnabled && <CommentsDrawer key={`${props.document.id}:${commentStage}`} fields={props.model.fields} {...commentIdentity}
+    {props.commentsEnabled && <CommentsDrawer key={commentSession} fields={props.model.fields} {...commentIdentity}
       client={props.client} context={commentContext} allowWrite={!editingDisabled}
-      metadata={props.localeMetadata} onContextChange={setCommentContext} opener={commentOpener}
+      metadata={props.localeMetadata} onContextChange={setCommentContext} onVisibleSelections={receiveVisibleCommentSelections} opener={commentOpener}
       canRevealField={anchor => anchor.scope !== 'localized' || Boolean(props.allLocales || anchor.locale === props.locale)}
       onRevealField={anchor => openField(JSON.stringify([
         anchor.scope === 'localized' ? anchor.locale : null,
@@ -2786,7 +2798,11 @@ function hasUnparsedField(errors: object): boolean {
     (value.type === 'parse' || typeof value.type !== 'string' && hasUnparsedField(value)))
 }
 
-type FieldComments = { counts: Readonly<Record<string, number>>; workspace: boolean; open(target: CommentTarget, opener: HTMLElement | null): void }
+type VisibleCommentSelection = {
+  readonly threadId: string
+  readonly anchor: Exclude<CommentAnchor, { scope: 'document' }>
+}
+type FieldComments = { counts: Readonly<Record<string, number>>; workspace: boolean; selections: readonly VisibleCommentSelection[]; open(target: CommentTarget, opener: HTMLElement | null): void }
 const FieldFocusContext = createContext(false)
 
 export function FieldFocusModal({ label, readOnly, wide = false, canClose, onClose, restoreFocus, children }: {
@@ -3162,6 +3178,15 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
       .catch(error => dashboardToast.error(error instanceof EditorialClipboardError ? uiMessage(`editor.document.clipboard.${error.reason}`) : uiMessage('editor.fields.copyValueFailed')))
   }
 
+  const anchorKey = anchor ? commentAnchorKey(anchor) : undefined
+  const selections = comments?.selections
+  const discussionSelections = useMemo(() => selections?.flatMap(({ threadId, anchor }) => {
+    const selection = anchor.selection
+    if (!selection || commentAnchorKey(anchor) !== anchorKey) return []
+    return [{ threadId, selectedText: selection.quote, start: selection.start, end: selection.end,
+      sourceVersion: selection.sourceVersion, sourceUpdatedAt: selection.sourceUpdatedAt }]
+  }), [anchorKey, selections])
+
   const fieldActionProps: ComponentProps<typeof FieldActions> = {
     ...actionOptions,
     label: focusLabel,
@@ -3296,7 +3321,7 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
           inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur} onChange={input.onChange} />} />
     </Suspense> : field.type === 'richText' ? <Suspense fallback={<Text className="p-3 text-ui-fg-subtle" size="small" role="status">{t('editor.fields.loadingRichText')}</Text>}>
       <RichTextFieldEditor field={field} disabled={disabled} name={name} client={client} locale={locale} focused={focused}
-        direction={textDirection}
+        direction={textDirection} discussionSelections={discussionSelections}
         focusLabel={focusLabel} describedBy={a11y['aria-describedby']} invalid={Boolean(error)}
         onCloseFocus={() => setFocused(false)} restoreFieldFocus={restoreFocus} />
     </Suspense> : field.type === 'textarea' ? <Textarea {...a11y} lang={textDirection ? locale : undefined} dir={textDirection}

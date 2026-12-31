@@ -1,8 +1,10 @@
-import { getSchema } from '@tiptap/core'
+// @vitest-environment jsdom
+
+import { Editor, getSchema } from '@tiptap/core'
 import { EditorState } from '@tiptap/pm/state'
 import { expect, test } from 'vite-plus/test'
 import { getRichTextExtensions, validateRichText } from '../rich-text/index.js'
-import { captureRichTextSelection, mapRichTextSelection, recoverRichTextSelection } from './rich-text-selection.js'
+import { captureRichTextSelection, mapRichTextSelection, recoverRichTextSelection, richTextDiscussionSelections, setRichTextDiscussionSelections } from './rich-text-selection.js'
 
 const text = (value: string, marks: unknown[] = []) => ({ type: 'text', text: value, ...(marks.length ? { marks } : {}) })
 const paragraph = (...content: object[]) => ({ type: 'paragraph', content })
@@ -160,4 +162,34 @@ test('selection preserves Polish and decomposed text across marks and rejects sp
   } })
   expect(captureRichTextSelection(state.doc, 2, 3)).toEqual({ status: 'detached', reason: 'invalid-range' })
   expect(captureRichTextSelection(state.doc, 3, 9)).toEqual({ status: 'detached', reason: 'invalid-range' })
+})
+
+test('authorized highlights track the selected occurrence without adding data to editor content', () => {
+  const state = editorState({ type: 'doc', content: [paragraph(text('1923 and 1923.'))] })
+  const range = selected(state, 1)
+  const editor = new Editor({
+    element: document.createElement('div'),
+    content: state.doc.toJSON(),
+    extensions: [...extensions, richTextDiscussionSelections],
+  })
+  const saved = [{ ...range, threadId: 'private-thread', sourceVersion: 1, sourceUpdatedAt: '2026-01-01T00:00:00.000Z' }]
+  try {
+    setRichTextDiscussionSelections(editor, saved)
+    const highlights = () => [...editor.view.dom.querySelectorAll('.bg-ui-bg-highlight')].map(mark => [mark.previousSibling?.textContent, mark.textContent])
+    expect(highlights()).toEqual([['1923 and ', '1923']])
+    expect(JSON.stringify(editor.getJSON())).not.toMatch(/private-thread|bg-ui-bg-highlight/)
+
+    editor.view.dispatch(editor.state.tr.insertText('New. ', 1))
+    expect(highlights()).toEqual([['New. 1923 and ', '1923']])
+    const offset = 'New. '.length
+    editor.view.dispatch(editor.state.tr.delete(range.from + offset, range.to + offset))
+    expect(highlights()).toEqual([])
+    editor.view.dispatch(editor.state.tr.insertText('1923', range.from + offset))
+    setRichTextDiscussionSelections(editor, saved)
+    expect(highlights()).toEqual([])
+
+    setRichTextDiscussionSelections(editor, [])
+    expect(highlights()).toEqual([])
+    expect(editor.getText()).toBe('New. 1923 and 1923.')
+  } finally { editor.destroy() }
 })

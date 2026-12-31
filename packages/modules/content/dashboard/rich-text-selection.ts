@@ -1,5 +1,9 @@
+import type { Editor } from '@tiptap/core'
+import { Extension } from '@tiptap/core'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
 import type { Transaction } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 
 const maxSelectedTextLength = 2048
 const inlineAtomMarker = '\ufffc'
@@ -83,7 +87,7 @@ export function mapRichTextSelection(range: RichTextSelectionRange, transaction:
 }
 
 /** Resolves the same identified blocks after a same-field document replacement or structural move. */
-export function recoverRichTextSelection(range: RichTextSelectionRange, doc: ProseMirrorNode): RichTextSelectionRecovery {
+export function recoverRichTextSelection(range: Pick<RichTextSelectionRange, 'start' | 'end' | 'selectedText'>, doc: ProseMirrorNode): RichTextSelectionRecovery {
   const blocks = textBlocksById(doc, [range.start.blockId, range.end.blockId])
   const start = blocks.get(range.start.blockId)
   const end = blocks.get(range.end.blockId)
@@ -126,4 +130,53 @@ function textBlocksById(doc: ProseMirrorNode, ids: readonly string[]): Map<strin
 
 function detached(reason: Extract<RichTextSelectionRecovery, { status: 'detached' }>['reason']): RichTextSelectionRecovery {
   return { status: 'detached', reason }
+}
+
+export type SavedEditorSelection = Pick<RichTextSelectionRange, 'start' | 'end' | 'selectedText'> & { readonly threadId: string; readonly sourceVersion: number; readonly sourceUpdatedAt: string }
+
+type TrackedSelection = { readonly saved: SavedEditorSelection; readonly current: RichTextSelectionRecovery }
+const discussionSelectionKey = new PluginKey<readonly TrackedSelection[]>('aonidaDiscussionSelections')
+
+function sameSelection(a: SavedEditorSelection, b: SavedEditorSelection) {
+  return a.threadId === b.threadId && a.sourceVersion === b.sourceVersion && a.sourceUpdatedAt === b.sourceUpdatedAt && a.start.blockId === b.start.blockId && a.start.offset === b.start.offset &&
+    a.end.blockId === b.end.blockId && a.end.offset === b.end.offset && a.selectedText === b.selectedText
+}
+
+export const richTextDiscussionSelections = Extension.create({
+  name: 'aonidaDiscussionSelections',
+  addProseMirrorPlugins() {
+    return [new Plugin<readonly TrackedSelection[]>({
+      key: discussionSelectionKey,
+      state: {
+        init: () => [],
+        apply(transaction, state) {
+          const next = transaction.getMeta(discussionSelectionKey) as readonly SavedEditorSelection[] | undefined
+          if (next) {
+            const previous = new Map(state.map(entry => [entry.saved.threadId, entry]))
+            return next.map(saved => {
+              const known = previous.get(saved.threadId)
+              return known && sameSelection(known.saved, saved) ? known : {
+                saved, current: recoverRichTextSelection(saved, transaction.doc),
+              }
+            })
+          }
+          if (!transaction.docChanged || !state.length) return state
+          return state.map(entry => entry.current.status === 'attached'
+            ? { ...entry, current: mapRichTextSelection(entry.current.range, transaction) } : entry)
+        },
+      },
+      props: {
+        decorations(state) {
+          const tracked = discussionSelectionKey.getState(state)
+          if (!tracked?.length) return DecorationSet.empty
+          return DecorationSet.create(state.doc, tracked.flatMap(({ current }) => current.status === 'attached'
+            ? [Decoration.inline(current.range.from, current.range.to, { class: 'bg-ui-bg-highlight' })] : []))
+        },
+      },
+    })]
+  },
+})
+
+export function setRichTextDiscussionSelections(editor: Editor, selections: readonly SavedEditorSelection[]) {
+  editor.view.dispatch(editor.state.tr.setMeta(discussionSelectionKey, selections))
 }
