@@ -324,7 +324,7 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   expect(root).toContain('enforce [global capacity limits](docs/maintenance.md#parallel-development)')
   for (const rule of [
     'disposable loopback Mailpit endpoints via `MAILPIT_SMTP_PORT` and `MAILPIT_API_URL`',
-    'a Chromium executable selected with `CHROME`',
+    'Dashboard UI browser suites are excluded from automatic required CI',
     'Full local verification does not authorize release',
   ])
     expect(quality).toContain(rule)
