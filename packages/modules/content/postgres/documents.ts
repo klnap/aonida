@@ -4,7 +4,7 @@ import { postgresAdministrativeMatches } from './search.js'
 import { tagPredicate } from './tags.js'
 import { fieldLeases } from './leases.js'
 import { postgresContentReleases } from '../publication/postgres/content-releases.js'
-import { documentSource, localizedSource, releaseSource } from 'aonida/database/postgres/document-source'
+import { documentSource, localizedSource, relationSource, releaseSource } from 'aonida/database/postgres/document-source'
 import { includesMissingLocale } from '../query.js'
 import { effectiveModelLocales } from '../../localization/localization.js'
 import { ModelNotFoundError, OperationError } from "aonida/errors"
@@ -1134,13 +1134,18 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   if (input.measure) return readMeasure(input.measure)
 
   async function readMeasure(request: NonNullable<typeof input.measure>): ReturnType<DatabaseOperations['findDocuments']> {
-    const dimensionColumn = request.dimension ? queryColumn(model, [request.dimension.name], request.dimension.localized) : undefined
+    const dimensionColumn = request.dimension && !request.dimension.reference
+      ? queryColumn(model, [request.dimension.name], request.dimension.localized) : undefined
     const dimension = dimensionColumn && request.dimension?.exact ? sql`${dimensionColumn}::text` : dimensionColumn
+    const referenceKey = request.dimension?.reference && !request.dimension.reference.many
+      ? queryColumn(model, [request.dimension.name], request.dimension.localized) : undefined
+    const dimensionKey = referenceKey ?? dimension
     const field = request.field ? queryColumn(model, [request.field.name], request.field.localized) : undefined
     if (request.aggregate !== 'count' && !field)
       throw new OperationError('QUERY_VALIDATION_ERROR', `Aggregate "${request.aggregate}" requires a field.`)
     const value = field ?? sql`NULL`
     const measureValue = sql`measure_value`
+    const dimensionRequest = request.dimension
     const operation = request.aggregate === 'count' ? sql`count(*)::text`
       : request.aggregate === 'countDistinct' ? sql`count(DISTINCT ${measureValue})::text`
         : request.aggregate === 'sum' ? sql`sum(${measureValue})::text`
@@ -1148,29 +1153,71 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
             : request.aggregate === 'min' ? sql`min(${measureValue})::text`
               : sql`max(${measureValue})::text`
     let prefix: SQL
+    let query: SQL
+    const matchingFields = sql`p.id AS logical_id, ${request.dimension?.localized ? sql`l.id` : sql`p.id`} AS relation_source_id,
+        ${dimensionKey ?? sql`NULL`} AS dimension_value, ${value} AS measure_value`
     if (input.search) {
-      const matches = await postgresAdministrativeMatches(executor, models, {
+        const matches = await postgresAdministrativeMatches(executor, models, {
           model: input.model, stage: input.stage ?? 'draft', query: input.search.query, fields: input.search.fields,
           ...(locale ? { locale } : {}), ...(input.allLocales ? { allLocales: true, locales } : {}),
           candidates: sql`eligible_documents`, matchIdentity: true,
         })
-      prefix = sql`WITH eligible_documents AS NOT MATERIALIZED (SELECT p.id AS logical_id ${from}${whereClause}),
-        matched AS MATERIALIZED (${matches}), matching AS (
-          SELECT ${dimension ?? sql`NULL`} AS dimension_value, ${value} AS measure_value
-          ${from} JOIN matched ON matched.document_id COLLATE "default" = p.id WHERE true
-        )`
+        prefix = sql`WITH eligible_documents AS NOT MATERIALIZED (SELECT p.id AS logical_id ${from}${whereClause}),
+          matched AS MATERIALIZED (${matches}), matching AS (
+            SELECT ${matchingFields} ${from} JOIN matched ON matched.document_id COLLATE "default" = p.id WHERE true
+          )`
     } else {
-      prefix = sql`WITH matching AS (
-        SELECT ${dimension ?? sql`NULL`} AS dimension_value, ${value} AS measure_value
-        ${from}${whereClause}
-      )`
+        prefix = sql`WITH matching AS (
+          SELECT ${matchingFields} ${from}${whereClause}
+        )`
     }
-    const query = dimension
-      ? sql`${prefix}
-          SELECT dimension_value, ${operation} AS value, count(*)::text AS total_docs
-          FROM matching GROUP BY dimension_value ORDER BY dimension_value ASC NULLS FIRST LIMIT 101`
-      : sql`${prefix}
-          SELECT ${operation} AS value, count(*)::text AS total_docs FROM matching`
+    if (request.dimension?.reference) {
+      const reference = request.dimension.reference
+      const visibility = reference.visibility
+      if (!visibility) throw new OperationError('QUERY_VALIDATION_ERROR', 'Reference dimensions require an authorized target scope.')
+      const target = getModel(models, reference.target)
+      const targetAccess = visibility.access === false ? sql`FALSE` : visibility.access
+          ? predicateSql(visibility.access, target, () => {
+            throw new OperationError('QUERY_VALIDATION_ERROR', 'Unsupported reference status predicate.')
+          }, models, visibility)
+          : sql`TRUE`
+      const targetScope = sql`target_scope AS (
+          SELECT p.id AS target_id ${filterSource(target, visibility)}
+          WHERE ${activeContent(target.model.id, sql`p.id`)} AND (${targetAccess})
+      )`
+      let pairs: SQL
+      if (reference.many) {
+          const fieldName = request.dimension.name
+          const relation = model.relations.find(item => item.field.path === fieldName)
+          if (!relation) throw new OperationError('DATABASE_OPERATION_ERROR', 'Missing relationship mapping.')
+          pairs = sql`reference_pairs AS (
+            SELECT DISTINCT matching.logical_id, edges.target_id
+            FROM matching
+            JOIN ${relationSource(model, relation, input.stage, locale)} AS edges
+              ON edges.source_id = matching.relation_source_id
+          )`
+      } else {
+          pairs = sql`reference_pairs AS (
+            SELECT DISTINCT logical_id, dimension_value AS target_id
+            FROM matching WHERE dimension_value IS NOT NULL
+          )`
+      }
+      query = sql`${prefix}, ${targetScope}, ${pairs}
+          SELECT reference_pairs.target_id AS dimension_value, ${operation} AS value, count(*)::text AS total_docs
+          FROM reference_pairs
+          JOIN target_scope ON target_scope.target_id = reference_pairs.target_id
+          JOIN matching ON matching.logical_id = reference_pairs.logical_id
+          GROUP BY reference_pairs.target_id
+          ORDER BY reference_pairs.target_id COLLATE "C" ASC
+          LIMIT 101`
+    } else {
+      query = dimension
+          ? sql`${prefix}
+              SELECT dimension_value, ${operation} AS value, count(*)::text AS total_docs
+              FROM matching GROUP BY dimension_value ORDER BY dimension_value ASC NULLS FIRST LIMIT 101`
+          : sql`${prefix}
+              SELECT ${operation} AS value, count(*)::text AS total_docs FROM matching`
+    }
     const previous = firstRow(await executor.execute(sql`SELECT current_setting('statement_timeout') AS value`))?.value
     if (typeof previous !== 'string') throw new OperationError('DATABASE_OPERATION_ERROR', 'Statement timeout is unavailable.')
     await executor.execute(sql`SELECT set_config('statement_timeout', CASE
@@ -1178,7 +1225,7 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
     END, true)`)
     const rows = rowsOf(await executor.execute(query))
     await executor.execute(sql`SELECT set_config('statement_timeout', ${previous}, true)`)
-    if (dimension && rows.length > 100)
+    if (request.dimension && rows.length > 100)
       throw new OperationError('QUERY_VALIDATION_ERROR', 'Aggregate dimensions are limited to 100 groups.')
     const parseValue = (raw: unknown): number | string | null => {
       if (raw === null || raw === undefined) return null
@@ -1193,8 +1240,12 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
     const totalDocs = rows.reduce((sum, row) => sum + Number(row.total_docs), 0)
     if (!Number.isSafeInteger(totalDocs))
       throw new OperationError('QUERY_VALIDATION_ERROR', 'Aggregate root count exceeds the safe numeric range.')
-    const measure = dimension
-      ? rows.map(row => ({ key: row.dimension_value === undefined ? null : row.dimension_value as string | number | boolean | null, value: parseValue(row.value) }))
+    const measure = dimensionRequest
+      ? rows.map(row => ({
+        key: dimensionRequest.reference ? String(row.dimension_value)
+          : row.dimension_value === undefined ? null : row.dimension_value as string | number | boolean | null,
+        value: parseValue(row.value),
+      }))
       : parseValue(rows[0]?.value)
     return { records: [], totalDocs, measure }
   }
