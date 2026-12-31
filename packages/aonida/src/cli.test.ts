@@ -3,6 +3,7 @@ import { mkdirSync, symlinkSync, mkdtempSync, readFileSync, readdirSync, renameS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { developmentStatus, recordDevelopment } from './application/development-status.js'
+import { readQueryCheckInput } from './cli/query-check.js'
 import { expect, test } from 'vite-plus/test'
 
 test('generator help and options are handled before opening a project or writing files', () => {
@@ -658,6 +659,129 @@ test('compact app info pipes complete registration evidence without implying pro
     expect(lookup(limit + ' ').status).toBe('invalid_app_info')
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 30000)
+
+test('query:check validates one public Content query offline with bounded, sanitized JSON results', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-query-check-'))
+  const missingCwd = mkdtempSync(join(tmpdir(), 'aonida-query-check-missing-'))
+  const invoke = (input: string, args = ['query:check', '--json'], directory = cwd) => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), ...args], {
+    cwd: directory, input, encoding: 'utf8', timeout: 15000,
+    env: { ...process.env, DATABASE_URL: 'postgres://127.0.0.1:1/aonida_test' },
+  })
+  try {
+    symlinkSync(join(import.meta.dirname, '../../../node_modules'), join(cwd, 'node_modules'), 'dir')
+    writeFileSync(join(cwd, 'app.config.ts'), `
+      import { Model, text } from ${JSON.stringify(join(import.meta.dirname, 'models/declarations.ts'))}
+      export default { database: { url: 'postgres://127.0.0.1:1/aonida_test' }, models: [Model({
+        name: 'articles', content: { public: true }, schema: {
+          title: text({ content: { public: true, filter: ['equals'], sort: true } }),
+          privateNote: text(),
+        },
+      })] }
+    `)
+
+    const request = JSON.stringify({ name: 'agent_query', query: {
+      model: 'articles', select: { title: true }, sort: 'title:nulls-last', pagination: { page: 1, limit: 5 },
+    } })
+    const valid = invoke(request)
+    expect(valid.status, valid.stderr + valid.stdout).toBe(0)
+    expect(valid.stderr).toBe('')
+    expect(JSON.parse(valid.stdout)).toEqual({
+      status: 'valid', phase: 'validation', code: 'QUERY_VALID', name: 'agent_query', runtimeAuthorization: 'not_checked',
+    })
+    expect(invoke(request).stdout).toBe(valid.stdout)
+
+    for (const sort of [
+      'title:nulls-first', 'title:nulls-last', '-title:nulls-first', '-title:nulls-last',
+    ]) {
+      const checkedSort = invoke(JSON.stringify({ model: 'articles', sort }))
+      expect(checkedSort.status, checkedSort.stderr + checkedSort.stdout).toBe(0)
+      expect(JSON.parse(checkedSort.stdout)).toMatchObject({ status: 'valid', code: 'QUERY_VALID' })
+    }
+    for (const sort of ['title:nulls-middle', 'title:nulls-first:nulls-last']) {
+      const rejectedSort = invoke(JSON.stringify({ model: 'articles', sort }))
+      expect(rejectedSort.status).toBe(1)
+      expect(JSON.parse(rejectedSort.stdout)).toMatchObject({ status: 'invalid', code: 'INVALID_SORT' })
+    }
+
+    for (const args of [
+      ['query:check', '--json', 'extra'],
+      ['query:check', '--json', '--extra'],
+      ['query:check', '--json', '--json'],
+    ]) {
+      const invalidArgs = invoke(request, args)
+      expect(invalidArgs.status).toBe(1)
+      expect(JSON.parse(invalidArgs.stdout)).toMatchObject({ diagnostic: { code: 'COMMAND_FAILED' } })
+      expect(Buffer.byteLength(invalidArgs.stdout)).toBeLessThan(2048)
+    }
+
+    const invalidField = invoke(JSON.stringify({ model: 'articles', select: { privateNote: true } }))
+    expect(invalidField.status).toBe(1)
+    expect(JSON.parse(invalidField.stdout)).toMatchObject({ status: 'invalid', code: 'INVALID_SELECTION', path: 'select.privateNote' })
+
+    const invalidOperator = invoke(JSON.stringify({ model: 'articles', where: { title: { regex: 'private-input-sentinel' } } }))
+    expect(invalidOperator.status).toBe(1)
+    expect(JSON.parse(invalidOperator.stdout)).toMatchObject({ status: 'invalid', code: 'INVALID_FILTER', path: 'where.title.regex' })
+    expect(invalidOperator.stdout).not.toContain('private-input-sentinel')
+
+    const invalidPagination = invoke(JSON.stringify({ model: 'articles', pagination: { page: 0 } }))
+    expect(invalidPagination.status).toBe(1)
+    expect(JSON.parse(invalidPagination.stdout)).toMatchObject({ status: 'invalid', code: 'INVALID_PAGINATION', path: 'pagination' })
+
+    const unsupported = invoke(JSON.stringify({ operation: 'search', model: 'articles', search: 'private-input-sentinel' }))
+    expect(unsupported.status).toBe(1)
+    expect(JSON.parse(unsupported.stdout)).toMatchObject({ status: 'unsupported', code: 'UNSUPPORTED_QUERY_KIND', path: 'operation' })
+    expect(unsupported.stdout).not.toContain('private-input-sentinel')
+
+    const invalidJson = invoke('{')
+    expect(invalidJson.status).toBe(2)
+    expect(JSON.parse(invalidJson.stdout)).toMatchObject({ status: 'invalid', phase: 'input', code: 'INVALID_QUERY_JSON', path: 'input' })
+
+    const tooLarge = invoke(JSON.stringify({ model: 'articles', padding: 'x'.repeat(65 * 1024) }))
+    expect(tooLarge.status).toBe(2)
+    expect(JSON.parse(tooLarge.stdout)).toMatchObject({ status: 'invalid', phase: 'input', code: 'QUERY_INPUT_TOO_LARGE' })
+    expect(Buffer.byteLength(tooLarge.stdout)).toBeLessThan(2048)
+
+    const missing = invoke(request, ['query:check', '--json'], missingCwd)
+    expect(missing.status).toBe(2)
+    expect(JSON.parse(missing.stdout)).toMatchObject({ status: 'unavailable', phase: 'prerequisite', code: 'APPLICATION_CONFIG_MISSING' })
+    expect(missing.stdout).not.toBe(invalidJson.stdout)
+  } finally {
+    rmSync(cwd, { force: true, recursive: true })
+    rmSync(missingCwd, { force: true, recursive: true })
+  }
+}, 60000)
+
+test('query:check cancels an oversized input stream without waiting for more data', async () => {
+  let reads = 0
+  let cancellations = 0
+  const stream: AsyncIterable<Uint8Array> = {
+    [Symbol.asyncIterator]() {
+      return {
+        next: async () => {
+          reads++
+          if (reads === 1) return { done: false, value: new Uint8Array(64 * 1024 + 1) }
+          return new Promise<IteratorResult<Uint8Array>>(() => {})
+        },
+        return: async () => {
+          cancellations++
+          return { done: true, value: undefined }
+        },
+      }
+    },
+  }
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  try {
+    const result = await Promise.race([
+      readQueryCheckInput(stream, false),
+      new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error('Input reader waited for pipe completion.')), 250) }),
+    ])
+    expect(result).toMatchObject({ report: { code: 'QUERY_INPUT_TOO_LARGE' }, exitCode: 2 })
+    expect(reads).toBe(1)
+    expect(cancellations).toBe(1)
+  } finally {
+    if (timeout) clearTimeout(timeout)
+  }
+}, 5000)
 
 test('app info returns focused module and operation evidence without claiming missing peers are registered', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'aonida-operation-info-'))

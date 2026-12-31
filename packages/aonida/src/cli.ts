@@ -70,6 +70,9 @@ async function isFile(path: string): Promise<boolean> {
 }
 
 async function run(): Promise<number> {
+  if (command === 'query:check' && (argv.length !== 2 || argv[1] !== '--json')) {
+    throw commandFailure('Use query:check --json with one JSON request on piped stdin.')
+  }
   if (!command || command === '--help' || command === '-h' || command === 'help' ||
     (!jsonOutput && commandNames.includes(command) && (argument === '--help' || argument === '-h') && !extra.length)) {
     console.log(`aonida.\n\nUsage: aonida <command>\n\n${commands.join('\n')}\n\nUse aonida management --help for Management API and MCP commands.`)
@@ -252,6 +255,11 @@ async function run(): Promise<number> {
   const useBuild = command === 'start' || localPreview
   const filename = useBuild ? resolve(built, 'app.config.js') : source
   if (!await isFile(filename)) {
+    if (command === 'query:check') {
+      present({ status: 'unavailable', phase: 'prerequisite', code: 'APPLICATION_CONFIG_MISSING',
+        remediation: 'Run query:check from the project root containing app.config.ts.' }, 'Content query check')
+      return 2
+    }
     throw new ConfigurationError(useBuild ? 'Run aonida build before starting the application.' : 'Run this command from the project directory containing app.config.ts.')
   }
   const generating = command === 'build' || watchWorker
@@ -282,6 +290,17 @@ async function run(): Promise<number> {
   // method was known. Re-link captured references before starting any services.
   if (watchWorker && changed && imports.length && !restore) return reloadFacades
   const activeModules = (config.modules ?? []).filter(module => module.enabled !== false)
+  if (command === 'query:check') {
+    const { readQueryCheckInput, checkContentQuery } = await import('./cli/query-check.js')
+    const input = await readQueryCheckInput(process.stdin, Boolean(process.stdin.isTTY))
+    if ('report' in input) {
+      present(input.report, 'Content query check')
+      return input.exitCode
+    }
+    const result = checkContentQuery(compileAppSchema(config), input.input)
+    present(result.report, 'Content query check')
+    return result.exitCode
+  }
   const discoveryCommand = ['config:validate', 'app:info', 'types:generate', 'build'].includes(command) || watchWorker
   const features = discoveryCommand ? await discoverFeatures({ root, source, config }) : undefined
   const contentTypes = () => generateContentTypes(compileAppSchema(config), { cursorAvailable: Boolean(config.contentAPI?.cursorSecret) })
@@ -1072,13 +1091,26 @@ async function isolatedInspection() {
   const directory = await mkdtemp(join(tmpdir(), 'aonida-inspect-'))
   const file = join(directory, 'result.json')
   try {
+    let queryInput: Buffer | undefined
+    if (command === 'query:check') {
+      const { readQueryCheckInput } = await import('./cli/query-check.js')
+      const read = await readQueryCheckInput(process.stdin, Boolean(process.stdin.isTTY))
+      if ('report' in read) {
+        present(read.report, 'Content query check')
+        return read.exitCode
+      }
+      queryInput = read.input
+    }
     const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...argv, ...(jsonOutput ? [] : ['--json'])], {
-      env: { ...process.env, AONIDA_CLI_RESULT: file }, stdio: 'ignore', timeout: 45_000, killSignal: 'SIGKILL',
+      env: { ...process.env, AONIDA_CLI_RESULT: file },
+      ...(queryInput === undefined ? { stdio: 'ignore' as const } : { input: queryInput, stdio: ['pipe', 'ignore', 'ignore'] as const }),
+      timeout: 45_000, killSignal: 'SIGKILL',
     })
-    if (child.status !== 0 && child.status !== 1 && !(child.status === 2 && ['app:info', 'migration:review'].includes(command ?? '')))
+    if (child.status !== 0 && child.status !== 1 && !(child.status === 2 && ['app:info', 'migration:review', 'query:check'].includes(command ?? '')))
       throw commandFailure('Inspection failed.')
     const result = JSON.parse(readFileSync(file, 'utf8'))
     if (jsonOutput) console.log(JSON.stringify(result))
+    else if (command === 'query:check') present(result, 'Content query check')
     else if (command === 'doctor') {
       if (!result.checks) {
         p.log.message(`Phase: ${result.phase}`)
@@ -1096,7 +1128,8 @@ try {
   const modelInspection = command === 'models:inspect' || command === 'models' || command === 'models:audit'
   const help = argument === '--help' || argument === '-h'
   const isolated = (modelInspection || command === 'doctor') && (jsonOutput || !help) ||
-    jsonOutput && ['config:validate', 'app:info', 'app:contract', 'migration:status', 'migration:adopt', 'migration:review'].includes(command ?? '')
+    jsonOutput && ['config:validate', 'app:info', 'app:contract', 'migration:status', 'migration:adopt', 'migration:review'].includes(command ?? '') ||
+    jsonOutput && command === 'query:check' && argv.length === 2 && argv[1] === '--json'
   const exitCode = isolated && !resultFile ? await isolatedInspection() : await run()
   // Bun's watch loop remains active after the application has closed its resources.
   if (watchWorker) process.exit(exitCode)
