@@ -59,6 +59,24 @@ export function operationSchema<T, O>(operation: Mutation<T, O>): DashboardModel
   }
 }
 
+export function resolveOperationBindings<T extends FieldValues>(
+  model: DashboardModel,
+  values: { readonly [K in keyof T]?: T[K] | undefined } | undefined,
+  unsupportedRequired: NonNullable<Mutation<T, unknown>['unsupportedRequired']> | undefined,
+) {
+  const bindings = Object.fromEntries(Object.entries(values ?? {}).filter(([, value]) => value !== undefined)) as Partial<T>
+  return {
+    bindings,
+    fields: model.fields.filter(field => !Object.hasOwn(bindings, field.name)),
+    unsupportedRequired: unsupportedRequired?.filter(input =>
+      ownValue(bindings, input.segments ?? input.path.split('.')) === undefined),
+  }
+}
+
+export function mergeOperationInput<T extends FieldValues>(values: T, bindings: Partial<T>): T {
+  return { ...values, ...bindings } as T
+}
+
 export function hasOperationField(fields: DashboardModel['fields'], path: string): boolean {
   const [name, ...rest] = path.split('.')
   const field = fields.find(candidate => candidate.name === name)
@@ -122,10 +140,9 @@ function OperationForm<T extends FieldValues, O>(props: OperationProps<T, O>) {
   const client = useDashboardClient()
   const mutation = useMutation(operation.mutationOptions(client, useQueryClient()))
   const model = operationSchema(operation)
-  const bindings = Object.fromEntries(Object.entries(props.bindings ?? {}).filter(([, value]) => value !== undefined)) as Partial<T>
-  const editableModel = { ...model, fields: model.fields.filter(field => !Object.hasOwn(bindings, field.name)) }
-  const unsupportedRequired = operation.unsupportedRequired?.filter(input =>
-    ownValue(bindings, input.segments ?? input.path.split('.')) === undefined)
+  const resolved = resolveOperationBindings(model, props.bindings, operation.unsupportedRequired)
+  const { bindings, unsupportedRequired } = resolved
+  const editableModel = { ...model, fields: resolved.fields }
   const store = useStore<T>(props.defaultValues ? { defaultValues: props.defaultValues } : {})
   const submitting = useRef(false)
   const submit = store.handleSubmit(async values => {
@@ -133,7 +150,7 @@ function OperationForm<T extends FieldValues, O>(props: OperationProps<T, O>) {
     submitting.current = true
     try {
       omitEmptyGroups(editableModel.fields, values, store.formState.defaultValues)
-      const input = { ...values, ...bindings } as T
+      const input = mergeOperationInput(values, bindings)
       await mutation.mutateAsync(input)
       store.reset(values)
     } catch (error) {

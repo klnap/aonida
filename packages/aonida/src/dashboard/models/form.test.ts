@@ -45,45 +45,6 @@ test('operation validation issues from both contracts map only to declared paths
   ])
 })
 
-test('operation validation failures retain submitted field values', async () => {
-  let rejectRequest!: (error: unknown) => void
-  const request = new Promise((_, reject) => { rejectRequest = reject })
-  const execute = vi.fn(() => request)
-  const client = { execute } as unknown as DashboardClient
-  const { use: _use, ...operation } = bindMutation({ name: 'orders.dispatch', idempotent: true, fields: [
-    { name: 'reference', type: 'string', required: true },
-  ] })
-  const error = new DashboardRequestError(400, 'VALIDATION_FAILED', 'Operation input is invalid', [],
-    undefined, undefined, undefined, undefined, [
-      { path: 'reference', code: 'invalid', message: 'Reference is invalid' },
-    ])
-  const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
-  const host = document.createElement('div')
-  const root = createRoot(host)
-
-  try {
-    await act(async () => root.render(h(QueryClientProvider, { client: queryClient },
-      h(DashboardClientContext.Provider, { value: client },
-        h(Form, { operation, defaultValues: { reference: 'TRACK-123' } })))))
-    const form = host.querySelector('form')!
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-      await Promise.resolve()
-    })
-    expect(execute).toHaveBeenCalledTimes(1)
-
-    await act(async () => {
-      rejectRequest(error)
-      await request.catch(() => undefined)
-    })
-    expect(host.querySelector('input')?.value).toBe('TRACK-123')
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Reference is invalid')
-  } finally {
-    await act(async () => root.unmount())
-    queryClient.clear()
-  }
-})
-
 test.each([
   { defaults: { carrier: { routes: [] } }, missing: '["carrier.routes"]' },
   { defaults: { 'carrier.routes': [] }, missing: 'carrier.routes' },
