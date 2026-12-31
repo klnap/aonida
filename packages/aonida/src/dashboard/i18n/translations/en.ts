@@ -2535,6 +2535,7 @@ export const en = {
     published: 'Published',
     historical: 'Historical',
     pinnedRevisions: 'In my active releases',
+    currentPosition: 'Current position {{position}}',
     savedCrop: '({{x}}, {{y}}) · {{width}} × {{height}}',
     readOnlyRevision: 'Read-only version {{version}} · {{date}} · {{path}}',
     posters: 'Posters',

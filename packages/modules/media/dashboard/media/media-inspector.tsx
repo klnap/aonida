@@ -177,7 +177,7 @@ const MediaGraph = lazy(() => import('../../../content/dashboard/dependency-grap
 
 // Resolve only the saved occurrence. Never substitute a live record or the
 // current occupant of an array position for historical content.
-function savedOccurrence(snapshot: Readonly<Record<string, unknown>>, path: string, asset: MediaCatalogEntry) {
+function savedOccurrence(snapshot: Readonly<Record<string, unknown>>, path: string, asset: MediaCatalogEntry, positions?: number[]) {
   function object(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
   }
@@ -193,15 +193,23 @@ function savedOccurrence(snapshot: Readonly<Record<string, unknown>>, path: stri
       if (!Array.isArray(value)) return
       const rows = value.filter(item => object(item) && item.id === match[2])
       if (rows.length !== 1) return
+      positions?.push(value.indexOf(rows[0]) + 1)
       value = rows[0]
     } else {
       const nodes = [value]
       const matches: unknown[] = []
+      let position = 0
       while (nodes.length) {
         const node = nodes.pop()
         if (!object(node)) continue
-        if (object(node.attrs) && node.attrs.id === match[3]) matches.push(node.attrs.usage)
-        if (Array.isArray(node.content)) for (const child of node.content) nodes.push(child)
+        if (object(node.attrs) && node.attrs.usage) {
+          position++
+          if (node.attrs.id === match[3]) {
+            positions?.push(position)
+            matches.push(node.attrs.usage)
+          }
+        }
+        if (Array.isArray(node.content)) for (let index = node.content.length - 1; index >= 0; index--) nodes.push(node.content[index])
       }
       if (matches.length !== 1) return
       value = matches[0]
@@ -211,6 +219,28 @@ function savedOccurrence(snapshot: Readonly<Record<string, unknown>>, path: stri
   if (value === asset.id || Array.isArray(value) && value.includes(asset.id)) return { model:asset.model, assetId:asset.id }
   const usage = asUsage(value)
   return usage?.model === asset.model && usage.assetId === asset.id ? usage : undefined
+}
+
+function CurrentPosition({ client, asset, model, documentId, locale, stage, path, singleton, scope }: {
+  client: DashboardClient; asset: MediaCatalogEntry; model: string; documentId: string; path: string
+  locale: string | undefined; stage: 'draft' | 'published'; singleton: boolean; scope: string | undefined
+}) {
+  const { t } = useTranslation('dashboard')
+  // Only visible, nested occurrences need a position. Share the authorized read
+  // across all occurrences of the same document, locale and stage on this page.
+  const result = useQuery({
+    queryKey: [...mediaUsageKey, 'position', scope, model, documentId, locale, stage],
+    queryFn: ({ signal }) => singleton ? client.getSingleton(model, locale, signal, stage)
+      : client.getDocument(model, documentId, locale, signal, stage),
+    retry: false, gcTime: 0,
+    select: ({ document }) => {
+      if (!document || document.id !== documentId || document.locale && document.locale !== locale) return null
+      const positions: number[] = []
+      return savedOccurrence(document, path, asset, positions) && positions.length ? positions.join(' → ') : null
+    },
+  })
+  if (result.isPending) return null
+  return <small>{!result.isError && result.data ? t('media.currentPosition', { position:result.data }) : t('media.usageUnavailable')}</small>
 }
 
 function RevisionOccurrence({ client, model, documentId, revisionId, path, locale, asset }: {
@@ -329,6 +359,9 @@ export function MediaReferences({ client, asset, bootstrap, suspended = false }:
             <Link aria-label={linkLabel} to={dashboardRoutes.document} params={{ model: ref.model, id: ref.id }} search={search} {...(hash ? { hash } : {})}>{label}</Link> : <strong className="font-normal">{label}</strong>}</div>
           <small>{context}</small>
           <code>{ref.path}</code>
+          {model && ref.scope !== 'revision' && (ref.path.includes('[') || ref.path.includes('{')) &&
+            <CurrentPosition client={client} asset={asset} model={ref.model} documentId={ref.id} locale={locale}
+              stage={search.stage} path={ref.path} singleton={Boolean(model.singleton)} scope={bootstrap.workspaceIdentity} />}
           {ref.pinned && <small>{t('media.pinnedRevisions')}</small>}
           {ref.scope === 'revision' && (model?.lifecycle?.revisions && model.access?.revisions !== false
             ? <RevisionOccurrence asset={asset} client={client} model={ref.model} documentId={ref.id} revisionId={ref.recordId}
