@@ -155,13 +155,13 @@ export function DropHandle({ source }: { source: DropSource }) {
   const ref = useRef<HTMLButtonElement>(null)
   const latest = useRef(source)
   useLayoutEffect(() => { latest.current = source })
-  const key = JSON.stringify([selectionKey(source.items), source.intents, source.label])
+  const key = JSON.stringify([selectionKey(source.items), source.intents, source.label, source.revision])
   useLayoutEffect(() => {
     const handle = ref.current
     return () => { if (handle) surface.cancel(handle) }
   }, [key])
   const picked = Boolean(surface.active && surface.active.handle === ref.current)
-  return <button type="button" ref={ref} aria-pressed={picked} aria-busy={picked && surface.active?.pending}
+  return <button type="button" ref={ref} data-drop-handle aria-pressed={picked} aria-busy={picked && surface.active?.pending}
     className="touch-none cursor-grab select-none focus-visible:outline-2"
     disabled={!source.items.length || !source.intents.length}
     onPointerDown={event => {
