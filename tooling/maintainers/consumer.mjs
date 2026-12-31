@@ -1,6 +1,7 @@
 import { installedFacades } from './installed-facades.mjs'
 import { installedTypesCheck } from './installed-types-check.mjs'
 import { installedProjection } from './installed-projection.mjs'
+import { installedStarterContract } from './installed-starter-contract.mjs'
 import { installedExports } from './installed-exports.mjs'
 import { packLoans } from './packed-loans.mjs'
 // Disposable read-only registry. Only the candidate archives are served locally.
@@ -205,6 +206,9 @@ try {
     await installedTypesCheck(cli, {
       ...options, cwd: starter, env: { ...env, DATABASE_URL: 'postgres://localhost:1/offline' },
     })
+    await installedStarterContract(cli, {
+      ...options, cwd: starter, env: { ...env, DATABASE_URL: 'postgres://localhost:1/offline' },
+    })
     const nodeCli = join(cwd, 'node_modules/aonida', packages.get('aonida').manifest.bin.aonida)
     await assert.rejects(
       run('node', [nodeCli, 'config:validate', '--json'], { ...options, cwd: starter }),
@@ -223,6 +227,39 @@ try {
     const version = packages.get('aonida').manifest.version
     const catalogueFiles = []
     if (manager === 'bun') {
+      const commandIndex = JSON.parse((await run(cli, ['commands', '--json'], options)).stdout)
+      const commandHelp = (await run(cli, ['--help'], options)).stdout.split('\n\n')[2]
+      assert.equal(commandIndex.version, version)
+      assert.match(commandIndex.commandContract, /^[a-f0-9]{64}$/)
+      assert.deepEqual(
+        new Set(commandIndex.commands.flatMap(({ name, aliases }) => [name, ...aliases]).filter(name => !name.includes(' '))),
+        new Set(commandHelp.split('\n').map(line => line.split(' ')[0])),
+      )
+      const sentinel = join(cwd, 'app.config.ts')
+      const unreachableConfig = 'throw new Error("Offline command discovery loaded the app")\n'
+      await writeFile(sentinel, unreachableConfig, { flag: 'wx' })
+      try {
+        const inspect = args => run(cli, ['commands', ...args, '--json'], options)
+        assert.deepEqual(JSON.parse((await inspect([])).stdout), commandIndex)
+        const modelCommand = JSON.parse((await inspect(['describe', 'models:list'])).stdout)
+        assert.equal(modelCommand.commandContract, commandIndex.commandContract)
+        assert.equal(modelCommand.commands[0].name, 'models')
+        const { stdout } = await inspect(['check', 'types:generate', 'command-check-only.ts', '--check'])
+        const check = JSON.parse(stdout)
+        assert.equal(check.commandContract, commandIndex.commandContract)
+        assert.deepEqual(check.effects.localWrites, [])
+        assert.deepEqual(check.effects.temporaryLocalWrites, [])
+        assert.equal(check.executed, false)
+        await assert.rejects(inspect(['check', 'agents:update', '--check', '--check']), error => {
+          assert.equal(error.code, 2)
+          assert.equal(JSON.parse(error.stdout).valid, false)
+          return true
+        })
+        await assert.rejects(access(join(cwd, 'command-check-only.ts')), { code: 'ENOENT' })
+        assert.equal(await readFile(sentinel, 'utf8'), unreachableConfig)
+      } finally {
+        await rm(sentinel)
+      }
       const catalogue = JSON.parse((await run(cli, ['capabilities', '--json'], options)).stdout)
       assert.equal(catalogue.packageVersion, version)
       assert.equal(catalogue.status, 'ok')
@@ -329,16 +366,31 @@ try {
         await access(destination)
       }
     }
-    await writeFile(instructions, 'Owner notes\n' + original.replace('Version-matched', 'Old'))
+    const owned = 'Owner notes\r\n' + original + 'Local footer\r\n'
+    const stale = owned.replace('Version-matched', 'Old')
+    await writeFile(instructions, stale)
     await assert.rejects(check(), { code: 1 })
+    assert.equal(await readFile(instructions, 'utf8'), stale)
+    const update = () => run(cli, ['agents:update'], { ...options, cwd: starter })
     for (let i = 0; i < 2; i++) {
-      await run(join(cwd, 'node_modules/.bin/aonida'), ['agents:update'], {
-        ...options,
-        cwd: starter,
-      })
-      assert.equal(await readFile(instructions, 'utf8'), 'Owner notes\n' + original)
+      await update()
+      assert.equal(await readFile(instructions, 'utf8'), owned)
     }
     await check()
+    if (manager === 'bun') {
+      const duplicate = owned + 'synthetic-guidance-sentinel\n' + original
+      await writeFile(instructions, duplicate)
+      for (const command of [check, update]) {
+        await assert.rejects(command(), error => {
+          assert.equal(error.code, 1)
+          assert.match(error.stdout + error.stderr, /repair the BEGIN and END markers/)
+          assert.doesNotMatch(error.stdout + error.stderr, /synthetic-guidance-sentinel/)
+          return true
+        })
+        assert.equal(await readFile(instructions, 'utf8'), duplicate)
+      }
+      await writeFile(instructions, owned)
+    }
     const help = await run(join(cwd, 'node_modules/.bin/aonida'), ['--help'], options)
     assert.match(help.stdout, /agents:update/)
     await run(

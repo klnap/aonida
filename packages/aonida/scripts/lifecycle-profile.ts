@@ -96,7 +96,7 @@ for (const configuration of configurations) {
       const after = await stats()
       const wal = await sql`SELECT pg_wal_lsn_diff(${after.lsn}::pg_lsn,${before.lsn}::pg_lsn) bytes`
       if (drafts) assert.equal((await update('Changed ' + (edits - 1))).version, version)
-      if (pinned) assert.equal((await app.api.findRevision({ ...key, revisionId: pinned }))?.snapshot.title, 'Control')
+      if (pinned) assert.equal((await app.api.findRevision({ ...key, revisionId: pinned }))?.snapshot?.title, 'Control')
       const rows = revisions ? await sql`SELECT status,count(*) n FROM lifecycle_posts_revisions
         WHERE document_id=${key.id} GROUP BY status` : []
       const reads: number[] = []

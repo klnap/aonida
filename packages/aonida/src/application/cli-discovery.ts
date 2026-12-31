@@ -1,5 +1,6 @@
 import type { CompiledField } from '../models/schema.js'
 import type { Module } from '../models/types.js'
+import { declarationName } from './declaration-name.js'
 import { taskIntent } from './task-route.js'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -68,6 +69,7 @@ type CommandEffects = {
   applicationConfig: 'none' | 'loads' | 'unknown'
   localReads: readonly string[]
   localWrites: readonly string[]
+  temporaryLocalWrites: readonly string[]
   database: 'none' | 'reads' | 'writes' | 'reads-writes' | 'unknown'
   externalCalls: 'none' | 'provider' | 'database' | 'server' | 'unknown'
   backgroundWork: boolean | 'unknown'
@@ -79,6 +81,7 @@ const effects = (value: Partial<CommandEffects>): CommandEffects => ({
   applicationConfig: value.applicationConfig ?? 'unknown',
   localReads: value.localReads ?? [],
   localWrites: value.localWrites ?? [],
+  temporaryLocalWrites: value.temporaryLocalWrites ?? (value.applicationConfig === 'loads' ? ['facade bindings when required by app.config.ts'] : []),
   database: value.database ?? 'unknown',
   externalCalls: value.externalCalls ?? 'unknown',
   backgroundWork: value.backgroundWork ?? 'unknown',
@@ -111,9 +114,16 @@ const commandDetails: Record<string, {
   },
   'app:info': {
     arguments: ['--only', '--module', '--operation'].map(name => ({ name, type: 'string', required: false })),
-    mutuallyExclusive: [['--only', '--module'], ['--only', '--operation']], input: 'none', outputFormat: 'framework.application-info.v1',
+    mutuallyExclusive: [['--only', '--module'], ['--only', '--operation']], input: 'arguments', outputFormat: 'framework.application-info.v1',
     exits: [{ code: 0, meaning: 'application report produced' }, { code: 2, meaning: 'unknown or ambiguous selection' }, { code: 1, meaning: 'configuration diagnostic' }],
     prerequisites: ['app.config.ts'], documentation: 'docs/aonida/cli-and-diagnostics.md',
+    effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts', 'registered module sources'], database: 'none', externalCalls: 'none', classification: 'read-only' }),
+  },
+  'query:check': {
+    arguments: [{ name: 'json', type: 'boolean', required: true, value: '--json' }],
+    mutuallyExclusive: [], input: 'arguments-and-stdin', outputFormat: 'Content query check JSON',
+    exits: [{ code: 0, meaning: 'query validated' }, { code: 1, meaning: 'query rejected' }, { code: 2, meaning: 'invalid input or configuration unavailable' }],
+    prerequisites: ['app.config.ts', 'bounded JSON request on stdin'], documentation: 'docs/aonida/agent-experience.md',
     effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts', 'registered module sources'], database: 'none', externalCalls: 'none', classification: 'read-only' }),
   },
   'app:contract': {
@@ -121,7 +131,7 @@ const commandDetails: Record<string, {
     mutuallyExclusive: [], input: 'arguments', outputFormat: 'aonida.public-contract v2',
     exits: [{ code: 0, meaning: 'baseline produced or no breaking changes found' }, { code: 1, meaning: 'breaking change or public contract diagnostic' }],
     prerequisites: ['app.config.ts', 'public Content model'], documentation: 'docs/aonida/agent-experience.md',
-    effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts', 'optional baseline file'], database: 'none', externalCalls: 'none', classification: 'read-only' }),
+    effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts', 'optional baseline file'], temporaryLocalWrites: [], database: 'none', externalCalls: 'none', classification: 'read-only' }),
   },
   'agents:update': {
     arguments: [{ name: 'check', type: 'boolean', required: false, value: '--check' }],
@@ -139,11 +149,18 @@ const commandDetails: Record<string, {
     effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts', 'registered module sources', 'destination file when --check'], localWrites: ['destination file only in generate mode'], database: 'none', externalCalls: 'none', classification: 'mixed' }),
   },
   'model:create': {
-    arguments: [{ name: 'name', type: 'string', required: true }, { name: 'move', type: 'string', required: false, value: '--move path' }, { name: 'apply', type: 'string', required: false, value: '--apply revision' }],
+    arguments: [{ name: 'name', type: 'string', required: true }, { name: 'apply', type: 'string', required: false, value: '--apply revision' }],
     mutuallyExclusive: [], input: 'arguments', outputFormat: 'framework.declaration-plan.v1',
     exits: [{ code: 0, meaning: 'preview or apply accepted' }, { code: 1, meaning: 'conflict, manual review or generation failure' }],
     prerequisites: ['app.config.ts'], documentation: 'docs/aonida/cli-and-diagnostics.md',
-    effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts'], localWrites: ['model source file', 'app.config.ts with --apply'], database: 'none', externalCalls: 'none', classification: 'mixed' }),
+    effects: effects({ applicationConfig: 'none', localReads: ['app.config.ts'], localWrites: ['model source file', 'app.config.ts with --apply'], database: 'none', externalCalls: 'none', classification: 'mixed' }),
+  },
+  'module:create': {
+    arguments: [{ name: 'name', type: 'string', required: true }, { name: 'move', type: 'string', required: false, value: '--move model' }, { name: 'apply', type: 'string', required: false, value: '--apply revision' }],
+    mutuallyExclusive: [], input: 'arguments', outputFormat: 'framework.declaration-plan.v1',
+    exits: [{ code: 0, meaning: 'preview or apply accepted' }, { code: 1, meaning: 'conflict, manual review or generation failure' }],
+    prerequisites: ['app.config.ts'], documentation: 'docs/aonida/cli-and-diagnostics.md',
+    effects: effects({ applicationConfig: 'none', localReads: ['app.config.ts', 'existing model source when --move is supplied'], localWrites: ['module source file', 'app.config.ts with --apply'], database: 'none', externalCalls: 'none', classification: 'mixed' }),
   },
   'migration:review': {
     arguments: [{ name: 'baseline', type: 'string', required: false }, { name: 'database', type: 'boolean', required: false, value: '--database' }],
@@ -218,17 +235,12 @@ export function validateFrameworkArguments(name: string, argv: readonly string[]
     case 'types:generate':
       if (first?.startsWith('-') || argv.length > 2 || (argv.length === 2 && second !== '--check')) invalid()
       break
-    case 'model:create': {
-      const flags = argv.slice(1)
-      if (flags[0] === '--apply' && flags[1] && !flags[1].startsWith('-')) flags.splice(0, 2)
-      if (!first || first.startsWith('-') || flags.length) invalid()
-      break
-    }
+    case 'model:create':
     case 'module:create': {
       const flags = argv.slice(1)
-      if (flags[0] === '--move' && flags[1] && !flags[1].startsWith('-')) flags.splice(0, 2)
-      if (flags[0] === '--apply' && flags[1] && !flags[1].startsWith('-')) flags.splice(0, 2)
-      if (!first || first.startsWith('-') || flags.length) invalid()
+      if (canonical === 'module:create' && flags[0] === '--move' && declarationName.test(flags[1] ?? '')) flags.splice(0, 2)
+      if (flags[0] === '--apply' && /^[a-f0-9]{64}$/.test(flags[1] ?? '')) flags.splice(0, 2)
+      if (!declarationName.test(first ?? '') || flags.length) invalid()
       break
     }
     case 'migration:review':
@@ -247,11 +259,12 @@ export function validateFrameworkArguments(name: string, argv: readonly string[]
     variant.database = 'none'
     variant.externalCalls = 'none'
   }
+  if (canonical === 'types:generate' && second === '--check') variant.temporaryLocalWrites = []
   if (canonical === 'migration:adopt' && second) variant.database = 'reads'
   const writes = (canonical === 'migration:adopt' && !second) ||
     (canonical === 'agents:update' && !first) ||
     (canonical === 'types:generate' && first && !second) ||
-    (canonical === 'model:create' && argv.includes('--apply'))
+    ((canonical === 'model:create' || canonical === 'module:create') && argv.includes('--apply'))
   if (!writes) variant.localWrites = []
   if (variant.classification !== 'unclassified') variant.classification = writes ? 'write' : 'read-only'
   return { valid: true, issues, effects: variant }

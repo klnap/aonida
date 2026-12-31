@@ -5,6 +5,10 @@ description: Select verification levels and run focused checks for Aonida code, 
 
 # Verify a repository change
 
+Before starting or resuming an issue, follow [autonomous recovery](../../../docs/maintenance.md#autonomous-recovery). Verify the combined diff against current main, including adopted edits. Recheck evidence whenever the inputs change.
+
+Before any PR, including drafts, apply the [complete issue checks](../../../docs/maintenance.md#complete-issue-checks). Verify the full original scope through intended entry points and complete independent review and required local checks. Only heavy CI verification may remain pending.
+
 Before creating or moving tests, run `node tooling/maintainers/test-ownership.mjs --guide PATH...` with repository-relative targets. Check the owner, suite and prerequisites. For moves, follow the [discovery comparison](../../../docs/quality-gates.md#test-ownership-and-discovery) before claiming the tests still run.
 
 Follow [parallel development](../../../docs/maintenance.md#parallel-development) and [Nx verification](../../../docs/quality-gates.md#build-once-and-reuse-evidence). Run `bun run check:fast` by default. Optionally inspect its selection with `bun run check:fast --plan --json`; pass explicit repository-relative paths for a focused diagnostic. `check:fast` must remain offline and lightweight. Follow [integration management](../../../docs/maintenance.md#private-integration) through verification on main. Inspect selection for missing business or security guarantees. CI independently verifies the full integration and built packages.

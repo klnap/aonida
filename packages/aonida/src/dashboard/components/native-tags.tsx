@@ -102,6 +102,8 @@ function useChange(snapshot?: Tag) {
 function Feedback({ change }: { change: ReturnType<typeof useChange> }) {
   const { t } = useTranslation('dashboard')
   if (change.error instanceof StaleTag) return <p role="alert">{t('nativeTags.stale')}</p>
+  if (change.isSuccess && 'added' in change.data && change.data.added !== undefined && change.data.unchanged !== undefined)
+    return <p role="status">{t('nativeTags.assignmentSummary', { added:change.data.added, unchanged:change.data.unchanged })}</p>
   const code = change.error instanceof DashboardRequestError ? change.error.code : undefined
   return change.isError ? <p role="alert" className="text-ui-fg-error">{code === 'UNIQUE_CONFLICT' ? t('nativeTags.conflict') :
     code === 'INVALID_OPERATION' ? t('nativeTags.invalid') : code === 'RECORD_ACCESS_DENIED' ? t('nativeTags.denied') : t('nativeTags.error')}</p>
@@ -206,7 +208,7 @@ function Assignments({ model, documentIds, locale, requestIds }: Scope & { reque
   const run = (action:'assign'|'remove', selected = ids) => {
     const requestKey = JSON.stringify([model,locale ?? null,[...documentIds].sort(),[...selected].sort()])
     const requestId = action === 'assign' && selected.length === 1
-      ? requestIds.get(requestKey) ?? `${Date.now()}:${crypto.randomUUID()}`
+      ? requestIds.get(requestKey) ?? (query.data?.tracksAssignments ? `${Date.now()}:${crypto.randomUUID()}` : undefined)
       : undefined
     if (requestId) requestIds.set(requestKey, requestId)
     const command: TagCommand = {

@@ -67,6 +67,13 @@ test('migration status checks every owner and rejects pending work unless it is 
       { owner: 'module:catalog', state: 'up-to-date', applied: 1, pending: 0 },
     ],
   }
+  for (const applied of [undefined, null, -1, 0.5, '1', Number.MAX_SAFE_INTEGER + 1]) {
+    const owners = [healthy.owners[0], { ...healthy.owners[1], applied }]
+    expect(() => assertMigrationStatus({ ...healthy, owners })).toThrow('Invalid applied migration count')
+  }
+  const anonymous = { ...healthy.owners[1], owner: ' ' }
+  expect(() => assertMigrationStatus({ ...healthy, owners: [...healthy.owners, anonymous] }))
+    .toThrow('Missing migration owner')
   expect(() => assertMigrationStatus(pending)).toThrow()
   expect(assertMigrationStatus(pending, true)).toHaveLength(2)
   expect(() =>

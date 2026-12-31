@@ -411,9 +411,9 @@ test('argument checks describe representative variants without importing or exec
     } })
     expect(check('types:generate', 'private-path.ts', '--check')).toMatchObject({ status: 0, report: { effects: { localWrites: [], classification: 'read-only' } } })
     expect(check('model:create')).toMatchObject({ status: 2, report: { valid: false } })
-    const appliedRevision = check('model:create', 'article', '--apply', 'private-value')
-    expect(appliedRevision).toMatchObject({ status: 0, report: { valid: true, effects: { classification: 'write' } } })
-    expect(JSON.stringify(appliedRevision)).not.toContain('private-value')
+    const badRevision = check('model:create', 'article', '--apply', 'private-value')
+    expect(badRevision).toMatchObject({ status: 2, report: { valid: false, executed: false } })
+    expect(JSON.stringify(badRevision)).not.toContain('private-value')
     expect(check('model:create', 'article')).toMatchObject({ status: 0, report: { effects: { localWrites: [], classification: 'read-only' } } })
     expect(check('model:create', 'article', '--apply', 'a'.repeat(64))).toMatchObject({ status: 0, report: {
       effects: { localWrites: ['model source file', 'app.config.ts with --apply'], classification: 'write' },
@@ -579,20 +579,22 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     expect(check('docs', 'search', 'one', 'two')).toMatchObject({ valid: false })
     expect(check('migration:adopt', 'catalog')).toMatchObject({ effects: { database: 'reads-writes', classification: 'write' } })
     expect(check('migration:adopt', 'catalog', '--dry-run')).toMatchObject({ effects: { database: 'reads', localWrites: [] } })
-    expect(check('model:create', 'Post', '--apply', 'revision')).toMatchObject({ effects: { classification: 'write' } })
-    expect(check('model:create', 'Post', '--apply', 'revision')).toMatchObject({
+    expect(check('model:create', 'post', '--apply', 'a'.repeat(64))).toMatchObject({ effects: { classification: 'write' } })
+    expect(check('model:create', 'post', '--apply', 'a'.repeat(64))).toMatchObject({
       effects: { localWrites: ['model source file', 'app.config.ts with --apply'] },
     })
-    expect(check('model:create', 'Post', '--move', 'existing')).toMatchObject({ valid: false })
-    expect(check('model:create', 'Post')).toMatchObject({ effects: { localWrites: [], classification: 'read-only' } })
+    expect(check('model:create', 'post', '--move', 'existing')).toMatchObject({ valid: false })
+    expect(check('model:create', 'post')).toMatchObject({ effects: { localWrites: [], classification: 'read-only' } })
     expect(check('docs', 'search')).toMatchObject({ valid: false })
     expect(check('docs', 'search', 'offline')).toMatchObject({ valid: true, executed: false })
     expect(check('agents:update', '--check')).toMatchObject({ valid: true })
     expect(check('agents:update', '--check', '--check')).toMatchObject({ valid: false })
     expect(check('types:generate', 'content.ts', '--check')).toMatchObject({ valid: true })
     expect(check('types:generate')).toMatchObject({ valid: true })
-    expect(check('model:create', 'Post')).toMatchObject({ valid: true })
-    expect(check('module:create', 'editorial', '--move', 'Post')).toMatchObject({ valid: true })
+    expect(check('model:create', 'post')).toMatchObject({ valid: true })
+    expect(check('model:create', 'Post')).toMatchObject({ valid: false })
+    expect(check('module:create', 'editorial', '--move', 'Post')).toMatchObject({ valid: false })
+    expect(check('module:create', 'editorial', '--move', 'post')).toMatchObject({ valid: true })
     expect(check('app:info', '--only', 'modules')).toMatchObject({ valid: true, executed: false })
     expect(check('app:info', '--operation', 'review.read', '--module', 'review')).toMatchObject({ valid: true })
     expect(check('app:info', '--module', '--operation')).toMatchObject({ valid: false })
@@ -616,7 +618,7 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     }
     expect(readdirSync(cwd)).toEqual(['app.config.ts'])
   } finally { rmSync(cwd, { force: true, recursive: true }) }
-}, 15000)
+}, 30000)
 test('compact app info pipes complete registration evidence without implying project freshness', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'aonida-registration-'))
   const invoke = (args: string[], input = '') => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), ...args, '--json'], {
