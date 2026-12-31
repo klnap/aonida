@@ -1,6 +1,7 @@
 import { installedFacades } from './installed-facades.mjs'
 import { installedTypesCheck } from './installed-types-check.mjs'
 import { installedProjection } from './installed-projection.mjs'
+import { installedStarterContract } from './installed-starter-contract.mjs'
 import { installedExports } from './installed-exports.mjs'
 import { packLoans } from './packed-loans.mjs'
 // Disposable read-only registry. Only the candidate archives are served locally.
@@ -203,6 +204,9 @@ try {
     const original = await readFile(instructions, 'utf8')
     const cli = join(cwd, 'node_modules/.bin/aonida')
     await installedTypesCheck(cli, {
+      ...options, cwd: starter, env: { ...env, DATABASE_URL: 'postgres://localhost:1/offline' },
+    })
+    await installedStarterContract(cli, {
       ...options, cwd: starter, env: { ...env, DATABASE_URL: 'postgres://localhost:1/offline' },
     })
     const nodeCli = join(cwd, 'node_modules/aonida', packages.get('aonida').manifest.bin.aonida)
