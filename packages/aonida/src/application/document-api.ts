@@ -170,6 +170,9 @@ type NumericAggregateField<C, F> = F extends { readonly name: infer K extends st
       : Extract<Contributions<C, 'fields'>, { readonly type: T }> extends { readonly dataType: NumericAggregateType } ? K : never
   : never
 type NumericAggregatePath<C, M> = NumericAggregateField<C, Fields<M>>
+type AggregateDimension<C, M> = ScalarAggregatePath<C, M> | (Fields<M> extends infer F
+  ? F extends { readonly type: 'relationship'; readonly relationTo: string; readonly name: infer K extends string } ? K : never
+  : never)
 type ScalarAggregatePath<C, M> = Fields<M> extends infer F
   ? F extends { readonly name: infer K extends string }
     ? [Value<C, F>] extends [string | number | boolean] ? K : never
@@ -198,9 +201,9 @@ type AggregateScope<C, N> = Omit<AggregateInput, 'context' | 'model' | 'where' |
   readonly where?: Filter<C, ModelOf<C, NoInfer<N>>>
 }
 type ConfiguredAggregateInput<C, N> =
-  | (AggregateScope<C, N> & { readonly aggregate: 'count'; readonly field?: never; readonly dimension?: ScalarAggregatePath<C, ModelOf<C, NoInfer<N>>> })
-  | (AggregateScope<C, N> & { readonly aggregate: 'countDistinct'; readonly field: ScalarAggregatePath<C, ModelOf<C, NoInfer<N>>>; readonly dimension?: ScalarAggregatePath<C, ModelOf<C, NoInfer<N>>> })
-  | (AggregateScope<C, N> & { readonly aggregate: 'sum' | 'avg' | 'min' | 'max'; readonly field: NumericAggregatePath<C, ModelOf<C, NoInfer<N>>>; readonly dimension?: ScalarAggregatePath<C, ModelOf<C, NoInfer<N>>> })
+  | (AggregateScope<C, N> & { readonly aggregate: 'count'; readonly field?: never; readonly dimension?: AggregateDimension<C, ModelOf<C, NoInfer<N>>> })
+  | (AggregateScope<C, N> & { readonly aggregate: 'countDistinct'; readonly field: ScalarAggregatePath<C, ModelOf<C, NoInfer<N>>>; readonly dimension?: AggregateDimension<C, ModelOf<C, NoInfer<N>>> })
+  | (AggregateScope<C, N> & { readonly aggregate: 'sum' | 'avg' | 'min' | 'max'; readonly field: NumericAggregatePath<C, ModelOf<C, NoInfer<N>>>; readonly dimension?: AggregateDimension<C, ModelOf<C, NoInfer<N>>> })
 type AggregateOutput<I> = I extends { readonly dimension: string }
   ? Extract<AggregateResult, readonly unknown[]>
   : 'dimension' extends keyof I ? AggregateResult : Exclude<AggregateResult, readonly unknown[]>
