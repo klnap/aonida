@@ -254,6 +254,43 @@ Measures use all matching roots before pagination. They share the document list 
 - Use stored top-level scalar fields. For currency or physical quantities, use one fixed currency or unit per numeric field. Composite money, measurement, encrypted, sensitive and computed fields are unavailable.
 - A dimension returns up to 100 `{ key, value }` buckets sorted by key with null first. Exact numeric keys are strings. A larger result fails without returning a partial list.
 
+### Reference facets in a module query
+
+Keep the fixed list scope separate from validated, named selections. Validate each submitted option against the independently authorized option set before composing predicates. Alternatives inside one group use `or`; selected groups use `and`. For each facet count, keep the same fixed scope and every other selected group, omitting only that facet's selection. A fixed constraint on the same field remains part of every count.
+
+```ts
+const fixed = { type: { eq: 'ring' } }
+const materialOptionScope = { and: [
+  { group: { eq: input.group } }, { enabled: { eq: true } },
+] }
+// Reject incomplete option reads so a missing bucket cannot imply zero.
+const allowed = await ctx.documents.find({ model: 'material', where: materialOptionScope,
+  pagination: { mode: 'page', limit: 100, total: true } })
+if (allowed.pagination?.nav.has.next) throw new Error('Narrow the material option scope')
+if (input.materialIds.some(id => !allowed.results.some(option => option.id === id)))
+  throw new Error('Unknown or unauthorized material')
+
+const materialSelection = input.materialIds.length
+  ? { material: { id: { in: input.materialIds } } } : undefined
+const styleSelection = input.styles.length
+  ? { style: { in: input.styles } } : undefined
+const where = { and: [fixed, ...(materialSelection ? [materialSelection] : []),
+  ...(styleSelection ? [styleSelection] : [])] }
+const page = await ctx.documents.find({ model: 'exhibit', where, pagination: { limit: 20 } })
+const total = await ctx.documents.count({ model: 'exhibit', where })
+
+const materialCounts = await ctx.documents.aggregate({
+  model: 'exhibit', aggregate: 'count', dimension: 'material',
+  where: { and: [fixed, ...(styleSelection ? [styleSelection] : [])] },
+})
+const counts = new Map(materialCounts.map(({ key, value }) => [key, value]))
+const materials = allowed.results.map(({ id, code, name }) => ({
+  id, code, name, count: counts.get(id) ?? 0,
+}))
+```
+
+Use the authorized option query to validate material IDs within the requested group. Bound submitted selections before the query operation runs. Apply the same rule to scalar facets by querying their permitted values independently. Return zero only for those verified options, including selected visible options with zero matches. Never create a label or zero for an unknown, hidden, or suppressed option. Keep the operation authorized for the root model, dimension field, option model, and displayed fields. The aggregate and option query share the operation's read snapshot. Reference bucket keys are target IDs; resolve them through the bounded option read rather than exposing unrelated buckets. No per-option lookup is needed.
+
 ## Concurrent edits and recovery
 
 A write protects the whole source document while it reads, changes and indexes it. A competing edit can receive `REFERENCE_BUSY` even for another field or locale. A reference assignment also protects its target against deletion or unpublication. Independent edits may share a target. With Media enabled, ordinary non-upload updates and autosaves share the index lock. Asset lifecycle changes, deletion and index rebuilds still require exclusive access and can wait.
@@ -399,6 +436,23 @@ The batch limit passed to `jobs:worker` caps each transport wakeup and each reco
 The optional `createBullMQRunner` from `aonida/jobs/bullmq` wakes the same runner through Redis or a separately migrated BullMQ PostgreSQL backend. Pass `app.jobs`, coordinate queue names within an installation, isolate installations and close the runner before closing the App. Starting Redis alone does nothing. Keep workflow versions, permissions and handlers compatible until outstanding work settles.
 
 After a Redis reconnect the runner upserts its recurring wakeup under the original queue-scoped ID, even when Redis starts empty. Use the same polling interval across peers. Verify a due job by ID in PostgreSQL. If registration fails or keys disappear without a reconnect, check Redis permissions, persistence and eviction policy, then restart one runner on that queue. Never enqueue replacements for work already in PostgreSQL.
+
+### Archive and reactivate an asset
+
+Apply the reviewed `Native0003_media` migration. Use the Local API with a signed-in editor who has Media write permission and read and update access to the asset.
+
+```ts
+await media.setArchived({ model: 'asset', id: assetId, archived: true }, { actor })
+await media.setArchived({ model: 'asset', id: assetId, archived: false }, { actor })
+```
+
+Archiving removes the asset from the catalog and visual picker and rejects new attachments. Existing uses, unchanged fields and authorized direct reads keep working. Reactivation makes the same asset selectable again. Neither operation deletes bytes or changes the document history.
+
+Use `media.usage({ model: 'asset', id: assetId, page: 1, limit: 10 }, { actor })` for authorized occurrences. Counts apply before pagination. A poster can also count as a working, published or historical occurrence. The optional `pinned` count identifies historical occurrences selected by your active releases, counting each occurrence once. Other editors' release choices are private. A missing pin count, an incomplete index or zero visible rows cannot establish that removal is safe.
+
+Strong occurrences form the usage totals. A live legacy relationship declared weak retains its existing target ID and does not by itself block authorized Media removal. Operators should expect the old link to resolve to a missing asset after removal. The normal deletion checks still apply to the current asset, permissions, storage ownership, index coverage and every other protected use.
+
+New revision occurrences record the source version at capture. An older revision without version evidence leaves `sourceVersion` absent even after rebuilding the index. Use the saved version for historical byte reads. Never assume that the current bytes represent an earlier revision.
 
 ### Replace an asset source
 

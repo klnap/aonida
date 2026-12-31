@@ -62,7 +62,7 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
   const state = perspective.fallback || release.entries.some(entry => entry.locales.length) ? await db.localization?.read() : undefined
   for (const entry of release.entries) {
     const target = models.find(item => item.id === entry.model)
-    if (!target?.publishing || !['publish','unpublish'].includes(entry.operation)) unavailable()
+    if ('source' in entry || !target?.publishing || !['publish','unpublish'].includes(entry.operation)) unavailable()
     previewAccess(target, models, input.context)
     if (!auth.superAdmin && (!auth.permissions.includes('publication:' + entry.operation) ||
       !auth.permissions.includes('model.' + permissionSegment(target.id) + ':' + entry.operation) ||

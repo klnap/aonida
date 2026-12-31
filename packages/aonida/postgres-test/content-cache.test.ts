@@ -343,24 +343,33 @@ test('warm filtered and sorted lists match uncached reads across deletion and cu
       expect((await reader.diagnostics()).cache).toMatchObject({ hits: 4, fills: 4 })
       const cursor = { model, pagination: { mode: 'cursor' as const, limit: 1 } }
       // Each token uses a fresh IV. Compare the full page and follow both continuations.
-      const cached = await reader.content.query(cursor)
-      const direct = await writer.content.query(cursor)
-      const next = (page: typeof cached) => {
-        if (!page.pagination || page.pagination.mode !== 'cursor') throw Error('Expected cursor pagination')
-        const after = page.pagination.nav.cursors.next
-        if (!after) throw Error('Expected a continuation')
-        return after
+      const page = (value: Awaited<ReturnType<typeof reader.content.query>>) => {
+        if (!value || typeof value !== 'object' || !('pagination' in value) || !('results' in value) ||
+          !Array.isArray(value.results)) throw Error('Expected a page of results')
+        const { pagination } = value
+        if (!pagination || typeof pagination !== 'object' || !('mode' in pagination) || pagination.mode !== 'cursor' ||
+          !('nav' in pagination) || !pagination.nav || typeof pagination.nav !== 'object' ||
+          !('cursors' in pagination.nav)) throw Error('Expected cursor pagination')
+        return { ...value, results:value.results, pagination:{ ...pagination, nav:pagination.nav } }
       }
-      if (!direct.pagination || direct.pagination.mode !== 'cursor') throw Error('Expected cursor page')
+      const cached = page(await reader.content.query(cursor))
+      const direct = page(await writer.content.query(cursor))
+      const next = (result: typeof cached) => {
+        const { cursors } = result.pagination.nav
+        if (!cursors || typeof cursors !== 'object' || !('next' in cursors) ||
+          typeof cursors.next !== 'string' || !cursors.next) throw Error('Expected a continuation')
+        return cursors.next
+      }
       expect(cached).toEqual({ ...direct, pagination: {
         ...direct.pagination, nav: { ...direct.pagination.nav, cursors: { prev: null, next: next(cached) } },
       } })
       const follow = (after: string) => writer.content.query({ model, pagination: { ...cursor.pagination, after } })
-      const a = await follow(next(cached))
-      const b = await follow(next(direct))
+      const a = page(await follow(next(cached)))
+      const b = page(await follow(next(direct)))
       expect(a.results).toHaveLength(1)
       expect(a.results).toEqual(b.results)
       expect((await reader.diagnostics()).cache).toMatchObject({ bypasses: 1, fills: 4 })
+      if (first.version === undefined) throw Error('Expected versioned author')
       await writer.api.delete({ model, id: first.id, expectedVersion: first.version })
       for (const request of requests) {
         expect(await reader.content.query(request)).toEqual(await writer.content.query(request))
@@ -380,7 +389,7 @@ test('post-commit readers cannot join an earlier Content flight', async () => {
     const release = Promise.withResolvers<void>()
     try {
       const row = await app.api.create({ model: 'authors', data: { name: 'Before' } })
-      const request = { model: 'authors', select: { name: true } }
+      const request = { model: 'authors', select: { name: true } } as const
       const query = () => app.content.query(request)
       const db = app.database!.content!
       const read = db.read.bind(db)
@@ -460,7 +469,7 @@ test('one public snapshot batches compatible IDs without sharing results across 
     await provisionCache(url, schema)
     const app = await createAppServices({ models, database: postgres({ url }), providers: { cache: memoryCache() } })
     const model = 'authors'
-    const point = (id: string) => ({ model, operation: 'findById' as const, id, select: { name: true } })
+    const point = (id: string) => ({ model, operation: 'findById' as const, id, select: { name: true } } as const)
     try {
       const ids: string[] = []
       for (let i = 0; i < 12; i++) ids.push((await app.api.create({ model, data: { name: 'Author' + i } })).id)
@@ -472,7 +481,8 @@ test('one public snapshot batches compatible IDs without sharing results across 
       const original = Client.prototype.query
       const statements: string[] = []
       const spy = vi.spyOn(Client.prototype, 'query').mockImplementation(function (this: InstanceType<typeof Client>, ...args) {
-        statements.push(typeof args[0] === 'string' ? args[0] : args[0].text)
+        const statement: string | { text: string } = args[0]
+        statements.push(typeof statement === 'string' ? statement : Reflect.get(statement, 'text'))
         return Reflect.apply(original, this, args)
       })
       try {
@@ -518,14 +528,14 @@ test('ID batches separate locales, publication, nested selections and preview gr
       const record = (title: string) => app.api.create({ ...key, data: { title, privateNote: 'Hidden', author: author.id } })
       const a = await record('Visible'), b = await record('Working')
       await app.api.publish({ ...key, id: a.id, expectedVersion: 1 })
-      const point = (id: string, locale = 'en') => ({ model: key.model, locale, operation: 'findById' as const, id, select: { title: true, author: { name: true } } })
+      const point = (id: string, locale = 'en') => ({ model: key.model, locale, operation: 'findById' as const, id, select: { title: true, author: { name: true } } } as const)
       const queries = { a: point(a.id), b: point(b.id), pl: point(a.id, 'pl') }
       const read = () => app.content.query({ queries })
       expect(await read()).toStrictEqual({ a: { title: 'Visible', author: { name: 'Alice' } }, b: null, pl: null })
       await expect(app.content.query({ queries: { ...queries, bad: { ...point(a.id), select: { privateNote: true } } } })).rejects.toBeDefined()
       await expect(app.content.query({ queries, draft: true })).rejects.toMatchObject({ code: 'DRAFT_UNAUTHORIZED' })
       const grant = { expiresAt: Date.now() + 60000, resources: [{ model: key.model, ids: [b.id], locales: ['en'] }] }
-      const preview = { ...point(b.id), select: { title: true } }
+      const preview = { ...point(b.id), select: { title: true } } as const
       expect(await app.content.query({ draft: true, queries: { preview, second: preview } }, { draftGrant: grant }))
         .toStrictEqual({ preview: { title: 'Working' }, second: { title: 'Working' } })
       expect(await read()).toMatchObject({ b: null })
@@ -569,7 +579,7 @@ test('fresh publishable grants isolate principals, field changes and revocation 
     const app = await createAppServices({ models, database: postgres({ url }), providers: { cache: memoryCache({ timeoutMs: 500 }) } })
     try {
       await app.api.create({ model: 'authors', data: { name: 'Author' } })
-      const query = { model: 'authors', select: { name: true } }
+      const query = { model: 'authors', select: { name: true } } as const
       const read = (id: string, read = true, sort = false) => bindContentCredential(app.content, schema, {
         type: 'machine', id, name: 'reader', kind: 'publishable',
         access: { permissions: ['content:read'], models: ['authors'], locales: '*', content: [
@@ -600,7 +610,7 @@ test('fallback respects grants, never materializes a translation, and invalidate
       const model = 'landing'
       const locale = 'en-US'
       const api = writer.api
-      const request = { operation: 'single', model, locale, select: { title: true, brand: true } }
+      const request = { operation: 'single', model, locale, select: { title: true, brand: true } } as const
       const read = () => reader.content.query(request)
       const page = await api.update({ model, locale: 'en', data: { title: 'Home', brand: 'Catalog' } })
       await writer.project.registerLocale({ code: locale, group: 'English' })
