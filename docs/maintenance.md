@@ -4,7 +4,7 @@ For framework work run `bun tooling/maintainers/route.mjs "review a Dashboard ac
 From a nested directory use the relative path to that script and targets relative to your launch directory.
 Leading `../` segments may reach sibling packages within the same checkout.
 Use `--expand=dashboard` to locate a single heading. Inspect shadowed instructions and resolve conflicting
-requirements with the owner. The route leaves editor precedence unchanged. Use `aonida docs route` for application work.
+requirements using instruction precedence. Escalate only unresolved conflicts outside existing authority. The route leaves editor precedence unchanged. Use `aonida docs route` for application work.
 
 ## Continuous improvement
 
@@ -34,6 +34,15 @@ Measure verified product and engineering outcomes. PR counts, commit counts and 
 - Reduce expensive workloads under resource pressure. Continue independent implementation, review and focused checks during builds and CI.
 - Assign one owner per build or test service. Reuse Nx affected results and valid cache entries for matching inputs. Share isolated test infrastructure only when fixtures cannot interfere. Avoid duplicate Nx runs, builds and services.
 - When work finishes, stop owned services and remove disposable files after their last consumer exits. Follow the [integration cleanup checks](#private-integration) before removing completed worktrees.
+
+## Autonomous recovery
+
+Standing authorization covers all current and future Aonida task branches, worktrees and uncommitted changes from previous agents, interrupted sessions and abandoned implementations. Inspect, adopt, modify, complete, verify and commit relevant work without asking for ownership confirmation. Uncertain authorship, an interrupted session or a dirty worktree alone never blocks recovery.
+
+1. Before starting or resuming each issue, read its full requirements, dependencies and discussion. Fetch current main. Search worktrees, local and remote branches, commits and open, closed and merged PRs by issue number and feature. Inspect staged, unstaged and untracked changes in related checkouts. Compare each candidate with current main and the original acceptance criteria, including partially merged work.
+2. Reuse a suitable existing worktree. Check for active writers and coordinate overlapping work before editing. Resume the strongest implementation and combine useful changes from other attempts. Resolve conflicts, stale assumptions and missing integrations independently. Preserve unrelated user edits, including edits in the same file. Review individual hunks and stage only relevant changes. Never commit a whole worktree blindly or discard unknown changes.
+3. Apply the [complete issue checks](#complete-issue-checks) to the combined result. If one issue is genuinely blocked, record the obstacle and immediately continue independent actionable work.
+4. At handoff and integration, reconcile duplicate and obsolete worktrees. Recover valuable edits first. Verify each unique change is integrated or safely preserved on a retained branch or checkout. Keep uncertain work intact and remove obsolete clean worktrees only after the [integration cleanup checks](#private-integration). Never force removal.
 
 ## Complete issue checks
 

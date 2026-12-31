@@ -344,6 +344,23 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   expect(root + maintenance).not.toMatch(/claim\.mjs|coordination\//)
   expect(maintenance).toContain('watch-quality.mjs BRANCH FULL_SHA')
   expect(root).toContain('one isolated worktree per issue')
+  expect(root).toContain('Recover and commit relevant unfinished work autonomously')
+  for (const guidance of [root, files.get('.agents/skills/aonida-verify/SKILL.md')])
+    expect(guidance).toContain('maintenance.md#autonomous-recovery')
+  const recovery = maintenance.split('## Autonomous recovery\n')[1]?.split('\n## ')[0]
+  for (const rule of [
+    'all current and future Aonida task branches, worktrees and uncommitted changes',
+    'without asking for ownership confirmation',
+    'Before starting or resuming each issue',
+    'open, closed and merged PRs',
+    'staged, unstaged and untracked changes',
+    'Reuse a suitable existing worktree',
+    'Check for active writers',
+    'Preserve unrelated user edits',
+    'stage only relevant changes',
+    'integrated or safely preserved',
+    'immediately continue independent actionable work',
+  ]) expect(recovery).toContain(rule)
   expect(maintenance).not.toContain('AONIDA_TICKET')
   expect(framework).toContain('Core provides composable primitives for application domains')
   expect(framework).toContain('Security, authorization, data integrity and transaction guarantees')
