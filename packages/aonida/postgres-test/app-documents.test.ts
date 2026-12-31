@@ -490,8 +490,13 @@ test('failed or cancelled server processing preserves the original and creates n
     let pauseProcessing = false
     let processingReached: (() => void) | undefined
     let releaseProcessing: (() => void) | undefined
+    let pauseLateProcessing = false
+    let lateProcessingReached: (() => void) | undefined
+    let releaseLateProcessing: (() => void) | undefined
     const processingPaused = new Promise<void>(resolve => { processingReached = resolve })
     const continueProcessing = new Promise<void>(resolve => { releaseProcessing = resolve })
+    const lateProcessingPaused = new Promise<void>(resolve => { lateProcessingReached = resolve })
+    const continueLateProcessing = new Promise<void>(resolve => { releaseLateProcessing = resolve })
     const renditionWriteStarted = new Promise<void>(resolve => { renditionWriteReached = resolve })
     const retryProcessingStarted = new Promise<void>(resolve => { retryProcessingReached = resolve })
     let calls = 0
@@ -521,6 +526,11 @@ test('failed or cancelled server processing preserves the original and creates n
             pauseProcessing = false
             processingReached?.()
             await continueProcessing
+          }
+          if (pauseLateProcessing) {
+            pauseLateProcessing = false
+            lateProcessingReached?.()
+            await continueLateProcessing
           }
           if (trackInterruption && ++interruptionProcessingCount === 2) {
             trackInterruption = false
@@ -620,6 +630,18 @@ test('failed or cancelled server processing preserves the original and creates n
         WHERE file->>'renditionKey' = (SELECT file->>'renditionKey' FROM public.media_renditions
           WHERE rendition_id = ${promoted.renditionId})`
       expect(interruptedResults).toEqual([{ rendition_id: promoted.renditionId, state: 'ready' }])
+
+      // A late successful worker must reuse the retry's already-promoted rendition.
+      pauseLateProcessing = true
+      const lateCompletion = host.app.media.createServerRendition({ ...asset, recipe: lateRecipe }, options)
+      await lateProcessingPaused
+      const retried = await host.app.media.createServerRendition({ ...asset, recipe: lateRecipe }, options)
+      releaseLateProcessing?.()
+      await expect(lateCompletion).resolves.toMatchObject({ renditionId: retried.renditionId })
+      const lateResults = await sql`SELECT rendition_id, state FROM public.media_renditions
+        WHERE file->>'renditionKey' = (SELECT file->>'renditionKey' FROM public.media_renditions
+          WHERE rendition_id = ${retried.renditionId})`
+      expect(lateResults).toEqual([{ rendition_id: retried.renditionId, state: 'ready' }])
     } finally { await host.close() }
   })
 }, 30_000)

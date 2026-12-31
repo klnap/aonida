@@ -358,6 +358,23 @@ async function downloadMedia(c: Context): Promise<unknown> {
 }
 
 
+export function managementCommandMetadata() {
+  return {
+    commands: Object.entries(commands).map(([name, command]) => ({
+      name,
+      usage: command.usage,
+      arguments: [...command.usage.matchAll(/<([^>]+)>/g)].map(match => ({
+        name: match[1], type: 'string', required: true,
+      })),
+      options: [...(command.options ?? [])],
+      json: 'supported',
+      outputFormat: 'management-api-contract',
+      effects: { classification: 'unclassified', applicationConfig: 'none', database: 'unknown', externalCalls: 'server', longRunning: name === 'mcp', backgroundWork: name === 'mcp' },
+      documentation: 'aonida management --help',
+    })),
+  }
+}
+
 function helpText(): string {
   return `aonida. local development CLI\n\n` +
     `Usage: bun run aonida <command> --url http://127.0.0.1:4173 [--json]\n` +

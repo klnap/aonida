@@ -253,7 +253,7 @@ export function MediaReferences({ client, asset, bootstrap, suspended = false }:
           {ref.scope === 'revision' && <small>{t('media.revision', { id: ref.recordId })}</small>}
         </li>
       })}</ul>
-      {data.total > 10 && <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm text-ui-fg-subtle [&>div]:flex [&>div]:items-center [&>div]:gap-2">
+      {(page > 1 || data.total > 10) && <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm text-ui-fg-subtle [&>div]:flex [&>div]:items-center [&>div]:gap-2">
         <Button type="button" size="sm" variant="ghost" disabled={page === 1} onClick={() => { setActive(''); setPage(page - 1) }}><Icon icon={icons.control.left} />{t('media.previous')}</Button>
         <Button type="button" size="sm" variant="ghost" disabled={page * 10 >= data.total} onClick={() => { setActive(''); setPage(page + 1) }}><Icon icon={icons.control.right} />{t('media.next')}</Button>
       </div>}
