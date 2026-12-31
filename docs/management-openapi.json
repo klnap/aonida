@@ -16012,6 +16012,9 @@
               "changed": {
                 "type": "integer"
               },
+              "tracksAssignments": {
+                "type": "boolean"
+              },
               "added": {
                 "type": "integer"
               },
