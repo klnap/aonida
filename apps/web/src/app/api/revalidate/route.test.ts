@@ -14,7 +14,8 @@ const url = 'https://site.example/api/revalidate'
 const source = 'https://cms.example'
 const secret = 'whsec_' + randomBytes(32).toString('base64')
 
-const dispatchContentChange = (endpoint: string, signingSecret: string, eventSource: string) =>
+const dispatchContentChange = (endpoint: string, signingSecret: string, eventSource: string,
+  change: 'created' | 'updated' | 'removed' = 'updated') =>
   createWebhookDispatcher({
     targets: { site: { url: endpoint, secret: signingSecret } },
     retries: 0,
@@ -27,7 +28,7 @@ const dispatchContentChange = (endpoint: string, signingSecret: string, eventSou
       model: 'articles',
       id: '42',
       locale: 'pl',
-      change: 'updated',
+      change,
       before: { slug: 'post' },
       after: { slug: 'post' },
       tags: ['foreign'],
@@ -67,12 +68,13 @@ test('only signed, allowed events can invalidate installation-owned tags', async
   })
   await dispatchContentChange(url, 'whsec_' + randomBytes(32).toString('base64'), source)
   await dispatchContentChange(url, secret, 'https://other.example')
-  expect(statuses).toEqual([expect.any(Number), expect.any(Number)])
+  await dispatchContentChange(url, secret, source, 'invalid-change' as never)
+  expect(statuses).toHaveLength(3)
   expect(statuses.every(status => status >= 400 && status < 500)).toBe(true)
   expect(revalidateTag).not.toHaveBeenCalled()
   await dispatchContentChange(url, secret, source)
-  expect(statuses[2]).toBeGreaterThanOrEqual(200)
-  expect(statuses[2]).toBeLessThan(300)
+  expect(statuses[3]).toBeGreaterThanOrEqual(200)
+  expect(statuses[3]).toBeLessThan(300)
   const record = { ns: 'first', model: 'articles', id: '42', locale: 'pl' }
   expect(vi.mocked(revalidateTag).mock.calls).toEqual([
     [cache.tags.model(record), 'max'], [cache.tags.modelLocale(record), 'max'],
@@ -94,11 +96,19 @@ test('each Next installation invalidates tags only in its configured CMS namespa
   vi.resetModules()
   const { POST } = await import('./route')
   const { cache } = await import('../../../cms/cache')
-  vi.stubGlobal('fetch', async (input: string, init: RequestInit) =>
-    POST(new Request(input, init)),
-  )
-
+  const statuses: number[] = []
+  vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
+    const response = await POST(new Request(input, init))
+    statuses.push(response.status)
+    return response
+  })
+  await dispatchContentChange(endpoint, secret, source)
+  expect(statuses).toHaveLength(1)
+  expect(statuses[0]).toBeGreaterThanOrEqual(400)
+  expect(revalidateTag).not.toHaveBeenCalled()
   await dispatchContentChange(endpoint, installationSecret, installationSource)
+  expect(statuses[1]).toBeGreaterThanOrEqual(200)
+  expect(statuses[1]).toBeLessThan(300)
 
   const record = { ns: installation, model: 'articles', id: '42', locale: 'pl' }
   const tags = vi.mocked(revalidateTag).mock.calls.map(([tag]) => tag)
