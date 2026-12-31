@@ -78,7 +78,8 @@ function useChange(snapshot?: Tag) {
       return client.tags(command)
     },
     onError: async (_,command) => {
-      if (command.action === 'update') await cache.invalidateQueries({queryKey:[...tagKey,'catalog']})
+      if (command.action === 'update' || command.action === 'move')
+        await cache.invalidateQueries({queryKey:[...tagKey,'catalog']})
     },
     onSuccess: async (result, command) => {
       if ('documentIds' in command) {
@@ -360,7 +361,23 @@ function Manage({ tag,tags,close,initial }: { initial?:string; tag: Item | undef
   const [descendants,include] = useState(true)
   const [deletion,decide] = useState<'branch'|'promote'>()
   const run = (command: TagCommand) => change.mutate(command,{ onSuccess:close })
-  const options = tags.filter(item => mode === 'create' || item.id !== tag?.id).map(item => <option key={item.id} value={item.id}>{item.path}</option>)
+  const invalidParents = new Set(tag ? [tag.id] : [])
+  if (tag) {
+    const pending = [tag.id]
+    while (pending.length) {
+      const current = pending.pop()!
+      for (const child of tags) if (child.parentId === current && !invalidParents.has(child.id)) {
+        invalidParents.add(child.id)
+        pending.push(child.id)
+      }
+    }
+  }
+  const options = tags.filter(item => mode === 'create' || !invalidParents.has(item.id)).map(item => <option key={item.id} value={item.id}>{item.path}</option>)
+  const destination = tags.find(item => item.id === parent)
+  const duplicateSibling = Boolean(tag && tags.some(item => item.id !== tag.id && item.parentId === (parent || null) &&
+    item.name.normalize() === tag.name.normalize()))
+  const destinationPath = destination ? `${destination.path}/${tag?.name ?? ''}` : tag?.name ?? ''
+  const sameParent = tag?.parentId === (parent || null)
   const filter = { ids:tag ? [tag.id] : [], includeDescendants:descendants }
   return <div className="grid gap-3">
     {tag && mode === 'color' && <ColorPicker label={t('nativeTags.color')} defaultOpen renderPreview={preview} value={tag.color}
@@ -409,7 +426,10 @@ function Manage({ tag,tags,close,initial }: { initial?:string; tag: Item | undef
     </form>}
     {mode === 'move' && tag && <>
       <label>{t('nativeTags.parent')}<select className={control} value={parent} onChange={event => move(event.target.value)}><option value="">{t('nativeTags.root')}</option>{options}</select></label>
-      <Button disabled={change.isPending} onClick={() => run({ action:'move',id:tag.id,parentId:parent || null })}>{t('nativeTags.move')}</Button>
+      <p>{tag.path} → {destinationPath}</p>
+      {duplicateSibling && <p role="alert">{t('nativeTags.conflict')}</p>}
+      <Feedback change={change} />
+      <Button disabled={sameParent || duplicateSibling || change.isPending} onClick={() => run({ action:'move',id:tag.id,parentId:parent || null,expectedParentId:tag.parentId })}>{t('nativeTags.move')}</Button>
     </>}
     {mode === 'merge' && tag && <>
       <p>{t('nativeTags.mergeWarning')}</p>

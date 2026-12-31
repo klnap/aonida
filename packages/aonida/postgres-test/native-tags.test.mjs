@@ -315,6 +315,49 @@ test('competing moves, duplicates and promotions retain a valid hierarchy', asyn
   })
 },60000)
 
+test('a stale move precondition preserves the intervening parent change', async () => {
+  await scenario(async ({ dashboard }) => {
+    const client = await dashboard()
+    const create = async name => (await client.tags({ action:'create',name,color:'#123abc' })).tags[0]
+    const original = await create('Original')
+    const first = await create('First')
+    const second = await create('Second')
+    await client.tags({ action:'move',id:original.id,parentId:first.id,expectedParentId:null })
+    await expect(client.tags({ action:'move',id:original.id,parentId:second.id,expectedParentId:null }))
+      .rejects.toMatchObject({ code:'CONCURRENCY_CONFLICT' })
+    expect((await client.tags({ action:'read',id:original.id })).tags[0].parentId).toBe(first.id)
+  })
+},60000)
+
+test('moving a tag branch preserves descendant identities and resource assignments', async () => {
+  await scenario(async ({ dashboard, sql }) => {
+    const client = await dashboard()
+    const model = 'categories', locale = 'en'
+    const create = async (name, parentId = null) => (await client.tags({ action:'create',name,parentId,color:'#123abc' })).tags[0]
+    const source = await create('Source')
+    const destination = await create('Destination')
+    const parent = await create('Parent', source.id)
+    const leaf = await create('Leaf', parent.id)
+    const { document } = await client.createDocument(model, { locale, data:{ identifier:'branch-move',slug:'branch-move',name:'Branch move' } })
+    await client.tags({ action:'assign',model,locale,documentIds:[document.id],ids:[leaf.id] })
+    const descendants = async id => client.listDocuments(model,{ locale,stage:'draft',tags:{ ids:[id],includeDescendants:true },pagination:{ page:1,limit:10,total:true } })
+    expect((await descendants(source.id)).pagination.total.items).toBe(1)
+    expect((await descendants(destination.id)).pagination.total.items).toBe(0)
+    const assignments = await sql`SELECT model,document_id,tag_id FROM public.aonida_tag_assignments ORDER BY model,document_id,tag_id`
+
+    await client.tags({ action:'move',id:parent.id,parentId:destination.id,expectedParentId:source.id })
+    expect((await descendants(source.id)).pagination.total.items).toBe(0)
+    expect((await descendants(destination.id)).pagination.total.items).toBe(1)
+    expect((await sql`SELECT model,document_id,tag_id FROM public.aonida_tag_assignments ORDER BY model,document_id,tag_id`)).toEqual(assignments)
+    expect((await client.tags({ action:'read',id:leaf.id })).tags[0].parentId).toBe(parent.id)
+
+    await client.tags({ action:'move',id:parent.id,parentId:null,expectedParentId:destination.id })
+    expect((await descendants(destination.id)).pagination.total.items).toBe(0)
+    expect((await client.tags({ action:'read',id:parent.id })).tags[0].parentId).toBeNull()
+    expect((await sql`SELECT model,document_id,tag_id FROM public.aonida_tag_assignments ORDER BY model,document_id,tag_id`)).toEqual(assignments)
+  })
+},60000)
+
 test('scoped credentials cannot read or mutate other models or change global tags', async () => {
   await scenario(async ({ anonymous,dashboard,services:{ api } }) => {
     const client = await dashboard()
