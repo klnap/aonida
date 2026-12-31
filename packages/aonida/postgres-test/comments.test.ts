@@ -70,4 +70,47 @@ describe('PostgreSQL discussions', () => {
       })
     } finally { await migrations.dispose() }
   }, 180_000)
+
+  test('resolves a discussion link to its exact localized field without exposing comment content', async () => {
+    const migrations = await migrationFolder(undefined, true)
+    try {
+      await withDatabase(async url => {
+        await migrate({ url, folder: migrations.folder })
+        const runtime = await createAppServices({ models: [], database: postgres({ url, maxConnections: 2 }) })
+        try {
+          const subject = { model: 'articles', id: 'doc_aaaaaaaaaaaaaaaaaaaaaaaaaa' }
+          const threadId = crypto.randomUUID()
+          const neighboringThreadId = crypto.randomUUID()
+          const commentId = crypto.randomUUID()
+          const neighboringCommentId = crypto.randomUUID()
+          const now = new Date().toISOString()
+          const anchor = { scope: 'localized' as const, locale: 'fr', path: ['citations', 'row_second', 'attribution'] }
+          const neighboringAnchor = { scope: 'localized' as const, locale: 'en', path: ['citations', 'row_first', 'attribution'] }
+          const store = runtime.database!.documents.comments!
+          await runtime.api.transaction(async (_api, tx) => {
+            await tx.comments!.create({ ...subject, threadId, anchor, root: {
+              id: commentId, author: { id: 'user:editor', name: 'Editor' },
+              content: [{ type: 'text', text: 'Confidential attribution detail' }],
+              createdAt: now, editedAt: null, version: 1,
+            } })
+            await tx.comments!.create({ ...subject, threadId: neighboringThreadId, anchor: neighboringAnchor, root: {
+              id: neighboringCommentId, author: { id: 'user:editor', name: 'Editor' },
+              content: [{ type: 'text', text: 'Neighboring row detail' }],
+              createdAt: now, editedAt: null, version: 1,
+            } })
+          })
+
+          await expect(store.findTargets([
+            { threadId, commentId },
+            { threadId, commentId: neighboringCommentId },
+          ])).resolves.toEqual([{ ...subject, threadId, commentId, anchor }])
+          await expect(store.get({ ...subject, threadId })).resolves.toMatchObject({
+            anchor,
+            root: { id: commentId, content: [{ type: 'text', text: 'Confidential attribution detail' }] },
+            resolvedAt: null,
+          })
+        } finally { await runtime.close() }
+      })
+    } finally { await migrations.dispose() }
+  }, 180_000)
 })

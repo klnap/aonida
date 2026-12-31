@@ -32,6 +32,8 @@ export function assertMigrationStatus(result, pending = false) {
   }))
   assert.equal(new Set(owners.map((row) => row.owner)).size, owners.length)
   for (const row of owners) {
+    assert.ok(typeof row.owner === 'string' && row.owner.trim(), 'Missing migration owner')
+    assert.ok(Number.isSafeInteger(row.applied) && row.applied >= 0, 'Invalid applied migration count')
     const expected = pending && row.owner === 'native:media'
     assert.equal(row.state, expected ? 'pending' : 'up-to-date')
     assert.equal(row.pending ?? 0, expected ? 1 : 0)
