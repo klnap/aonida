@@ -1317,6 +1317,8 @@ test('hand-authored usage ledger reconciles nested occurrences, locale totals an
   const url = 'https://images.example.test/ledger.png'
   return library(async ({ host, media, options, upload, sql }) => {
     const asset = await upload('ledger.png', 'Ledger asset')
+    await media.reconcile({}, options)
+    expect((await media.usage(asset, options)).retirement).toBe('unused')
     const use = { model: asset.model, assetId: asset.id, framing: { focalPoint: { x: 0.25, y: 0.75 } } }
     const inline = { ...use, framing: { focalPoint: { x: 0.75, y: 0.25 } } }
     const body = {
@@ -1354,7 +1356,7 @@ test('hand-authored usage ledger reconciles nested occurrences, locale totals an
     )
 
     const usage = await media.usage(asset, options)
-    expect(usage).toMatchObject({ total: 7, documents: 2, working: 7, published: 0, historical: 0 })
+    expect(usage).toMatchObject({ total: 7, documents: 2, working: 7, published: 0, historical: 0, retirement: 'blocked' })
     expect(usage.docs.filter(ref => ref.model === 'ledgerStory')).toHaveLength(6)
     expect(usage.docs.filter(ref => ref.model === 'ledgerPrivateStory')).toHaveLength(1)
     expect(new Set(usage.docs.filter(ref => ref.model === 'ledgerStory').map(ref => ref.occurrenceId)).size).toBe(6)
@@ -1362,9 +1364,17 @@ test('hand-authored usage ledger reconciles nested occurrences, locale totals an
       .toEqual(['en:body{hero-image}', 'en:body{inline-image}', 'en:cover',
         'pl:body{hero-image}', 'pl:body{inline-image}', 'pl:cover'])
     const restricted = await host.services.media.usage(asset)
-    expect(restricted).toMatchObject({ total: 6, documents: 1, working: 6, published: 0, historical: 0 })
+    expect(restricted).toMatchObject({ total: 6, documents: 1, working: 6, published: 0, historical: 0, retirement: 'blocked' })
     expect(restricted.docs.filter(ref => ref.model === 'ledgerStory')).toHaveLength(6)
     expect(JSON.stringify(restricted.docs)).not.toContain('ledgerPrivateStory')
+
+    const hiddenOnly = await upload('hidden-only.png', 'Hidden only')
+    await host.services.api.create({ model: 'ledgerPrivateStory', data: { title: 'Hidden', cover: {
+      model: hiddenOnly.model, assetId: hiddenOnly.id,
+    } } })
+    const noVisibleUses = await host.services.media.usage(hiddenOnly)
+    expect(noVisibleUses).toMatchObject({ total: 0, working: 0, docs: [], retirement: 'incomplete' })
+    expect(JSON.stringify(noVisibleUses)).not.toContain('ledgerPrivateStory')
 
     for (const [view, read] of [
       [usage, query => media.usage(query, options)],
@@ -1739,7 +1749,7 @@ test('withdrawal retains rich content and media identifiers independently of new
     const retained = await media.usage(original, options)
     expect(await referenceState(original)).toBe('historical')
     expect(await referenceState(replacement)).toBe('active')
-    expect(retained).toMatchObject({ historical: 3, total: 3, documents: 1 })
+    expect(retained).toMatchObject({ historical: 3, total: 3, documents: 1, retirement: 'history-only' })
     expect(retained.docs).toHaveLength(3)
     const v1 = (await media.inspect(original, options)).sourceVersion
     expect(retained.docs.map(row => row.sourceVersion)).toEqual([v1,v1,v1])
@@ -1750,13 +1760,16 @@ test('withdrawal retains rich content and media identifiers independently of new
       VALUES (gen_random_uuid(), 'Review', ${owner}, 'draft', ${JSON.stringify(entries)}::jsonb)`
     await release('another-editor')
     expect((await media.usage(original, options)).pinned).toBe(0)
+    expect((await media.usage(original, options)).retirement).toBe('incomplete')
+    expect(await referenceState(original)).toBe('active')
     await release(options.actor.id)
     await release(options.actor.id)
     const pinned = await media.usage(original, options)
-    expect(pinned).toMatchObject({ pinned:1, total:3, historical:3 })
+    expect(pinned).toMatchObject({ pinned:1, total:3, historical:3, retirement:'blocked' })
     expect(pinned.docs.filter(row => row.pinned).map(row => row.recordId)).toEqual([selected.id])
     await sql`UPDATE public.cms_content_release SET status='cancelled' WHERE created_by=${options.actor.id}`
     expect((await media.usage(original, options)).pinned).toBe(0)
+    expect((await media.usage(original, options)).retirement).toBe('incomplete')
     await media.replace({ ...original, expectedSourceVersion:v1,
       file:new File([Buffer.concat([bytes, Buffer.from('new source')])], 'next.png', { type:'image/png' }) }, options)
     await media.reconcile({}, options)

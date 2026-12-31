@@ -143,3 +143,25 @@ test('a denied usage refresh hides cached occurrence details and totals', async 
     expect(html).not.toContain('cover')
   } finally { cache.clear() }
 })
+
+test('active release impact is announced accessibly without starting a mutation', () => {
+  const cache = new QueryClient()
+  const asset = { model: 'image', id: 'hero' }
+  cache.setQueryData([...mediaUsageKey, asset.model, asset.id, 1], {
+    ready: true, retirement: 'blocked', total: 1, documents: 1, working: 0, published: 0, historical: 1, pinned: 1, posters: 0, docs: [],
+  })
+  const mediaUsage = vi.fn()
+  const deleteMedia = vi.fn()
+  try {
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={cache}>
+        <MediaReferences asset={asset as never} client={{ mediaUsage, deleteMedia } as never}
+          bootstrap={{ models: [] } as never} suspended={false} />
+      </QueryClientProvider>,
+    )
+    expect(html).toContain('role="alert"')
+    expect(html).toContain('media.retirementActiveRelease')
+    expect(mediaUsage).not.toHaveBeenCalled()
+    expect(deleteMedia).not.toHaveBeenCalled()
+  } finally { cache.clear() }
+})

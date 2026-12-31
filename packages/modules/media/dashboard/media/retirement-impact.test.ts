@@ -31,3 +31,15 @@ test('no visible use never proves permanent deletion is safe', () => {
     status: 'incomplete', reason: 'no-visible-use', message: 'media.retirementNoVisibleUse',
   })
 })
+
+test('server classifications distinguish history-only, unused, and restricted hidden use', () => {
+  expect(assessMediaRetirement({ ready: true, working: 0, published: 0, historical: 1, retirement: 'history-only' })).toMatchObject({
+    status: 'history-only', reason: 'historical-use',
+  })
+  expect(assessMediaRetirement({ ready: true, working: 0, published: 0, historical: 0, retirement: 'unused' })).toMatchObject({
+    status: 'unused', reason: 'no-use',
+  })
+  expect(assessMediaRetirement({ ready: true, working: 0, published: 0, historical: 0, retirement: 'incomplete' })).toMatchObject({
+    status: 'incomplete', reason: 'restricted-use',
+  })
+})

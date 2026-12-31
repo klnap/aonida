@@ -1844,6 +1844,8 @@ function isMediaCatalog(value: unknown): value is MediaCatalogPage {
 }
 function isMediaUsage(value: unknown): value is MediaUsagePage {
   return isRecord(value) && typeof value.ready === 'boolean' &&
+    (value.retirement === undefined || value.retirement === 'blocked' || value.retirement === 'incomplete' ||
+      value.retirement === 'history-only' || value.retirement === 'unused') &&
     (value.pinned === undefined || isNumber(value.pinned) && Number.isSafeInteger(value.pinned) && value.pinned >= 0) &&
     ['total', 'documents', 'working', 'published', 'historical', 'posters'].every(key => isNumber(value[key])) &&
     Array.isArray(value.docs) && value.docs.every(row => isRecord(row) && isString(row.occurrenceId) && isString(row.model) && isString(row.id) &&

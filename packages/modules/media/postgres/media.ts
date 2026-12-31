@@ -104,6 +104,10 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
           WHERE asset_model = ${input.model} AND asset_id = ${input.id} AND scope <> 'revision' ${strongUses})
           THEN 'active'
         WHEN EXISTS (SELECT 1 FROM public.media_reference
+          WHERE asset_model = ${input.model} AND asset_id = ${input.id} AND scope = 'revision' ${strongUses}
+            AND record_id IN (${releasePins()}))
+          THEN 'active'
+        WHEN EXISTS (SELECT 1 FROM public.media_reference
           WHERE asset_model = ${input.model} AND asset_id = ${input.id} AND scope = 'revision' ${strongUses})
           THEN 'historical'
         ELSE 'unused'

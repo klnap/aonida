@@ -72,6 +72,8 @@ export interface MediaUsageVisibility {
 }
 export interface MediaUsagePage {
   readonly ready: boolean
+  /** Conservative actor-safe result from complete reference and active release-pin coverage. */
+  readonly retirement?: 'blocked' | 'incomplete' | 'history-only' | 'unused'
   readonly total: number
   readonly documents: number
   readonly working: number
