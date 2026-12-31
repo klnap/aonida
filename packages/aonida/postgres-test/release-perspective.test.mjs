@@ -61,6 +61,38 @@ test('authorized projection matches actual publication, selection, ordering and 
     await expect(api.find({ ...query, context, perspective })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
   }), 60000)
 
+test('ordered layers pin retained documents and let an upper withdrawal mask a lower publication', () =>
+  customScenario([products, categories], async ({ services: { api, contentReleases }, owner, sql }) => {
+    const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }
+    const original = await api.create({ model, data: { title: 'Public' } })
+    const published = await api.publish({ model, id: original.id, expectedVersion: original.version, includeShared: true })
+    const early = await api.update({ model, id: published.id, expectedVersion: published.version, data: { title: 'Early' } })
+    const earlyRevision = (await api.findRevisions({ model, id: early.id })).results[0]
+    const latest = await api.update({ model, id: early.id, expectedVersion: early.version, data: { title: 'Later' } })
+    const laterRevision = (await api.findRevisions({ model, id: latest.id })).results[0]
+    await api.create({ model, data: { title: 'Ordinary draft' } })
+    const make = async (name, entry) => {
+      const row = await contentReleases.create({ name, entries: [entry] }, owner.id)
+      return { release: row.id, version: row.version }
+    }
+    const first = await make('First', { ...member(latest), revisionIds: [earlyRevision.id] })
+    const second = await make('Second', { ...member(latest), revisionIds: [laterRevision.id] })
+    const withdrawn = await make('Withdrawal', member(latest, 'unpublish'))
+    const working = await make('Working', member(latest))
+    const get = layers => api.find({ model, context, perspective: { layers }, pagination: { mode: 'page', limit: 1, total: true } })
+    expect((await get([second, first])).results).toMatchObject([{ title: 'Later' }])
+    expect((await get([first, second])).results).toMatchObject([{ title: 'Early' }])
+    expect(await get([withdrawn, first])).toMatchObject({ results: [], pagination: { total: { items: 0 } } })
+    expect((await get([first, withdrawn])).results).toMatchObject([{ title: 'Early' }])
+    await expect(get([first, { ...first, release: first.release.toUpperCase() }])).rejects.toMatchObject({ code: 'QUERY_VALIDATION_ERROR' })
+    await expect(get([first, { ...second, version: second.version + 1 }])).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    await expect(get([first, working])).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    await expect(api.find({ model, perspective: { layers: [first] } })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    expect((await api.find({ model, stage: 'published' })).results).toMatchObject([{ title: 'Public' }])
+    await sql`UPDATE public.cms_content_release SET status='cancelled' WHERE id=${second.release}`
+    await expect(get([first, second])).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+  }), 60000)
+
 test('localized preview keeps shared data, rejects stale, cancelled, revoked and missing revisions', () => {
   const story = Model({ name: 'article', localization: 'field', lifecycle, schema: { title: text({ required: false, localized: true }), sku: text({ required: false }) } })
   return customScenario([story], async ({ services: { api, contentReleases }, owner, dashboard, sql }) => {

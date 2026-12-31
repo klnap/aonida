@@ -41,28 +41,74 @@ function hasStatus(model: CompiledModel, where?: Where): boolean {
   return !!where && [...predicateFields(where, model.fields.some(field => field.name === 'not'))].some(([key]) => key.startsWith('$'))
 }
 
+const releaseIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+
 export async function previewPlan(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput, model: CompiledModel) {
   const perspective = input.perspective!
-  if (!perspective || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(perspective.release) ||
-    Object.keys(perspective).some(key => !['release','version','depth','fallback'].includes(key)) ||
+  const layered = perspective?.layers !== undefined
+  if (!perspective || Object.keys(perspective).some(key => !(layered
+    ? ['layers', 'depth', 'fallback'] : ['release', 'version', 'depth', 'fallback']).includes(key)) ||
     perspective.fallback !== undefined && typeof perspective.fallback !== 'boolean' ||
     !Number.isInteger(perspective.depth ?? 0) || (perspective.depth ?? 0) < 0 || (perspective.depth ?? 0) > 3 ||
     input.search !== undefined || input.stage === 'draft' || input.publication || input.translation || input.allLocales ||
     hasStatus(model, input.where) || !model.publishing)
     throw new OperationError('QUERY_VALIDATION_ERROR', 'Unsupported release perspective query.')
+  const layers = layered ? perspective.layers : [{ release: perspective.release, version: perspective.version }]
+  if (!Array.isArray(layers) || !layers.length || layers.length > 4 || layers.some(layer =>
+    !layer || typeof layer !== 'object' || Object.keys(layer).some(key => !['release', 'version'].includes(key)) ||
+    typeof layer.release !== 'string' || !releaseIdPattern.test(layer.release) ||
+    (layered || layer.version !== undefined) && (!Number.isSafeInteger(layer.version) || layer.version! < 1)) ||
+    new Set(layers.map(layer => layer.release.toLowerCase())).size !== layers.length)
+    throw new OperationError('QUERY_VALIDATION_ERROR', 'Unsupported release perspective layers.')
   const auth = previewAccess(model, models, input.context)
   if (!auth.superAdmin && (!auth.permissions.includes('publication:publish') ||
     !auth.permissions.includes('model.' + permissionSegment(model.id) + ':publish'))) unavailable()
-  const release = await db.previewManifest?.(perspective.release)
-  if (!release || !['draft','scheduled'].includes(release.status) || !release.entries.length || release.entries.length > 100 ||
-    perspective.version !== undefined && perspective.version !== release.version) unavailable()
+  const byModel = new Map<string, ReleaseRow[]>()
+  const effective = new Map<string, Set<string>>()
+  const versions: number[] = []
+  let scopes = 0
+  let fallback: Awaited<ReturnType<NonNullable<DatabaseOperations['localization']>['read']>> | undefined
+  for (const layer of layers) {
+    const release = await db.previewManifest?.(layer.release)
+    if (!release || !['draft','scheduled'].includes(release.status) || !release.entries.length || release.entries.length > 100 ||
+      layer.version !== undefined && layer.version !== release.version) unavailable()
+    const plan = await readPerspectiveLayer(db, models, input, auth, release, layered, 500 - scopes)
+    scopes += plan.scopes
+    versions.push(release.version)
+    fallback ??= plan.state
+    for (const [id, rows] of plan.byModel) {
+      const current = byModel.get(id) ?? []
+      const occupied = effective.get(id) ?? new Set<string>()
+      for (const row of rows) {
+        const key = JSON.stringify([row.id, row.locale])
+        if (occupied.has(key)) continue
+        occupied.add(key)
+        current.push(row)
+      }
+      byModel.set(id, current)
+      effective.set(id, occupied)
+    }
+  }
+  const chains = perspective.fallback && fallback ? localeChains(fallback.locales) : undefined
+  return { byModel, version: layered ? versions : versions[0]!, chain(target: CompiledModel, code: string | undefined) {
+    if (!chains || !fallback || !code) return []
+    const allowed = effectiveModelLocales(target, fallback)
+    return (chains.get(code) ?? []).filter(item => allowed.includes(item))
+  } }
+}
+
+async function readPerspectiveLayer(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput,
+  auth: ReturnType<typeof previewAccess>, release: import('./persistence.js').StoredContentRelease, layered: boolean, remaining: number) {
   const byModel = new Map<string, ReleaseRow[]>()
   const visited = new Set<string>()
   const parents = new Set<string>()
-  const state = perspective.fallback || release.entries.some(entry => entry.locales.length) ? await db.localization?.read() : undefined
+  const state = input.perspective?.fallback || release.entries.some(entry => entry.locales.length) ? await db.localization?.read() : undefined
   for (const entry of release.entries) {
     const target = models.find(item => item.id === entry.model)
     if ('source' in entry || !target?.publishing || !['publish','unpublish'].includes(entry.operation)) unavailable()
+    // Independent localized scopes and campaign-only rows require the native
+    // campaign projection. Never fall back to working values in a layered read.
+    if (layered && (target.localization !== 'none' || entry.operation === 'publish' && !entry.revisionIds)) unavailable()
     previewAccess(target, models, input.context)
     if (!auth.superAdmin && (!auth.permissions.includes('publication:' + entry.operation) ||
       !auth.permissions.includes('model.' + permissionSegment(target.id) + ':' + entry.operation) ||
@@ -79,7 +125,7 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
       catch { unavailable() }
       const key = target.id + '/' + entry.documentId
       const shared = index === 0 && entry.includeShared && entry.operation === 'publish'
-      if (visited.has(key + '/' + locale) || shared && parents.has(key) || visited.size >= 500 ||
+      if (visited.has(key + '/' + locale) || shared && parents.has(key) || visited.size >= remaining ||
         (locale === null ? target.localization !== 'none' : !enabled.includes(locale)) ||
         entry.revisionIds && !entry.revisionIds[index]) unavailable()
       visited.add(key + '/' + locale)
@@ -93,12 +139,7 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
     const versions = new Map(release.entries.filter(entry => entry.model === id).map(entry => [entry.documentId, entry.expectedVersion]))
     if (!await db.validatePreview(id, rows.map(row => ({ ...row, version: versions.get(row.id)! })))) unavailable()
   }
-  const chains = perspective.fallback && state ? localeChains(state.locales) : undefined
-  return { byModel, version: release.version, chain(target: CompiledModel, code: string | undefined) {
-    if (!chains || !state || !code) return []
-    const allowed = effectiveModelLocales(target, state)
-    return (chains.get(code) ?? []).filter(item => allowed.includes(item))
-  } }
+  return { byModel, scopes: visited.size, state }
 }
 
 type Document = import('../types.js').LocalDocument
