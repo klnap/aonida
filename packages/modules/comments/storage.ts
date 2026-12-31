@@ -1,3 +1,4 @@
+import type { CompiledModel } from 'aonida/models/schema'
 import type { DocumentReference } from "aonida/database"
 import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentScope, CommentStatus, CommentThread, CommentSelection, EditorPresence } from './types.js'
 
@@ -14,6 +15,20 @@ export interface CommentSelectionMapping {
   readonly key: string
   readonly threadId: string
   readonly selection: Pick<CommentSelection, 'start' | 'end' | 'quote' | 'before' | 'after'> | null
+}
+
+export interface CommentSaveMapping extends DocumentReference {
+  readonly definition: CompiledModel
+  readonly before: unknown
+  readonly after: unknown
+  readonly locale?: string
+  readonly changedFields: readonly string[]
+  readonly keys: readonly string[]
+  readonly sourceVersion: number
+  readonly targetVersion: number
+  readonly targetUpdatedAt: string
+  readonly authorize?: (anchor: Exclude<CommentAnchor, { scope: 'document' }>) => boolean | Promise<boolean>
+  readonly mapped: readonly CommentSelectionMapping[]
 }
 
 export interface StoredCommentThread extends CommentThread {
@@ -49,14 +64,6 @@ export interface CommentStorage {
   edit(input: { threadId: string; commentId: string; actorId: string; version: number; content: readonly CommentPart[]; editedAt: string }): Promise<boolean>
   delete(input: { threadId: string; commentId: string; actorId: string; version: number }): Promise<boolean>
   resolve(input: { threadId: string; version: number; actor: CommentIdentity | null; resolvedAt: string | null }): Promise<boolean>
-  mapSelections?(input: DocumentReference & {
-    readonly keys: readonly string[]
-    readonly sourceVersion: number
-    readonly targetVersion: number
-    readonly targetUpdatedAt: string
-    readonly preserveOffsets?: boolean
-    readonly accepts: (source: CommentSelection, target: NonNullable<CommentSelectionMapping['selection']>) => boolean
-    readonly mapped: readonly CommentSelectionMapping[]
-  }): Promise<void>
+  mapSelections?(input: CommentSaveMapping): Promise<void>
   reattach?(input: { threadId: string; version: number; anchor: CommentAnchor }): Promise<boolean>
 }

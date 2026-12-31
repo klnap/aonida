@@ -1,5 +1,3 @@
-import { commentSelectionFieldChange, commentSelectionMapper, validateMappedCommentSelection } from '@aonida/modules/comments'
-import type { CommentAnchor, CommentSelectionMapping } from '@aonida/modules/comments'
 import {
   applyLifecycleMetadata,
   assertExistingStructureIds,
@@ -951,50 +949,14 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (selectionMappingKeys.length || selectionMappings.length) {
       if (!connection.comments?.mapSelections || version === undefined || nextVersion === undefined)
         throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This database cannot atomically map inline discussion selections.')
-      type FieldAnchor = Exclude<CommentAnchor, { scope: 'document' }>
-      const nextData = contentData(model, document)
-      const groups = new Map<string, CommentSelectionMapping[]>()
-      const expectedScope = scope === 'shared' || !locale ? 'shared' : 'localized'
-      const parsedKeys = new Map<string, { anchor: FieldAnchor; moved: boolean } | undefined>()
-      const mappingAnchor = (key: string) => {
-        if (parsedKeys.has(key)) return parsedKeys.get(key)
-        let parsed: unknown
-        try { parsed = JSON.parse(key) } catch { throw new OperationError('INVALID_OPERATION', 'Invalid Rich Text discussion mapping.') }
-        if (!Array.isArray(parsed) || parsed.length !== 3 || parsed[0] !== expectedScope ||
-          parsed[1] !== (expectedScope === 'localized' ? locale : null) || !Array.isArray(parsed[2]) ||
-          typeof parsed[2][0] !== 'string' || !parsed[2].every((part: unknown) => typeof part === 'string') ||
-          !Object.hasOwn(materialized, parsed[2][0]) || JSON.stringify(parsed) !== key)
-          throw new OperationError('INVALID_OPERATION', 'Rich Text discussion mappings must target a changed field in the current edit scope.')
-        const path = parsed[2] as string[]
-        const anchor: FieldAnchor = expectedScope === 'localized' && locale
-          ? { scope: 'localized', locale, path } : { scope: 'shared', path }
-        const change = commentSelectionFieldChange(model, anchor, currentData, nextData)
-        const target = change ? { anchor, moved: change === 'moved' } : undefined
-        parsedKeys.set(key, target)
-        return target
-      }
-      for (const key of selectionMappingKeys) {
-        if (mappingAnchor(key)) groups.set(key, [])
-      }
-      for (const item of selectionMappings) {
-        const target = mappingAnchor(item.key)
-        if (!target) continue
-        if ('authorizeSelectionMapping' in input && input.authorizeSelectionMapping &&
-          !await input.authorizeSelectionMapping(target.anchor)) continue
-        if (item.selection) {
-          const selection = { ...item.selection, version: 1 as const, sourceVersion: nextVersion, sourceUpdatedAt: document.updatedAt }
-          validateMappedCommentSelection(model, { ...target.anchor, selection }, nextData, nextVersion, document.updatedAt)
-        }
-        const group = groups.get(item.key) ?? []
-        group.push({ key: item.key, threadId: item.threadId, selection: item.selection })
-        groups.set(item.key, group)
-      }
-      for (const [key, mapped] of groups) {
-        const target = parsedKeys.get(key)!
-        await connection.comments.mapSelections({ model: model.id, id: input.id, keys: [key],
-          sourceVersion: version, targetVersion: nextVersion, targetUpdatedAt: document.updatedAt, mapped,
-          preserveOffsets: target.moved, accepts: commentSelectionMapper(model, target.anchor, currentData, nextData) })
-      }
+      const authorize = 'authorizeSelectionMapping' in input ? input.authorizeSelectionMapping : undefined
+      await connection.comments.mapSelections({
+        model: model.id, id: input.id, definition: model,
+        before: currentData, after: contentData(model, document), changedFields: Object.keys(materialized),
+        ...(locale ? { locale } : {}), ...(authorize ? { authorize } : {}),
+        sourceVersion: version, targetVersion: nextVersion, targetUpdatedAt: document.updatedAt,
+        keys: selectionMappingKeys, mapped: selectionMappings,
+      })
     }
     await runAfterHooks(after, connection, model.id, 'update', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
     return document

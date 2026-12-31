@@ -2,6 +2,7 @@ import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Executor } from 'aonida/database/postgres/types'
 import type { SQL } from 'aonida/database/postgres/orm/sql'
 import { commentAnchorKey } from "../types.js"
+import { planSelectionMappings } from '../selection-mapping.js'
 import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentSelection, EditorPresence } from "../types.js"
 import type { CommentStorage, StoredCommentThread } from "../storage.js"
 import type { DocumentReference } from '../../content/persistence.js'
@@ -215,34 +216,36 @@ export function postgresComments(db: Executor): CommentStorage {
       // Only lock inline threads on the affected fields. A page is bounded even
       // when a busy document has many overlapping selections.
       const limit = 128
-      const mapped = new Map(input.mapped.map(item => [item.threadId, item.selection]))
-      let after: string | undefined
-      while (true) {
-        const page = await rows(db, sql`select t.id, t.anchor_key, t.anchor->'selection' as selection,
-            t.anchor #> '{selectionMapping,targetVersion}' as mapped_version
-          from public.editorial_comment_threads t where ${identity(input)}
-            and t.anchor_key in (select jsonb_array_elements_text(${JSON.stringify(input.keys)}::jsonb))
-            and t.anchor ? 'selection' ${after ? sql`and t.id > ${after}` : sql``}
-          order by t.id limit ${limit} for update`)
-        if (!page.length) return
-        const changes = page.map(row => {
-          const existing = row.selection as CommentSelection
-          const sourceVersion = row.mapped_version ?? existing.sourceVersion
-          const hint = mapped.get(String(row.id))
-          const next = sourceVersion === existing.sourceVersion && sourceVersion === input.sourceVersion
-            ? (input.preserveOffsets ? existing : hint && input.accepts(existing, hint) ? hint : null) : null
-          return { id: String(row.id), key: String(row.anchor_key), selection: next ? { ...next, version: 1, sourceVersion: input.targetVersion, sourceUpdatedAt: input.targetUpdatedAt } : null }
-        })
-        await db.execute(sql`update public.editorial_comment_threads t
-          set anchor = (t.anchor - 'selection') || jsonb_build_object(
-            'originalSelection', coalesce(t.anchor->'originalSelection', t.anchor->'selection'),
-            'selectionMapping', jsonb_build_object('sourceVersion', ${input.sourceVersion}::int, 'targetVersion', ${input.targetVersion}::int)
-          ) || case when change.selection is null then '{}'::jsonb else jsonb_build_object('selection', change.selection) end,
-          version = t.version + 1
-          from jsonb_to_recordset(${JSON.stringify(changes)}::jsonb) as change(id text, key text, selection jsonb)
-          where ${identity(input)} and t.id = change.id and t.anchor_key = change.key`)
-        if (page.length < limit) return
-        after = String(page.at(-1)!.id)
+      for (const group of await planSelectionMappings(input)) {
+        const mapped = new Map(group.mapped.map(item => [item.threadId, item.selection]))
+        let after: string | undefined
+        while (true) {
+          const page = await rows(db, sql`select t.id, t.anchor_key, t.anchor->'selection' as selection,
+              t.anchor #> '{selectionMapping,targetVersion}' as mapped_version
+            from public.editorial_comment_threads t where ${identity(input)}
+              and t.anchor_key = ${group.key}
+              and t.anchor ? 'selection' ${after ? sql`and t.id > ${after}` : sql``}
+            order by t.id limit ${limit} for update`)
+          if (!page.length) break
+          const changes = page.map(row => {
+            const existing = row.selection as CommentSelection
+            const sourceVersion = row.mapped_version ?? existing.sourceVersion
+            const hint = mapped.get(String(row.id))
+            const next = sourceVersion === existing.sourceVersion && sourceVersion === input.sourceVersion
+              ? (group.preserveOffsets ? existing : hint && group.accepts(existing, hint) ? hint : null) : null
+            return { id: String(row.id), key: String(row.anchor_key), selection: next ? { ...next, version: 1, sourceVersion: input.targetVersion, sourceUpdatedAt: input.targetUpdatedAt } : null }
+          })
+          await db.execute(sql`update public.editorial_comment_threads t
+            set anchor = (t.anchor - 'selection') || jsonb_build_object(
+              'originalSelection', coalesce(t.anchor->'originalSelection', t.anchor->'selection'),
+              'selectionMapping', jsonb_build_object('sourceVersion', ${input.sourceVersion}::int, 'targetVersion', ${input.targetVersion}::int)
+            ) || case when change.selection is null then '{}'::jsonb else jsonb_build_object('selection', change.selection) end,
+            version = t.version + 1
+            from jsonb_to_recordset(${JSON.stringify(changes)}::jsonb) as change(id text, key text, selection jsonb)
+            where ${identity(input)} and t.id = change.id and t.anchor_key = change.key`)
+          if (page.length < limit) break
+          after = String(page.at(-1)!.id)
+        }
       }
     },
     async reattach(input) {
