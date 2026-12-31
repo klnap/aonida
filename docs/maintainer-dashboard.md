@@ -92,3 +92,13 @@ Use #aonida/facades on the server and #aonida/dashboard/facades in application b
 
 - App and built-in server modules share a TypeScript emit tree, with source dependency direction enforced by Dependency Cruiser.
 - The Dashboard foundation lives in `packages/aonida/src/dashboard/` and is exposed through `aonida/dashboard`. Domain views live with their modules. Browser code uses browser-safe contracts and must not import server app implementations, PostgreSQL, or concrete providers. App services and providers must not import the Dashboard foundation. Keep browser-safe definitions with app contracts and public rendering components with their owning modules.
+
+## Moving items across the Shell
+
+Import `ReorderableList`, `DropHandle`, `DropZone` and the `DropSource`, `DropTarget`, `DropRequest` types from `aonida/dashboard`. The Dashboard owns a surface per signed-in route. A module keeps its selection in its own state. The UI Playground reorder example and the installed loans fixture demonstrate both a handle and an ordinary button.
+
+Use stable `{ kind, id }` identities, including for virtualized rows. Never use indexes, document bodies or credentials. Pass only an authorized label. Supply the permitted source intents and choose one intent per target. Use `assign` for membership, `reparent` to change a parent and `before` or `after` for sibling placement. For a single list, render the provided handle and apply the ordered IDs in `onReorder`.
+
+Keep `accepts` synchronous and free of mutations. Return true or a translated rejection reason. An optional `expand` callback may reveal a collapsed destination after a short hover. The source's `commit(request, signal)` must check the current domain permissions and versions on the server and return the mutation promise. Keep the selection until the promise resolves. Reject on error and reconcile uncertain outcomes before retrying. Cancellation stops feedback and signals the owner, but cannot undo a write already committed. Provide a menu or button calling the same authorized action on narrow screens.
+
+Only the handle captures a pointer. Scroll elsewhere, or use Space to pick up, arrows to choose, Enter to confirm and Escape to cancel. A sample screen-reader sequence is “Picked up 2”, “Read later, destination 1 of 3”, “Applying changes”, “Changes applied”. A rejection or failed request replaces the success announcement.
