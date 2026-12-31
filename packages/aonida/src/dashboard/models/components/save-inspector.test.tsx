@@ -87,7 +87,7 @@ test('a hidden field does not report a skipped read-only rule as editable', asyn
   const element = document.createElement('div')
   const root = createRoot(element)
   const trace = ruleObservations()
-  const unsubscribe = trace.subscribe(() => {})
+  let unsubscribe = () => {}
   let reveal!: () => void
   function Editor() {
     const form = useForm({ defaultValues: { enabled: false, locked: true, title: 'Private draft' } })
@@ -106,6 +106,9 @@ test('a hidden field does not report a skipped read-only rule as editable', asyn
   try {
     await act(async () => root.render(<Editor />))
     expect(element.querySelector('#field-title')).toBeNull()
+    expect(trace.snapshot()).toEqual([])
+    unsubscribe = trace.subscribe(() => {})
+    expect(trace.snapshot()[0]).toMatchObject({ kind: 'visibility', owner: 'articles', dependencies: ['enabled'], result: 'hidden' })
     expect(trace.snapshot().at(-1)).toMatchObject({ kind: 'readOnly', result: 'skipped:hidden' })
     await act(async () => reveal())
     const title = element.querySelector<HTMLInputElement>('#field-title')
@@ -115,6 +118,41 @@ test('a hidden field does not report a skipped read-only rule as editable', asyn
     expect(JSON.stringify(trace.snapshot())).not.toContain('Private draft')
   } finally {
     unsubscribe()
+    await act(async () => root.unmount())
+  }
+})
+
+test('opening inspection after a contributor moves shows only the current hidden row', async () => {
+  const root = createRoot(document.createElement('div'))
+  const trace = ruleObservations()
+  const first = { id: 'itm_00000000000000000000000000', scheduled: false, note: 'Private A' }
+  const second = { id: 'itm_00000000000000000000000001', scheduled: false, note: 'Private B' }
+  let move!: () => void
+  function Article() {
+    const form = useForm({ defaultValues: { contributors: [first, second] } })
+    move = () => form.setValue('contributors', [second, first])
+    return <EditorRuleTrace.Provider value={trace}><FormProvider {...form}>
+      <FieldRenderer field={{
+        name: 'contributors.0.note', path: 'contributors.0.note', type: 'text', dataType: 'string',
+        required: false, localized: false, admin: { condition: { field: 'scheduled', equals: true } },
+      }} disabled={false} modelId="articles" client={{} as never} />
+    </FormProvider></EditorRuleTrace.Provider>
+  }
+  try {
+    await act(async () => root.render(<Article />))
+    await act(async () => move())
+    const close = trace.subscribe(() => {})
+    expect(trace.snapshot()).toEqual([{
+      path: 'contributors.[].note', rowIdentity: second.id, kind: 'visibility', owner: 'articles',
+      dependencies: ['scheduled'], rule: 'condition', result: 'hidden',
+    }])
+    close()
+    expect(trace.snapshot()).toEqual([])
+    await act(async () => root.render(null))
+    const reopen = trace.subscribe(() => {})
+    expect(trace.snapshot()).toEqual([])
+    reopen()
+  } finally {
     await act(async () => root.unmount())
   }
 })

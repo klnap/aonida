@@ -2933,9 +2933,22 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
   </div>
 }
 
+function useRowIdentity(name: string) {
+  const { control } = useFormContext<FieldValues>()
+  const formSegments = name.split('.')
+  const rowIdPaths = formSegments.flatMap((part, index) => /^\d+$/.test(part) ? [`${formSegments.slice(0, index + 1).join('.')}.id`] : [])
+  const rowIds = useWatch({ control, name: rowIdPaths, disabled: rowIdPaths.length === 0 })
+  return rowIds.flatMap(id => {
+    if (typeof id !== 'string') return []
+    return /^(?:itm|blk)_[0-9a-hjkmnp-tv-z]{26}$/.test(id) ||
+      /^new:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id) ? [id] : []
+  }).join('/') || undefined
+}
+
 function ConditionalField(props: FieldRendererProps) {
   const { t } = useTranslation('dashboard')
   const ruleTrace = use(EditorRuleTrace)
+  const rowIdentity = useRowIdentity(ruleTrace ? props.field.name : '')
   const scope = /^(translations\.l\d+|shared)\./.exec(props.field.name)?.[1] ?? ''
   const path = scope ? props.field.name.slice(scope.length + 1) : props.field.name
   const { condition, readOnly } = props.field.admin ?? {}
@@ -2960,12 +2973,12 @@ function ConditionalField(props: FieldRendererProps) {
       requirement && { kind: 'required' as const, rule: 'requiredWhen', result: requiredResult!, dependencies: comparisons(requirement).map(item => item.field) },
       readOnlyCondition && { kind: 'readOnly' as const, rule: 'readOnly', result: readOnlyResult!, dependencies: comparisons(readOnlyRule!).map(item => item.field) },
     ].filter((item): item is NonNullable<typeof item> => Boolean(item))
-    for (const observation of observations) ruleTrace.record({
+    return ruleTrace.mount(observations.map(observation => ({
       path: props.field.path.replace(/\.\d+(?=\.|$)/g, '.[]'), kind: observation.kind,
       owner: props.modelId, rule: observation.rule, dependencies: observation.dependencies,
-      result: observation.result,
-    })
-  }, [ruleTrace, props.field.path, props.modelId, condition, requirement, readOnlyCondition, visibilityResult, requiredResult, readOnlyResult, dependencies])
+      result: observation.result, ...(rowIdentity ? { rowIdentity } : {}),
+    })))
+  }, [ruleTrace, rowIdentity, props.field.path, props.modelId, condition, requirement, readOnlyCondition, visibilityResult, requiredResult, readOnlyResult, dependencies])
   if (condition && unavailable?.condition === condition) return <Text size="xsmall" className="py-2 text-ui-fg-subtle">
     {props.field.label ?? humanize(props.field.name)} · {props.field.admin?.conditionDescription ?? conditionExplanation(condition, t)}
   </Text>
@@ -3471,14 +3484,7 @@ function ContextualSelect({ field, source, client, disabled, modelId, locale, co
     : [...field.name.split('.').slice(0, -1), key].join('.')), [field.name, source])
   const values = useWatch({ control, name: paths })
   const ruleTrace = use(EditorRuleTrace)
-  const formSegments = field.name.split('.')
-  const rowIdPaths = formSegments.flatMap((part, index) => /^\d+$/.test(part) ? [`${formSegments.slice(0, index + 1).join('.')}.id`] : [])
-  const rowIds = useWatch({ control, name: rowIdPaths, disabled: rowIdPaths.length === 0 })
-  const rowIdentity = rowIds.flatMap(id => {
-    if (typeof id !== 'string') return []
-    return /^(?:itm|blk)_[0-9a-hjkmnp-tv-z]{26}$/.test(id) ||
-      /^new:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id) ? [id] : []
-  }).join('/') || undefined
+  const rowIdentity = useRowIdentity(field.name)
   const requestKey = JSON.stringify([locale, values, field.path, rowIdentity])
   const request = useRef({ key: requestKey, fieldPath: field.path, rowIdentity: rowIdentity as string | undefined, generation: 0 })
   request.current = advanceOptionRequest(request.current, requestKey, field.path, rowIdentity)
