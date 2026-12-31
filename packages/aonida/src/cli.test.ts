@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, symlinkSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { developmentStatus } from './application/development-status.js'
+import { developmentStatus, recordDevelopment } from './application/development-status.js'
 import { expect, test } from 'vite-plus/test'
 
 test('generator help and options are handled before opening a project or writing files', () => {
@@ -220,6 +220,29 @@ test('dev surfaces a sanitized registration failure before startup and clears it
     rmSync(cwd, { force: true, recursive: true })
   }
 }, 35000)
+
+test('a late successful revision cannot clear a newer failure while the previous worker remains active', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-dev-revision-fence-'))
+  try {
+    await recordDevelopment({ phase: 'ready', revision: 1, activeRevision: 1, workerPid: process.pid }, cwd)
+    expect(await developmentStatus(cwd)).toMatchObject({
+      status: 'current', revision: 1, activeRevision: 1, workerPid: process.pid,
+    })
+
+    await recordDevelopment({
+      phase: 'configuration', code: 'SOURCE_SYNTAX_ERROR', revision: 2,
+      activeRevision: 1, workerPid: process.pid,
+    }, cwd)
+    expect(await developmentStatus(cwd)).toMatchObject({
+      status: 'failed', revision: 2, code: 'SOURCE_SYNTAX_ERROR', activeRevision: 1, workerPid: process.pid,
+    })
+
+    await recordDevelopment({ phase: 'ready', revision: 1, activeRevision: 1, workerPid: process.pid }, cwd)
+    expect(await developmentStatus(cwd)).toMatchObject({
+      status: 'failed', revision: 2, code: 'SOURCE_SYNTAX_ERROR', activeRevision: 1, workerPid: process.pid,
+    })
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+})
 
 test('doctor reports unattempted probes when database initialization rejects', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'aonida-doctor-init-'))
