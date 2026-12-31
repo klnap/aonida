@@ -279,6 +279,8 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   const quality = files.get('docs/quality-gates.md')
   expect(root).toContain('reply to the maintainer briefly in Polish')
   expect(root).toContain('Use GitHub Project #3 as the only MVP queue')
+  expect(root).toContain('Keep `apps/medusa-reference` frozen.')
+  expect(root).not.toContain('Freeze features')
   expect(root).toContain('Never dispatch or count epics or parents')
   expect(maintenance).toContain('is:issue -label:epic')
   expect(maintenance).toContain('sub_issues_summary.total')

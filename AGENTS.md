@@ -26,7 +26,7 @@ Use one isolated worktree per issue with branch names `<type>/<number>-<descript
 
 ## Engineering
 
-Use Bun workspaces. Keep Core domain-neutral and registrations explicit. Preserve API, migration, authorization, integrity and transaction contracts. Freeze features and `apps/medusa-reference`.
+Use Bun workspaces. Keep Core domain-neutral and registrations explicit. Preserve API, migration, authorization, integrity and transaction contracts. Keep `apps/medusa-reference` frozen.
 
 Write in English, reply to the maintainer briefly in Polish. Deny by default. Resolve identity server-side. Never log secrets. Preserve unrelated edits. Reconcile uncertain writes before retry. No deployment, publishing, production Remote MCP, force pushes or gate bypasses.
 
