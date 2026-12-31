@@ -100,6 +100,179 @@ describe('PostgreSQL content releases', () => {
         const rows = await sql`SELECT status, jsonb_array_length(history) AS history_count FROM public.cms_content_release WHERE id = ${release.id}::uuid`
         expect(rows[0]).toMatchObject({ status: 'completed', history_count: 1 })
 
+        const campaign = await runtime.contentReleases.create({ name: 'Independent campaign', entries: [] }, ownerId)
+        const campaignA = await runtime.contentReleases.campaign(campaign.id, { action: 'add', expectedVersion: campaign.version,
+          model: 'categories', documentId: first.id, scope: 'locale', locale: 'en', from: { kind: 'published' } }, ownerId)
+        expect(campaignA.member?.snapshot.values.name).toBe('First')
+        expect((await runtime.contentReleases.get(campaign.id))?.entries).toEqual([])
+        expect(JSON.stringify(await runtime.contentReleases.get(campaign.id))).not.toContain('First')
+        const campaignDraft = (await runtime.api.getLifecycleMetadata({ model: 'categories', ids: [first.id] }))[0]!
+        await runtime.api.update({ model: 'categories', id: first.id, locale: 'en', expectedVersion: campaignDraft.version,
+          data: { name: 'Ordinary draft edit' } })
+        expect((await runtime.contentReleases.campaign(campaign.id, { action: 'read', memberId: campaignA.member!.id }, ownerId)).baseChanged).toBe(false)
+        const saves = await Promise.allSettled([
+          runtime.contentReleases.campaign(campaign.id, { action: 'patch', memberId: campaignA.member!.id,
+            expectedMemberVersion: campaignA.member!.version, patch: { name: 'Campaign winner' } }, ownerId),
+          runtime.contentReleases.campaign(campaign.id, { action: 'patch', memberId: campaignA.member!.id,
+            expectedMemberVersion: campaignA.member!.version, patch: { name: 'Stale campaign edit' } }, ownerId),
+        ])
+        expect(saves.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+        expect(saves.filter(result => result.status === 'rejected')).toHaveLength(1)
+        const campaignVersion = (saves.find(result => result.status === 'fulfilled') as PromiseFulfilledResult<Awaited<ReturnType<typeof runtime.contentReleases.campaign>>>).value.releaseVersion
+        const campaignB = await runtime.contentReleases.campaign(campaign.id, { action: 'add', expectedVersion: campaignVersion,
+          model: 'categories', documentId: second.id, scope: 'locale', locale: 'en', from: { kind: 'published' } }, ownerId)
+        expect(campaignB.member?.snapshot.values.name).toBe('Second')
+        const checkpoints = await runtime.contentReleases.campaign(campaign.id, { action: 'history', memberId: campaignA.member!.id }, ownerId)
+        expect(checkpoints.history?.map(item => item.version)).toEqual([2, 1])
+        await runtime.contentReleases.campaign(campaign.id, { action: 'discard', memberId: campaignB.member!.id,
+          expectedMemberVersion: campaignB.member!.version, expectedVersion: campaignB.releaseVersion }, ownerId)
+        expect(await runtime.api.findById({ model: 'categories', id: first.id, locale: 'en', stage: 'published' })).toMatchObject({ name: 'First' })
+        expect(await runtime.api.findById({ model: 'categories', id: first.id, locale: 'en' })).toMatchObject({ name: 'Ordinary draft edit' })
+        expect((await runtime.contentReleases.review(campaign.id, (await runtime.contentReleases.get(campaign.id))!.version, ownerId)).ready).toBe(false)
+        const emptyVersion = (await runtime.contentReleases.get(campaign.id))!.version
+        await expect(runtime.contentReleases.publish(campaign.id, emptyVersion, ownerId)).rejects.toThrow()
+        await expect(runtime.contentReleases.schedule(campaign.id, emptyVersion, new Date(Date.now() + 60_000), 'UTC', ownerId)).rejects.toThrow()
+
+        const [save, seal] = await Promise.allSettled([
+          runtime.contentReleases.campaign(campaign.id, { action: 'patch', memberId: campaignA.member!.id,
+            expectedMemberVersion: 2, patch: { name: 'Still private' } }, ownerId),
+          runtime.contentReleases.schedule(campaign.id, emptyVersion, new Date(Date.now() + 60_000), 'UTC', ownerId),
+        ])
+        expect(save.status).toBe('fulfilled')
+        expect(seal.status).toBe('rejected')
+        expect(await runtime.contentReleases.get(campaign.id)).toMatchObject({ status: 'draft', version: emptyVersion + 1 })
+        await expect(runtime.contentReleases.campaign(completed.id, { action: 'add', expectedVersion: completed.version,
+          model: 'categories', documentId: first.id, scope: 'locale', locale: 'en' }, ownerId))
+          .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+        expect(await runtime.contentReleases.get(completed.id)).toMatchObject({ status: 'completed', version: completed.version })
+
+        const privateContent = await runtime.contentReleases.create({ name: 'Release-only page and target', entries: [] }, ownerId)
+        const privatePageShared = await runtime.contentReleases.campaign(privateContent.id, { action: 'add', expectedVersion: privateContent.version,
+          model: 'categories', scope: 'shared', from: { kind: 'new' } }, ownerId)
+        const privatePageIdentity = await runtime.contentReleases.campaign(privateContent.id, { action: 'patch', memberId: privatePageShared.member!.id,
+          expectedMemberVersion: privatePageShared.member!.version, patch: { identifier: 'private-page' } }, ownerId)
+        const privatePage = await runtime.contentReleases.campaign(privateContent.id, { action: 'add', expectedVersion: privatePageIdentity.releaseVersion,
+          model: 'categories', documentId: privatePageShared.member!.documentId, scope: 'locale', locale: 'en', from: { kind: 'new' } }, ownerId)
+        const privateTarget = await runtime.contentReleases.campaign(privateContent.id, { action: 'add', expectedVersion: privatePage.releaseVersion,
+          model: 'releaseTargets', scope: 'document', from: { kind: 'new' } }, ownerId)
+        await runtime.contentReleases.campaign(privateContent.id, { action: 'patch', memberId: privateTarget.member!.id,
+          expectedMemberVersion: privateTarget.member!.version, patch: { name: 'Private target', identifier: 'private-target' } }, ownerId)
+        const privatePageEdit = await runtime.contentReleases.campaign(privateContent.id, { action: 'patch', memberId: privatePage.member!.id,
+          expectedMemberVersion: privatePage.member!.version, patch: { name: 'Private page', related: privateTarget.member!.documentId } }, ownerId)
+        expect(privatePageEdit.member?.snapshot.references).toContainEqual(expect.objectContaining({ model: 'releaseTargets', id: privateTarget.member!.documentId }))
+        expect(await runtime.api.findById({ model: 'categories', id: privatePage.member!.documentId, locale: 'en' })).toBeNull()
+        expect(await runtime.api.findById({ model: 'releaseTargets', id: privateTarget.member!.documentId })).toBeNull()
+
+        await expect(runtime.api.create({ model: 'releaseTargets', id: privateTarget.member!.documentId,
+          data: { name: 'Ordinary collision', identifier: 'ordinary-collision' } })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        const targetRead = { action: 'read', memberId: privateTarget.member!.id } as const
+        await expect(runtime.contentReleases.campaign(privateContent.id, targetRead, editorId))
+          .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+        const authorGrants = ['documents:read', 'documents:write', 'model.releasetargets:read', 'model.releasetargets:create',
+          'field.releasetargets.name:read', 'field.releasetargets.name:write', 'field.releasetargets.identifier:read']
+        const limited = await runtime.accessManagement.createRole({ name: 'Restricted campaign author', permissions: authorGrants, actorId: ownerId })
+        await runtime.accessManagement.assignRoles({ userId: editorId, roleIds: [limited.id], actorId: ownerId })
+        await expect(runtime.contentReleases.campaign(privateContent.id, targetRead, editorId))
+          .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+        const author = await runtime.accessManagement.createRole({ name: 'Campaign author',
+          permissions: [...authorGrants, 'field.releasetargets.identifier:write'], actorId: ownerId })
+        await runtime.accessManagement.assignRoles({ userId: editorId, roleIds: [author.id], actorId: ownerId })
+        const targetHead = await runtime.contentReleases.campaign(privateContent.id, targetRead, editorId)
+        const edits = await Promise.all([
+          runtime.contentReleases.campaign(privateContent.id, { action: 'patch', memberId: privateTarget.member!.id,
+            expectedMemberVersion: targetHead.member!.version, patch: { name: 'Team edit' } }, editorId),
+          runtime.contentReleases.campaign(privateContent.id, { action: 'patch', memberId: privatePageShared.member!.id,
+            expectedMemberVersion: privatePageIdentity.member!.version, patch: { identifier: 'other-private-page' } }, ownerId),
+        ])
+        expect(edits.map(edit => edit.releaseVersion).sort((a, b) => a - b)).toEqual([targetHead.releaseVersion + 1, targetHead.releaseVersion + 2])
+        expect((await runtime.contentReleases.campaign(privateContent.id, targetRead, ownerId)).member?.snapshot.values.name).toBe('Team edit')
+        await expect(runtime.contentReleases.publish(privateContent.id, targetHead.releaseVersion + 2, editorId)).rejects.toThrow()
+        await runtime.accessManagement.assignRoles({ userId: editorId, roleIds: [editorRole.id], actorId: ownerId })
+        await expect(runtime.contentReleases.campaign(privateContent.id, targetRead, editorId))
+          .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+
+        const privateCopy = await runtime.contentReleases.create({ name: 'Private page copy', entries: [] }, ownerId)
+        const privateMember = await runtime.contentReleases.campaign(privateCopy.id, { action: 'add', expectedVersion: privateCopy.version,
+          model: 'categories', scope: 'locale', locale: 'en', from: { kind: 'checkpoint', releaseId: privateContent.id,
+            memberId: privatePage.member!.id, version: privatePageEdit.member!.version } }, ownerId)
+        const editedCopy = await runtime.contentReleases.campaign(privateCopy.id, { action: 'patch', memberId: privateMember.member!.id,
+          expectedMemberVersion: privateMember.member!.version, patch: { name: 'Independent private copy' } }, ownerId)
+        expect(editedCopy.member?.snapshot.values.name).toBe('Independent private copy')
+        expect((await runtime.contentReleases.campaign(privateContent.id, { action: 'read', memberId: privatePage.member!.id }, ownerId))
+          .member?.snapshot.values.name).toBe('Private page')
+        expect(await runtime.api.findById({ model: 'categories', id: privatePage.member!.documentId, locale: 'en' })).toBeNull()
+
+        const linked = await runtime.api.create({ model: 'releaseTargets', data: { name: 'Temporary', identifier: 'temporary' } })
+        const linkedEdit = await runtime.contentReleases.campaign(privateCopy.id, { action: 'patch', memberId: privateMember.member!.id,
+          expectedMemberVersion: editedCopy.member!.version, patch: { related: linked.id } }, ownerId)
+        await runtime.api.delete({ model: 'releaseTargets', id: linked.id, expectedVersion: linked.version! })
+        const linkedImpact = () => runtime.api.previewImpact({ model: 'releaseTargets', id: linked.id, operation: 'purge' })
+        expect((await linkedImpact()).issues).toContainEqual(expect.objectContaining({ reason: 'ACTIVE_RELEASE_REFERENCE' }))
+        await runtime.contentReleases.campaign(privateCopy.id, { action: 'discard', memberId: privateMember.member!.id,
+          expectedMemberVersion: linkedEdit.member!.version, expectedVersion: linkedEdit.releaseVersion }, ownerId)
+        expect((await linkedImpact()).status).toBe('ready')
+
+        const ordinaryState = async () => ({
+          draft: await runtime.api.findById({ model: 'categories', id: first.id, locale: 'pl', stage: 'draft' }),
+          live: await runtime.api.findById({ model: 'categories', id: first.id, locale: 'pl', stage: 'published' }),
+          results: await runtime.api.find({ model: 'categories', locale: 'pl', pagination: { total: true } }),
+          revisions: await runtime.api.findRevisions({ model: 'categories', id: first.id, locale: 'pl' }),
+          references: await sql`SELECT source_id, target_id, stage, scope, locale, path FROM public.content_reference_index
+            WHERE source_id = ${first.id} OR target_id = ${first.id} ORDER BY source_id, target_id, stage, scope, locale, path`,
+          effects: await sql`SELECT (SELECT count(*) FROM cms_job_execution) AS jobs,
+            (SELECT count(*) FROM content_outbox_event) AS events,
+            (SELECT count(*) FROM content_outbox_delivery) AS deliveries`,
+          publications: [...publications],
+        })
+        const beforeCampaigns = await ordinaryState()
+        const plA = await runtime.contentReleases.create({ name: 'PL campaign A', entries: [] }, ownerId)
+        const plAMember = await runtime.contentReleases.campaign(plA.id, { action: 'add', expectedVersion: plA.version,
+          model: 'categories', documentId: first.id, scope: 'locale', locale: 'pl' }, ownerId)
+        const plAEdit = await runtime.contentReleases.campaign(plA.id, { action: 'patch', memberId: plAMember.member!.id,
+          expectedMemberVersion: plAMember.member!.version, patch: { name: 'Kampania A' } }, ownerId)
+        const copiedRelease = await runtime.contentReleases.create({ name: 'Copied PL version', entries: [] }, ownerId)
+        const copiedMember = await runtime.contentReleases.campaign(copiedRelease.id, { action: 'add', expectedVersion: copiedRelease.version,
+          model: 'categories', scope: 'locale', locale: 'pl', from: { kind: 'checkpoint', releaseId: plA.id,
+            memberId: plAMember.member!.id, version: plAEdit.member!.version } }, ownerId)
+        await runtime.contentReleases.campaign(copiedRelease.id, { action: 'patch', memberId: copiedMember.member!.id,
+          expectedMemberVersion: copiedMember.member!.version, patch: { name: 'Independent copied PL' } }, ownerId)
+        expect((await runtime.contentReleases.campaign(plA.id, { action: 'read', memberId: plAMember.member!.id }, ownerId)).member?.snapshot.values.name).toBe('Kampania A')
+        const plB = await runtime.contentReleases.create({ name: 'PL campaign B', entries: [] }, ownerId)
+        const plBMember = await runtime.contentReleases.campaign(plB.id, { action: 'add', expectedVersion: plB.version,
+          model: 'categories', documentId: first.id, scope: 'locale', locale: 'pl' }, ownerId)
+        const plBEdit = await runtime.contentReleases.campaign(plB.id, { action: 'patch', memberId: plBMember.member!.id,
+          expectedMemberVersion: plBMember.member!.version, patch: { name: 'Kampania B' } }, ownerId)
+        const backup = await runtime.contentReleases.create({ name: 'Independent backup', entries: [] }, ownerId)
+        const backupMember = await runtime.contentReleases.campaign(backup.id, { action: 'add', expectedVersion: backup.version,
+          model: 'categories', scope: 'locale', locale: 'pl', from: { kind: 'checkpoint', releaseId: plB.id,
+            memberId: plBMember.member!.id, version: plBEdit.member!.version } }, ownerId)
+        const campaignPeer = await open()
+        try {
+          expect((await campaignPeer.contentReleases.campaign(plA.id, { action: 'read', memberId: plAMember.member!.id }, ownerId)).member?.snapshot.values.name).toBe('Kampania A')
+          expect((await campaignPeer.contentReleases.campaign(plB.id, { action: 'read', memberId: plBMember.member!.id }, ownerId)).member?.snapshot.values.name).toBe('Kampania B')
+        } finally { await campaignPeer.close() }
+        await runtime.contentReleases.campaign(plB.id, { action: 'discard', memberId: plBMember.member!.id,
+          expectedMemberVersion: plBEdit.member!.version, expectedVersion: plBEdit.releaseVersion }, ownerId)
+        expect((await runtime.contentReleases.campaign(plA.id, { action: 'read', memberId: plAMember.member!.id }, ownerId)).member?.snapshot.values.name).toBe('Kampania A')
+        expect((await runtime.api.findById({ model: 'categories', id: first.id, locale: 'pl', stage: 'published' }))?.name).toBe('Pierwszy')
+        expect((await runtime.api.findById({ model: 'categories', id: first.id, locale: 'en', stage: 'published' }))?.name).toBe('First')
+
+        expect(await ordinaryState()).toEqual(beforeCampaigns)
+        const restored = await runtime.contentReleases.campaign(backup.id, { action: 'patch', memberId: backupMember.member!.id,
+          expectedMemberVersion: backupMember.member!.version, patch: { name: 'Independent after discard' } }, ownerId)
+        expect(restored.member?.snapshot.values.name).toBe('Independent after discard')
+        const retained = await runtime.contentReleases.campaign(plB.id, { action: 'read', memberId: plBMember.member!.id,
+          version: plBEdit.member!.version }, ownerId)
+        expect(retained.member?.snapshot.values.name).toBe('Kampania B')
+        await expect(runtime.contentReleases.campaign(plB.id, { action: 'read', memberId: plBMember.member!.id }, ownerId))
+          .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+        const [toPublish] = await runtime.api.getLifecycleMetadata({ model: 'categories', ids: [first.id] })
+        await runtime.api.publish({ model: 'categories', id: first.id, locale: 'en', expectedVersion: toPublish!.version,
+          context: await runtime.accessManagement.operationContext(ownerId, 'campaign-base-change') })
+        const changedBase = await runtime.contentReleases.campaign(campaign.id, { action: 'read', memberId: campaignA.member!.id }, ownerId)
+        expect(changedBase.baseChanged).toBe(true)
+        expect((await runtime.contentReleases.campaign(plA.id, { action: 'read', memberId: plAMember.member!.id }, ownerId)).baseChanged).toBe(false)
+
         const revisionBound = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Selected historical title', identifier: 'revision-bound' } })
         const historical = (await runtime.api.findRevisions({ model: 'categories', id: revisionBound.id, locale: 'en', includeSummaries: true })).results.find(item => item.operation === 'create')!
         const changed = await runtime.api.update({ model: 'categories', id: revisionBound.id, locale: 'en', expectedVersion: revisionBound.version!, data: { name: 'Newer working title' } })
@@ -272,7 +445,7 @@ describe('PostgreSQL content releases', () => {
         expect(listed.results).toContainEqual(expect.objectContaining({ id: queued.id }))
         expect(JSON.stringify(listed)).not.toContain(scheduledPayload)
         const [scheduledJob] = await sql`SELECT input FROM public.cms_job_execution WHERE id = ${queued.executionId}::uuid`
-        expect(scheduledJob?.input).toEqual({ releaseId: queued.id, version: queued.version })
+        expect(scheduledJob?.input).toEqual({ releaseId: queued.id, version: queued.version, publisherId: ownerId })
         await new Promise(resolve => setTimeout(resolve, 600))
         await runtime.jobs.processBatch({ limit: 10 })
         expect(await runtime.contentReleases.get(queued.id)).toMatchObject({ status: 'completed', history: [{ status: 'succeeded' }] })
