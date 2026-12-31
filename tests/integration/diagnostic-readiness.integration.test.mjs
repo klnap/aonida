@@ -43,9 +43,9 @@ test.skipIf(!adminUrl)('Doctor and protected diagnostics agree on reference and 
         ],
       }
     `
-    const invokeDoctor = async searchable => {
+    const invokeDoctor = async (searchable, json = true) => {
       await writeFile(join(root, 'app.config.ts'), configSource(searchable))
-      const result = spawnSync('bun', [cli, 'doctor', '--json'], {
+      const result = spawnSync('bun', [cli, 'doctor', ...(json ? ['--json'] : [])], {
         cwd: root,
         encoding: 'utf8',
         env: process.env,
@@ -53,7 +53,8 @@ test.skipIf(!adminUrl)('Doctor and protected diagnostics agree on reference and 
       })
       expect(result.error).toBeUndefined()
       expect(result.stderr).toBe('')
-      return { status: result.status, report: JSON.parse(result.stdout) }
+      expect(result.stdout).not.toContain(url)
+      return json ? { status: result.status, report: JSON.parse(result.stdout) } : { status: result.status, output: result.stdout }
     }
     const inspectManagement = async searchable => {
       const runtime = await createAppServices({
@@ -124,6 +125,15 @@ test.skipIf(!adminUrl)('Doctor and protected diagnostics agree on reference and 
         { capability: 'references', status: 'degraded' },
         { capability: 'search', status: 'degraded', remediation: expect.stringContaining('search:status --json') },
       ])
+      const degraded = incomplete.report.checks.filter(check => ['references', 'search'].includes(check.capability))
+      const text = await invokeDoctor(true, false)
+      expect(text.status).toBe(incomplete.status)
+      const rendered = text.output.replace(/[│\s]+/gu, ' ')
+      for (const check of degraded) {
+        expect(check).toMatchObject({ status: 'degraded', severity: 'warning', evidence: 'probed' })
+        expect(rendered).toContain(check.code)
+        expect(rendered).toContain(check.remediation)
+      }
 
       const runtime = await createAppServices({
         models: models(true),
