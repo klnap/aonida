@@ -67,6 +67,21 @@ const store = {
   async changeUserTeams() { return 'updated' as const },
 } satisfies AccessControlDatabaseOperations
 
+test('campaign commands require their own version guards and complete checkpoint identities', () => {
+  const memberId = 'c3eadeac-efc0-41fb-84c9-8074061e84c2'
+  const patch = { action: 'patch', memberId, expectedMemberVersion: 1, patch: { title: 'Winter' } }
+  expect(validateManagementInput('contentReleaseCampaign', patch)).toEqual(patch)
+  for (const invalid of [
+    { action: 'read' },
+    { action: 'read', memberId: 'invalid' },
+    { action: 'history', memberId, patch: {} },
+    { action: 'patch', memberId, patch: {} },
+    { action: 'discard', memberId, expectedVersion: 1 },
+    { action: 'add', expectedVersion: 1, model: 'pages', scope: 'document', from: { kind: 'checkpoint', memberId } },
+    { ...patch, actorId: memberId },
+  ]) expect(() => validateManagementInput('contentReleaseCampaign', invalid)).toThrow('Invalid contentReleaseCampaign input')
+})
+
 describe('native access management', () => {
   const api = createAccessManagementAPI({ accessControl: store } as unknown as DatabaseAdapter, new PermissionRegistry())
   test('operation context refreshes active grants and rejects unavailable identities', async () => {

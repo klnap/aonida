@@ -41,7 +41,7 @@ export const managementCapabilities = [
   'jobs.list', 'jobs.get', 'jobs.cancel', 'jobs.retry', 'schedules.list', 'schedules.create', 'schedules.update', 'schedules.activate', 'schedules.cancel',
   'publicationSchedules.list', 'publicationSchedules.get', 'publicationSchedules.create', 'publicationSchedules.update', 'publicationSchedules.cancel', 'publicationSchedules.retry',
   'editorialCalendar.list',
-  'contentReleases.list', 'contentReleases.get', 'contentReleases.create', 'contentReleases.update', 'contentReleases.review', 'contentReleases.publish', 'contentReleases.retry', 'contentReleases.schedule', 'contentReleases.reschedule', 'contentReleases.cancel', 'contentReleases.archive',
+  'contentReleases.list', 'contentReleases.get', 'contentReleases.create', 'contentReleases.update', 'contentReleases.campaign', 'contentReleases.review', 'contentReleases.publish', 'contentReleases.retry', 'contentReleases.schedule', 'contentReleases.reschedule', 'contentReleases.cancel', 'contentReleases.archive',
   'configuration.export', 'configuration.plan', 'configuration.apply',
   'translation.status', 'translation.field', 'translation.document', 'translation.missing',
   'media.list', 'media.metadata', 'media.file', 'media.usage', 'media.upload', 'media.update', 'media.delete',
@@ -175,6 +175,7 @@ export type ManagementPublicationSchedulesResponse = { readonly contractVersion:
 export interface ManagementPublicationScheduleResponse { readonly contractVersion: 1; readonly schedule: import("../../../modules/content/publication/publication-scheduling.js").PublicationSchedule }
 export type ManagementContentReleasesResponse = { readonly contractVersion: 1 } & import('@aonida/sdk/contracts').Paginated<import("../../../modules/content/publication/content-releases.js").ContentRelease, import('@aonida/sdk/contracts').PaginationInput>
 export interface ManagementContentReleaseResponse { readonly contractVersion: 1; readonly release: import("../../../modules/content/publication/content-releases.js").ContentRelease; readonly review?: { readonly ready: boolean; readonly issues: readonly string[]; readonly findings?: readonly import("../../../modules/content/publication/content-releases.js").ContentReleaseFinding[] } }
+export interface ManagementContentReleaseCampaignResponse { readonly contractVersion: 1; readonly releaseVersion: number; readonly member?: import('../../../modules/content/publication/persistence.js').CampaignMember; readonly baseChanged?: boolean; readonly history?: readonly { readonly version: number; readonly author: string }[] }
 
 export interface ManagementLocalesResponse {
   readonly contractVersion: 1
@@ -508,6 +509,7 @@ type ManagementInputMap = {
   contentReleaseCreate: import("../../../modules/content/publication/content-releases.js").ContentReleaseInput
   contentReleaseUpdate: import("../../../modules/content/publication/content-releases.js").ContentReleaseInput & { readonly expectedVersion: number }
   contentReleaseAction: { readonly expectedVersion: number }
+  contentReleaseCampaign: import('../../../modules/content/publication/campaign.js').CampaignCommand
   contentReleaseSchedule: { readonly expectedVersion: number; readonly at: string; readonly timeZone: string }
   credentialCreate: ManagementCredentialCreateInput
   credentialUpdate: ManagementCredentialUpdateInput

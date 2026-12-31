@@ -199,8 +199,17 @@ try {
   undoTestTagId = undefined
   console.log('Passed single-tag assignment and Dashboard Undo receipt flow.')
 
+  const mediaUsage = page.getByRole('region', { name: 'Used in documents' })
+  const findUsage = async target => {
+    await mediaUsage.getByRole('listitem').first().waitFor()
+    if (!await target.count()) {
+      await mediaUsage.getByRole('button', { name: 'Next', exact: true }).click()
+      await target.waitFor()
+    }
+    return target
+  }
   const followUsage = async (name, id, locale, stage, tab, target) => {
-    const link = page.getByRole('link', { name })
+    const link = await findUsage(mediaUsage.getByRole('link', { name }))
     await link.press('Enter')
     await page.waitForURL(url => url.pathname === `/dashboard/articles/${id}` &&
       url.searchParams.get('locale') === locale && url.searchParams.get('stage') === stage)
@@ -217,6 +226,39 @@ try {
     '[data-editorial-node="second-image"]')
   await followUsage(/PL · Published · illustration$/, ids.draft, 'pl', 'published', 'Details',
     `[data-editorial-field='["pl","illustration"]']`)
+  const storyEndpoint = `/api/admin/models/articles/documents/${ids.story}`
+  const storyUrl = `${storyEndpoint}?locale=en&stage=draft`
+  const secondImageUse = /EN · Draft · richContent\{second-image\}$/
+  const staleLink = await page.getByRole('link', { name: secondImageUse }).getAttribute('href')
+  assert(staleLink, 'The occurrence link should have a destination.')
+  await followUsage(/PL · Draft · richContent\{second-image\}$/, ids.story, 'pl', 'draft', 'Story',
+    '[data-editorial-node="second-image"]')
+  const baselineStory = (await request(storyUrl)).data.document
+  const reversedContent = { ...baselineStory.richContent, content: [...baselineStory.richContent.content].reverse() }
+  const reordered = await request(storyEndpoint, 'PATCH', {
+    locale: 'en', expectedVersion: baselineStory.version, data: { richContent: reversedContent },
+  })
+  assert.equal(reordered.status, 200)
+  await page.goto(`${origin}${mediaRoute}`)
+  await followUsage(secondImageUse, ids.story, 'en', 'draft', 'Story', '[data-editorial-node="second-image"]')
+  const afterReorder = (await request(storyUrl)).data.document
+  const removed = await request(storyEndpoint, 'PATCH', {
+    locale: 'en', expectedVersion: afterReorder.version,
+    data: { richContent: { ...reversedContent, content: reversedContent.content.filter(node => node.attrs.id !== 'second-image') } },
+  })
+  assert.equal(removed.status, 200)
+  const beforeHistoricalRead = (await request(storyUrl)).data.document
+  await page.goto(new URL(staleLink, origin).href)
+  await page.getByText('This field isn’t available in the current view.', { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-editorial-node="first-image"]:focus-within').count(), 0)
+  await page.goto(`${origin}${mediaRoute}`)
+  const historicalUse = page.getByRole('listitem')
+    .filter({ hasText: /EN · Revision/ })
+    .filter({ has: page.getByText('richContent{second-image}', { exact: true }) }).first()
+  await findUsage(historicalUse)
+  await historicalUse.getByRole('button', { name: /Revision/ }).click()
+  await historicalUse.getByText(/Read-only version/).waitFor()
+  assert.deepEqual((await request(storyUrl)).data.document, beforeHistoricalRead)
   console.log('Passed media usage navigation to the second draft image and the published illustration.')
 
   await page.goto(`${origin}/dashboard/media?collection=assets`)

@@ -82,11 +82,17 @@ async function run(): Promise<number> {
   if (command === 'commands') {
     if (!jsonOutput || argv.filter(value => value === '--json').length !== 1)
       throw commandFailure('Expected commands [describe|check|management] <arguments> --json.')
+    const [version, executable, metadata] = await Promise.all([
+      installedVersion(),
+      readFile(new URL(import.meta.url)),
+      readFile(new URL(import.meta.url.endsWith('.ts') ? './application/cli-discovery.ts' : './application/cli-discovery.js', import.meta.url)),
+    ])
+    const commandContract = digest(Buffer.concat([executable, metadata])).sha256
     if (argument === undefined) {
       console.log(JSON.stringify({
         schemaVersion: 1,
         namespace: 'framework',
-        version: await installedVersion(),
+        version, commandContract,
         commands: [...new Set(frameworkCommandIndex())]
           .filter(name => !aliases.has(name))
           .map(name => {
@@ -108,7 +114,7 @@ async function run(): Promise<number> {
       console.log(JSON.stringify({
         schemaVersion: 1,
         namespace: 'management',
-        version: await installedVersion(),
+        version, commandContract: digest(Buffer.from(JSON.stringify(management))).sha256,
         documentation: 'aonida management --help',
         ...management,
       }))
@@ -122,7 +128,7 @@ async function run(): Promise<number> {
       console.log(JSON.stringify({
         schemaVersion: 1,
         namespace: 'framework',
-        version: await installedVersion(),
+        version, commandContract,
         commands: [{
           ...frameworkCommandMetadata(target),
           help: commands.filter(line => line.startsWith(target + ' ')),
@@ -140,7 +146,7 @@ async function run(): Promise<number> {
       console.log(JSON.stringify({
         schemaVersion: 1,
         namespace: 'framework',
-        version: await installedVersion(),
+        version, commandContract,
         command: canonical,
         valid: report.valid,
         issues: report.issues,

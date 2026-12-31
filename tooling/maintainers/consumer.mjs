@@ -227,6 +227,39 @@ try {
     const version = packages.get('aonida').manifest.version
     const catalogueFiles = []
     if (manager === 'bun') {
+      const commandIndex = JSON.parse((await run(cli, ['commands', '--json'], options)).stdout)
+      const commandHelp = (await run(cli, ['--help'], options)).stdout.split('\n\n')[2]
+      assert.equal(commandIndex.version, version)
+      assert.match(commandIndex.commandContract, /^[a-f0-9]{64}$/)
+      assert.deepEqual(
+        new Set(commandIndex.commands.flatMap(({ name, aliases }) => [name, ...aliases]).filter(name => !name.includes(' '))),
+        new Set(commandHelp.split('\n').map(line => line.split(' ')[0])),
+      )
+      const sentinel = join(cwd, 'app.config.ts')
+      const unreachableConfig = 'throw new Error("Offline command discovery loaded the app")\n'
+      await writeFile(sentinel, unreachableConfig, { flag: 'wx' })
+      try {
+        const inspect = args => run(cli, ['commands', ...args, '--json'], options)
+        assert.deepEqual(JSON.parse((await inspect([])).stdout), commandIndex)
+        const modelCommand = JSON.parse((await inspect(['describe', 'models:list'])).stdout)
+        assert.equal(modelCommand.commandContract, commandIndex.commandContract)
+        assert.equal(modelCommand.commands[0].name, 'models')
+        const { stdout } = await inspect(['check', 'types:generate', 'command-check-only.ts', '--check'])
+        const check = JSON.parse(stdout)
+        assert.equal(check.commandContract, commandIndex.commandContract)
+        assert.deepEqual(check.effects.localWrites, [])
+        assert.deepEqual(check.effects.temporaryLocalWrites, [])
+        assert.equal(check.executed, false)
+        await assert.rejects(inspect(['check', 'agents:update', '--check', '--check']), error => {
+          assert.equal(error.code, 2)
+          assert.equal(JSON.parse(error.stdout).valid, false)
+          return true
+        })
+        await assert.rejects(access(join(cwd, 'command-check-only.ts')), { code: 'ENOENT' })
+        assert.equal(await readFile(sentinel, 'utf8'), unreachableConfig)
+      } finally {
+        await rm(sentinel)
+      }
       const catalogue = JSON.parse((await run(cli, ['capabilities', '--json'], options)).stdout)
       assert.equal(catalogue.packageVersion, version)
       assert.equal(catalogue.status, 'ok')
