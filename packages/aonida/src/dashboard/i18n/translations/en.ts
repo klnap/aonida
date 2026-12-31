@@ -74,6 +74,7 @@ export const en = {
     green: "Green", teal: "Teal", cyan: "Cyan", blue: "Blue", violet: "Violet", pink: "Pink",
   },
   nativeTags: {
+    assignmentSummary: 'Added {{added}} · Unchanged {{unchanged}}',
     stale: 'This tag changed. Close and reopen it to review the latest values.',
     primary: 'Browse', toggle: 'Toggle {{name}}', actions: 'Actions for {{name}}', rename: 'Rename',
     changeColor: 'Change color', editDescription: 'Edit description', into: 'Merge into…',
