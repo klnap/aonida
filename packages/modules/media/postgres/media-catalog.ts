@@ -25,7 +25,7 @@ export function metadataSearch(table: PhysicalTable, paths: readonly string[], q
 }
 
 export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, fingerprint: string,
-  tagPredicate: (filter: NonNullable<CatalogInput['tags']>, model: string, document: SQL) => SQL, releasePins: (owner: string) => SQL) {
+  tagPredicate: (filter: NonNullable<CatalogInput['tags']>, model: string, document: SQL) => SQL, releasePins: (owner: string) => SQL, strongUses: SQL) {
   return {
     async listCatalog(input: CatalogInput) {
       const { plan } = input
@@ -161,7 +161,7 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
         refs AS (
           SELECT *, (scope='revision' AND record_id IN (SELECT revision_id FROM pins)) AS pinned,
             (path LIKE '%.poster' OR ${assetPoster}) AS poster
-          FROM public.media_reference WHERE asset_model = ${input.model} AND asset_id = ${input.id}
+          FROM public.media_reference WHERE asset_model = ${input.model} AND asset_id = ${input.id} ${strongUses}
           ${ownerAccess.length ? sql`AND ${sql.join(ownerAccess, sql` AND `)}` : sql``}
           ${hiddenUsage.length ? sql`AND NOT (${sql.join(hiddenUsage, sql` OR `)})` : sql``}
         ), page AS (

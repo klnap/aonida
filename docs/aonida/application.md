@@ -413,6 +413,8 @@ Archiving removes the asset from the catalog and visual picker and rejects new a
 
 Use `media.usage({ model: 'asset', id: assetId, page: 1, limit: 10 }, { actor })` for authorized occurrences. Counts apply before pagination. A poster can also count as a working, published or historical occurrence. The optional `pinned` count identifies historical occurrences selected by your active releases, counting each occurrence once. Other editors' release choices are private. A missing pin count, an incomplete index or zero visible rows cannot establish that removal is safe.
 
+Strong occurrences form the usage totals. A live legacy relationship declared weak retains its existing target ID and does not by itself block authorized Media removal. Operators should expect the old link to resolve to a missing asset after removal. The normal deletion checks still apply to the current asset, permissions, storage ownership, index coverage and every other protected use.
+
 New revision occurrences record the source version at capture. An older revision without version evidence leaves `sourceVersion` absent even after rebuilding the index. Use the saved version for historical byte reads. Never assume that the current bytes represent an earlier revision.
 
 ### Replace an asset source

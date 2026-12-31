@@ -1294,33 +1294,40 @@ test('localized asset usage preserves the same occurrence independently in each 
 }, 60000)
 
 test('hand-authored usage ledger reconciles nested occurrences, locale totals and retirement protection', () => {
-  const story = Model({
+  const declaration = Model({
     name: 'ledgerStory',
     localization: 'field',
+    content: { public: true },
     schema: {
       title: text({ required: true, localized: true }),
-      cover: mediaField({ required: false, localized: true }),
-      body: richText({ required: false, localized: true, editor: { features: ['media'] } }),
+      cover: mediaField({ required: false, localized: true, to: 'asset', content: { public: true, media: ['id', 'framing'] } }),
+      body: richText({ required: false, localized: true, editor: { features: ['media'] }, content: { public: true } }),
     },
   })
+  const story = { ...declaration, fields: [...declaration.fields,
+    { name: 'relatedAsset', type: 'relationship', relationTo: 'asset', weak: true, localized: false },
+  ] }
   const privateStory = Model({
     name: 'ledgerPrivateStory',
     localization: 'none',
     access: { read: { title: { eq: 'Visible' } } },
     schema: { title: text({ required: false }), cover: mediaField({ required: false }) },
   })
-  return library(async ({ host, media, options, upload }) => {
+  const delivered = []
+  const url = 'https://images.example.test/ledger.png'
+  return library(async ({ host, media, options, upload, sql }) => {
     const asset = await upload('ledger.png', 'Ledger asset')
-    const use = { model: asset.model, assetId: asset.id }
+    const use = { model: asset.model, assetId: asset.id, framing: { focalPoint: { x: 0.25, y: 0.75 } } }
+    const inline = { ...use, framing: { focalPoint: { x: 0.75, y: 0.25 } } }
     const body = {
       type: 'doc',
       content: [
         { type: 'mediaImage', attrs: { id: 'hero-image', usage: use } },
-        { type: 'mediaImage', attrs: { id: 'inline-image', usage: use } },
+        { type: 'mediaImage', attrs: { id: 'inline-image', usage: inline } },
       ],
     }
     const english = await host.services.api.create({
-      model: 'ledgerStory', locale: 'en', data: { title: 'Ledger', cover: use, body },
+      model: 'ledgerStory', locale: 'en', data: { title: 'Ledger', relatedAsset: asset.id, cover: use, body },
     })
     await host.services.api.createLocale({
       model: 'ledgerStory', id: english.id, expectedVersion: english.version, locale: 'pl',
@@ -1331,7 +1338,12 @@ test('hand-authored usage ledger reconciles nested occurrences, locale totals an
     })
 
     const compiled = host.services.schema.models.find(model => model.id === 'ledgerStory')
-    const extracted = extractMediaReferences(compiled, { cover: use, body }, new Set(['asset']))
+    const uploads = new Set(['asset'])
+    const values = { cover: use, body, relatedAsset: asset.id }
+    const weakReferences = await sql`SELECT target_model, target_id, weak FROM public.content_reference_index
+      WHERE source_model='ledgerStory' AND source_id=${english.id} AND path='relatedAsset'`
+    expect(weakReferences).toContainEqual({ target_model: 'asset', target_id: asset.id, weak: true })
+    const extracted = extractMediaReferences(compiled, values, uploads)
     const sourceLedger = [
       { model: asset.model, assetId: asset.id, path: 'cover', kind: 'visual' },
       { model: asset.model, assetId: asset.id, path: 'body{hero-image}', kind: 'image' },
@@ -1400,9 +1412,36 @@ test('hand-authored usage ledger reconciles nested occurrences, locale totals an
     })
     expect(await pages(5)).toEqual(identities.filter(([locale, path]) => locale !== 'en' || path !== 'body{hero-image}'))
 
+    for (const locale of ['en', 'pl']) {
+      const beforeDelivery = delivered.length
+      const result = await host.services.content.query({
+        operation: 'findById', model: storyKey.model, id: storyKey.id, locale,
+        select: { cover: true, body: true },
+      })
+      expect(result.cover).toEqual({ id: asset.id, framing: use.framing })
+      expect(result.body.content.map(node => node.attrs.asset)).toMatchObject(
+        (locale === 'en' ? [inline] : [use, inline]).map(({ framing }) => ({ id: asset.id, url, framing })),
+      )
+      expect(delivered.slice(beforeDelivery)).toEqual([asset.id])
+    }
     expect(await media.deleteMany([asset], options)).toMatchObject([{ status: 'blocked', reason: 'assetReferenced' }])
     expect(await media.stat(asset, options)).not.toBeNull()
-  }, undefined, [story, privateStory])
+
+    const weakAsset = await upload('legacy-only.png', 'Only a legacy use')
+    const legacy = await host.services.api.create({
+      model: 'ledgerStory', locale: 'en', data: { title: 'Legacy', relatedAsset: weakAsset.id },
+    })
+    await media.reconcile({}, options)
+    expect(await media.usage(weakAsset, options)).toMatchObject({ ready: true, total: 0, docs: [] })
+    expect(await media.deleteMany([asset], options)).toMatchObject([{ status: 'blocked', reason: 'assetReferenced' }])
+    expect(await media.delete(weakAsset, options)).toBe(true)
+    expect(await media.stat(weakAsset, options)).toBeNull()
+    expect(await host.services.api.findById({ model: 'ledgerStory', id: legacy.id, locale: 'en' }))
+      .toMatchObject({ relatedAsset: weakAsset.id })
+  }, undefined, [story, privateStory], {
+    publicMediaCollections: ['asset'],
+    publicMediaUrl: resource => { delivered.push(resource.id); return url },
+  })
 }, 60000)
 
 test('public delivery requires a ready asset and approved URL without exposing storage or unrelated usage properties', () => {
@@ -1949,10 +1988,12 @@ test('an interrupted replacement leaves the original readable and a retry preser
 }, 60000)
 
 test('asset replacement retains prior bytes, hides stale renditions, and protects shared archived keys on deletion', () =>
-  library(async ({ media, options, upload, storage, listing, sql }) => {
+  library(async ({ media, options, upload, storage, listing, sql, failedDeletes }) => {
     const asset = await upload('original.png', 'Original')
     const oldSourceVersion = (await media.inspect(asset, options)).sourceVersion
     const oldRendition = await derive(media, asset, options)
+    const [derivative] = await sql`SELECT object_key FROM public.media_renditions
+      WHERE model=${asset.model} AND asset_id=${asset.id} AND rendition_id=${oldRendition.renditionId}`
     const nextBytes = Buffer.concat([bytes, Buffer.from('replacement')])
 
     const replaced = await media.replace({
@@ -1982,7 +2023,15 @@ test('asset replacement retains prior bytes, hides stale renditions, and protect
       model: asset.model, id: asset.id, renditionId: oldRendition.renditionId, state: 'pending', status: 'pending',
     })]))
     expect(storage.calls.all.filter(call => call.method === 'put' || call.method === 'delete')).toHaveLength(writesBeforeInventory)
+    failedDeletes.add(derivative.object_key)
+    expect((await media.reconcile({}, options)).issues).toContainEqual(
+      expect.objectContaining({ id: oldRendition.renditionId, status: 'cleanup-failed' }),
+    )
+    expect(await media.get(oldRendition, options)).toBeNull()
+    failedDeletes.clear()
     await media.reconcile({}, options)
+    expect(await storage.adapter.stat(derivative.object_key)).toBeNull()
+    expect(await sql`SELECT rendition_id FROM public.media_renditions WHERE rendition_id=${oldRendition.renditionId}`).toEqual([])
     const other = await upload('other.png', 'Other')
     await sql`UPDATE public.media SET storage=${archived.storage}, object_key=${archived.object_key} WHERE model=${other.model} AND id=${other.id}`
     expect(await media.delete(asset, options)).toBe(true)
