@@ -135,3 +135,36 @@ export function transitionEditorialReview(
     },
   }
 }
+
+/** Resolved inside the publishing transaction. Never accept review evidence from a caller. */
+export interface RequiredPublicationReview {
+  readonly candidate: EditorialReviewCandidate
+  readonly definitionId: string
+  readonly definitionVersion: number
+  readonly decision: {
+    readonly definitionId: string
+    readonly definitionVersion: number
+    readonly state: EditorialReviewState
+  } | null
+}
+
+/**
+ * Check only review eligibility, after current publication grants have been checked.
+ * An explicit unbound result differs from a missing binding lookup. The server
+ * supplies one requirement per affected scope, including shared content.
+ */
+export function publicationReviewBlocker(
+  binding: { readonly kind: 'unbound' } | { readonly kind: 'required'; readonly scopes: readonly RequiredPublicationReview[] } | null,
+): 'review-unavailable' | 'review-required' | undefined {
+  if (binding?.kind === 'unbound') return undefined
+  if (binding?.kind !== 'required' || !binding.scopes.length) return 'review-unavailable'
+  for (const { candidate, definitionId, definitionVersion, decision } of binding.scopes) {
+    if (!definitionId.trim() || !Number.isSafeInteger(definitionVersion) || definitionVersion < 1 ||
+      !validCandidate(candidate) || Object.values(candidate.mediaVersions ?? {}).includes(null))
+      return 'review-unavailable'
+    if (!decision || decision.definitionId !== definitionId || decision.definitionVersion !== definitionVersion ||
+      decision.state.status !== 'approved' || !decision.state.candidate || !validCandidate(decision.state.candidate) ||
+      !sameCandidate(decision.state.candidate, candidate)) return 'review-required'
+  }
+  return undefined
+}

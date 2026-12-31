@@ -7,6 +7,33 @@ import { Model, text, slug, telephone, measurement, select, multiSelect } from '
 import { createRequire } from 'node:module'
 const tools = process.env.AONIDA_BROWSER_TOOLS
 const origin = 'http://127.0.0.1:4178'
+async function routeDashboardPage(page, client, { onApiRequest, onApiResponse, onAsset } = {}) {
+  await page.route('**/*', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (url.origin !== origin) return route.abort()
+    if (url.pathname.startsWith('/api/')) {
+      onApiRequest?.(request, url)
+      const result = await client.fetcher(request.url(), {
+        method: request.method(),
+        headers: request.headers(),
+        body: request.postData(),
+      })
+      onApiResponse?.(request, url, result)
+      return route.fulfill({
+        status: result.status,
+        contentType: result.headers.get('content-type') || 'application/json',
+        body: Buffer.from(await result.arrayBuffer()),
+      })
+    }
+    if (/^\/dashboard\/_assets\/[A-Za-z0-9._-]+$/.test(url.pathname)) {
+      onAsset?.(url.pathname)
+      return route.fulfill({ path: process.env.AONIDA_BROWSER_BUILD + '/' + url.pathname.slice(11) })
+    }
+    if (request.resourceType() !== 'document') return route.abort()
+    return route.fulfill({ path: process.env.AONIDA_BROWSER_BUILD + '/index.html' })
+  })
+}
 const models = [
   Model({
     name: 'managed',
@@ -56,34 +83,16 @@ test.runIf(tools)(
           const errors = []
           page.on('pageerror', (err) => errors.push(err.message))
 
-          await page.route('**/*', async (r) => {
-            const req = r.request(),
-              url = new URL(req.url()),
-              path = url.pathname
-            if (url.origin !== origin) return r.abort()
-            if (path.startsWith('/api/')) {
-              calls.push(
-                path.endsWith('/tags') ? req.postDataJSON().action : req.method() + ' ' + path,
-              )
-              const result = await client.fetcher(req.url(), {
-                method: req.method(),
-                headers: req.headers(),
-                body: req.postData(),
-              })
-              return r.fulfill({
-                status: result.status,
-                contentType: result.headers.get('content-type') || 'application/json',
-                body: Buffer.from(await result.arrayBuffer()),
-              })
-            }
-            if (/^\/dashboard\/_assets\/[A-Za-z0-9._-]+$/.test(path)) {
-              const file = process.env.AONIDA_BROWSER_BUILD + '/' + path.slice(11)
-              if (path.endsWith('.js') && !scripts.has(path))
+          await routeDashboardPage(page, client, {
+            onApiRequest: (request, url) => calls.push(
+              url.pathname.endsWith('/tags') ? request.postDataJSON().action : request.method() + ' ' + url.pathname,
+            ),
+            onAsset: path => {
+              if (path.endsWith('.js') && !scripts.has(path)) {
+                const file = process.env.AONIDA_BROWSER_BUILD + '/' + path.slice(11)
                 scripts.set(path, gzipSync(readFileSync(file)).length)
-              return r.fulfill({ path: file })
-            }
-            if (req.resourceType() !== 'document') return r.abort()
-            return r.fulfill({ path: process.env.AONIDA_BROWSER_BUILD + '/index.html' })
+              }
+            },
           })
 
           await page.goto(origin + '/dashboard/managed')
@@ -177,4 +186,53 @@ test.runIf(tools)(
       { models, encryption: { key: randomBytes(32).toString('base64') } },
     ),
   90000,
+)
+
+test.runIf(tools)(
+  'authenticated Dashboard sign-out is accessible in wide and narrow layouts',
+  async () =>
+    scenario(async ({ dashboard }) => {
+      const { chromium } = createRequire(tools + '/package.json')('playwright')
+      const browser = await chromium.launch({ executablePath: process.env.CHROME })
+      try {
+        for (const { name, width, mobile } of [
+          { name: 'wide', width: 1440, mobile: false },
+          { name: 'narrow', width: 390, mobile: true },
+        ]) {
+          const client = await dashboard()
+          const page = await browser.newPage({ viewport: { width, height: 900 } })
+          page.setDefaultTimeout(10000)
+          const signOutCalls = []
+          try {
+            await routeDashboardPage(page, client, {
+              onApiRequest: (request, url) => {
+                if (url.pathname === '/api/auth/sign-out') signOutCalls.push({ method: request.method() })
+              },
+              onApiResponse: (_request, url, response) => {
+                if (url.pathname === '/api/auth/sign-out') signOutCalls.at(-1).status = response.status
+              },
+            })
+
+            await page.goto(origin + '/dashboard')
+            await page.getByRole('main').waitFor()
+            const account = page.getByRole('button', { name: /Owner$/ })
+            if (mobile) {
+              await page.getByRole('button', { name: 'Open navigation', exact: true }).click()
+            }
+            await account.waitFor({ state: 'visible' })
+            await account.click()
+            const signOut = page.getByRole('menuitem', { name: 'Sign out', exact: true })
+            await signOut.waitFor({ state: 'visible' })
+            await signOut.click()
+            await page.getByRole('heading', { name: 'Welcome back', exact: true }).waitFor()
+            expect(signOutCalls, name).toEqual([{ method: 'POST', status: 200 }])
+          } finally {
+            await page.close()
+          }
+        }
+      } finally {
+        await browser.close()
+      }
+    }),
+  60000,
 )

@@ -13,7 +13,7 @@ const comparisons = Model({
 test(
   'dynamic tables retain stable identities through reorder, failed schema edits, publication and revision restore',
   () =>
-    customScenario([comparisons], async ({ services: { api } }) => {
+    customScenario([comparisons], async ({ services: { api }, dashboard }) => {
       const title = createTableColumnId(),
         score = createTableColumnId()
       const columns = [
@@ -42,6 +42,36 @@ test(
         data: { grid: changed },
       })
       expect(edited.grid).toEqual(changed)
+      const comparison = await (await dashboard()).getRevisionComparison(
+        model,
+        created.id,
+        'revision:' + initial[0],
+        'draft',
+      )
+      expect(comparison.left.snapshot.grid.rows.map((row) => row.id)).toEqual([
+        rows[0].id,
+        rows[1].id,
+      ])
+      expect(comparison.right.snapshot.grid.rows.map((row) => row.id)).toEqual([
+        rows[1].id,
+        rows[0].id,
+      ])
+      const cellChange = comparison.diff.changes.find((change) =>
+        change.path.some((segment) => segment.type === 'tableCell'),
+      )
+      expect(cellChange).toMatchObject({
+        kind: 'modified',
+        path: expect.arrayContaining([{ type: 'tableCell', rowId: rows[0].id, columnId: score }]),
+        before: { kind: 'value', value: 0 },
+        after: { kind: 'value', value: 7 },
+      })
+      const movedRows = comparison.diff.changes.filter((change) =>
+        change.kind === 'moved' && change.path.some((segment) => segment.type === 'tableRow'),
+      )
+      expect(movedRows).toHaveLength(1)
+      expect(rows.some((row) =>
+        movedRows[0].path.some((segment) => segment.type === 'tableRow' && segment.id === row.id),
+      )).toBe(true)
       const history = await revisions()
       const save = (grid) => api.update({ ...key, expectedVersion: edited.version, data: { grid } })
       for (const grid of [
