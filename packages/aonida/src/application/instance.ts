@@ -782,6 +782,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       },
       listVisual: (input, options) => mediaCall(options, 'listMedia', [input.model], context => services.media.listVisual({ ...input, context })),
       signRead: (input, options) => mediaCall(options, 'downloadMediaFile', [input.model], context => services.media.signRead({ ...input, context })),
+      setArchived: (input, options) => mediaCall(options, 'updateMediaMetadata', [input.model], context => services.media.setArchived({ ...input, context })),
       replace: (input, options) => mediaCall(options, 'updateMediaMetadata', [input.model], context => services.media.replace({ ...input, context })),
       get: (input, options) => {
         const request = { ...input }

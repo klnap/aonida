@@ -168,7 +168,7 @@ const schemas: Record<string, Schema> = {
   MediaRenditionsResponse: envelope({ renditions: list(ref('MediaRendition')) }),
   MediaRenditionResponse: envelope({ rendition: ref('MediaRendition') }),
   MediaRendition: obj({ model: str, id: str, renditionId: str, kind: { enum: ['image', 'video', 'audio'] }, recipe: json, file: ref('MediaFileMetadata'), createdAt: str }),
-  MediaUsageResponse: envelope({ usage: { type: 'object', required: ['ready', 'total', 'docs'], properties: { ready: bool, total: int, documents: int, working: int, published: int, historical: int, posters: int, docs: list({ type: 'object', additionalProperties: true }) }, additionalProperties: true } }),
+  MediaUsageResponse: envelope({ usage: { type: 'object', required: ['ready', 'total', 'docs'], properties: { ready: bool, total: int, documents: int, working: int, published: int, historical: int, pinned: int, posters: int, docs: list({ type: 'object', additionalProperties: true }) }, additionalProperties: true } }),
   MediaUploadResponse: envelope({ model: str, id: str, file: ref('MediaFileMetadata') }),
   MediaUpdateResponse: envelope({ model: str, id: str, updatedAt: str }),
   TagResponse: { oneOf: [envelope(paginated(ref('Tag'))), envelope({ tags: list(ref('Tag')), total: { type: 'integer' },

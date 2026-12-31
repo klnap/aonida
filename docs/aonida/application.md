@@ -400,6 +400,21 @@ The optional `createBullMQRunner` from `aonida/jobs/bullmq` wakes the same runne
 
 After a Redis reconnect the runner upserts its recurring wakeup under the original queue-scoped ID, even when Redis starts empty. Use the same polling interval across peers. Verify a due job by ID in PostgreSQL. If registration fails or keys disappear without a reconnect, check Redis permissions, persistence and eviction policy, then restart one runner on that queue. Never enqueue replacements for work already in PostgreSQL.
 
+### Archive and reactivate an asset
+
+Apply the reviewed `Native0003_media` migration. Use the Local API with a signed-in editor who has Media write permission and read and update access to the asset.
+
+```ts
+await media.setArchived({ model: 'asset', id: assetId, archived: true }, { actor })
+await media.setArchived({ model: 'asset', id: assetId, archived: false }, { actor })
+```
+
+Archiving removes the asset from the catalog and visual picker and rejects new attachments. Existing uses, unchanged fields and authorized direct reads keep working. Reactivation makes the same asset selectable again. Neither operation deletes bytes or changes the document history.
+
+Use `media.usage({ model: 'asset', id: assetId, page: 1, limit: 10 }, { actor })` for authorized occurrences. Counts apply before pagination. A poster can also count as a working, published or historical occurrence. The optional `pinned` count identifies historical occurrences selected by your active releases, counting each occurrence once. Other editors' release choices are private. A missing pin count, an incomplete index or zero visible rows cannot establish that removal is safe.
+
+New revision occurrences record the source version at capture. An older revision without version evidence leaves `sourceVersion` absent even after rebuilding the index. Use the saved version for historical byte reads. Never assume that the current bytes represent an earlier revision.
+
 ### Replace an asset source
 
 Use the source version from the editor's last inspection. The actor needs read and update access to the asset and Media write permission. Apply the reviewed `Native0002_media` migration before using replacement.

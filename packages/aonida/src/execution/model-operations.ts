@@ -2346,7 +2346,10 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
 
   async function enforceReferences(db: DatabaseTransaction, model: CompiledModel, id: string, analysis: Parameters<typeof referenceIssues>[4],
     stage: 'draft' | 'published', locale?: string, selfPublished?: ReadonlySet<string>, scope?: 'shared' | 'localized'): Promise<void> {
-    const issues = await referenceIssues(db, schema, model, id, analysis, { stage, lock: true, ...(locale ? { locale } : {}), ...(selfPublished ? { selfPublished } : {}), ...(scope ? { scope } : {}) })
+    const issues = await referenceIssues(db, schema, model, id, analysis, { stage, lock: true,
+      // Draft enforcement receives only newly attached references. Existing uses remain readable and publishable.
+      ...(stage === 'draft' && { verifyMedia: async (_ref, object) => !object.archived }),
+      ...(locale ? { locale } : {}), ...(selfPublished ? { selfPublished } : {}), ...(scope ? { scope } : {}) })
     if (issues.length) throw new OperationError(stage === 'published' ? 'PUBLICATION_VALIDATION_ERROR' : 'RELATIONSHIP_CONFLICT', issues[0]!.message, { issues, errorReason: stage === 'published' ? 'publicationValidation' : 'referenceIntegrityBlocked' })
   }
 
