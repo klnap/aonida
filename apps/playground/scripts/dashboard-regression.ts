@@ -54,7 +54,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     }),
   }
   try {
-    cms = await createAppServices({ ...fixtureConfig, database: postgres({ url }), providers: {
+    cms = await createAppServices({ ...fixtureConfig, database: postgres({ url, receiptScope: 'dashboard-regression' }), providers: {
       ...fixtureConfig.providers,
       storage: { ...fixtureConfig.providers?.storage, media: storage },
       ...(workerServer ? { upload: { id: 'cloudflare', endpoint: workerServer.url.origin, storage: 'sanity', protocol: 'sanity-assets-v1', secret: uploadSecret, maxSizeBytes: 90_000_000 } } : {}),
@@ -90,12 +90,16 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
 
     const fixtureMedia = await upload('browser-fixture.png')
     const usage = { model: 'assets', assetId: fixtureMedia.document.id, framing: {} }
+    const storyContent = { type: 'doc', content: ['first-image', 'second-image'].map(id => ({
+      type: 'mediaImage', attrs: { id, usage },
+    })) }
     const story = await runtime.api.create({ model: 'articles', locale: 'en', data: {
-      title: 'Repeated image',
-      richContent: { type: 'doc', content: ['first-image', 'second-image'].map(id => ({
-        type: 'mediaImage', attrs: { id, usage },
-      })) },
+      title: 'Repeated image', richContent: storyContent,
     } })
+    await runtime.api.createLocale({
+      model: 'articles', id: story.id, locale: 'pl', expectedVersion: story.version!,
+      data: { title: 'Powtórzony obraz', richContent: storyContent },
+    })
     if (editorial) await runtime.api.update({ model: 'site-settings', data: { siteName: 'Editorial fixture' } })
     const category = await runtime.api.create({ model: 'categories', data: { identifier: 'browser' } })
     await runtime.api.update({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: category.version!, data: { name: 'Browser category' } })

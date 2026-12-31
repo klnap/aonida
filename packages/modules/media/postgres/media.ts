@@ -19,6 +19,24 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
   releasePins: Parameters<typeof postgresMediaCatalog>[4]) {
   const uploads = new Set([...models.values()].filter(entry => entry.model.upload).map(entry => entry.model.id))
   const fingerprint = JSON.stringify([2, ...[...models.values()].map(entry => entry.model)])
+  // Native field rows also store the value of legacy weak relationships. Their
+  // presence proves the link was saved, but only a strong occurrence pins bytes.
+  const weakFields: SQL[] = []
+  for (const { model } of models.values()) {
+    function collect(fields: typeof model.fields) {
+      for (const field of fields) {
+        if (field.type === 'relationship' && field.weak && field.relationTo && uploads.has(field.relationTo)) {
+          weakFields.push(sql`(owner_model=${model.id} AND field=${field.path} AND asset_model=${field.relationTo})`)
+        }
+        if (field.fields) collect(field.fields)
+      }
+    }
+    collect(model.fields)
+  }
+  const strongUses = weakFields.length
+    ? sql`AND (scope IN ('working', 'published') AND (${sql.join(weakFields, sql` OR `)})) IS NOT TRUE`
+    : sql``
+
   const canReference = (model: PostgresModelSchema) => {
     const visit = (fields: PostgresModelSchema['model']['fields']): boolean => fields.some(field =>
       field.type === 'assetUsage' || field.type === 'richText' || field.type === 'link' ||
@@ -78,8 +96,8 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
     db.execute(sql`SELECT pg_advisory_xact_lock(741130, hashtext(${JSON.stringify([storage, key])}))`)
 
   const operations: DatabaseMediaOperations = {
-    ...postgresMediaCatalog(db, models, fingerprint, tagPredicate, releasePins),
-    listCatalog: input => readWindow(tx => postgresMediaCatalog(tx, models, fingerprint, tagPredicate, releasePins).listCatalog(input)),
+    ...postgresMediaCatalog(db, models, fingerprint, tagPredicate, releasePins, strongUses),
+    listCatalog: input => readWindow(tx => postgresMediaCatalog(tx, models, fingerprint, tagPredicate, releasePins, strongUses).listCatalog(input)),
     async invalidateIndex() {
       await operations.lockIndex()
       await db.execute(sql`DELETE FROM public.media_index_state WHERE id = 'references'`)
@@ -118,7 +136,7 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       const state = rows(await db.execute(sql`SELECT schema FROM public.media_index_state WHERE id = 'references'`))[0]
       if (state?.schema !== fingerprint) throw new OperationError('RELATIONSHIP_CONFLICT', 'Media deletion is disabled until the reference index is rebuilt for the current schema.', { errorReason: 'mediaReferenceIndexUnavailable' })
       const owner = rows(await db.execute(sql`SELECT 1 FROM public.media_reference
-        WHERE asset_model = ${input.model} AND asset_id = ${input.id} LIMIT 1`))[0]
+        WHERE asset_model = ${input.model} AND asset_id = ${input.id} ${strongUses} LIMIT 1`))[0]
       if (owner) throw new OperationError('RELATIONSHIP_CONFLICT', 'Asset is still referenced.', { errorReason: 'mediaDeleteReferences' })
     },
     async sharedKey({ model, id, storage, objectKey }, owner) {
