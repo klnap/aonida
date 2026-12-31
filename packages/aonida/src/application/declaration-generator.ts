@@ -3,8 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { declarationPlacement } from './declaration-placement.js'
-
-const valid = /^[a-z][A-Za-z0-9]{0,62}$/
+import { declarationName as valid } from './declaration-name.js'
 const binding = (name: string) => name[0]!.toUpperCase() + name.slice(1)
 
 function literalConfig(source: string) {

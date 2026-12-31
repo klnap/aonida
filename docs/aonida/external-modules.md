@@ -137,6 +137,16 @@ Compile `src` to `dist` with declarations and relative ESM imports ending in `.j
 
 Declare compatible peers for `aonida` and the React, TanStack and Zod packages you import directly. Use one matching React and Query runtime in the host. Include matching Node and React types for authoring. Install the packed dependencies outside the workspace, compile with `strict: true`, `declaration: true`, `skipLibCheck: false` and NodeNext, then check a second consumer with Bundler resolution. Pack with `bun pm pack`. Inspect the emitted declarations for private paths. Test Node and Bun with each module alone, together and disabled. A successful workspace build can hide missing dependencies.
 
+## Pause and restore an optional package
+
+Disable the module when the package stays installed. To remove the package, first remove its registration, runtime imports and generated browser entries. Check every required peer before restarting. A missing required peer blocks startup. An optional peer can be absent, but its absence must never grant access to an operation it governed.
+
+Neither action authorizes a data purge. Keep the original module ID, package version, migration artifacts and a restorable backup. Compare the generated migration plan with the installed tables, storage owners and row inventory on an isolated copy. Stop if the plan drops retained storage or ownership cannot be established.
+
+Keep workers and delivery paused during recovery. Restore the original owner and run `aonida migration:status --module inventory --json` for the inventory example. After a transactional failure, verify that the failed migration is still pending and its partial changes rolled back. Check other owners separately because an earlier owner may already have committed. Rehearse the corrected package and reviewed migration on the copy, then compare status, row IDs and storage ownership again. Follow [historical recovery](migrations.md#historical-recovery-and-mixed-versions) if recorded history differs from the package.
+
+Before resuming, recheck current grants, active bindings and queued job IDs against the restored handlers. Do not assign pending work to a replacement package based on a matching job name alone. Confirm that completed work is not replayed.
+
 ## Schema extensions and upgrades
 
 ### Example Usage — a review flag
