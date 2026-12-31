@@ -47,7 +47,7 @@ Never submit partial or incremental PRs, scaffolding alone, isolated helpers, di
 
 ## Private integration
 
-Keep PRs and Project #3 synchronized. Resolve failures, review findings, conflicts and integration problems autonomously. If a gap emerges, resume implementation in In Progress or record a concrete blocker. Reapply the complete issue checks before returning to In Review.
+Keep PRs and Project #3 synchronized. Resolve failures, review findings, conflicts and integration problems autonomously. If a gap emerges after a PR opens, resume implementation in In Progress or record a concrete blocker. Keep the issue branch and suspend integration while implementation is incomplete. Reapply the complete issue checks before returning the issue to In Review or resuming integration.
 
 1. Run `gh pr list --state open --limit 1000`. Match every open PR and In Review item to its issue. Inspect `gh pr view NUMBER`, unresolved threads, checks, assignments and blockers. Resume partial work. Resolve feedback before integration.
 2. Respect dependencies and Project #3 priorities, then take the oldest eligible PR first. With strict freshness, refresh only the next merge candidate. Reassess the rest immediately after each merge. Never refresh the entire queue just because main advanced.
@@ -86,7 +86,7 @@ Keep public terminology consistent. A module owns domain behavior, a provider im
 
 ## Integration throughput
 
-Count a verified merge once its squash tree matches the reviewed head and the matching main run passes. Count accepted issues separately from merged slices. For a fixed UTC window, divide each count by elapsed hours. Use Project #3 transitions and closed issues with acceptance evidence for the second count. Record PR updates per merge, cancelled superseded runs, time waiting for a runner after prerequisites finish, and job execution seconds separately. Compare similar changes on the same runner class. A red job that passes on retry at the same SHA is a flake candidate. Retain both run attempts, isolate the failed assertion and distinguish service startup or runner failures before changing tests.
+Measure delivery by the number of fully accepted issues verified on main in a given period. Use Project #3 Done transitions and closed issues with acceptance evidence. Count each issue once. Use cancelled superseded runs, runner wait and job execution time to diagnose CI bottlenecks. Compare similar changes on the same runner class. A red job that passes on retry at the same SHA is a flake candidate. Retain both run attempts, isolate the failed assertion and distinguish service startup or runner failures before changing tests.
 
 This public repository is owned by a personal account. [GitHub merge queues](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue) require organization ownership. Keep strict freshness and the required quality check. Check overlapping paths with `git merge-tree --write-tree` before updating the next branch. Prioritize a verified shared fix when it removes repeated work. PR concurrency cancels obsolete revisions only. Main and merge group runs retain separate identities. A merge group must check its own base, including the trusted dependency policy.
 
