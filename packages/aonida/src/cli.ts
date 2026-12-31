@@ -1069,7 +1069,7 @@ try {
 
 function showFailure(result: ReturnType<typeof diagnosticFromError>) {
   p.log.error(`${result.code}: ${result.message}`)
-  if (result.subject) p.log.message(`Declaration: ${result.subject}`)
+  if (result.subject && result.subject !== result.declarationPath) p.log.message(`Declaration: ${result.subject}`)
   if (result.owner) p.log.message(`Owner: ${result.owner}`)
   if (result.declarationPath) p.log.message(`Declaration: ${result.declarationPath}`)
   if (result.dependencyChain) p.log.message(`Dependency: ${result.dependencyChain.join(' → ')}`)
