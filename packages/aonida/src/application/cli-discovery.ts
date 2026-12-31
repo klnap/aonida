@@ -27,6 +27,7 @@ export const frameworkCommands = [
   'docs search <term>  Search installed guidance.',
   'docs route "<task>" [paths...] [--expand=id]  Route application work offline.',
   'examples search <term>  Search public examples.',
+  'query:check --json  Validate one public Content query from bounded JSON stdin without a database.',
   'app:info            Inspect declarations and providers. Use --only modules, --module <id> or --operation <name> with --json.',
   'app:contract <model> [--baseline file]  Snapshot or compare public query capabilities offline.',
   'model:create <name> [--apply revision]  Preview or create a model.',
@@ -58,7 +59,7 @@ export const frameworkCommands = [
 export const frameworkJsonCommands = new Set([
   'capabilities', 'components', 'docs', 'examples', 'commands', 'seed', 'model:create', 'module:create',
   'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit',
-  'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'app:contract', 'references:reindex', 'search:status',
+  'migration:review', 'migration:adopt', 'config:validate', 'query:check', 'app:info', 'app:contract', 'references:reindex', 'search:status',
   'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover',
   'outbox:process', 'jobs:process',
 ])
@@ -194,6 +195,7 @@ export function validateFrameworkArguments(name: string, argv: readonly string[]
     issues.push({ code: 'INVALID_ARGUMENTS', meaning: 'Check the command usage and argument order.' })
   }
   switch (canonical) {
+    case 'query:check':
     case 'models':
       if (argv.length) invalid()
       break
