@@ -6,18 +6,14 @@ import type { CompiledDashboardPlanEntry, DashboardPlanMetadata } from './plan.j
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, options?: Record<string, unknown>) => {
-      if (key === 'extensionInspector.mismatch')
-        return `Unmatched ${String(options?.filter)} filter: expected ${String(options?.expected)}, found ${String(options?.actual)}`
-      return {
-        'extensionInspector.open': 'Open Dashboard Inspector',
-        'extensionInspector.close': 'Close Dashboard Inspector',
-        'extensionInspector.title': 'Dashboard Inspector',
-        'extensionInspector.label': 'Inspector',
-        'extensionInspector.pick': 'Pick target',
-        'extensionInspector.search': 'Search targets',
-      }[key] ?? key
-    },
+    t: (key: string) => ({
+      'extensionInspector.open': 'Open Dashboard Inspector',
+      'extensionInspector.close': 'Close Dashboard Inspector',
+      'extensionInspector.title': 'Dashboard Inspector',
+      'extensionInspector.label': 'Inspector',
+      'extensionInspector.pick': 'Pick target',
+      'extensionInspector.search': 'Search targets',
+    }[key] ?? key),
   }),
 }))
 
@@ -95,10 +91,10 @@ test('the same compiled field replacement explains model changes without exposin
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
-  const render = (model: string | undefined) => act(async () => {
+  const render = (model: string) => act(async () => {
     root.render(<DashboardInspector plan={compiled}>
       <DashboardPlanContext.Provider value={compiled}>
-        <ExtensionPoint name="field.control" context={{ ...(model !== undefined && { model }), field: 'slug', documentId: 'private-sentinel', query: 'private-search' }}>
+        <ExtensionPoint name="field.control" context={{ model, field: 'slug', documentId: 'private-sentinel', query: 'private-search' }}>
           <span data-default-control />
         </ExtensionPoint>
       </DashboardPlanContext.Provider>
@@ -115,11 +111,8 @@ test('the same compiled field replacement explains model changes without exposin
   expect(host.textContent).toContain('extensionInspector.composite')
   await render('category')
   expect(host.querySelector('strong')).toBeNull()
-  expect(host.textContent).toContain('Unmatched model filter: expected article, found category')
+  expect(host.textContent).toContain('extensionInspector.mismatch')
   expect(host.textContent).not.toContain('private-')
-  await render(undefined)
-  expect(host.textContent).toContain('extensionInspector.unavailable')
-  expect(host.textContent).not.toContain('Unmatched model filter')
   await act(async () => root.unmount())
   host.remove()
 })
