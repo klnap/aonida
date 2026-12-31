@@ -298,7 +298,7 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   expect(root).toContain('Never return unfinished work to Ready because a PR merged')
   for (const guidance of [root, quality, files.get('.agents/skills/aonida-verify/SKILL.md')])
     expect(guidance).toContain('maintenance.md#complete-issue-checks')
-  expect(root + maintenance + quality).not.toMatch(/integration coordinator|implementation slots?|at most six implementation|count verified merges|at least every two minutes/i)
+  expect(root + maintenance + quality).not.toMatch(/integration coordinator|implementation slots?|at most six implementation|count (?:a )?verified merges?|merged slices|PR updates per merge|at least every two minutes/i)
   expect(root).toContain('docker info')
   expect(root).toContain('[Testcontainers](docs/quality-gates.md#ownership-and-isolation)')
   expect(quality).toContain('node tooling/testing/run-services.mjs')
@@ -310,6 +310,9 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   expect(maintenance).toContain('../AGENTS.md#continuous-integration--merge-management')
   for (const rule of [
     '## Complete issue checks',
+    'suspend integration while implementation is incomplete',
+    'Measure delivery by the number of fully accepted issues verified on main',
+    'Count each issue once',
     'Read the full original issue, acceptance criteria, dependencies and discussion',
     'Verify every acceptance criterion against the actual implementation through its intended entry points',
     'Run required local verification and obtain independent review',
