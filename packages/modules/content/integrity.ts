@@ -97,7 +97,7 @@ export async function inspectIncoming(db: DatabaseOperations, schema: CompiledSc
   if (indexedDependencies.length > remaining) return { entries, complete: false, unsupported: true, scanned, matched }
   unsupported = indexedDependencies.some(reference => !registeredModels.has(reference.model))
   for (const model of schema.models) {
-    if ((!options.includeTrash && !mayReference(model.fields, target.model)) || options.stage === 'published' && !model.publishing) continue
+    if ((!options.checkShape && !mayReference(model.fields, target.model)) || options.stage === 'published' && !model.publishing) continue
     const indexed = await integrity.referenceIndexReady(model.id, referenceIndexFingerprint(model))
     if (indexed) {
       const indexRows = await integrity.incomingReferences({ sourceModel: model.id, targetModel: target.model, targetId: target.id,

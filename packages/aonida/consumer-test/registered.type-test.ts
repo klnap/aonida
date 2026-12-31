@@ -25,7 +25,12 @@ const config = Config({
   models: [
     Model({ name: 'article', schema: { title: text({ required: false }), slug: text({ required: false }) } }),
     Model({ name: 'exhibit', schema: { weight: number({ required: false }), amount: number({ required: false }), material: text({ required: false }), not: text({ required: false }) } }),
-    Model({ name: 'folder', schema: { title: text({ required: false }), parent: reference('folder', { required: false }), children: reference('folder', { required: false, many: true }) } }),
+    Model({ name: 'folder', schema: {
+      title: text({ required: false }),
+      parent: reference('folder', { required: false }),
+      children: reference('folder', { required: false, many: true }),
+      related: reference(['article', 'folder'], { required: false }),
+    } }),
   ],
   providers: { storage: { backups: localStorage({ id: 'backups' }) } },
   modules: [
@@ -75,13 +80,17 @@ await api.count({ model: 'exhibit', where: standaloneWhere('exhibit').and({ weig
 await api.aggregate({ model: 'exhibit', aggregate: 'sum', field: 'amount', where: { weight: { gte: 10 } } })
 const grouped = api.aggregate({ model: 'exhibit', aggregate: 'avg', field: 'weight', dimension: 'material' })
 const scalar = api.aggregate({ model: 'exhibit', aggregate: 'countDistinct', field: 'material' })
+const children = api.aggregate({ model: 'folder', aggregate: 'count', dimension: 'children' })
 const groupedBuckets: Promise<readonly { readonly key: string | number | boolean | null; readonly value: number | string | null }[]> = grouped
 const scalarValue: Promise<number | string | null> = scalar
+const relationshipBuckets: Promise<readonly { readonly key: string | number | boolean | null; readonly value: number | string | null }[]> = children
 // @ts-expect-error a grouped measure returns buckets
 const groupedScalar: Promise<number | string | null> = grouped
 // @ts-expect-error an ungrouped measure returns one scalar
 const scalarBuckets: Promise<readonly { readonly key: string | number | boolean | null; readonly value: number | string | null }[]> = scalar
 await api.aggregate({ model: 'exhibit', aggregate: 'count', where: { material: { eq: 'gold' } } })
+// @ts-expect-error polymorphic references cannot be aggregate dimensions
+await api.aggregate({ model: 'folder', aggregate: 'count', dimension: 'related' })
 // @ts-expect-error numeric measures require a numeric model field
 await api.aggregate({ model: 'exhibit', aggregate: 'sum', field: 'material' })
 // @ts-expect-error aggregate fields must exist on the selected model
