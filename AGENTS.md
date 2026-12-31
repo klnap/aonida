@@ -28,7 +28,7 @@ Use Bun workspaces. Keep Core domain-neutral and registrations explicit. Preserv
 
 Write in English, reply to the maintainer briefly in Polish. Deny by default. Resolve identity server-side. Never log secrets. Preserve unrelated edits. Reconcile uncertain writes before retry. No deployment, publishing, production Remote MCP, force pushes or gate bypasses.
 
-Default: offline `bun run check:fast`; optional `--plan --json` or paths. No services, browsers, builds or architecture. `check:affected` is broad local reproduction; `check:full` is full verification. CI owns heavy checks. Docker/browser absence cannot block work. For service debugging check `docker info` and [Testcontainers](docs/quality-gates.md#ownership-and-isolation). Run `bun run check:agents`. Release needs approval.
+Default: offline `bun run check:fast` (optional `--plan --json` or paths). No services, browsers or architecture. `check:affected` is broad; `check:full`: non-UI. CI owns required heavy checks; Dashboard UI browser tests are not routine or required. Docker absence won't block work. For services, check `docker info` and [Testcontainers](docs/quality-gates.md#ownership-and-isolation). Run `bun run check:agents`. Release needs approval.
 
 [Verify](.agents/skills/aonida-verify/SKILL.md), [framework](docs/maintainer-framework.md), [interfaces](docs/maintainer-interfaces.md), [Dashboard](docs/maintainer-dashboard.md), [maintenance](docs/maintenance.md), [quality gates](docs/quality-gates.md), [security](SECURITY.md).
 
