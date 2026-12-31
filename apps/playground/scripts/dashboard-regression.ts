@@ -100,7 +100,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       model: 'articles', id: story.id, locale: 'pl', expectedVersion: story.version!,
       data: { title: 'Powtórzony obraz', richContent: storyContent },
     })
-    if (editorial) await runtime.api.update({ model: 'site-settings', data: { siteName: 'Editorial fixture' } })
+    if (editorial || process.env.AONIDA_LOCALE_RACE_ONLY === '1') await runtime.api.update({ model: 'site-settings', data: { siteName: 'Editorial fixture' } })
     const category = await runtime.api.create({ model: 'categories', data: { identifier: 'browser' } })
     await runtime.api.update({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: category.version!, data: { name: 'Browser category' } })
     const other = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Other document' } })
