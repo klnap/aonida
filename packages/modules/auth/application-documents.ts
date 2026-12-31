@@ -146,11 +146,20 @@ export function authorizeApplicationDocument(
   const grants = actorFieldPermissions(actor, model.id, model, models)
   if (!grants) return
 
-  if (input.where && [...whereFieldNames(input.where as Where, model.fields)].some(path => path !== 'id' && !isRoleQueryablePath(model.id, model.fields, path, grants, true))) {
+  // Projection grants deliberately omit references to restricted target
+  // models. For relational predicates and buckets, the read planner checks
+  // the field grant again and binds each target's authorized row scope.
+  const canQueryPath = (path: string, reference: boolean) =>
+    isRoleQueryablePath(model.id, model.fields, path, grants, reference) ||
+    (reference && actor.type === 'user' && ['find', 'findOne', 'count', 'aggregate'].includes(method) &&
+      model.fields.some(field => field.name === path && field.type === 'relationship') &&
+      isRoleQueryablePath(model.id, model.fields, path, actor.permissions, true))
+
+  if (input.where && [...whereFieldNames(input.where as Where, model.fields)].some(path => path !== 'id' && !canQueryPath(path, true))) {
     deny('The credential cannot filter by one or more fields.')
   }
   if (method === 'aggregate' && [input.field, input.dimension].some((path, index) =>
-    path !== undefined && (typeof path !== 'string' || !isRoleQueryablePath(model.id, model.fields, path, grants, index === 1)))) {
+    path !== undefined && (typeof path !== 'string' || !canQueryPath(path, index === 1)))) {
     deny('The credential cannot aggregate one or more fields.')
   }
   const sorts = typeof input.sort === 'string' ? [input.sort] : input.sort
