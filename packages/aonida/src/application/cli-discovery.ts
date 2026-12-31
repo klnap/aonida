@@ -34,6 +34,14 @@ export const frameworkCommands = [
   'model:create <name> [--apply revision]  Preview or create a model.',
   'module:create <name> [--move model] [--apply revision]  Preview or create a module.',
   'operation:create <name> --module <owner> --permission <owner:action> [--apply revision]  Preview or create an operation and test.',
+  'job:create <name> --module <owner> [--apply revision]  Preview or create a registered job.',
+  'workflow:create <name> --module <owner> --permission <owner:action> [--apply revision]  Preview or create a registered workflow.',
+  'field:create <name> --module <owner> [--apply revision]  Preview or create a registered field type.',
+  'email:create <name> --module <owner> [--apply revision]  Preview or register a typed notification email template.',
+  'page:create <name> --module <owner> [--apply revision]  Preview or register a typed Dashboard page.',
+  'widget:create <name> --module <owner> [--apply revision]  Preview or register a typed Dashboard widget.',
+  'provider:create <email|storage> [name] [--apply revision]  Preview or create a typed, inactive provider adapter.',
+  'test:create <module> [--apply revision]  Preview or create a focused test for a module declaration.',
   'seed [--list] | seed <name> --plan [--seed integer]  List or preview local fixture scenarios without writing.',
   'models              List compiled models.',
   'models:list         Alias for models.',
@@ -60,6 +68,7 @@ export const frameworkCommands = [
 
 export const frameworkJsonCommands = new Set([
   'capabilities', 'components', 'docs', 'examples', 'commands', 'seed', 'model:create', 'module:create', 'operation:create',
+  'job:create', 'workflow:create', 'field:create', 'email:create', 'page:create', 'widget:create', 'provider:create', 'test:create',
   'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit',
   'migration:review', 'migration:adopt', 'config:validate', 'query:check', 'app:info', 'app:contract', 'references:reindex', 'search:status',
   'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover',
@@ -175,6 +184,39 @@ const commandDetails: Record<string, {
     prerequisites: ['registered static module declaration'], documentation: 'docs/aonida/models-modules-providers.md',
     effects: effects({ applicationConfig: 'none', localReads: ['owning module source and operation targets'], localWrites: ['operation source, test and module registration with --apply'], database: 'none', externalCalls: 'none', classification: 'mixed' }),
   },
+  ...Object.fromEntries((['job:create', 'workflow:create', 'field:create', 'email:create', 'page:create', 'widget:create'] as const).map((name) => [name, {
+    arguments: [
+      { name: 'name', type: 'string', required: true },
+      { name: 'module', type: 'string', required: true, value: '--module owner' },
+      ...(name === 'workflow:create' ? [{ name: 'permission', type: 'string', required: true, value: '--permission owner:action' }] : []),
+      { name: 'apply', type: 'string', required: false, value: '--apply revision' },
+    ],
+    mutuallyExclusive: [], input: 'arguments', outputFormat: 'framework.declaration-plan.v1',
+    exits: [{ code: 0, meaning: 'preview or apply accepted' }, { code: 1, meaning: 'conflict, manual review or generation failure' }],
+    prerequisites: ['registered static module declaration'], documentation: 'docs/aonida/models-modules-providers.md',
+    effects: effects({ applicationConfig: 'none', localReads: ['owning module and declaration targets'], localWrites: ['declaration source and registration with --apply'], database: 'none', externalCalls: 'none', classification: 'mixed' }),
+  }])),
+  'test:create': {
+    arguments: [
+      { name: 'module', type: 'string', required: true },
+      { name: 'apply', type: 'string', required: false, value: '--apply revision' },
+    ],
+    mutuallyExclusive: [], input: 'arguments', outputFormat: 'framework.declaration-plan.v1',
+    exits: [{ code: 0, meaning: 'preview or apply accepted' }, { code: 1, meaning: 'conflict or generation failure' }],
+    prerequisites: ['registered static module declaration'], documentation: 'docs/aonida/models-modules-providers.md',
+    effects: effects({ applicationConfig: 'none', localReads: ['owning module source and test target'], localWrites: ['module test with --apply'], database: 'none', externalCalls: 'none', classification: 'mixed' }),
+  },
+  'provider:create': {
+    arguments: [
+      { name: 'kind', type: 'string', required: true, value: 'email|storage' },
+      { name: 'name', type: 'string', required: false },
+      { name: 'apply', type: 'string', required: false, value: '--apply revision' },
+    ],
+    mutuallyExclusive: [], input: 'arguments', outputFormat: 'framework.declaration-plan.v1',
+    exits: [{ code: 0, meaning: 'preview or apply accepted' }, { code: 1, meaning: 'conflict or generation failure' }],
+    prerequisites: ['installed provider contract'], documentation: 'docs/aonida/models-modules-providers.md',
+    effects: effects({ applicationConfig: 'none', localReads: ['provider source target'], localWrites: ['provider source with --apply'], database: 'none', externalCalls: 'none', classification: 'mixed' }),
+  },
   'migration:review': {
     arguments: [{ name: 'baseline', type: 'string', required: false }, { name: 'database', type: 'boolean', required: false, value: '--database' }],
     mutuallyExclusive: [],
@@ -274,6 +316,47 @@ export function validateFrameworkArguments(name: string, argv: readonly string[]
         (apply !== undefined && !/^[a-f0-9]{64}$/.test(apply)) || invalidFlag) invalid()
       break
     }
+    case 'job:create':
+    case 'workflow:create':
+    case 'field:create':
+    case 'email:create':
+    case 'page:create':
+    case 'widget:create': {
+      const flags = argv.slice(1)
+      const values = new Map<string, string>()
+      let malformed = flags.length % 2 !== 0
+      for (let index = 0; index < flags.length; index += 2) {
+        const flag = flags[index]
+        const value = flags[index + 1]
+        if (!['--module', '--permission', '--apply'].includes(flag ?? '') || !value || values.has(flag!)) malformed = true
+        else values.set(flag!, value)
+      }
+      const owner = values.get('--module')
+      const permission = values.get('--permission')
+      const apply = values.get('--apply')
+      const requiresPermission = canonical === 'workflow:create'
+      if (!declarationName.test(first ?? '') || !owner || !declarationName.test(owner) ||
+        (requiresPermission !== Boolean(permission)) ||
+        (permission !== undefined && !new RegExp(`^${owner}:[a-z][A-Za-z0-9]*$`).test(permission)) ||
+        (apply !== undefined && !/^[a-f0-9]{64}$/.test(apply)) || malformed) invalid()
+      break
+    }
+    case 'test:create': {
+      const apply = second === '--apply'
+      if (!declarationName.test(first ?? '') ||
+        (second !== undefined && (!apply || argv.length !== 3 || !/^[a-f0-9]{64}$/.test(argv[2]!)))) invalid()
+      break
+    }
+    case 'provider:create': {
+      const kind = first
+      const hasName = second !== undefined && second !== '--apply'
+      const apply = argv.includes('--apply')
+      const name = hasName ? second : kind
+      if ((kind !== 'email' && kind !== 'storage') || !declarationName.test(name ?? '') ||
+        (apply && (argv.length !== (hasName ? 4 : 3) || argv[hasName ? 2 : 1] !== '--apply' || !/^[a-f0-9]{64}$/.test(argv.at(-1) ?? ''))) ||
+        (!apply && argv.length > (hasName ? 2 : 1))) invalid()
+      break
+    }
     case 'migration:review':
       if (first?.startsWith('-') || argv.length > 2 || (argv.length === 2 && second !== '--database')) invalid()
       break
@@ -295,7 +378,8 @@ export function validateFrameworkArguments(name: string, argv: readonly string[]
   const writes = (canonical === 'migration:adopt' && !second) ||
     (canonical === 'agents:update' && !first) ||
     (canonical === 'types:generate' && first && !second) ||
-    ((canonical === 'model:create' || canonical === 'module:create' || canonical === 'operation:create') && argv.includes('--apply'))
+    ((canonical === 'model:create' || canonical === 'module:create' || canonical === 'operation:create' ||
+      canonical === 'job:create' || canonical === 'workflow:create' || canonical === 'field:create' || canonical === 'email:create' || canonical === 'page:create' || canonical === 'widget:create' || canonical === 'provider:create' || canonical === 'test:create') && argv.includes('--apply'))
   if (!writes) variant.localWrites = []
   if (variant.classification !== 'unclassified') variant.classification = writes ? 'write' : 'read-only'
   return { valid: true, issues, effects: variant }

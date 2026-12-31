@@ -88,6 +88,63 @@ export function checkCommandArguments(
       }
       break
     }
+    case 'job:create':
+    case 'workflow:create':
+    case 'field:create':
+    case 'email:create':
+    case 'page:create':
+    case 'widget:create': {
+      const flags = new Map<string, string>()
+      const restArgs = args.slice(1)
+      let malformed = restArgs.length % 2 !== 0
+      for (let index = 0; index < restArgs.length; index += 2) {
+        const flag = restArgs[index]
+        const value = restArgs[index + 1]
+        if (!['--module', '--permission', '--apply'].includes(flag ?? '') || !value || flags.has(flag!)) malformed = true
+        else flags.set(flag!, value)
+      }
+      const owner = flags.get('--module')
+      const permission = flags.get('--permission')
+      const apply = flags.get('--apply')
+      const valid = declarationName.test(first ?? '') && !!owner && declarationName.test(owner) &&
+        (command === 'workflow:create' ? !!permission : permission === undefined) &&
+        (permission === undefined || (permission.startsWith(owner + ':') && /^[a-z][A-Za-z0-9]*$/.test(permission.slice(owner.length + 1)))) &&
+        (apply === undefined || /^[a-f0-9]{64}$/.test(apply))
+      if (!valid || malformed) issue = invalid()
+      const writes = apply !== undefined
+      effects = {
+        applicationConfig: 'none', localWrites: writes ? ['declaration source', 'module registration'] : [],
+        database: 'none', externalCalls: 'none', classification: writes ? 'write' : 'read-only',
+      }
+      break
+    }
+    case 'test:create': {
+      const apply = second === '--apply'
+      if (!declarationName.test(first ?? '') ||
+        (second !== undefined && (!apply || rest.length !== 1 || !/^[a-f0-9]{64}$/.test(rest[0]!)))) issue = invalid()
+      const writes = apply
+      effects = {
+        applicationConfig: 'none', localWrites: writes ? ['module test'] : [],
+        database: 'none', externalCalls: 'none', classification: writes ? 'write' : 'read-only',
+      }
+      break
+    }
+    case 'provider:create': {
+      const kind = first
+      const hasName = second !== undefined && second !== '--apply'
+      const name = hasName ? second : kind
+      const applyPosition = hasName ? rest[0] === '--apply' : second === '--apply'
+      const revision = hasName ? rest[1] : rest[0]
+      if ((kind !== 'email' && kind !== 'storage') || !declarationName.test(name ?? '') ||
+        (applyPosition && !/^[a-f0-9]{64}$/.test(revision ?? '')) ||
+        (!applyPosition && (second === '--apply' || rest.length > 0)) ||
+        (applyPosition && (hasName ? rest.length !== 2 : rest.length !== 1)) ||
+        (second !== undefined && second.startsWith('-') && second !== '--apply') ||
+        (hasName && rest.length > 0 && rest[0] !== '--apply')) issue = invalid()
+      const writes = applyPosition
+      effects = { applicationConfig: 'none', localWrites: writes ? ['provider source'] : [], database: 'none', externalCalls: 'none', classification: writes ? 'write' : 'read-only' }
+      break
+    }
     case 'migration:review': {
       const valid = first === undefined || !first.startsWith('-')
       const database = second === '--database' && rest.length === 0

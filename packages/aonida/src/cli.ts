@@ -217,6 +217,57 @@ async function run(): Promise<number> {
     present(plan, 'Operation plan')
     return plan.status === 'conflict' || plan.status === 'manual' ? 1 : 0
   }
+  if (command === 'job:create' || command === 'workflow:create' || command === 'field:create' ||
+    command === 'email:create' || command === 'page:create' || command === 'widget:create') {
+    if (!argument || argument.startsWith('-')) throw commandFailure('Specify a declaration name and module.')
+    const flags = new Map<string, string>()
+    for (let index = 0; index < extra.length; index += 2) {
+      const flag = extra[index]
+      const value = extra[index + 1]
+      if (!['--module', '--permission', '--apply'].includes(flag ?? '') || !value || value.startsWith('-') || flags.has(flag!))
+        throw commandFailure(`Check ${command} options with aonida --help.`)
+      flags.set(flag!, value)
+    }
+    const owner = flags.get('--module')
+    const permission = flags.get('--permission')
+    const apply = flags.get('--apply')
+    if (!owner || (command === 'workflow:create') !== Boolean(permission))
+      throw commandFailure(`Specify the required module and access options for ${command}.`)
+    const { generateDashboardMember, generateModuleMember } = await import('./application/extension-generator.js')
+    const isDashboard = command === 'page:create' || command === 'widget:create'
+    const kind = command === 'job:create' ? 'job' : command === 'workflow:create' ? 'workflow' :
+      command === 'field:create' ? 'field' : command === 'email:create' ? 'email' : command === 'page:create' ? 'page' : 'widget'
+    const plan = isDashboard
+      ? await generateDashboardMember(root, kind as 'page' | 'widget', owner, argument, apply)
+      : await generateModuleMember(root, kind as 'job' | 'workflow' | 'field' | 'email', owner, argument, permission, apply)
+      .catch(() => { throw commandFailure('Cannot generate safely. Check the name, paths and module declaration, then preview again.') })
+    present(plan, 'Declaration plan')
+    return plan.status === 'conflict' || plan.status === 'manual' ? 1 : 0
+  }
+  if (command === 'test:create') {
+    if (!argument || argument.startsWith('-') || extra.length > 2 || (extra.length > 0 && extra[0] !== '--apply'))
+      throw commandFailure('Use test:create <module> [--apply revision].')
+    const { generateModuleTest } = await import('./application/extension-generator.js')
+    const plan = await generateModuleTest(root, argument, extra[1])
+      .catch(() => { throw commandFailure('Cannot generate safely. Check the module name, test path and current module declaration, then preview again.') })
+    present(plan, 'Declaration test plan')
+    return plan.status === 'conflict' ? 1 : 0
+  }
+  if (command === 'provider:create') {
+    if (argument !== 'email' && argument !== 'storage') throw commandFailure('Choose provider:create email or provider:create storage.')
+    let name = argument
+    let apply: string | undefined
+    if (extra[0] === '--apply' && extra.length === 2) apply = extra[1]
+    else if (extra.length === 1 || extra.length === 3 && extra[1] === '--apply') {
+      name = extra[0]!
+      if (extra.length === 3) apply = extra[2]
+    } else if (extra.length) throw commandFailure('Use provider:create <email|storage> [name] [--apply revision].')
+    const { generateProvider } = await import('./application/extension-generator.js')
+    const plan = await generateProvider(root, argument, name, apply)
+      .catch(() => { throw commandFailure('Cannot generate safely. Check the provider name and target, then preview again.') })
+    present(plan, 'Provider plan')
+    return plan.status === 'conflict' ? 1 : 0
+  }
   if (command === 'agents:update') {
     if (extra.length || (argument !== undefined && argument !== '--check')) throw commandFailure('Use agents:update [--check] from the consumer project root.')
     if (argument === '--check') {

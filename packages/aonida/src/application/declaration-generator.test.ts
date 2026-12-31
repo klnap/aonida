@@ -215,10 +215,10 @@ test('previews and applies a permission-scoped operation, its test and one modul
       { status: 'unchanged' },
     )
     const testSource = await readFile(join(module, 'operations/approveOrder.test.ts'), 'utf8')
-    expect(testSource).toContain("operation.access.permission).toBe('orders:approve')")
+    expect(testSource).toContain("assert.equal(operation.access.permission, 'orders:approve')")
     expect(testSource).toContain("operation.input.parse({ id: '' })")
-    expect(testSource).toContain('authorizeAccess(unauthorized, operation.access, {}).allowed).toBe(false)')
-    expect(testSource).toContain('authorizeAccess(authorized, operation.access, {}).allowed).toBe(true)')
+    expect(testSource).toContain('assert.equal(authorizeAccess(unauthorized, operation.access, {}).allowed, false)')
+    expect(testSource).toContain('assert.equal(authorizeAccess(authorized, operation.access, {}).allowed, true)')
   } finally {
     await rm(root, { recursive: true, force: true })
   }

@@ -268,6 +268,82 @@ test('operation:create previews and applies a reviewed operation and test throug
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 20000)
 
+test('test:create previews and applies a standalone module test through public CLI help', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-module-test-cli-'))
+  const module = join(cwd, 'modules', 'orders')
+  const invoke = (...args: string[]) => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'test:create', ...args, '--json'], { cwd, encoding: 'utf8' })
+  try {
+    mkdirSync(module, { recursive: true })
+    const source = "import { Module } from 'aonida'\nexport default Module({ name: 'orders' })\n"
+    writeFileSync(join(module, 'index.ts'), source)
+    const preview = invoke('orders')
+    expect(preview.status, preview.stderr).toBe(0)
+    const plan = JSON.parse(preview.stdout)
+    expect(plan).toMatchObject({ status: 'new', owner: 'orders' })
+    expect(readdirSync(module)).toEqual(['index.ts'])
+    const applied = invoke('orders', '--apply', plan.revision)
+    expect(applied.status, applied.stderr).toBe(0)
+    expect(JSON.parse(applied.stdout)).toMatchObject({ status: 'created' })
+    expect(readdirSync(module).sort()).toEqual(['index.test.ts', 'index.ts'])
+    expect(readFileSync(join(module, 'index.ts'), 'utf8')).toBe(source)
+    expect(JSON.parse(invoke('orders').stdout)).toMatchObject({ status: 'unchanged' })
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 20000)
+
+test('page:create previews and applies a browser module page', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-page-cli-'))
+  const module = join(cwd, 'modules', 'orders')
+  const invoke = (...args: string[]) => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'page:create', ...args, '--json'], { cwd, encoding: 'utf8' })
+  try {
+    mkdirSync(module, { recursive: true })
+    writeFileSync(join(module, 'index.ts'), "import { Module } from 'aonida'\nexport default Module({ name: 'orders' })\n")
+    const preview = invoke('inventory', '--module', 'orders')
+    expect(preview.status, preview.stderr).toBe(0)
+    const plan = JSON.parse(preview.stdout)
+    expect(plan).toMatchObject({ status: 'new', name: 'orders.inventory' })
+    const applied = invoke('inventory', '--module', 'orders', '--apply', plan.revision)
+    expect(applied.status, applied.stderr).toBe(0)
+    expect(JSON.parse(applied.stdout)).toMatchObject({ status: 'created' })
+    expect(readFileSync(join(module, 'dashboard/index.tsx'), 'utf8')).toContain('pages: [Inventory]')
+    expect(invoke('inventory', '--module', 'orders').status).toBe(0)
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 20000)
+
+test('email:create previews and applies a typed notification in the module registration', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-email-cli-'))
+  const module = join(cwd, 'modules', 'orders')
+  const invoke = (...args: string[]) => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'email:create', ...args, '--json'], { cwd, encoding: 'utf8' })
+  try {
+    mkdirSync(module, { recursive: true })
+    writeFileSync(join(module, 'index.ts'), "import { Module } from 'aonida'\nexport default Module({ name: 'orders' })\n")
+    const preview = invoke('orderConfirmation', '--module', 'orders')
+    expect(preview.status, preview.stderr).toBe(0)
+    const plan = JSON.parse(preview.stdout)
+    expect(plan).toMatchObject({ status: 'new', name: 'orders.orderConfirmation' })
+    const applied = invoke('orderConfirmation', '--module', 'orders', '--apply', plan.revision)
+    expect(applied.status, applied.stderr).toBe(0)
+    expect(JSON.parse(applied.stdout)).toMatchObject({ status: 'created' })
+    expect(readFileSync(join(module, 'index.ts'), 'utf8')).toContain('notifications: [OrderConfirmation]')
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 20000)
+
+test('provider:create previews a typed inactive adapter and applies only its reviewed file', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-provider-cli-'))
+  const invoke = (...args: string[]) => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'provider:create', ...args, '--json'], { cwd, encoding: 'utf8' })
+  try {
+    const preview = invoke('email', 'mailbox')
+    expect(preview.status, preview.stderr).toBe(0)
+    const plan = JSON.parse(preview.stdout)
+    expect(plan).toMatchObject({ status: 'new', kind: 'email', registration: { status: 'manual' } })
+    expect(readdirSync(cwd)).toEqual([])
+    const applied = invoke('email', 'mailbox', '--apply', plan.revision)
+    expect(applied.status, applied.stderr).toBe(0)
+    expect(JSON.parse(applied.stdout)).toMatchObject({ status: 'created' })
+    expect(readFileSync(join(cwd, 'providers/mailbox.ts'), 'utf8')).toContain('delivers: false')
+    expect(invoke('email', 'mailbox').status).toBe(0)
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 20000)
+
 test('doctor reports unattempted probes when database initialization rejects', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'aonida-doctor-init-'))
   try {
@@ -585,6 +661,14 @@ test('static discovery mirrors help and normalizes aliases without importing a p
       outputFormat: 'framework.declaration-plan.v1',
       mutuallyExclusive: [],
     })
+    expect(describe('job:create')).toMatchObject({ name: 'job:create', outputFormat: 'framework.declaration-plan.v1' })
+    expect(describe('workflow:create')).toMatchObject({ name: 'workflow:create', outputFormat: 'framework.declaration-plan.v1' })
+    expect(describe('field:create')).toMatchObject({ name: 'field:create', outputFormat: 'framework.declaration-plan.v1' })
+    expect(describe('email:create')).toMatchObject({ name: 'email:create', outputFormat: 'framework.declaration-plan.v1' })
+    expect(describe('page:create')).toMatchObject({ name: 'page:create', outputFormat: 'framework.declaration-plan.v1' })
+    expect(describe('widget:create')).toMatchObject({ name: 'widget:create', outputFormat: 'framework.declaration-plan.v1' })
+    expect(describe('provider:create')).toMatchObject({ name: 'provider:create', outputFormat: 'framework.declaration-plan.v1' })
+    expect(describe('test:create')).toMatchObject({ name: 'test:create', outputFormat: 'framework.declaration-plan.v1' })
     expect(describe('jobs:worker')).toMatchObject({
       effects: { backgroundWork: 'unknown', longRunning: 'unknown' },
     })
@@ -608,6 +692,17 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     })
     expect(check('model:create', 'post', '--move', 'existing')).toMatchObject({ valid: false })
     expect(check('model:create', 'post')).toMatchObject({ effects: { localWrites: [], classification: 'read-only' } })
+    expect(check('job:create', 'refreshIndex', '--module', 'orders')).toMatchObject({ valid: true, effects: { localWrites: [], classification: 'read-only' } })
+    expect(check('workflow:create', 'fulfillOrder', '--module', 'orders', '--permission', 'orders:fulfillOrder')).toMatchObject({ valid: true })
+    expect(check('workflow:create', 'fulfillOrder', '--module', 'orders')).toMatchObject({ valid: false })
+    expect(check('field:create', 'barcodeLabel', '--module', 'orders')).toMatchObject({ valid: true })
+    expect(check('email:create', 'orderConfirmation', '--module', 'orders')).toMatchObject({ valid: true })
+    expect(check('page:create', 'inventory', '--module', 'orders')).toMatchObject({ valid: true })
+    expect(check('widget:create', 'summary', '--module', 'orders')).toMatchObject({ valid: true })
+    expect(check('provider:create', 'email')).toMatchObject({ valid: true, effects: { localWrites: [], classification: 'read-only' } })
+    expect(check('provider:create', 'storage', 'media', '--apply', 'a'.repeat(64))).toMatchObject({ valid: true, effects: { classification: 'write' } })
+    expect(check('test:create', 'orders')).toMatchObject({ valid: true, effects: { localWrites: [], classification: 'read-only' } })
+    expect(check('test:create', 'orders', '--apply', 'a'.repeat(64))).toMatchObject({ valid: true, effects: { classification: 'write' } })
     expect(check('operation:create', 'approveOrder', '--module', 'orders', '--permission', 'orders:approveOrder')).toMatchObject({ valid: true, effects: { localWrites: [], classification: 'read-only' } })
     expect(check('operation:create', 'approveOrder', '--module', 'orders', '--permission', 'other:approveOrder')).toMatchObject({ valid: false })
     expect(check('operation:create', 'approveOrder', '--module', 'orders', '--permission', 'orders:approveOrder', '--apply', 'a'.repeat(64))).toMatchObject({ effects: { classification: 'write' } })
