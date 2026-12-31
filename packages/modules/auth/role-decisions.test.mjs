@@ -71,6 +71,38 @@ test('only serialization and deadlock failures invite a concurrency retry', asyn
   }
 })
 
+test('denied role changes keep raw identifiers out of sampled diagnostics', async () => {
+  const actorId = 'synthetic-actor-id'
+  const userId = 'synthetic-target-id'
+  const samples = []
+  const changeUserRoleAssignments = vi.fn()
+  const api = createAccessManagementAPI({
+    accessControl: {
+      getUserAuthorization: async () => ({
+        status: 'active',
+        superAdmin: false,
+        roles: [],
+        effectiveRoleAssignments: [],
+      }),
+      changeUserRoleAssignments,
+    },
+  }, new PermissionRegistry(), { logger: entry => samples.push(entry) })
+
+  await api.resolveUser(actorId)
+  await expect(api.changeUserRoleAssignments({
+    actorId,
+    userIds: [userId],
+    addRoleIds: ['role'],
+    removeRoleIds: [],
+  })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+  expect(changeUserRoleAssignments).not.toHaveBeenCalled()
+  expect(samples).toEqual([
+    { level: 'debug', component: 'authentication', event: 'grants.compiled', count: 1 },
+  ])
+  expect(JSON.stringify(samples)).not.toContain(actorId)
+  expect(JSON.stringify(samples)).not.toContain(userId)
+})
+
 test('name collisions are safe input errors while unexpected database failures retain their identity', async () => {
   const write = vi.fn()
   const api = service({

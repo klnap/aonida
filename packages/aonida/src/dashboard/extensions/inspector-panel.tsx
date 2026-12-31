@@ -101,9 +101,24 @@ export default function InspectorPanel({ plan, active, selected, select, close, 
         {(plan.byTarget.get(current) ?? []).filter(entry => !point.entries.some(item => item.identity === entry.identity)).map(entry => {
           const mismatch = (['model', 'view', 'field'] as const).find(key => {
             const values = entry[`${key}s`]
-            return values?.length && !values.includes(point[key] ?? '') && !(key === 'field' && values.includes(point.schemaField ?? ''))
+            if (!values?.length) return false
+            if (key === 'field') {
+              const fields = [point.field, point.schemaField].filter((value): value is string => Boolean(value))
+              return fields.length > 0 && !fields.some(value => values.includes(value))
+            }
+            const value = point[key]
+            return value !== undefined && !values.includes(value)
           })
-          return <p key={entry.identity}>{entry.identity} · {mismatch ? t('extensionInspector.mismatch', { filter: mismatch }) : t('extensionInspector.unavailable')}</p>
+          const actual = mismatch === 'field'
+            ? [point.field, point.schemaField].filter((value): value is string => Boolean(value)).join(' / ')
+            : mismatch ? point[mismatch] : undefined
+          return <p key={entry.identity}>{entry.identity} · {mismatch
+            ? t('extensionInspector.mismatch', {
+              filter: mismatch,
+              expected: entry[`${mismatch}s`]?.join(', '),
+              actual: actual || t('common.actions.blank'),
+            })
+            : t('extensionInspector.unavailable')}</p>
         })}
       </div>)}
       {(plan.byTarget.get(current) ?? []).map(entry => <p key={entry.identity}>
