@@ -26,6 +26,27 @@ test('rechecks selection, target and permissions before the owner can mutate any
   expect(commit).not.toHaveBeenCalled()
 })
 
+test('a resource assignment gesture cannot invoke a tag hierarchy move', async () => {
+  const commit = vi.fn<DropSource['commit']>()
+  const source: DropSource = {
+    items: [{ kind: 'managed', id: 'resource-1' }],
+    label: 'Selected resource',
+    intents: ['assign'],
+    commit,
+  }
+  const target: DropTarget = {
+    identity: { kind: 'tag-parent', id: 'destination' },
+    label: 'Exhibitions / 2027',
+    intent: 'reparent',
+    accepts: request => request.items.every(item => item.kind === 'tag') ? true : 'Only tags can move here',
+  }
+  const operation = beginDrop(source)!
+
+  expect(operation.evaluate(source, target)).toBeUndefined()
+  await operation.finish(source, target, targetKey(target))
+  expect(commit).not.toHaveBeenCalled()
+})
+
 test('only identities reach a single pending commit and cancellation suppresses success', async () => {
   const { source, target, commit, key } = fixture()
   const operation = beginDrop(source)!
@@ -49,4 +70,13 @@ test('owner failures propagate and a failed gesture cannot replay', async () => 
   await expect(operation.finish(source, target, key)).rejects.toThrow('Conflict')
   expect(await operation.finish(source, target, key)).toBeUndefined()
   expect(commit).toHaveBeenCalledTimes(1)
+})
+
+test('a revised source cannot complete an already picked-up move', async () => {
+  const { source, target, key, commit } = fixture()
+  const operation = beginDrop({ ...source, revision: 'original' })!
+  const refreshed = { ...source, revision: 'changed-by-another-editor' }
+  expect(operation.evaluate(refreshed, target)).toBeUndefined()
+  await operation.finish(refreshed, target, key)
+  expect(commit).not.toHaveBeenCalled()
 })

@@ -49,7 +49,7 @@ export const managementInputSchemas = {
     tagAction('read', { id: tagId }, 'id'),
     tagAction('create', { ...tagMetadata, parentId: tagParent }, 'name', 'color'),
     tagAction('update', { ...tagMetadata, id: tagId }, 'id', 'name', 'color'),
-    tagAction('move', { id: tagId, parentId: tagParent }, 'id', 'parentId'),
+    tagAction('move', { id: tagId, parentId: tagParent, expectedParentId: tagParent }, 'id', 'parentId'),
     tagAction('delete', { id: tagId, mode: { enum: ['branch','promote'] } }, 'id'),
     tagAction('merge', { ids: { ...tagIds, minItems: 1 }, targetId: tagId }, 'ids', 'targetId'),
     tagAction('assigned', tagResources, 'model', 'documentIds'),

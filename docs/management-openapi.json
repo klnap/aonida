@@ -17488,6 +17488,17 @@
                     "type": "null"
                   }
                 ]
+              },
+              "expectedParentId": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
