@@ -21,8 +21,13 @@ function products(consumer, databaseUrl, seed = '') {
         await sql\`INSERT INTO public.product (id, title) VALUES (\${process.env.SEED_ID}, 'Original product')\`
       }
       const app = await createApp(config, { production: false })
-      await app.close()
-      console.log(JSON.stringify(await sql\`SELECT id, title, version FROM public.product\`))
+      try {
+        if (!app.modules.has('catalog')) throw new Error('Installed catalog module was not registered.')
+        const stored = await sql\`SELECT id, title, version FROM public.product\`
+        console.log(JSON.stringify(stored))
+      } finally {
+        await app.close()
+      }
     } finally {
       await sql.close()
     }

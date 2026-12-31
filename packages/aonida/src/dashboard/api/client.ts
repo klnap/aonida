@@ -1844,8 +1844,11 @@ function isMediaCatalog(value: unknown): value is MediaCatalogPage {
 }
 function isMediaUsage(value: unknown): value is MediaUsagePage {
   return isRecord(value) && typeof value.ready === 'boolean' &&
+    (value.pinned === undefined || isNumber(value.pinned) && Number.isSafeInteger(value.pinned) && value.pinned >= 0) &&
     ['total', 'documents', 'working', 'published', 'historical', 'posters'].every(key => isNumber(value[key])) &&
     Array.isArray(value.docs) && value.docs.every(row => isRecord(row) && isString(row.occurrenceId) && isString(row.model) && isString(row.id) &&
+      (row.pinned === undefined || typeof row.pinned === 'boolean') &&
+      (row.sourceVersion === undefined || isString(row.sourceVersion) && /^[a-f0-9]{64}$/.test(row.sourceVersion)) &&
       isString(row.recordId) && isString(row.path) && ['working', 'published', 'revision'].includes(String(row.scope)))
 }
 function isMediaDeletion(value: unknown): value is { results: readonly MediaDeleteResult[] } {

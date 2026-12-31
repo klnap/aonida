@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url'
 
 const { chromium } = await import(pathToFileURL(process.env.AONIDA_DASHBOARD_PLAYWRIGHT_MODULE).href)
 const browser = await chromium.launch({ executablePath: process.env.AONIDA_DASHBOARD_CHROMIUM })
-const page = await browser.newPage({ viewport: { width: 1440, height: 940 } })
+const context = await browser.newContext({ viewport: { width: 1440, height: 940 } })
+const page = await context.newPage()
 await page.addInitScript(() => {
   const clipboard = { fail: false, text: '' }
   Object.defineProperty(window, '__editorUtilitiesClipboard', { value: clipboard })
@@ -37,20 +38,20 @@ const pickPerspective = async name => {
   }
 }
 const saved = () => page.getByRole('status').filter({ hasText: /^Saved$/ }).waitFor()
-const request = (path, method = 'GET', body) => page.evaluate(async ({ path, method, body }) => {
-  const response = await fetch(path, { method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) })
+const request = (path, method = 'GET', body) => page.evaluate(async ({ path, method, body, origin }) => {
+  const response = await fetch(new URL(path, origin), { method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) })
   return { status: response.status, data: await response.json() }
-}, { path, method, body })
+}, { path, method, body, origin })
 const patchResponse = ok => page.waitForResponse(response => response.url().includes(endpoint) && response.request().method() === 'PATCH' && response.ok() === ok)
 const read = async (locale = 'pl', stage = 'draft') => (await request(`${endpoint}?locale=${locale}&stage=${stage}`)).data.document
-const waitForTitle = async value => {
-  await title.waitFor({ state: 'visible' })
+const waitForTitle = async (value, field = title) => {
+  await field.waitFor({ state: 'visible' })
   const deadline = Date.now() + 7500
   while (Date.now() < deadline) {
-    if (await title.inputValue() === value) return
+    if (await field.inputValue() === value) return
     await new Promise(resolve => setTimeout(resolve, 50))
   }
-  assert.equal(await title.inputValue(), value, 'The document title did not reach the expected value.')
+  assert.equal(await field.inputValue(), value, 'The document title did not reach the expected value.')
 }
 const open = (locale = 'pl', stage = 'draft') => page.goto(`${origin}${route}?locale=${locale}&stage=${stage}`)
 const screenshots = process.env.AONIDA_DASHBOARD_SCREENSHOTS
@@ -64,12 +65,23 @@ const failedResponses = []
 const forbiddenResponses = []
 let controlledSaveFailure = false
 let controlledConflict = false
+let rejectingBootstrap = false
+let expectedBootstrap401ConsoleErrors = 0
+let undoTestTagId
 page.on('pageerror', error => errors.push(error.message))
 page.on('console', message => {
+  if (rejectingBootstrap && expectedBootstrap401ConsoleErrors > 0 &&
+      message.text().startsWith('Failed to load resource: the server responded with a status of 401')) {
+    expectedBootstrap401ConsoleErrors--
+    return
+  }
   if (message.type() === 'error' && !(controlledSaveFailure && message.text().includes('503')) && !(controlledConflict && message.text().includes('409'))) consoleErrors.push(message.text())
   if (message.type() === 'warning' && message.text().includes('Media preview extraction failed')) console.error(message.text())
 })
 page.on('response', async response => {
+  if (rejectingBootstrap && expectedBootstrap401ConsoleErrors === 0 &&
+      new URL(response.url()).pathname === '/api/admin/bootstrap' && response.status() === 401)
+    expectedBootstrap401ConsoleErrors++
   if (response.status() === 403) forbiddenResponses.push(`${response.request().method()} ${new URL(response.url()).pathname} ${(await response.text().catch(() => '')).slice(0, 240)}`)
   if (response.status() >= 500) {
     const body = await response.text().catch(() => '')
@@ -132,8 +144,72 @@ async function contrast(locator) {
 }
 
 try {
+  await open()
+  const tagName = `browser-undo-${Date.now()}`
+  const tagEndpoint = '/api/admin/management/v1/tags'
+  const createdTag = await request(tagEndpoint, 'POST', { action: 'create', name: tagName, color: '#2563eb' })
+  assert.equal(createdTag.status, 200, 'The regression tag should be created through the management API.')
+  const tagId = createdTag.data.tags[0]?.id
+  assert(tagId, 'The management API should return the created tag.')
+  undoTestTagId = tagId
+  await button('Resource tags').click()
+  const tagDialog = page.getByRole('dialog', { name: 'Resource tags', exact: true })
+  await tagDialog.getByText(tagName, { exact: true }).locator('..').getByRole('checkbox').check()
+  let droppedAssignmentResponse = false
+  let retriedAssignment = false
+  const assignmentRequests = []
+  await page.route('**/api/admin/management/v1/tags', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const body = route.request().postDataJSON()
+    if (body.action !== 'assign') return route.continue()
+    assignmentRequests.push(body)
+    if (droppedAssignmentResponse) {
+      retriedAssignment = true
+      return route.continue()
+    }
+    droppedAssignmentResponse = true
+    await route.fetch()
+    await route.abort('failed')
+  })
+  const assignedTag = page.waitForResponse(response => response.url().includes(tagEndpoint) &&
+    response.request().method() === 'POST' && response.request().postDataJSON().action === 'assign' && response.ok())
+  await tagDialog.getByRole('button', { name: 'Assign tags', exact: true }).click()
+  await page.getByRole('alert').waitFor()
+  const firstRequestId = assignmentRequests[0]?.requestId
+  assert(firstRequestId, 'The first assignment request should have an idempotency key.')
+  await tagDialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await button('Resource tags').click()
+  const reopenedTagDialog = page.getByRole('dialog', { name: 'Resource tags', exact: true })
+  await reopenedTagDialog.getByText(tagName, { exact: true }).locator('..').getByRole('checkbox').check()
+  await reopenedTagDialog.getByRole('button', { name: 'Assign tags', exact: true }).click()
+  const assignmentResponse = await assignedTag
+  await page.unroute('**/api/admin/management/v1/tags')
+  const assignment = await assignmentResponse.json()
+  assert(retriedAssignment, 'The UI should retry after the first assignment response is lost.')
+  assert.equal(assignmentRequests.length, 2, 'The UI should send one retry after losing the first response.')
+  assert.equal(assignmentRequests[1].requestId, firstRequestId, 'The retry after reopening should reuse its request ID.')
+  assert(assignment.undo?.receipt, 'A single new assignment should return an Undo receipt.')
+  await button('Undo').click()
+  await page.getByText('Tag assignments undone.', { exact: true }).waitFor()
+  const afterUndo = await request(tagEndpoint, 'POST', { action: 'assigned', model: 'articles', documentIds: [ids.draft], locale: 'pl' })
+  assert.equal(afterUndo.status, 200)
+  assert.equal(afterUndo.data.assignments[ids.draft]?.includes(tagId), false, 'Undo should remove the assignment created by the UI.')
+  const deletedTag = await request(tagEndpoint, 'POST', { action: 'delete', id: tagId })
+  assert.equal(deletedTag.status, 200, 'The regression tag should be removed after the Undo check.')
+  undoTestTagId = undefined
+  console.log('Passed single-tag assignment and Dashboard Undo receipt flow.')
+
+  const mediaUsage = page.getByRole('region', { name: 'Used in documents' })
+  const findUsage = async target => {
+    await mediaUsage.getByRole('listitem').first().waitFor()
+    if (!await target.count()) {
+      await mediaUsage.getByRole('button', { name: 'Next', exact: true }).click()
+      await target.waitFor()
+    }
+    return target
+  }
   const followUsage = async (name, id, locale, stage, tab, target) => {
-    const link = page.getByRole('link', { name })
+    const link = await findUsage(mediaUsage.getByRole('link', { name }))
     await link.press('Enter')
     await page.waitForURL(url => url.pathname === `/dashboard/articles/${id}` &&
       url.searchParams.get('locale') === locale && url.searchParams.get('stage') === stage)
@@ -150,6 +226,39 @@ try {
     '[data-editorial-node="second-image"]')
   await followUsage(/PL · Published · illustration$/, ids.draft, 'pl', 'published', 'Details',
     `[data-editorial-field='["pl","illustration"]']`)
+  const storyEndpoint = `/api/admin/models/articles/documents/${ids.story}`
+  const storyUrl = `${storyEndpoint}?locale=en&stage=draft`
+  const secondImageUse = /EN · Draft · richContent\{second-image\}$/
+  const staleLink = await page.getByRole('link', { name: secondImageUse }).getAttribute('href')
+  assert(staleLink, 'The occurrence link should have a destination.')
+  await followUsage(/PL · Draft · richContent\{second-image\}$/, ids.story, 'pl', 'draft', 'Story',
+    '[data-editorial-node="second-image"]')
+  const baselineStory = (await request(storyUrl)).data.document
+  const reversedContent = { ...baselineStory.richContent, content: [...baselineStory.richContent.content].reverse() }
+  const reordered = await request(storyEndpoint, 'PATCH', {
+    locale: 'en', expectedVersion: baselineStory.version, data: { richContent: reversedContent },
+  })
+  assert.equal(reordered.status, 200)
+  await page.goto(`${origin}${mediaRoute}`)
+  await followUsage(secondImageUse, ids.story, 'en', 'draft', 'Story', '[data-editorial-node="second-image"]')
+  const afterReorder = (await request(storyUrl)).data.document
+  const removed = await request(storyEndpoint, 'PATCH', {
+    locale: 'en', expectedVersion: afterReorder.version,
+    data: { richContent: { ...reversedContent, content: reversedContent.content.filter(node => node.attrs.id !== 'second-image') } },
+  })
+  assert.equal(removed.status, 200)
+  const beforeHistoricalRead = (await request(storyUrl)).data.document
+  await page.goto(new URL(staleLink, origin).href)
+  await page.getByText('This field isn’t available in the current view.', { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-editorial-node="first-image"]:focus-within').count(), 0)
+  await page.goto(`${origin}${mediaRoute}`)
+  const historicalUse = page.getByRole('listitem')
+    .filter({ hasText: /EN · Revision/ })
+    .filter({ has: page.getByText('richContent{second-image}', { exact: true }) }).first()
+  await findUsage(historicalUse)
+  await historicalUse.getByRole('button', { name: /Revision/ }).click()
+  await historicalUse.getByText(/Read-only version/).waitFor()
+  assert.deepEqual((await request(storyUrl)).data.document, beforeHistoricalRead)
   console.log('Passed media usage navigation to the second draft image and the published illustration.')
 
   await page.goto(`${origin}/dashboard/media?collection=assets`)
@@ -766,10 +875,66 @@ try {
     assert(headingText && !/not found|unavailable/i.test(headingText), `Native Dashboard route did not resolve: ${path} (${headingText})`)
   }
 
+  await open()
+  await waitForTitle('Original Polish')
+  assert.equal(await title.inputValue(), 'Original Polish', 'The authenticated marker must be visible before session rejection.')
+  const unrelatedPreference = 'browser-test-unrelated-preference'
+  await page.evaluate(key => localStorage.setItem(key, 'keep'), unrelatedPreference)
+  const rejectBootstrap = route => route.fulfill({
+    status: 401,
+    json: { error: { code: 'UNAUTHENTICATED', message: 'Session is no longer valid.' } },
+  })
+  expectedBootstrap401ConsoleErrors++
+  await page.route('**/api/admin/bootstrap', rejectBootstrap)
+  rejectingBootstrap = true
+  try {
+    const rejected = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/admin/bootstrap' && response.status() === 401)
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    assert.equal((await rejected).status(), 401)
+    await title.waitFor({ state: 'hidden' })
+    assert.equal(await title.count(), 0, 'Confirmed authentication rejection must remove the prior account view.')
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), unrelatedPreference), 'keep',
+      'Authentication cleanup must not wipe unrelated origin preferences.')
+  } finally {
+    rejectingBootstrap = false
+    expectedBootstrap401ConsoleErrors = 0
+    await page.unroute('**/api/admin/bootstrap', rejectBootstrap)
+  }
+
+  const secondTab = await context.newPage()
+  try {
+    await secondTab.goto(`${origin}/dashboard/media?collection=assets`)
+    await secondTab.goto(`${origin}${route}?locale=pl&stage=draft`)
+    const secondTitle = secondTab.locator('[id^="field-translations.l"][id$=".title"]')
+    await waitForTitle('Original Polish', secondTitle)
+    await secondTab.route('**/api/admin/bootstrap', rejectBootstrap)
+    const waitForRejection = () => secondTab.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/admin/bootstrap' && response.status() === 401)
+    const rejectedOnResume = waitForRejection()
+    await secondTab.evaluate(() => window.dispatchEvent(new Event('focus')))
+    assert.equal((await rejectedOnResume).status(), 401)
+    await secondTitle.waitFor({ state: 'hidden' })
+    assert.equal(await secondTitle.count(), 0, 'Confirmed rejection in a second tab must remove its prior account view.')
+
+    await secondTab.goBack()
+    await secondTab.waitForURL(url => url.pathname === '/dashboard/media')
+    const rejectedOnReturn = waitForRejection()
+    await secondTab.goForward()
+    await secondTab.waitForURL(url => url.pathname === route)
+    await rejectedOnReturn
+    await secondTitle.waitFor({ state: 'hidden' })
+    assert.equal(await secondTitle.count(), 0,
+      'Back and forward navigation must not restore the rejected account marker.')
+    await secondTab.unroute('**/api/admin/bootstrap', rejectBootstrap)
+  } finally {
+    await secondTab.close()
+  }
+
   assert.deepEqual(errors, [])
   assert.deepEqual(consoleErrors, [])
   assert.deepEqual(failedResponses, [])
-  console.log('Browser regression passed: save queue, rejected saves, context switches, version conflict, localization, missing translation, nested form persistence, relationships, stable IDs and revision restore.')
+  console.log('Browser regression passed: save queue, rejected saves, context switches, version conflict, localization, missing translation, nested form persistence, relationships, stable IDs, revision restore, auth rejection cleanup and second-tab history restoration.')
 } catch (error) {
   console.error(page.url())
   console.error('Page errors:', errors)
@@ -780,4 +945,7 @@ try {
     console.error('Alerts:', await page.getByRole('alert').allTextContents())
   } catch (diagnosticError) { console.error('Could not collect page diagnostics:', diagnosticError.message) }
   throw error
-} finally { await browser.close() }
+} finally {
+  if (undoTestTagId) await request('/api/admin/management/v1/tags', 'POST', { action: 'delete', id: undoTestTagId }).catch(() => {})
+  await browser.close()
+}

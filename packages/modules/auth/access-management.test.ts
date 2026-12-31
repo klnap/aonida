@@ -26,8 +26,8 @@ const store = {
     { userId: 'inherited', email: 'inherited@example.test', name: 'Inherited', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, superAdmin: false, roles: [], teamMemberships: [{ id: 'team-marketing', name: 'Marketing' }], effectiveRoleAssignments: [{ role: roles[0]!, direct: false, teams: [{ id: 'team-marketing', name: 'Marketing' }] }], version: 1, createdAt: '', updatedAt: '' },
   ], pagination: false as const } },
   async getUserProfile(id: string) {
-    if (id === 'missing') return null
-    return { userId: id, email: `${id}@example.test`, name: id, firstName: 'Test', lastName: 'User', profile: {}, status: id === 'inactive' ? 'inactive' as const : 'active' as const, superAdmin: id === 'owner', roles: [], teamMemberships: [], effectiveRoleAssignments: [], version: 1, createdAt: '', updatedAt: '' }
+    if (id === 'missing' || id === 'former-author') return null
+    return { userId: id, email: id === 'replacement-author' ? 'author@example.test' : `${id}@example.test`, name: id === 'replacement-author' ? 'Former Author' : id, firstName: 'Test', lastName: 'User', profile: {}, status: id === 'inactive' ? 'inactive' as const : 'active' as const, superAdmin: id === 'owner', roles: [], teamMemberships: [], effectiveRoleAssignments: [], version: 1, createdAt: '', updatedAt: '' }
   },
   async listEligibleUsers() { return [{ id: 'editor', name: 'Editor', email: 'editor@example.test' }] },
   async listInvitations() { return { results: [], pagination: false as const } },
@@ -66,6 +66,21 @@ const store = {
   async listUserTeams() { return 'user-not-found' as const },
   async changeUserTeams() { return 'updated' as const },
 } satisfies AccessControlDatabaseOperations
+
+test('campaign commands require their own version guards and complete checkpoint identities', () => {
+  const memberId = 'c3eadeac-efc0-41fb-84c9-8074061e84c2'
+  const patch = { action: 'patch', memberId, expectedMemberVersion: 1, patch: { title: 'Winter' } }
+  expect(validateManagementInput('contentReleaseCampaign', patch)).toEqual(patch)
+  for (const invalid of [
+    { action: 'read' },
+    { action: 'read', memberId: 'invalid' },
+    { action: 'history', memberId, patch: {} },
+    { action: 'patch', memberId, patch: {} },
+    { action: 'discard', memberId, expectedVersion: 1 },
+    { action: 'add', expectedVersion: 1, model: 'pages', scope: 'document', from: { kind: 'checkpoint', memberId } },
+    { ...patch, actorId: memberId },
+  ]) expect(() => validateManagementInput('contentReleaseCampaign', invalid)).toThrow('Invalid contentReleaseCampaign input')
+})
 
 describe('native access management', () => {
   const api = createAccessManagementAPI({ accessControl: store } as unknown as DatabaseAdapter, new PermissionRegistry())
@@ -111,6 +126,18 @@ describe('native access management', () => {
     expect(await api.isEligibleRecipient('editor')).toBe(true)
     expect(await api.lookupActiveUsers()).toEqual([{ id: 'editor', name: 'Editor', email: 'editor@example.test' }])
     await expect(api.lookupActiveUsers({ limit: 101 })).rejects.toThrow('at most 100 results')
+  })
+
+  test('resolves historical actors by stable user id, not a recycled name or email', async () => {
+    await expect(api.resolveHistoricalActor('editor', 'user:inactive')).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    expect(await api.resolveHistoricalActor('owner', 'user:inactive')).toEqual({ id: 'user:inactive', name: 'inactive' })
+    expect(await api.resolveHistoricalActor('owner', 'user:replacement-author')).toEqual({
+      id: 'user:replacement-author',
+      name: 'Former Author',
+    })
+    expect(await api.resolveHistoricalActor('owner', 'user:former-author')).toBeNull()
+    for (const reference of ['Former Author', 'author@example.test', 'user:author@example.test', 'key:replacement-author'])
+      expect(await api.resolveHistoricalActor('owner', reference)).toBeNull()
   })
 
   test('team-derived roles are effective once and retain their assignment provenance', async () => {

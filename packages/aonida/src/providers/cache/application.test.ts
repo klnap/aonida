@@ -83,11 +83,13 @@ test('provider outage backs off, recovers and rejects corrupted data and lost ge
   const get = store.get.bind(store)
   let broken = true
   const { coordinator, cache } = fixture({ timeoutMs: 10, open: () => ({
-    ...store, pair: undefined,
     async get(key, max) {
       if (broken) throw Error('offline')
       return get(key, max)
     },
+    set: store.set.bind(store),
+    replace: store.replace!.bind(store),
+    close: store.close.bind(store),
   }) })
   vi.useFakeTimers({ toFake: ['Date'] })
   try {

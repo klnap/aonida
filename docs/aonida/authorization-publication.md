@@ -224,7 +224,11 @@ up to 50 tags. To replace the entire set, send `replace` with `model`,
 A deleted tag requires a catalog refresh.
 
 Single-tag `assign` reports `added` and `unchanged` over distinct document IDs.
-Existing callers can omit `requestId`. To enable reconciliation, create one
+An authorized `assigned` response advertises `tracksAssignments: true` when the
+database supports request tracking. The Dashboard only requests tracking in
+that case. When the flag is absent, use ordinary assignment without Undo.
+The flag grants no permissions. Never retry an uncertain tracked write as an
+untracked assignment. To enable reconciliation, create one
 `requestId` with `` `${Date.now()}:${crypto.randomUUID()}` `` per selection.
 Send it in the POST body. New requests accept timestamps up to two minutes old
 or 30 seconds ahead of database time. Retry a lost response with the same ID,
@@ -317,4 +321,37 @@ A standard installation uses PostgreSQL, the existing application pool, Node-com
 
 Remote MCP is unsupported. An existing `remoteMcp` setting is rejected during configuration validation and prevents application startup. Remove it when upgrading. Historical OAuth clients, consents and tokens cannot authorize new work. Use local MCP over stdio with a scoped Management API Secret Key in `AONIDA_API_KEY` and the explicit loopback application URL in `AONIDA_URL`. The Management API checks current authorization for each call. Tool discovery grants no permissions.
 
-The authentication logger samples the first and every 256th occurrence of each fixed event per instance. Compare `identity.loaded`, `identity.reused` and `identity.denied` with `grants.hit`, `grants.compiled` and `grants.bypassed`. Check `hash.queued`, `hash.saturated` and `rate.denied` for pressure. Samples carry counts without identifiers. Use the audit trail for individual administrative changes.
+The authentication logger samples the first and every 256th occurrence of each fixed event per diagnostics instance. Authentication and access management maintain separate counts. Recreating an instance resets its counters. A logging failure does not change the decision. Compare `identity.loaded`, `identity.reused` and `identity.denied` with `grants.hit`, `grants.compiled` and `grants.bypassed`. Check `hash.queued`, `hash.saturated` and `rate.denied` for pressure. Samples carry counts without identifiers.
+
+| Outcome | Application source and reference | Clock, access, retention and delivery |
+| --- | --- | --- |
+| Successful browser sign-in and later session checks | The authentication store keeps a live session row with a row ID and creation and expiry times (Auth session storage). Email/password, optional email-code and configured interactive sign-in all resolve through the same local session boundary. The session ID identifies a session, not a sign-in event. | PostgreSQL supplies row timestamps; there is no append-only event ID or record for each successful check. An expired session is no longer valid. Database access and retention are operator responsibilities. |
+| Machine credential use | The credential row and its mutable usage state are stored in the Auth schema. A credential ID identifies the credential, not an individual request. | No per-request durable authentication event is emitted by this path. Database retention and access are operator responsibilities. |
+| Failed sign-in or identity lookup | The fixed `identity.denied` counter is sampled without a user, session or event reference; operational failures may emit `identity.failed` with a bounded code (Auth diagnostics and access-management handlers). A rejected HTTP response is not a retained application event. | Counts are process-local and best-effort. They do not reconcile repeated attempts, and the framework sets no sink access or retention policy. |
+| Session termination | Revocation deletes the live session row; `session.revoked` and `sessions.revoked` are sampled counters (Auth session and access-management handlers). | There is no durable per-session termination event in the reviewed application path. A later absence proves only current state, not who terminated the session or when. Preserve a restricted operator-side record if that evidence is required. |
+| Role, membership and account authorization changes | PostgreSQL holds current role, membership and account state. Role definitions retain current creator/updater and version fields; assignment tables retain current grant attribution where defined (Auth diagnostics and access-management handlers). | These are mutable authorization records, not an append-only event stream. They do not provide a stable event reference for every committed change or preserve removed assignments. Database transaction timestamps are not a substitute for an immutable event. |
+| Failed authorization | The API returns a structured denial to the caller; current access is evaluated by the server (the Management API and Auth authorization boundary). `identity.denied` concerns identity resolution and does not record a permission denial. | No general per-request durable denial event or shared decision reference is established by these paths. Reconcile ingress and operator audit evidence without treating client retries as separate server decisions. |
+
+The `operation_logs` table and Activity views record content operations; they are not an authentication, session or access-management audit trail. The application does not configure an external log sink, immutable retention, delivery monitoring or provider-side audit access. Operators who require individual security-event evidence must provide a restricted, retained and monitored source at the relevant ingress, identity-provider and database boundaries, correlate only with safe server-generated references where available, and document gaps where no application reference exists. Do not collect credential material, cookies, one-time codes, authorization headers or document contents as substitutes for missing event records. External identity-provider coverage remains unverified by this guide.
+
+## Campaign versions
+
+Campaign members live in an unsealed draft content release and keep private, immutable checkpoints. The Management API's `POST /api/admin/management/v1/content-releases/{id}/campaign` accepts one typed command for adding, reading, editing, inspecting history or discarding a member. Discard removes the editable head. Authorized reads of an explicit checkpoint version remain available so independent copies survive the discard. Every add uses the expected release version. Edits use the expected member version. Reload after a conflict and retain the editor's submitted values for recovery.
+
+A member selects one document, shared or locale scope. Published content is the default source. An editor may explicitly select a permitted working draft or revision, or copy a checkpoint from another accessible release. The service records its source version and current published base. A changed published base is returned as `baseChanged` for reconciliation. New members use a reserved document identity and remain absent from ordinary content, search, reference indexes and public reads. Empty releases are planning containers and cannot publish or schedule until they contain supported release operations.
+
+Campaign membership does not grant content access. The actor must be active and have content, model and field read/write grants for the selected content. Current access is checked when a source is loaded. Restricted model configurations and dynamic fields that cannot be enforced for private snapshots are denied. Campaign editing does not grant publication, schedule, unpublish or review permission. A campaign snapshot is not a public preview and is not included in release lists or job input.
+
+For example, create a planning release with an empty `entries` array. Use the returned release ID in the campaign URL and send the following commands as separate JSON requests. Use the returned release version for membership changes and the returned member ID and version for subsequent edits.
+
+```json
+{ "action": "add", "expectedVersion": 1, "model": "pages", "scope": "document", "from": { "kind": "new" } }
+```
+
+```json
+{ "action": "patch", "memberId": "c3eadeac-efc0-41fb-84c9-8074061e84c2", "expectedMemberVersion": 1, "patch": { "title": "Winter opening" } }
+```
+
+Use `read` with a member ID and optional checkpoint version. Use `history` with an optional exclusive `before` version to retrieve up to 50 checkpoint summaries. To copy a checkpoint, use `add` with a `from` object containing `kind: "checkpoint"`, `releaseId`, `memberId` and `version`. A patch can record `intent: "withdraw"` without changing live content. Discard requires both version guards. Each release supports up to 100 active members. Keep each snapshot within 256 KiB.
+
+A shared scope has no locale. A locale scope requires an enabled locale. New private content cannot initialize a singleton or claim an ordinary document ID. A private slug does not reserve a public URL. Execution remains disabled for campaign members, including scheduling and conversion to ordinary release entries. Resolve any changed publication base before preparing a replacement. Existing working and revision entries retain their publication behavior.

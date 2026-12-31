@@ -141,7 +141,8 @@ export interface DatabaseContentIntegrity {
   readonly permanentDeletion?: {
     wasDeleted(input: DocumentReference): Promise<boolean>
     ownedHistory(input: DocumentReference): Promise<{ revisions: number; checkpoints: number; comments: number; threads: number }>
-    revisionPage(input: { model: string; excludeDocument?: string; after?: string; limit: number }): Promise<readonly RevisionRecord[]>
+    activePublicationRisk(input: DocumentReference): Promise<{ usesDocument: boolean; unknownRevisionPins: boolean }>
+    revisionPage(input: { model: string; excludeDocument?: string; after?: string; limit: number }): Promise<readonly (RevisionRecord & { readonly activeReleasePin: boolean })[]>
     removeEditorialData(input: DocumentReference): Promise<void>
   }
 }
@@ -191,7 +192,16 @@ export interface DocumentDatabaseOperations {
     readonly measure?: {
       readonly aggregate: 'count' | 'countDistinct' | 'sum' | 'avg' | 'min' | 'max'
       readonly field?: { readonly name: string; readonly localized: boolean; readonly exact: boolean }
-      readonly dimension?: { readonly name: string; readonly localized: boolean; readonly exact: boolean }
+      readonly dimension?: {
+        readonly name: string
+        readonly localized: boolean
+        readonly exact: boolean
+        readonly reference?: {
+          readonly target: string
+          readonly many: boolean
+          readonly visibility?: ReferencePredicate['visibility']
+        }
+      }
     }
     readonly tags?: import('aonida/contracts/dashboard').TagFilter
     readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly allLocales?: boolean; readonly publication?: 'draft' | 'published' | 'modified'; readonly translation?: TranslationFilter; readonly where?: DatabasePredicate; readonly sort: readonly DatabaseSort[]; readonly limit: number; readonly offset: number }): Promise<DatabaseFindResult>

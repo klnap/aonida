@@ -9,12 +9,14 @@ import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
 import type { Tag, TagCommand, TagFilter } from 'aonida/contracts/dashboard'
 import { useBootstrap, useDashboardClient } from '../api/dashboard-queries.js'
+import { message } from '../i18n/errors.js'
 import { defaultModelLocale } from '../workspace/locale-scope.js'
 import { dashboardRoutes } from '../navigation/dashboard-routes.js'
 import { DashboardRequestError } from 'aonida/contracts/dashboard'
 import { Button } from './ui/button.js'
 import { Input } from './ui/input.js'
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from './ui/dialog.js'
+import { useDashboardToast } from './dashboard-toast.js'
 
 const tagKey = ['dashboard','native-tags'] as const
 const control = 'w-full rounded-md border border-ui-border-base bg-ui-bg-base p-2 text-sm'
@@ -100,6 +102,8 @@ function useChange(snapshot?: Tag) {
 function Feedback({ change }: { change: ReturnType<typeof useChange> }) {
   const { t } = useTranslation('dashboard')
   if (change.error instanceof StaleTag) return <p role="alert">{t('nativeTags.stale')}</p>
+  if (change.isSuccess && 'added' in change.data && change.data.added !== undefined && change.data.unchanged !== undefined)
+    return <p role="status">{t('nativeTags.assignmentSummary', { added:change.data.added, unchanged:change.data.unchanged })}</p>
   const code = change.error instanceof DashboardRequestError ? change.error.code : undefined
   return change.isError ? <p role="alert" className="text-ui-fg-error">{code === 'UNIQUE_CONFLICT' ? t('nativeTags.conflict') :
     code === 'INVALID_OPERATION' ? t('nativeTags.invalid') : code === 'RECORD_ACCESS_DENIED' ? t('nativeTags.denied') : t('nativeTags.error')}</p>
@@ -154,6 +158,7 @@ export function TagFilterButton({ value, onChange }: { value?: TagFilter | undef
 export function ResourceTags({ model, documentIds, locale, initialOpen, onClose }: Scope & { initialOpen?: boolean; onClose?(): void }) {
   const { t } = useTranslation('dashboard')
   const [open,setOpen] = useState(Boolean(initialOpen))
+  const requestIds = useRef(new Map<string, string>())
   const access = useTagAccess()
   if (!access.assignments || !documentIds.length || documentIds.length > 1 && !access.write('bulk')) return null
   const title = documentIds.length === 1 ? t('nativeTags.single') : t('nativeTags.selection', { count:documentIds.length })
@@ -162,7 +167,7 @@ export function ResourceTags({ model, documentIds, locale, initialOpen, onClose 
     <Dialog open={open} onOpenChange={next => { setOpen(next); if (!next) onClose?.() }}>
       <DialogContent><DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
         <DialogBody>{open && (documentIds.length > 100 ? t('nativeTags.limit') :
-          <Assignments model={model} documentIds={documentIds} locale={locale} />)}</DialogBody>
+          <Assignments model={model} documentIds={documentIds} locale={locale} requestIds={requestIds.current} />)}</DialogBody>
       </DialogContent>
     </Dialog>
   </div>
@@ -186,9 +191,10 @@ export function useTagColumn({ model,documentIds,locale }: Scope, visible: boole
   },[query.data,query.error,t])
 }
 
-function Assignments({ model, documentIds, locale }: Scope) {
+function Assignments({ model, documentIds, locale, requestIds }: Scope & { requestIds: Map<string, string> }) {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
+  const toast = useDashboardToast()
   const catalog = useCatalog(true)
   const change = useChange()
   const access = useTagAccess()
@@ -199,7 +205,28 @@ function Assignments({ model, documentIds, locale }: Scope) {
   if (query.error || catalog.error) return <p role="alert">{t('nativeTags.failed')}</p>
   if (!query.data || !catalog.data) return <p role="status">{t('nativeTags.loading')}</p>
   const assigned = [...new Set(Object.values(query.data.assignments).flat())]
-  const run = (action:'assign'|'remove', selected = ids) => change.mutate({ action,...scope,ids:selected }, { onSuccess:() => set([]) })
+  const run = (action:'assign'|'remove', selected = ids) => {
+    const requestKey = JSON.stringify([model,locale ?? null,[...documentIds].sort(),[...selected].sort()])
+    const requestId = action === 'assign' && selected.length === 1
+      ? requestIds.get(requestKey) ?? (query.data?.tracksAssignments ? `${Date.now()}:${crypto.randomUUID()}` : undefined)
+      : undefined
+    if (requestId) requestIds.set(requestKey, requestId)
+    const command: TagCommand = {
+      action, ...scope, ids:selected,
+      ...(requestId ? { requestId } : {}),
+    }
+    change.mutate(command, { onSuccess:result => {
+      if (requestId) requestIds.delete(requestKey)
+      set([])
+      if (command.action !== 'assign' || !('undo' in result) || !result.undo) return
+      const receipt = result.undo.receipt
+      toast.success(message('nativeTags.changed'), { contextAction: {
+        label:message('common.actions.undo'), success:message('nativeTags.undone'),
+        error:message('nativeTags.undoUnavailable'),
+        run:async () => { await change.mutateAsync({ action:'undo', receipt }) },
+      } })
+    } })
+  }
   return <div className="grid gap-3">
     <strong>{assigned.length ? t('nativeTags.selected') : t('nativeTags.noSelection')}</strong>
     <div className="flex flex-wrap gap-1">{catalog.data.filter(tag => assigned.includes(tag.id)).map(tag =>

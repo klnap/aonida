@@ -30,7 +30,7 @@ test('adopts populated native tables in place and rolls back a failed transition
         ORDER BY oid`
       await sql`INSERT INTO cms_job_execution (id,job_name,input,status,scheduled_at,max_attempts,actor_type,actor_id)
         VALUES (${id},'example.run','{}','queued',now(),2,'user',${id})`
-      await sql`INSERT INTO cms_content_release (id,name,status,entries,created_by) VALUES (${id},'News','draft','[]',${id})`
+      await sql`INSERT INTO cms_content_release (id,name,status,entries,created_by) VALUES (${id},'News','draft',${JSON.stringify([{ model:'story', documentId:'doc-kept', operation:'publish', locales:['en'], expectedVersion:1, includeShared:true }])}::jsonb,${id})`
       await sql`INSERT INTO cms_notifications (id,recipient_id,type,category,data,idempotency_key,created_at)
         VALUES (${id},${id},'mention','comments','{}','once',now())`
       await sql`INSERT INTO editorial_comment_threads (id,model,document_id,anchor_key,anchor,created_at)
@@ -49,6 +49,7 @@ test('adopts populated native tables in place and rolls back a failed transition
       await sql`DROP TABLE unexpected`
       const result = await migrate({ url, folder })
       expect(result.native).toHaveLength(14)
+      expect(await sql`SELECT entries, campaign_count FROM public.cms_content_release WHERE id=${id}`).toEqual([{ entries:[{ model:'story', documentId:'doc-kept', operation:'publish', locales:['en'], expectedVersion:1, includeShared:true }], campaign_count:0 }])
       expect(await sql`SELECT name FROM public.mikro_orm_migrations_native_workflows`).toEqual([{ name: 'Native0001_workflows' }])
       expect(await sql`SELECT name FROM public.mikro_orm_migrations_native_operations`).toEqual([{ name: 'Native0001_operations' }])
       // Applications may already own a user-defined collection named tags.
@@ -143,6 +144,32 @@ test('jobs upgrade retains existing executions, records one receipt and rejects 
         .toEqual([{ name: 'Native0001_jobs' }, { name: 'Native0002_jobs' }])
       await sql`ALTER TABLE cms_job_execution DROP COLUMN blocked_by_failure`
       await expect(migrate({ url, folder })).rejects.toThrow('native:jobs')
+    })
+  } finally { await fixture.dispose() }
+}, 30000)
+
+test('campaign migration preserves consolidated scheduled revision entries and rejects partial storage', async () => {
+  const fixture = await migrationFolder(undefined, true, nativeBaseline)
+  try {
+    await withDatabase(async (url, sql) => {
+      const folder = fixture.folder
+      await migrate({ url, folder })
+      await sql`DROP TABLE cms_release_checkpoint, cms_release_member`
+      await sql`ALTER TABLE cms_content_release DROP COLUMN campaign_count`
+      await sql`DELETE FROM mikro_orm_migrations_native_publication WHERE name = 'Native0002_publication'`
+      const id = crypto.randomUUID()
+      const entries = [{ model: 'pages', documentId: 'original', locales: ['pl'], operation: 'publish',
+        expectedVersion: 4, includeShared: true, revisionIds: ['rev_00000000000000000000000000'] }]
+      await sql`INSERT INTO cms_content_release (id, name, status, entries, created_by, scheduled_at, time_zone, execution_id)
+        VALUES (${id}, 'Scheduled', 'scheduled', ${JSON.stringify(entries)}::jsonb, 'owner', now(), 'UTC', ${id})`
+      await migrate({ url, folder })
+      await migrate({ url, folder })
+      expect(await sql`SELECT status, entries, execution_id, campaign_count FROM cms_content_release WHERE id = ${id}`)
+        .toEqual([{ status: 'scheduled', entries, execution_id: id, campaign_count: 0 }])
+      expect(await sql`SELECT name FROM mikro_orm_migrations_native_publication ORDER BY id`)
+        .toEqual([{ name: 'Native0001_publication' }, { name: 'Native0002_publication' }])
+      await sql`ALTER TABLE cms_release_checkpoint DROP COLUMN author`
+      await expect(migrate({ url, folder })).rejects.toThrow('native:publication')
     })
   } finally { await fixture.dispose() }
 }, 30000)

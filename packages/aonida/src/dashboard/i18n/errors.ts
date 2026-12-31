@@ -246,6 +246,7 @@ const reasons = {
   TRASH_REFERENCED: 'integrity.reasons.trashReferenced',
   STORED_REFERENCE_UNSUPPORTED: 'integrity.reasons.unsupportedReference',
   INCOMING_LIMIT: 'integrity.reasons.incomingLimit',
+  ACTIVE_RELEASE_REFERENCE: 'integrity.reasons.activeReleaseReference',
   HISTORICAL_REFERENCES: 'integrity.reasons.historicalReferences',
   TRASH_UNSUPPORTED: 'integrity.reasons.trashUnsupported',
   TRASH_PUBLISHED: 'integrity.reasons.trashPublished',
