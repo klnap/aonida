@@ -11,7 +11,7 @@ import { watch, writeFileSync, readFileSync } from 'node:fs'
 import { developmentStatus, recordDevelopment } from './application/development-status.js'
 import { DevelopmentHost } from './application/development-host.js'
 import { developmentChangeRequiresWorkerRestart, invalidateDevelopmentHostAfterFacadeReload } from './application/development-watch.js'
-import { describeParser, fieldCatalog, installedVersion } from './application/cli-discovery.js'
+import { describeParser, fieldCatalog, frameworkCommandAliases, frameworkCommandIndex, frameworkCommandMetadata, frameworkCommands, frameworkJsonCommands, installedVersion, validateFrameworkArguments } from './application/cli-discovery.js'
 import { discoverFeatures, featureDiagnostic, registeredModuleRoots, writeFeatureManifest, writeFeatureManifestTo } from './application/feature-discovery.js'
 import { catalogDiagnostic, mergeDashboardDefaults, validateTranslationCatalogs, writeTranslationCatalogs, type DashboardDefaults } from './application/translation-catalogs.js'
 import { ConfigurationError, OperationError } from './errors.js'
@@ -26,56 +26,18 @@ import { agentRulesCurrent, InvalidAgentMarkers, UnsafeAgentFile, updateAgentRul
 import * as p from '@clack/prompts'
 import { collectDiagnostics, diagnosticCheck, diagnosticFromError, moduleDependencyChecks } from './execution/health.js'
 
-const commands = [
-  'encryption:key:generate <new-file>  Write a new random key to an exclusive private file.',
-  'encryption:verify <model>  Authenticate stored values and check exact indexes.',
-  'encryption:rotate <model> [--apply]  Check or rewrap retained key versions.',
-  'encryption:convert <model> <path> <protect|disclose> [--apply]  Convert staged storage.',
-  'dev [--built]       Run the development Dashboard and API.',
-  'build               Build the Dashboard and server configuration.',
-  'start               Start the built application behind an HTTPS reverse proxy.',
-  'config:validate    Validate app.config.ts without connecting to PostgreSQL.',
-  'auth:reset-password <email>  Recover a credential locally using password input on stdin.',
-  'capabilities        List installed capabilities and examples.',
-  'components list     List reusable controls.',
-  'docs search <term>  Search installed guidance.',
-  'docs route "<task>" [paths...] [--expand=id]  Route application work offline.',
-  'examples search <term>  Search public examples.',
-  'app:info            Inspect declarations and providers. Use --only modules --json for registration.',
-  'model:create <name> [--apply revision]  Preview or create a model.',
-  'module:create <name> [--move model] [--apply revision]  Preview or create a module.',
-  'seed [--list] | seed <name> --plan [--seed integer]  List or preview local fixture scenarios without writing.',
-  'models              List compiled models.',
-  'models:list         Alias for models.',
-  'models:inspect <model> [--field path|--storage|--indexes|--relationships|--encryption|--database]  Inspect compiled storage.',
-  'app:contract <model> [--baseline file]  Snapshot or compare public query capabilities offline.',
-  'models:audit        Check all configured models against PostgreSQL.',
-  'migration:adopt <module> [--dry-run|--baseline]  Transfer reviewed application storage.',
-  'migration:review [baseline.json] [--database]  Compare schema impact without applying migrations.',
-  'migration:create [name] [--module id | --baseline report.json]  Generate a migration against the configured database.',
-  'migrate             Apply pending migrations.',
-  'migration:status [--module id]  Report migration history and pending changes.',
-  'migration:rollback <owner> <name>  Reverse the latest reviewed owner migration.',
-  'migration:recover <name>  Apply one reviewed out-of-order migration by exact immutable name.',
-  'references:reindex <model>  Verify live targets and rebuild the dependency index atomically.',
-  'search:status       Report PostgreSQL search projection readiness.',
-  'search:reindex [--model id]  Prepare or resume bounded PostgreSQL search indexing.',
-  'doctor              Check configured application and runtime readiness (--json supported).',
-  'outbox:process      Process one delivery batch from the configured Outbox.',
-  'outbox:worker       Run a persistent PostgreSQL-backed Outbox worker.',
-  'jobs:process [limit] Process one bounded batch of due schedules and jobs.',
-  'jobs:worker         Run a persistent PostgreSQL-backed job worker.',
-  'types:generate [output-file]  Generate Content API types. Add --check [--json] with a file to compare without writing.',
-  'agents:update [--check]  Refresh or check the managed aonida section in AGENTS.md.',
-]
+const commands = frameworkCommands
 
 const root = process.cwd()
 const source = resolve(root, 'app.config.ts')
 const state = resolve(root, '.aonida')
 const built = resolve(state, 'build')
 const argv = process.argv.slice(2)
-if (argv[0] === 'models:list') argv[0] = 'models'
-if (argv[0] === 'search' && ['status', 'reindex'].includes(argv[1] ?? '')) argv.splice(0, 2, 'search:' + argv[1])
+const aliases = frameworkCommandAliases
+for (const [alias, name] of aliases) {
+  const tokens = alias.split(' ')
+  if (tokens.every((token, index) => token === argv[index])) argv.splice(0, tokens.length, name)
+}
 const checkingTypes = argv[0] === 'types:generate' && argv.includes('--check')
 const resultFile = checkingTypes ? undefined : process.env.AONIDA_CLI_RESULT
 delete process.env.AONIDA_CLI_RESULT
@@ -87,7 +49,7 @@ const reloadFacades = 76
 const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
 const offlineCommands = ['capabilities', 'components', 'docs', 'examples']
-const jsonCommands = new Set([...offlineCommands, 'seed', 'model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'app:contract', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
+const jsonCommands = frameworkJsonCommands
 const jsonOutput = !watchWorker && argv[0] !== 'management' && (checkingTypes || Boolean(suggestedCommand) || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
 const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
@@ -114,6 +76,79 @@ async function run(): Promise<number> {
     return 0
   }
   if (suggestedCommand) throw commandFailure(`Unknown command. Did you mean "${suggestedCommand}"?`)
+  if (command === 'commands') {
+    if (!jsonOutput || argv.filter(value => value === '--json').length !== 1)
+      throw commandFailure('Expected commands [describe|check|management] <arguments> --json.')
+    if (argument === undefined) {
+      console.log(JSON.stringify({
+        schemaVersion: 1,
+        namespace: 'framework',
+        version: await installedVersion(),
+        commands: [...new Set(frameworkCommandIndex())]
+          .filter(name => !aliases.has(name))
+          .map(name => {
+            const detail = frameworkCommandMetadata(name)
+            return {
+              name,
+              aliases: detail.aliases,
+              json: detail.json,
+              effects: detail.effects.classification,
+            }
+          }),
+      }))
+      return 0
+    }
+    if (argument === 'management') {
+      if (extra.length) throw commandFailure('Expected management without arguments.')
+      const { managementCommandMetadata } = await import('@aonida/cli')
+      const management = managementCommandMetadata()
+      console.log(JSON.stringify({
+        schemaVersion: 1,
+        namespace: 'management',
+        version: await installedVersion(),
+        documentation: 'aonida management --help',
+        ...management,
+      }))
+      return 0
+    }
+    if (argument === 'describe') {
+      if (extra.length !== 1) throw commandFailure('Expected describe <command> --json.')
+      const requested = extra[0]
+      const target = aliases.get(requested!) ?? requested
+      if (!target || !commandNames.includes(target)) throw commandFailure('Unknown framework command.')
+      console.log(JSON.stringify({
+        schemaVersion: 1,
+        namespace: 'framework',
+        version: await installedVersion(),
+        commands: [{
+          ...frameworkCommandMetadata(target),
+          help: commands.filter(line => line.startsWith(target + ' ')),
+        }],
+      }))
+      return 0
+    }
+    if (argument === 'check' || argument === 'validate') {
+      if (extra.length < 1) throw commandFailure('Expected check <command> [arguments...] --json.')
+      const requested = extra[0]!
+      const canonical = aliases.get(requested) ?? requested
+      if (!commandNames.includes(canonical)) throw commandFailure('Unknown framework command.')
+      const variantArgs = extra.slice(1)
+      const report = validateFrameworkArguments(requested, variantArgs)
+      console.log(JSON.stringify({
+        schemaVersion: 1,
+        namespace: 'framework',
+        version: await installedVersion(),
+        command: canonical,
+        valid: report.valid,
+        issues: report.issues,
+        effects: report.effects,
+        applicationCodeEffects: frameworkCommandMetadata(canonical).applicationCodeEffects,
+        executed: false,
+      }))
+      return report.valid ? 0 : 2
+    }
+    throw commandFailure('Expected commands [describe|check|management] <arguments> --json.')
+  }
   if (offlineCommands.includes(command)) {
     if (command === 'docs' && argument === 'route') {
       const { applicationRoute, printRoute } = await import('./application/task-route.js')
