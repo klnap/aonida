@@ -240,8 +240,8 @@ await withDatabase(async (url, sql) => {
         await db.execute(point())
         await times('compile-point', 500, async () => compiler.compileQuery(point().toOperationNode(), createQueryId()))
         await times('driver-point', 100, () => sql`SELECT id FROM profile_posts_records WHERE id=${key.id}`)
-        await times('orm-point', 100, () => db.execute(point()))
-        await times('transaction-point', 50, () => db.transaction(tx => tx.execute(point())))
+        await times('orm-point', 100, async () => db.execute(point()))
+        await times('transaction-point', 50, () => db.transaction(async tx => tx.execute(point())))
         await times('application-point', 50, () => app.api.findById(key))
       } finally { await probe.close() }
       const snapshots: Record<string, unknown>[] = []
@@ -541,7 +541,7 @@ await withDatabase(async (url, sql) => {
         await observe('edit-after', iterations, i => edit('After ' + i))
         let index = 0
         const client = () => peer && index++ % 2 === 0 ? peer : app
-        const base = { model, locale, select: { title: true, slug: true } }
+        const base = { model, locale, select: { title: true, slug: true } } as const
         const list = { ...base, pagination: { mode: 'page' as const, limit: 25, page: 1, total: true } }
         const point = { ...base, operation: 'findById' as const, id: post.id }
         const cases = {
@@ -550,7 +550,7 @@ await withDatabase(async (url, sql) => {
           filter: { ...base, where: { or: [{ title: { equals: 'Profile' } }, { title: { equals: 'Other' } }] } },
           shared: { ...base, where: { slug: { equals: 'control' } } },
           links: { ...point, select: { title: true, author: { name: true }, credits: { name: true } } },
-        }
+        } as const
         let sample = ''
         for (const [label, input] of Object.entries(cases)) {
           const start = performance.now()
