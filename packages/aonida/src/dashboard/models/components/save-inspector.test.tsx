@@ -130,6 +130,33 @@ test('a hidden field does not report a skipped read-only rule as editable', asyn
   }
 })
 
+test('computed field inspection identifies server ownership without recording its displayed value', async () => {
+  const element = document.createElement('div')
+  const root = createRoot(element)
+  const trace = ruleObservations()
+  let close: (() => void) | undefined
+  function Editor() {
+    const form = useForm({ defaultValues: { total: 'Sensitive computed result' } })
+    return <EditorRuleTrace.Provider value={trace}><FormProvider {...form}>
+      <FieldRenderer field={{
+        name: 'total', path: 'total', label: 'Total', type: 'computed', dataType: 'string',
+        required: false, localized: false,
+      }} disabled={false} modelId="articles" client={{} as never} />
+    </FormProvider></EditorRuleTrace.Provider>
+  }
+  try {
+    await act(async () => root.render(<Editor />))
+    close = trace.subscribe(() => {})
+    expect(trace.snapshot()).toContainEqual({
+      path: 'total', kind: 'computed', owner: 'articles', rule: 'server-computed', dependencies: [], result: 'server-managed',
+    })
+    expect(JSON.stringify(trace.snapshot())).not.toContain('Sensitive computed result')
+  } finally {
+    close?.()
+    await act(async () => root.unmount())
+  }
+})
+
 test('opening inspection after a contributor moves shows only the current hidden row', async () => {
   const root = createRoot(document.createElement('div'))
   const trace = ruleObservations()

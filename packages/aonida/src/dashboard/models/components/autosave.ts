@@ -105,7 +105,7 @@ export const EditorSaveInspector = import.meta.env?.DEV
 
 export type RuleObservation = {
   readonly path: string
-  readonly kind: 'visibility' | 'required' | 'readOnly' | 'options'
+  readonly kind: 'visibility' | 'required' | 'readOnly' | 'options' | 'validation' | 'computed'
   readonly owner: string
   readonly rule: string
   readonly dependencies: readonly string[]

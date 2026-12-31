@@ -3086,6 +3086,7 @@ function TemporalRangeInput({ value, type, disabled, inputProps, inputRef, onCha
 }
 
 function FieldControl({ field, disabled: inheritedDisabled, modelId, client, locale, localeMetadata, onFieldHistory, historyPath = field.path, headerStatus, showOptional = true, actionOptions, comments, commentLabel, copyFieldLink }: FieldRendererProps) {
+  const ruleTrace = use(EditorRuleTrace)
   const { commentAnchorKey } = useModelContributions('comments')
   const { RichTextFieldEditor } = useModelContributions('content')
   const { AssetUsageControl, asUsage } = useModelContributions('media')
@@ -3103,6 +3104,11 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
   const defaultFromValue = useWatch({ control, name: defaultFromPath ?? name, disabled: !defaultFromPath })
   const trackLength = field.minLength !== undefined || field.maxLength !== undefined
   const currentValue = useWatch({ control, name, disabled: !defaultFromPath && !trackLength && field.defaultValue === undefined })
+  useEffect(() => {
+    if (!ruleTrace || field.type !== 'computed' && field.type !== 'generated') return
+    return ruleTrace.mount([{ path: field.path.replace(/\.\d+(?=\.|$)/g, '.[]'), kind: 'computed', owner: modelId,
+      rule: field.type === 'computed' ? 'server-computed' : 'server-generated', dependencies: [], result: 'server-managed' }])
+  }, [ruleTrace, field.path, field.type, modelId])
   const optionsFromPath = field.optionsFrom ? [...field.name.split('.').slice(0, -1), field.optionsFrom.field].join('.') as Path<FieldValues> : undefined
   const optionsFromValue = useWatch({ control, name: optionsFromPath ?? name, disabled: !optionsFromPath })
   useEffect(() => {
@@ -3256,8 +3262,13 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
     reserveValidation={field.type !== 'computed' && field.type !== 'generated'} metadata={inlineControl ? undefined : <FieldMetadata field={field} value={currentValue} />}>
     {content}
   </FieldLayout>
-  if (field.type === 'table') return renderInFocus(layout(<Controller control={control} name={name} rules={{ validate: value => validateTableInput(field, value,
-    (row, column) => t('editor.fields.table.requiredCell', { row, column }), () => t('validation.required')) }} render={({ field: input }) =>
+  if (field.type === 'table') return renderInFocus(layout(<Controller control={control} name={name} rules={{ validate: value => {
+    const result = validateTableInput(field, value,
+      (row, column) => t('editor.fields.table.requiredCell', { row, column }), () => t('validation.required'))
+    ruleTrace?.record({ path: field.path.replace(/\.\d+(?=\.|$)/g, '.[]'), kind: 'validation', owner: modelId,
+      rule: 'table-input', dependencies: [], result: result === true ? 'valid' : 'invalid' })
+    return result
+  } }} render={({ field: input }) =>
       <TableEditor field={field} value={input.value} disabled={disabled} onChange={input.onChange} id={controlId}
         labelledBy={a11y['aria-labelledby']} describedBy={a11y['aria-describedby']} invalid={a11y['aria-invalid']} />
     } />), true)
