@@ -620,7 +620,9 @@ export function DocumentEditor(props: {
   const applyingIdentity = useRef(false)
   const saved = useRef(stable(initialValues))
   const retryAutosave = useRef(false)
-  const pending = useRef<EditorData | undefined>(undefined)
+  // While a write is in flight, RHF owns the next edit. Snapshot once after
+  // acknowledgement so newly assigned row identities are included as well.
+  const pending = useRef<EditorData | 'latest' | undefined>(undefined)
   const activeSave = useRef<Promise<DashboardDocument> | null>(null)
   const latestDocument = useRef(props.document)
   const propsRef = useRef(props)
@@ -799,7 +801,7 @@ export function DocumentEditor(props: {
     let createdTranslationLocale: string | undefined
     const operation = (async (): Promise<DashboardDocument> => {
       while (pending.current) {
-        let snapshot = pending.current
+        let snapshot: EditorData = pending.current === 'latest' ? structuredClone(form.getValues()) : pending.current
         pending.current = undefined
         if (!unconfirmed.current && stable(snapshot) === saved.current) continue
         if (hasUnparsedField(form.formState.errors)) throw new DashboardMessageError('editor.document.fixFieldsBeforeSave')
@@ -859,7 +861,7 @@ export function DocumentEditor(props: {
                 else if (id) row.id = id
               })
               adopt(next)
-              if (pending.current) adopt(dataAt(pending.current, scope.key))
+              if (typeof pending.current === 'object') adopt(dataAt(pending.current, scope.key))
               if (mounted.current) {
                 applyingIdentity.current = true
                 try { adopt(dataAt(form.getValues(), scope.key), true) } finally { applyingIdentity.current = false }
@@ -919,7 +921,7 @@ export function DocumentEditor(props: {
             if (typeof item.id === 'string') item.id = assigned.get(item.id) ?? item.id
           })
           adopt(snapshot)
-          if (pending.current) adopt(pending.current)
+          if (typeof pending.current === 'object') adopt(pending.current)
           if (mounted.current) {
             applyingIdentity.current = true
             try {
@@ -1029,7 +1031,7 @@ export function DocumentEditor(props: {
     const unsubscribe = form.subscribe({ formState: { values: true }, callback: ({ values }) => {
       const current = values as EditorData
       if (!mounted.current || conflictDetected.current || applyingIdentity.current) return
-      if (stable(current) === saved.current && !activeSave.current && !unconfirmed.current) {
+      if (!activeSave.current && !unconfirmed.current && stable(current) === saved.current) {
         if (timer.current) window.clearTimeout(timer.current)
         timer.current = undefined
         pending.current = undefined
@@ -1060,7 +1062,7 @@ export function DocumentEditor(props: {
       if (activeSave.current) {
         scheduleAutosave(timer, undefined, () => {})
         trace?.record('pending', version.current)
-        pending.current = structuredClone(current)
+        pending.current = 'latest'
         return
       }
       const drafts = props.model.lifecycle?.drafts
