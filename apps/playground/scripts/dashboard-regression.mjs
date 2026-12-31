@@ -143,6 +143,86 @@ async function contrast(locator) {
   })
 }
 
+async function sessionRace() {
+  await open()
+  await waitForTitle('Original Polish')
+  const baseline = await read()
+  const committed = latch()
+  const release = latch()
+  const delivered = latch()
+  let writes = 0
+  await page.route(match, async route => {
+    if (route.request().method() !== 'PATCH') return route.continue()
+    writes++
+    if (writes !== 1) return route.continue()
+    const response = await route.fetch()
+    assert(response.ok())
+    committed.release()
+    await release.promise
+    await route.fulfill({ response })
+    delivered.release()
+  })
+  await title.fill('First committed')
+  await timed(committed.promise)
+  await title.fill('First unsaved')
+  await page.waitForFunction(async () => {
+    const name = 'tbd-cms-draft-recovery'
+    if (!(await indexedDB.databases()).some(database => database.name === name)) return false
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open(name)
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        const db = open.result
+        const rows = db.transaction('drafts').objectStore('drafts').getAll()
+        rows.onsuccess = () => resolve(rows.result.some(row => row.entries.some(entry => entry.after === 'First unsaved')))
+        rows.onerror = () => reject(rows.error)
+        db.close()
+      }
+    })
+  })
+  await page.setExtraHTTPHeaders({ 'x-fixture-session': 'expired' })
+  const rejected = page.waitForResponse(response => response.url().endsWith('/api/admin/bootstrap') && response.status() === 401)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await rejected
+  await title.waitFor({ state: 'hidden' })
+  const denied = await context.request.patch(origin + endpoint, {
+    headers: { 'x-fixture-session': 'expired' },
+    data: { locale: 'pl', expectedVersion: baseline.version + 1, data: { title: 'Denied write' } },
+  })
+  assert.equal(denied.status(), 401)
+  await page.setExtraHTTPHeaders({ 'x-fixture-session': 'second' })
+  await page.evaluate(() => window.dispatchEvent(new Event('aonida-auth-required')))
+  const secondTitle = page.locator('#field-title')
+  await waitForTitle('First committed', secondTitle)
+  assert.equal((await read()).version, baseline.version + 1)
+  await secondTitle.fill('Second account edit')
+  release.release()
+  await timed(delivered.promise)
+  await saved()
+  assert.equal(await secondTitle.inputValue(), 'Second account edit')
+  const persisted = await read()
+  assert.equal(persisted.title, 'Second account edit')
+  assert.equal(persisted.version, baseline.version + 2)
+  assert.equal(writes, 2)
+  assert.equal((await read('pl', 'published')).title, 'Original Polish')
+  assert.equal(await page.getByText('First unsaved').count(), 0)
+  assert.equal(await button('Review recovered changes').count(), 0)
+  await page.setExtraHTTPHeaders({})
+  await page.evaluate(() => window.dispatchEvent(new Event('aonida-auth-required')))
+  await waitForTitle('Second account edit')
+  await button('Review recovered changes').click()
+  await page.getByRole('dialog', { name: 'Review recovered changes' }).waitFor()
+  assert.equal((await read()).version, baseline.version + 2)
+  assert.equal(writes, 2)
+  assert.deepEqual(errors, [])
+  console.log('Passed session handoff with two writes and unchanged publication.')
+}
+
+if (process.env.AONIDA_SESSION_RACE_ONLY === '1') {
+  try { await sessionRace() } finally { await browser.close() }
+  process.exit(0)
+}
+
 try {
   await open()
   const tagName = `browser-undo-${Date.now()}`

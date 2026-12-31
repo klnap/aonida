@@ -22,6 +22,21 @@ export function scheduleAutosave(timer: { current: number | undefined; deadline?
   timer.current = token
 }
 
+// Retire synchronously, before React unmounts the previous account's editor.
+export function bindAutosaveSession(timer: { current: number | undefined; deadline?: number | undefined },
+  retire: () => void, target: Pick<Window, 'addEventListener' | 'removeEventListener' | 'clearTimeout' | 'setTimeout'> = window) {
+  const controller = new AbortController()
+  const close = () => {
+    if (controller.signal.aborted) return
+    target.removeEventListener('aonida-auth-required', close)
+    controller.abort()
+    scheduleAutosave(timer, undefined, () => {}, target)
+    retire()
+  }
+  target.addEventListener('aonida-auth-required', close)
+  return { signal: controller.signal, close }
+}
+
 /** A failed read cannot turn an acknowledged mutation into a retryable write. */
 export async function refreshCommittedLocale(
   committed: DashboardDocument,

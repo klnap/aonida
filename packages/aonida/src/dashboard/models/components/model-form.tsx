@@ -6,7 +6,7 @@ import { EditorState as FormScope, FieldState } from "../view-state.js"
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { GlossaryHints } from './glossary-hints.js'
 import { FieldEditing, patchPaths } from './field-editing.js'
-import { EditorRuleInspector, EditorRuleTrace, EditorSaveInspector, advanceOptionRequest, isCurrentOptionRequest, ruleObservations, saveObservations, autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
+import { bindAutosaveSession, EditorRuleInspector, EditorRuleTrace, EditorSaveInspector, advanceOptionRequest, isCurrentOptionRequest, ruleObservations, saveObservations, autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
 import { useModelContributions, useOptionalModelContributions } from '../../extensions/model-contributions.js'
 import { ExtensionPoint, InjectionZone, Slot } from '../../extensions/injection-zone.js'
@@ -627,6 +627,7 @@ export function DocumentEditor(props: {
   propsRef.current = props
   const timer = useRef({ current: undefined as number | undefined, deadline: undefined as number | undefined }).current
   const mounted = useRef(true)
+  const saveSession = useRef<AbortSignal | undefined>(undefined)
 
   const editing = useRef(new Map<string, FieldEditing>())
   const [participants, setParticipants] = useState<readonly { id: string; name: string }[]>([])
@@ -693,8 +694,14 @@ export function DocumentEditor(props: {
 
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false; if (timer.current) window.clearTimeout(timer.current) }
-  }, [])
+    const session = bindAutosaveSession(timer, () => {
+      mounted.current = false
+      pending.current = undefined
+      retryAutosave.current = false
+    })
+    saveSession.current = session.signal
+    return session.close
+  }, [timer])
 
   useEffect(() => {
     historyEpoch.current++
@@ -756,6 +763,9 @@ export function DocumentEditor(props: {
   }, [props.document, form])
 
   const save = useCallback(async (data: EditorData, autosave = false): Promise<DashboardDocument> => {
+    const session = saveSession.current
+    if (!session) throw new DashboardMessageError('errors.methodUnavailable')
+    session.throwIfAborted()
     if (propsRef.current.readOnly || propsRef.current.canEdit === false) throw new DashboardMessageError('errors.methodUnavailable')
     if (conflictDetected.current) throw new DashboardMessageError('editor.document.conflictBeforeSave')
     if (!Number.isSafeInteger(latestDocument.current.version)) throw new DashboardMessageError('editor.document.scopeReloadFailed')
@@ -769,6 +779,7 @@ export function DocumentEditor(props: {
       trace?.record('pending', version.current)
       pending.current = structuredClone(data)
       await activeSave.current
+      session.throwIfAborted()
       return latestDocument.current
     }
     if (!unconfirmed.current && stable(data) === saved.current) {
@@ -820,6 +831,7 @@ export function DocumentEditor(props: {
             failedScope = scope
             if (creating) await releaseEditing()
             const edit = creating ? undefined : await editProof(patch, scope.locale)
+            session.throwIfAborted()
             trace?.record('sending', version.current)
             const response = creating && scope.locale ? await currentProps.client.createLocale(currentProps.model.id, workspace.id, {
               locale: scope.locale, data, explicitOnly: true, ...expected,
@@ -827,6 +839,7 @@ export function DocumentEditor(props: {
               ...(scope.locale ? { locale: scope.locale } : {}), scope: scope.localized ? 'localized' : 'shared', data, ...expected, ...(edit && { edit: { ...edit, releaseOnSave: true } }),
               ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
             })
+            session.throwIfAborted()
             if (edit) editing.current.get(scope.locale ?? '')?.committed()
             if (!response.document?.version) throw new DashboardMessageError('editor.document.scopeReloadFailed')
             trace?.record('acknowledged', version.current)
@@ -878,6 +891,7 @@ export function DocumentEditor(props: {
         }
         submitted = snapshot
         const edit = await editProof(patch, saveShared ? undefined : currentProps.locale)
+        session.throwIfAborted()
         trace?.record('sending', version.current)
         const response = await currentProps.client.updateDocument(currentProps.model.id, currentProps.document.id, {
           ...(saveShared ? { scope: 'shared' as const }
@@ -886,6 +900,7 @@ export function DocumentEditor(props: {
           expectedVersion: version.current,
           ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
         })
+        session.throwIfAborted()
         if (edit) editing.current.get(saveShared ? '' : currentProps.locale ?? '')?.committed()
         const committed = response.document
         if (!committed?.version || committed.id !== currentProps.document.id)
@@ -925,6 +940,7 @@ export function DocumentEditor(props: {
           ? await refreshCommittedLocale(committed, locale, () =>
               currentProps.client.getDocument(currentProps.model.id, currentProps.document.id, locale))
           : committed
+        session.throwIfAborted()
         latestDocument.current = document
         if (mounted.current) currentProps.onDocument(document)
       }
@@ -945,6 +961,7 @@ export function DocumentEditor(props: {
     activeSave.current = operation
     try {
       const result = await operation
+      session.throwIfAborted()
       if (mounted.current && saveErrorPaths.current.size) {
         const cleared = [...saveErrorPaths.current].filter(path => form.getFieldState(path).error?.type === 'server')
         form.clearErrors(cleared)
@@ -956,6 +973,7 @@ export function DocumentEditor(props: {
         })
       }
       await releaseEditing()
+      session.throwIfAborted()
       if (activeSave.current === operation) activeSave.current = null
       if (createdTranslationLocale && currentProps.onOpenCreatedTranslation) {
         const openLocale = currentProps.onOpenCreatedTranslation
@@ -971,6 +989,7 @@ export function DocumentEditor(props: {
       if (pending.current) return save(form.getValues() as EditorData, autosave)
       return result
     } catch (error) {
+      session.throwIfAborted()
       retryAutosave.current = autosave
       const uncertain = error instanceof DashboardRequestError && (error.outcome === 'unknown' || error.outcome === 'committed')
       const conflict = uncertain || error instanceof DashboardRequestError && error.code === 'CONCURRENCY_CONFLICT'
@@ -1000,7 +1019,7 @@ export function DocumentEditor(props: {
       throw error
     } finally {
       if (activeSave.current === operation) activeSave.current = null
-      recoveryRefresh.current()
+      if (!session.aborted) recoveryRefresh.current()
       if (workspaceChanged && mounted.current) currentProps.onLocalizationSaved?.()
     }
   }, [form, editProof, releaseEditing, trace])
@@ -1009,7 +1028,7 @@ export function DocumentEditor(props: {
     if (editingDisabled) return
     const unsubscribe = form.subscribe({ formState: { values: true }, callback: ({ values }) => {
       const current = values as EditorData
-      if (conflictDetected.current || applyingIdentity.current) return
+      if (!mounted.current || conflictDetected.current || applyingIdentity.current) return
       if (stable(current) === saved.current && !activeSave.current && !unconfirmed.current) {
         if (timer.current) window.clearTimeout(timer.current)
         timer.current = undefined
