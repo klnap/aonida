@@ -67,6 +67,8 @@ export interface DatabaseMediaOperations {
   lockIndex(mode?: 'edit'): Promise<void>
   syncDocument(input: DocumentReference): Promise<void>
   rebuildIndex(): Promise<number>
+  /** Private reference-index evidence. Readiness does not cover storage ownership or retained release pins. */
+  referenceState?(input: DocumentReference): Promise<'unavailable' | 'active' | 'historical' | 'unused'>
   checkDeletion(input: DocumentReference): Promise<void>
   putObject(input: MediaObjectRecord): Promise<void>
   updateUploadIntent(input: DocumentReference & { readonly intent: MediaUploadIntentRecord }): Promise<void>

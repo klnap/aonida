@@ -1715,6 +1715,10 @@ test('withdrawal retains rich content and media identifiers independently of new
     const api = host.services.api
     const original = await upload('original.png', 'Original')
     const replacement = await upload('replacement.png', 'Replacement')
+    const referenceState = asset => api.transaction((_tx, db) => db.media.referenceState(asset))
+    expect(await referenceState(original)).toBe('unavailable')
+    await media.reconcile({}, options)
+    expect(await referenceState(original)).toBe('unused')
     const cover = asset => ({ model: asset.model, assetId: asset.id })
     const body = { type: 'doc', content: [
       { type: 'paragraph', content: [{ type: 'text', text: 'Story', marks: [{ type: 'bold' }] }] },
@@ -1724,6 +1728,7 @@ test('withdrawal retains rich content and media identifiers independently of new
     await api.publish({ ...key, expectedVersion: 1 })
     await api.update({ ...key, expectedVersion: 2, data: { cover: cover(replacement) } })
     expect((await api.findById({ ...key, stage: 'published' })).cover).toMatchObject(cover(original))
+    expect(await referenceState(original)).toBe('active')
     await api.unpublish({ ...key, expectedVersion: 3 })
     expect((await api.findById({ ...key, stage: 'draft' })).cover).toMatchObject(cover(replacement))
     const revisions = (await api.findRevisions(key)).results
@@ -1732,6 +1737,8 @@ test('withdrawal retains rich content and media identifiers independently of new
     expect(detail.snapshot).toMatchObject({ cover: cover(original), body: created.body })
     expect(detail.snapshot.cover).not.toHaveProperty('title')
     const retained = await media.usage(original, options)
+    expect(await referenceState(original)).toBe('historical')
+    expect(await referenceState(replacement)).toBe('active')
     expect(retained).toMatchObject({ historical: 3, total: 3, documents: 1 })
     expect(retained.docs).toHaveLength(3)
     const v1 = (await media.inspect(original, options)).sourceVersion
