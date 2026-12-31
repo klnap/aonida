@@ -593,6 +593,8 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     expect(check('model:create', 'Post')).toMatchObject({ valid: true })
     expect(check('module:create', 'editorial', '--move', 'Post')).toMatchObject({ valid: true })
     expect(check('app:info', '--only', 'modules')).toMatchObject({ valid: true, executed: false })
+    expect(check('app:info', '--operation', 'review.read', '--module', 'review')).toMatchObject({ valid: true })
+    expect(check('app:info', '--module', '--operation')).toMatchObject({ valid: false })
     expect(check('app:info', '--only', 'unknown')).toMatchObject({ valid: false })
     expect(check('model:create')).toMatchObject({ valid: false })
     expect(check('migration:adopt', 'catalog', '--dry-run', '--baseline')).toMatchObject({ valid: false })
@@ -654,5 +656,41 @@ test('compact app info pipes complete registration evidence without implying pro
     const limit = compact.stdout.padEnd(1024 * 1024)
     expect(lookup(limit).status).toBe('ok')
     expect(lookup(limit + ' ').status).toBe('invalid_app_info')
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 30000)
+
+test('app info returns focused module and operation evidence without claiming missing peers are registered', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-operation-info-'))
+  const invoke = (args: string[]) => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'app:info', ...args, '--json'], { cwd, encoding: 'utf8' })
+  try {
+    writeFileSync(join(cwd, 'app.config.ts'), `
+      import { Operation } from ${JSON.stringify(join(import.meta.dirname, 'application/instance.ts'))}
+      import { z } from ${JSON.stringify(join(import.meta.dirname, '../node_modules/zod'))}
+      const operation = name => Operation.query({ name, input: z.object({ id: z.string() }), output: z.object({ id: z.string() }), access: { permission: 'documents:read' }, run: () => ({ id: 'fixture' }) })
+      export default { models: [], modules: [
+        { name: 'review', modules: { required: ['search'], optional: ['identity'] }, operations: [operation('review.list'), operation('review.read')] },
+        { name: 'search', operations: [operation('search.find')] },
+        { name: 'disabled', enabled: false, operations: [operation('disabled.read')] },
+      ] }
+    `)
+    const moduleResult = invoke(['--module', 'review'])
+    expect(moduleResult.status, moduleResult.stdout + moduleResult.stderr).toBe(0)
+    const moduleReport = JSON.parse(moduleResult.stdout)
+    expect(moduleReport).toMatchObject({ kind: 'operation-inspection', status: 'registered', module: 'review', total: 2 })
+    expect(moduleReport.operations).toHaveLength(2)
+    expect(moduleReport.operations[0]).toMatchObject({ module: 'review', name: 'review.list', status: 'found', dependencies: {
+      required: ['search'], optional: ['identity'], missing: [], missingOptional: ['identity'], activeOptional: [],
+    } })
+    const specific = invoke(['--operation', 'review.read', '--module', 'review'])
+    expect(specific.status).toBe(0)
+    expect(JSON.parse(specific.stdout)).toMatchObject({ status: 'found', operations: [{ name: 'review.read', module: 'review' }] })
+    const unscoped = invoke(['--operation', 'review.list'])
+    expect(unscoped.status).toBe(0)
+    expect(JSON.parse(unscoped.stdout)).toMatchObject({ status: 'found', operations: [{ module: 'review', name: 'review.list' }] })
+    expect(JSON.parse(invoke(['--module', 'disabled']).stdout)).toMatchObject({ status: 'disabled', operations: [] })
+    const unknown = invoke(['--operation', 'missing.read'])
+    expect(unknown.status).toBe(2)
+    expect(JSON.parse(unknown.stdout)).toMatchObject({ status: 'unknown', operation: 'missing.read' })
+    expect(invoke(['--module', 'review']).stdout).not.toContain('run')
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 30000)
