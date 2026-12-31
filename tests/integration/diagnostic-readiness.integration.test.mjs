@@ -56,7 +56,7 @@ test.skipIf(!adminUrl)('Doctor and protected diagnostics agree on reference and 
       expect(result.stdout).not.toContain(url)
       return json ? { status: result.status, report: JSON.parse(result.stdout) } : { status: result.status, output: result.stdout }
     }
-    const inspectManagement = async searchable => {
+    const inspectManagement = async (searchable, verifyRestricted = false) => {
       const runtime = await createAppServices({
         models: models(searchable),
         database: postgres({ url, maxConnections: 2 }),
@@ -69,8 +69,14 @@ test.skipIf(!adminUrl)('Doctor and protected diagnostics agree on reference and 
         superAdmin: true,
         permissions: [],
       }
+      const reader = { ...actor, id: 'user:diagnostic-reader', superAdmin: false, permissions: ['documents:read'] }
+      let caller = actor
+      const signedIn = () => ({ status: 'ok', actor: caller, setCookies: [] })
       const authentication = {
-        actor: async () => ({ status: 'ok', actor, setCookies: [] }),
+        actor: async () => caller.superAdmin ? signedIn() : { status: 'forbidden' },
+        roleActor: async () => signedIn(),
+        humanActor: async () => signedIn(),
+        sessionIdentity: async () => ({ status: 'forbidden' }),
         status: async () => ({ schema: 'available', superAdmin: 'provisioned' }),
       }
       const api = createAdminAPI(runtime, {
@@ -81,9 +87,27 @@ test.skipIf(!adminUrl)('Doctor and protected diagnostics agree on reference and 
         }, () => work(requestActor)),
       })
       try {
-        const response = await api.request('http://localhost/api/admin/management/v1/diagnostics', { headers: { host: 'localhost' } })
+        const get = path => api.request('http://localhost' + path, { headers: { host: 'localhost' } })
+        const response = await get('/api/admin/management/v1/diagnostics')
         const body = await response.text()
         expect(response.status, body).toBe(200)
+        if (verifyRestricted) {
+          caller = reader
+          const protectedResponse = await get('/api/admin/management/v1/diagnostics')
+          expect(protectedResponse.status).toBe(403)
+          const denied = await protectedResponse.json()
+          expect(Object.keys(denied)).toEqual(['error'])
+          expect(denied.error.code).toBe('FORBIDDEN')
+
+          const bootstrap = await get('/api/admin/bootstrap')
+          expect(bootstrap.status).toBe(200)
+          const dashboard = await bootstrap.json()
+          expect(dashboard).toMatchObject({ administrator: false, authentication: { status: 'authenticated' } })
+          expect(dashboard).not.toHaveProperty('components')
+          expect(dashboard).not.toHaveProperty('jobs')
+          expect(dashboard).not.toHaveProperty('jobStorage')
+          expect(dashboard).not.toHaveProperty('uploadTransport')
+        }
         return JSON.parse(body).components
       } finally {
         await runtime.close()
@@ -119,7 +143,7 @@ test.skipIf(!adminUrl)('Doctor and protected diagnostics agree on reference and 
       ])
 
       const incomplete = await invokeDoctor(true)
-      const incompleteManagement = await inspectManagement(true)
+      const incompleteManagement = await inspectManagement(true, true)
       expect(incomplete.status).toBe(1)
       expect(sameCapabilities(incomplete, incompleteManagement)).toMatchObject([
         { capability: 'references', status: 'degraded' },
