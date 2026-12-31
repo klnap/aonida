@@ -5,6 +5,8 @@ description: Select verification levels and run focused checks for Aonida code, 
 
 # Verify a repository change
 
+Before starting or resuming an issue, follow [autonomous recovery](../../../docs/maintenance.md#autonomous-recovery). Verify the combined diff against current main, including adopted edits. Recheck evidence whenever the inputs change.
+
 Before any PR, including drafts, apply the [complete issue checks](../../../docs/maintenance.md#complete-issue-checks). Verify the full original scope through intended entry points and complete independent review and required local checks. Only heavy CI verification may remain pending.
 
 Before creating or moving tests, run `node tooling/maintainers/test-ownership.mjs --guide PATH...` with repository-relative targets. Check the owner, suite and prerequisites. For moves, follow the [discovery comparison](../../../docs/quality-gates.md#test-ownership-and-discovery) before claiming the tests still run.
