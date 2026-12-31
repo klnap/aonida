@@ -2854,6 +2854,7 @@ export const en = {
       trashReferenced: 'Other content still references this document. Resolve those references before removing it.',
       unsupportedReference: 'Some stored content uses a reference format that can’t be checked.',
       incomingLimit: 'The reference check exceeded its limit.',
+      activeReleaseReference: 'An active publication schedule or release uses this document.',
       historicalReferences: 'Other revisions reference this document. Their content will be kept, but the deleted references can’t be restored.',
       trashUnsupported: 'This collection doesn’t support moving documents to trash.',
       trashPublished: 'Unpublish every published locale before moving this document to trash.',

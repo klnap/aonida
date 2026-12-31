@@ -318,9 +318,14 @@ export function createPublicationScheduling(options: {
       const generation = 1
       const startExecutionId = randomUUID()
       const endExecutionId = endsAt ? randomUUID() : undefined
-      const record = await options.api.transaction(async (_transaction, database) => {
+      const record = await options.api.transaction(async (transaction, database) => {
         const schedules = database.publicationSchedules
         if (!schedules) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter cannot persist publication schedules.')
+        if (database.integrity?.permanentDeletion) {
+          await database.integrity.lock({ model: model.id, id: input.documentId }, false)
+          const [current] = await transaction.getLifecycleMetadata({ model: model.id, ids: [input.documentId] })
+          if (current?.version !== input.expectedVersion) throw new OperationError('CONCURRENCY_CONFLICT', 'The document changed. Review the current version before scheduling.')
+        }
         const created = await schedules.create({ id, model: model.id, documentId: input.documentId, locales, action: input.action, startsAt,
           ...(endsAt ? { endsAt } : {}), timeZone: input.timeZone, expectedVersion: input.expectedVersion, includeShared: input.includeShared,
           contentHash: scheduledContentHash,
