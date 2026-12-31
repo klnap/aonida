@@ -1,5 +1,6 @@
 import type { Editor } from '@tiptap/core'
 import { Extension } from '@tiptap/core'
+import { isHistoryTransaction } from '@tiptap/pm/history'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import type { Transaction } from '@tiptap/pm/state'
@@ -141,7 +142,11 @@ function detached(reason: Extract<RichTextSelectionRecovery, { status: 'detached
 
 export type SavedEditorSelection = Pick<RichTextSelectionRange, 'start' | 'end' | 'selectedText'> & { readonly threadId: string; readonly sourceVersion: number; readonly sourceUpdatedAt: string }
 
-type TrackedSelection = { readonly saved: SavedEditorSelection; readonly current: RichTextSelectionRecovery }
+type TrackedSelection = {
+  readonly saved: SavedEditorSelection
+  readonly current: RichTextSelectionRecovery
+  readonly previous?: { readonly document: ProseMirrorNode; readonly selection: RichTextSelectionRecovery }
+}
 const discussionSelectionKey = new PluginKey<readonly TrackedSelection[]>('aonidaDiscussionSelections')
 
 function sameSelection(a: SavedEditorSelection, b: SavedEditorSelection) {
@@ -168,8 +173,15 @@ export const richTextDiscussionSelections = Extension.create({
             })
           }
           if (!transaction.docChanged || !state.length) return state
-          return state.map(entry => entry.current.status === 'attached'
-            ? { ...entry, current: mapRichTextSelection(entry.current.range, transaction) } : entry)
+          const history = isHistoryTransaction(transaction)
+          return state.map(entry => {
+            const previous = { document: transaction.before, selection: entry.current }
+            if (history && entry.previous?.document.eq(transaction.doc))
+              return { ...entry, current: entry.previous.selection, previous }
+            if (entry.current.status === 'attached')
+              return { ...entry, current: mapRichTextSelection(entry.current.range, transaction), previous }
+            return entry
+          })
         },
       },
       props: {

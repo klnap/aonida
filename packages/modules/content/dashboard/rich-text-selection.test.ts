@@ -200,3 +200,23 @@ test('authorized highlights track the selected occurrence without adding data to
     expect(editor.getText()).toBe('New. 1923 and 1923.')
   } finally { editor.destroy() }
 })
+
+test('undo restores the exact local occurrence and redo detaches it again', () => {
+  const state = editorState({ type: 'doc', content: [paragraph(text('1923 and 1923.'))] })
+  const range = selected(state, 1)
+  const editor = new Editor({
+    element: document.createElement('div'),
+    content: state.doc.toJSON(),
+    extensions: [...extensions, richTextDiscussionSelections],
+  })
+  const highlights = () => [...editor.view.dom.querySelectorAll('.bg-ui-bg-highlight')].map(mark => mark.previousSibling?.textContent)
+  try {
+    setRichTextDiscussionSelections(editor, [{ ...range, threadId: 'private-thread', sourceVersion: 1, sourceUpdatedAt: '2026-01-01T00:00:00.000Z' }])
+    editor.view.dispatch(editor.state.tr.delete(range.from, range.to))
+    expect(highlights()).toEqual([])
+    expect(editor.commands.undo()).toBe(true)
+    expect(highlights()).toEqual(['1923 and '])
+    expect(editor.commands.redo()).toBe(true)
+    expect(highlights()).toEqual([])
+  } finally { editor.destroy() }
+})
