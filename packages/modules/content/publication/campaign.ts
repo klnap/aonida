@@ -3,8 +3,6 @@ import { OperationError } from 'aonida/errors'
 import { createDocumentId, isDocumentId } from 'aonida/models/identity'
 import type { CompiledField, CompiledModel } from 'aonida/models/schema'
 import type { AccessManagementAPI } from '../../auth/access-management.js'
-import { canManagePublication, permissionSegment } from '../../auth/field-access.js'
-import { matchesRecordCondition, recordAccessContext, resolveRecordAccessRule } from '../../auth/record-access.js'
 import { assertInputScope, splitAndValidateDocument } from '../validation.js'
 import { inspectReferences } from '../references.js'
 import type { LocalAPI } from '../types.js'
@@ -45,6 +43,9 @@ function digest(value: unknown) {
 
 export function campaignVersions(options: {
   api: LocalAPI
+  canManagePublication: typeof import('../../auth/field-access.js').canManagePublication
+  permissionSegment: typeof import('../../auth/field-access.js').permissionSegment
+  allowsRecord: (input: Parameters<typeof import('../../auth/record-access.js').recordAccessContext>[0], model: CompiledModel, values: Values) => boolean
   lockNewPins(database: import('aonida/database').DatabaseTransaction, entries: readonly { model: string; documentId: string }[]): Promise<void>
   models: readonly CompiledModel[]
   canonicalLocaleCode(input: unknown): string
@@ -60,8 +61,8 @@ export function campaignVersions(options: {
       if (!model?.publishing || model.system || model.encrypted || model.encryptedPaths?.length ||
           model.validate || model.upload || model.hierarchy || !model.fields.every(supported) || fresh && model.singleton) denied()
       if (!user.superAdmin && (!user.permissions.includes('documents:write') ||
-          !user.permissions.includes(`model.${permissionSegment(model.id)}:${fresh ? 'create' : 'update'}`) ||
-          !canManagePublication(model, options.models, user.permissions))) denied()
+          !user.permissions.includes(`model.${options.permissionSegment(model.id)}:${fresh ? 'create' : 'update'}`) ||
+          !options.canManagePublication(model, options.models, user.permissions))) denied()
       if ((model.localization === 'none') !== (target.scope === 'document') ||
           (target.scope === 'locale') !== Boolean(target.locale) ||
           target.locale && !(await options.locales(model)).includes(target.locale)) denied()
@@ -125,11 +126,10 @@ export function campaignVersions(options: {
       const base = published ? digest([projection?.publishedAt, projection?.version, published.values]) : null
       if (fresh ? published || await load('draft') : !published && !await load('draft')) denied()
       function checkRecord(operation: 'read' | 'create' | 'update', document: Values, data?: Values) {
-        const rule = resolveRecordAccessRule(model.access?.[operation], recordAccessContext({
+        if (!options.allowsRecord({
           operation, model: model.id, context, locale: target.locale || undefined, stage: 'draft',
           document: operation === 'create' ? undefined : document, data,
-        }))
-        if (rule === false || typeof rule === 'object' && !matchesRecordCondition(document, rule)) denied()
+        }, model, document)) denied()
       }
       if (origin) {
         if (origin.schemaVersion !== schemaVersion) denied()

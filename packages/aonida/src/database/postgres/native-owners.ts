@@ -9,7 +9,7 @@ import { compareHistory, OwnerMigrationError } from './owner-migrations.js'
 import { hierarchySchemaStatements } from '../../../../modules/taxonomy/postgres/hierarchy-schema.js'
 import { orderableSchemaStatements } from '../../../../modules/ordering/postgres/orderable-schema.js'
 import { notificationDeliverySchemaStatements } from './notification-delivery-schema.js'
-import { campaignSchema, campaignTables } from '../../../../modules/content/publication/postgres/campaign-schema.js'
+import { campaignSchema, campaignTables } from './campaign-schema.js'
 
 // The last shared baseline. Earlier journal prefixes are still replayable in isolation.
 export const nativeBaseline = 'Migration20261212060000_managed_media'

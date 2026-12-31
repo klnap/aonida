@@ -29,7 +29,7 @@ import { RichTextFeatureRegistry } from "../../../modules/content/rich-text/feat
 import { PermissionRegistry } from "../../../modules/auth/permissions.js"
 import { isDocumentId } from '../models/identity.js'
 import { canReadEditorialDocument } from '../../../modules/auth/authorization.js'
-import { recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
+import { matchesRecordCondition, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
 import { createPublicationScheduling } from "../../../modules/content/publication/publication-scheduling.js"
 import type { PublicationScheduleAPI } from "../../../modules/content/publication/publication-scheduling.js"
 import { createContentReleases } from "../../../modules/content/publication/content-releases.js"
@@ -594,6 +594,10 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     }), args.ctx.signal),
   })))
   const contentReleases = createContentReleases({ canonicalLocaleCode, locales: async model => effectiveModelLocales(model, await project.get()),
+    allowsRecord(input, model, values) {
+      const rule = resolveRecordAccessRule(model.access?.[input.operation], recordAccessContext(input))
+      return rule !== false && (typeof rule !== 'object' || matchesRecordCondition(values, rule))
+    },
     contentOptions, api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: getDomainJobs })
   const workflowRuntime = createWorkflows({ runOwned, api, execution, accessManagement, permissions, modules: compiled.moduleRegistry,
     getApp: () => { if (!getApp) throw new OperationError('INVALID_CONFIG', 'Workflow needs an application host.'); return getApp() },

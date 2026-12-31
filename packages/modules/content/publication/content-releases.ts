@@ -2,7 +2,7 @@ import { normalizePagination } from 'aonida/models/pagination'
 import type { Paginated, PaginationConfig, PaginationInput } from '@aonida/sdk/contracts'
 import type { ContentReleaseFilters } from './persistence.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
-import { canManagePublication } from '../../auth/field-access.js'
+import { canManagePublication, permissionSegment } from '../../auth/field-access.js'
 import { inspectReferences } from '../references.js'
 import type { DatabaseTransaction } from 'aonida/database'
 import { randomUUID } from 'node:crypto'
@@ -53,6 +53,7 @@ export interface ContentReleaseAPI {
 }
 
 export function createContentReleases(options: {
+  readonly allowsRecord: Parameters<typeof campaignVersions>[0]['allowsRecord']
   readonly locales: (model: CompiledModel) => Promise<readonly string[]>
   readonly canonicalLocaleCode: (input: unknown) => string
   readonly contentOptions?: { readonly pagination?: PaginationConfig; readonly cursorSecret?: string }
@@ -401,7 +402,7 @@ export function createContentReleases(options: {
     return { updated, executionId }
   })
   const api: ContentReleaseAPI = {
-    campaign: campaignVersions({ ...options, lockNewPins }),
+    campaign: campaignVersions({ ...options, lockNewPins, canManagePublication, permissionSegment }),
     async create(inputData, actorId) {
       const entries = resolveEntries(inputData.entries)
       if (!entries.length) await requirePlanner(actorId)
