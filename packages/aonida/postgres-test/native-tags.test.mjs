@@ -322,10 +322,50 @@ test('a stale move precondition preserves the intervening parent change', async 
     const original = await create('Original')
     const first = await create('First')
     const second = await create('Second')
-    await client.tags({ action:'move',id:original.id,parentId:first.id,expectedParentId:null })
-    await expect(client.tags({ action:'move',id:original.id,parentId:second.id,expectedParentId:null }))
-      .rejects.toMatchObject({ code:'CONCURRENCY_CONFLICT' })
-    expect((await client.tags({ action:'read',id:original.id })).tags[0].parentId).toBe(first.id)
+    const attempts = await Promise.allSettled([
+      client.tags({ action:'move',id:original.id,parentId:first.id,expectedParentId:null }),
+      client.tags({ action:'move',id:original.id,parentId:second.id,expectedParentId:null }),
+    ])
+    expect(attempts.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+    const rejected = attempts.find(result => result.status === 'rejected')
+    expect(rejected?.reason).toMatchObject({ code:'CONCURRENCY_CONFLICT' })
+    const parentId = (await client.tags({ action:'read',id:original.id })).tags[0].parentId
+    expect([first.id,second.id]).toContain(parentId)
+  })
+},60000)
+
+test('branch moves reject cycles, excess depth, normalized sibling duplicates and deleted parents', async () => {
+  await scenario(async ({ dashboard }) => {
+    const client = await dashboard()
+    const create = async (name, parentId = null) => (await client.tags({ action:'create',name,parentId,color:'#123abc' })).tags[0]
+    const source = await create('Source')
+    const child = await create('Child',source.id)
+    await expect(client.tags({ action:'move',id:source.id,parentId:source.id,expectedParentId:null }))
+      .rejects.toMatchObject({ code:'INVALID_OPERATION' })
+    await expect(client.tags({ action:'move',id:source.id,parentId:child.id,expectedParentId:null }))
+      .rejects.toMatchObject({ code:'INVALID_OPERATION' })
+
+    const duplicateBranch = await create('Destination')
+    await create('Éditorial',source.id)
+    await create('E\u0301ditorial',duplicateBranch.id)
+    const duplicate = (await client.tags({ action:'list',pagination:{ total:true } })).results
+      .find(tag => tag.name === 'Éditorial' && tag.parentId === source.id)
+    await expect(client.tags({ action:'move',id:duplicate.id,parentId:duplicateBranch.id,expectedParentId:source.id }))
+      .rejects.toMatchObject({ code:'UNIQUE_CONFLICT' })
+    expect((await client.tags({ action:'read',id:duplicate.id })).tags[0].parentId).toBe(source.id)
+
+    let deepest = await create('Level 1')
+    for (let level = 2; level <= 16; level++) deepest = await create(`Level ${level}`,deepest.id)
+    const candidate = await create('Candidate')
+    await expect(client.tags({ action:'move',id:candidate.id,parentId:deepest.id,expectedParentId:null }))
+      .rejects.toMatchObject({ code:'INVALID_OPERATION' })
+    expect((await client.tags({ action:'read',id:candidate.id })).tags[0].parentId).toBeNull()
+
+    const deleted = await create('Deleted destination')
+    await client.tags({ action:'delete',id:deleted.id,mode:'branch' })
+    await expect(client.tags({ action:'move',id:candidate.id,parentId:deleted.id,expectedParentId:null }))
+      .rejects.toMatchObject({ code:'INVALID_OPERATION' })
+    expect((await client.tags({ action:'read',id:candidate.id })).tags[0].parentId).toBeNull()
   })
 },60000)
 
@@ -338,22 +378,30 @@ test('moving a tag branch preserves descendant identities and resource assignmen
     const destination = await create('Destination')
     const parent = await create('Parent', source.id)
     const leaf = await create('Leaf', parent.id)
+    const sibling = await create('Sibling', parent.id)
     const { document } = await client.createDocument(model, { locale, data:{ identifier:'branch-move',slug:'branch-move',name:'Branch move' } })
     await client.tags({ action:'assign',model,locale,documentIds:[document.id],ids:[leaf.id] })
     const descendants = async id => client.listDocuments(model,{ locale,stage:'draft',tags:{ ids:[id],includeDescendants:true },pagination:{ page:1,limit:10,total:true } })
     expect((await descendants(source.id)).pagination.total.items).toBe(1)
     expect((await descendants(destination.id)).pagination.total.items).toBe(0)
+    const direct = () => client.listDocuments(model,{ locale,stage:'draft',tags:{ ids:[leaf.id] },pagination:{ page:1,limit:10,total:true } })
+    expect((await direct()).pagination.total.items).toBe(1)
     const assignments = await sql`SELECT model,document_id,tag_id FROM public.aonida_tag_assignments ORDER BY model,document_id,tag_id`
 
     await client.tags({ action:'move',id:parent.id,parentId:destination.id,expectedParentId:source.id })
     expect((await descendants(source.id)).pagination.total.items).toBe(0)
     expect((await descendants(destination.id)).pagination.total.items).toBe(1)
+    expect((await direct()).pagination.total.items).toBe(1)
     expect((await sql`SELECT model,document_id,tag_id FROM public.aonida_tag_assignments ORDER BY model,document_id,tag_id`)).toEqual(assignments)
     expect((await client.tags({ action:'read',id:leaf.id })).tags[0].parentId).toBe(parent.id)
+    expect((await client.tags({ action:'read',id:sibling.id })).tags[0].parentId).toBe(parent.id)
 
     await client.tags({ action:'move',id:parent.id,parentId:null,expectedParentId:destination.id })
     expect((await descendants(destination.id)).pagination.total.items).toBe(0)
+    expect((await descendants(parent.id)).pagination.total.items).toBe(1)
+    expect((await direct()).pagination.total.items).toBe(1)
     expect((await client.tags({ action:'read',id:parent.id })).tags[0].parentId).toBeNull()
+    expect((await client.tags({ action:'read',id:sibling.id })).tags[0].parentId).toBe(parent.id)
     expect((await sql`SELECT model,document_id,tag_id FROM public.aonida_tag_assignments ORDER BY model,document_id,tag_id`)).toEqual(assignments)
   })
 },60000)

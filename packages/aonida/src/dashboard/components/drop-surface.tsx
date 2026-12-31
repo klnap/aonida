@@ -155,7 +155,7 @@ export function DropHandle({ source }: { source: DropSource }) {
   const ref = useRef<HTMLButtonElement>(null)
   const latest = useRef(source)
   useLayoutEffect(() => { latest.current = source })
-  const key = JSON.stringify([selectionKey(source.items), source.intents, source.label])
+  const key = JSON.stringify([selectionKey(source.items), source.intents, source.label, source.revision])
   useLayoutEffect(() => {
     const handle = ref.current
     return () => { if (handle) surface.cancel(handle) }
