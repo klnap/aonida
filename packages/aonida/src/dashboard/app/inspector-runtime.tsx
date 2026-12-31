@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { useDashboardClient } from '../api/dashboard-queries.js'
+import type { DashboardClient } from '../api/client.js'
 import { InspectorRules, InspectorSaves } from '../models/components/save-inspector.js'
 import { InspectorTranslations } from './inspector-translations.js'
 import type { DashboardI18nResources } from '../i18n/types.js'
@@ -25,6 +26,26 @@ export function queryLifecycle(queryClient: { getQueryCache(): { getAll(): reado
 }
 
 type Registrations = readonly { name: string; owner?: string }[] | undefined
+
+export function inspectorJobsQueryOptions(client: Pick<DashboardClient, 'listJobs'>, scope: string) {
+  return {
+    queryKey: ['dashboard', 'inspector', 'jobs', scope] as const,
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const { results } = await client.listJobs({ pagination: { page: 1, limit: 10 } }, signal)
+      return results.map(({ id, name, status, attempts, scheduledAt, progress }) => {
+        const percent = progress?.percent
+        return { id, name, status, attempts, scheduledAt,
+          percent: typeof percent === 'number' && percent >= 0 && percent <= 100 ? percent : undefined }
+      })
+    },
+    gcTime: 0,
+    refetchOnMount: 'always' as const,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    refetchInterval: false as const,
+    retry: false as const,
+  }
+}
 
 export function DashboardInspectorRuntime({ resources, jobsScope, registrations }: {
   resources?: DashboardI18nResources | undefined
@@ -112,23 +133,7 @@ function RecentJobs({ scope, registrations }: { scope: string; registrations: Re
   const client = useDashboardClient()
   const { t } = useTranslation('dashboard')
   const [selectedId, setSelectedId] = useState<string>()
-  const jobs = useQuery({
-    queryKey: ['dashboard', 'inspector', 'jobs', scope],
-    queryFn: async ({ signal }) => {
-      const { results } = await client.listJobs({ pagination: { page: 1, limit: 10 } }, signal)
-      return results.map(({ id, name, status, attempts, scheduledAt, progress }) => {
-        const percent = progress?.percent
-        return { id, name, status, attempts, scheduledAt,
-          percent: typeof percent === 'number' && percent >= 0 && percent <= 100 ? percent : undefined }
-      })
-    },
-    gcTime: 0,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    refetchInterval: false,
-    retry: false,
-  })
+  const jobs = useQuery(inspectorJobsQueryOptions(client, scope))
   return <>
       <header className="flex items-center justify-between gap-2">
         <button type="button" disabled={jobs.isFetching} onClick={() => {
