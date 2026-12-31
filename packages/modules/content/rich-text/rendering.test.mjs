@@ -143,6 +143,44 @@ test('canonical validation assigns distinct node identities without changing the
   expect(() => validateRichText({ ...source, toc: [] }, extensions)).toThrow()
 })
 
+test('stable nested row and text-block identities stay attached to duplicate text after rows move', () => {
+  const row = () => ({
+    type: 'tableRow',
+    content: [{
+      type: 'tableCell',
+      content: [paragraph(text('Opis historyczny z 1923 roku.'))],
+    }],
+  })
+  const source = doc({
+    type: 'table',
+    content: [row(), row()],
+  })
+  const extensions = getRichTextExtensions()
+  const validated = validateRichText(source, extensions)
+  const rows = validated.content[0].content
+  const targetRow = rows[1]
+  const targetCell = targetRow.content[0]
+  const targetBlock = targetCell.content[0]
+  const target = {
+    rowId: targetRow.attrs.id,
+    cellId: targetCell.attrs.id,
+    blockId: targetBlock.attrs.id,
+  }
+  const reordered = structuredClone(validated)
+  reordered.content[0].content.reverse()
+
+  const movedRows = validateRichText(reordered, extensions).content[0].content
+  const movedTargetRow = movedRows.find((row) => row.attrs.id === target.rowId)
+  const movedTargetCell = movedTargetRow.content[0]
+  const movedTargetBlock = movedTargetCell.content[0]
+  expect({
+    rowId: movedTargetRow.attrs.id,
+    cellId: movedTargetCell.attrs.id,
+    blockId: movedTargetBlock.attrs.id,
+    text: movedTargetBlock.content[0].text,
+  }).toEqual({ ...target, text: 'Opis historyczny z 1923 roku.' })
+})
+
 const bytes = (value) => Buffer.byteLength(JSON.stringify(value))
 const validate = (value, maxBytes, normalizeIds = false) =>
   validateAndNormalizeRichText(value, getRichTextExtensions(), {

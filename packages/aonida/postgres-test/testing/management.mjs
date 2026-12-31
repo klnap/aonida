@@ -54,7 +54,8 @@ export async function scenario(
       const plan = await diffSchema({ url, schema })
       await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     }
-    const host = await createAppHost(
+    const secret = crypto.randomUUID()
+    const openHost = () => createAppHost(
       {
         models, encryption,
         ...(contentAPI ? { contentAPI } : {}),
@@ -64,10 +65,12 @@ export async function scenario(
         ...(delivery ? { delivery } : {}),
         ...(providers ? { providers } : {}),
         database: { url, migrations: playgroundMigrations, ...(receiptScope ? { receiptScope } : {}) },
-        authentication: { baseURL: origin, secret: crypto.randomUUID() },
+        authentication: { baseURL: origin, secret },
       },
       { root: aonidaRepositoryRoot, production: false },
     )
+    const host = await openHost()
+    const replicas = []
     try {
       const { authentication, services } = host
       const password = crypto.randomUUID() + 'A9!'
@@ -85,11 +88,11 @@ export async function scenario(
         },
       })
       const base = apiPath + '/admin/management/v1/'
-      const api = atApiPath(createAdminAPI(services, {
+      const adminAPI = (instance, identity) => atApiPath(createAdminAPI(instance.services, {
         apiPath,
-        authentication: auth,
-        runRequest: host.runRequest,
-        execute: host.app.api.execute,
+        authentication: identity,
+        runRequest: instance.runRequest,
+        execute: instance.app.api.execute,
         production: productionAPI,
         ...(productionAPI ? { origin } : {}),
         allowLocalMutations: true,
@@ -98,7 +101,8 @@ export async function scenario(
         allowLocalEditorialFeed: discovery,
         comments,
       }), apiPath)
-      async function login(address, dashboard = false) {
+      const api = adminAPI(host, auth)
+      async function login(address, dashboard = false, instance = host) {
         const response = await authentication.handle(
           new Request(origin + '/api/auth/sign-in/email', {
             method: 'POST',
@@ -108,14 +112,15 @@ export async function scenario(
           '127.0.0.1',
         )
         expect(response.status).toBe(200)
-        return (dashboard ? dashboardClient : client)(
+        return (dashboard ? cookie => dashboardClient(cookie, instance) : client)(
           response.headers
             .getSetCookie()
             .map((value) => value.split(';', 1)[0])
             .join('; '),
         )
       }
-      function dashboardClient(cookie) {
+      function dashboardClient(cookie, instance) {
+        const target = instance === host ? api : adminAPI(instance, instance.authentication)
         return new DashboardClient(origin + apiPath + '/admin', (url, init) => {
           const headers = new Headers(init.headers)
           headers.set('cookie', cookie)
@@ -123,8 +128,8 @@ export async function scenario(
           headers.set('host', new URL(origin).host)
           const request = new Request(url, { ...init, headers })
           return new URL(url).pathname.startsWith('/api/auth/')
-            ? authentication.handle(request, '127.0.0.1')
-            : api.request(request)
+            ? instance.authentication.handle(request, '127.0.0.1')
+            : target.request(request)
         })
       }
       function client(cookie) {
@@ -155,6 +160,11 @@ export async function scenario(
         sql,
         request: await login(email),
         dashboard: () => login(email, true),
+        async replicaDashboard() {
+          const replica = await openHost()
+          replicas.push(replica)
+          return login(email, true, replica)
+        },
         anonymous: client(''),
         login,
         services,
@@ -164,7 +174,7 @@ export async function scenario(
         password,
       })
     } finally {
-      await host.close()
+      await Promise.all([host, ...replicas].map(instance => instance.close()))
     }
   })
 }

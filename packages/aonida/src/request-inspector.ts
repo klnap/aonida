@@ -29,6 +29,11 @@ export interface RequestInspectorTrace {
   readonly nPlusOne: { readonly status: 'insufficient-evidence' }
 }
 
+const traceOperations = new Set([
+  'find', 'findOne', 'findById', 'count', 'aggregate', 'create', 'update', 'delete',
+  'publish', 'unpublish', 'read', 'write', 'query', 'mutation',
+])
+
 /** A bounded trace window owned by one development session. Raw log entries are never retained. */
 export function createRequestInspector(options: {
   readonly development: boolean
@@ -68,7 +73,7 @@ export function createRequestInspector(options: {
       component: entry.component,
       event: entry.event,
       ...(typeof entry.outcome === 'string' ? { outcome: entry.outcome } : {}),
-      ...(typeof entry.operation === 'string' ? { operation: entry.operation } : {}),
+      ...(typeof entry.operation === 'string' && traceOperations.has(entry.operation) ? { operation: entry.operation } : {}),
       ...(typeof entry.owner === 'string' ? { owner: entry.owner } : {}),
       durationMs: entry.durationMs,
     }
