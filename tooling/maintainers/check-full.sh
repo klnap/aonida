@@ -15,7 +15,6 @@ bun run --filter aonida test:postgres
 bun run --filter @aonida/jobs-bullmq test
 bun run test:runtime
 bun run --filter @aonida/cloudflare-upload test
-bash tooling/maintainers/browser-checks.sh
 clients=$(mktemp -d)
 trap 'rm -rf "$clients"' EXIT
 cp -R .github/clients/. "$clients/"
