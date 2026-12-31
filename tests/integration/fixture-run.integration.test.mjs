@@ -133,8 +133,9 @@ async function runScenario(seed, reconcile = false, { beforeIsolationCheck, edit
       expect(job.status).toBe('queued')
       await beforeIsolationCheck?.()
       expect((await app.jobs.list()).results).toEqual([job])
-      await expect(app.media.stat({ model: asset.id, id: uploaded.id }, { actor: authenticated.actor }))
-        .resolves.toEqual(storedFile)
+      const object = await app.media.get({ model: asset.id, id: uploaded.id }, { actor: authenticated.actor })
+      expect(object).toMatchObject({ filename: storedFile.filename, size: storedFile.size })
+      expect(new Uint8Array(await new Response(object.body).arrayBuffer())).toEqual(fileFixture.file.bytes)
       await expect(app.api.findById({ model: article.id, id: createdByKey.get(articleFixtures[0].key).id },
         { actor: authenticated.actor })).resolves.toMatchObject({ title: articleFixtures[0].data.title })
     }
