@@ -121,7 +121,11 @@ test('offline configuration diagnostics identify missing required and absent opt
     expect(output).toContain('Dependency: orders → inventory')
     expect(output.split('Declaration: modules.required')).toHaveLength(2)
 
-    writeFileSync(join(cwd, 'app.config.ts'), "export default { modules: [{ name: 'orders', modules: { optional: ['mail'] } }] }")
+    const secret = 'offline-auth-secret-sentinel-' + 'x'.repeat(32)
+    writeFileSync(join(cwd, 'app.config.ts'), `export default {
+      authentication: { secret: ${JSON.stringify(secret)} },
+      modules: [{ name: 'orders', modules: { optional: ['mail'] } }]
+    }`)
     for (const command of ['config:validate', 'app:info']) {
       const result = invoke(command, '--json')
       expect(result.status).toBe(0)
@@ -129,7 +133,15 @@ test('offline configuration diagnostics identify missing required and absent opt
         code: 'OPTIONAL_DEPENDENCY_ABSENT', severity: 'info', status: 'disabled', evidence: 'declared',
         owner: 'orders', declarationPath: 'modules.optional', dependencyChain: ['orders', 'mail'],
       }))
+      expect(result.stdout + result.stderr).not.toContain(secret)
     }
+    const authentication = JSON.parse(invoke('config:validate', '--json').stdout).checks
+      .find((check: { capability: string }) => check.capability === 'authentication.secret')
+    expect(authentication).toMatchObject({ code: 'AUTH_SECRET_EXPLICIT', evidence: 'declared' })
+    const human = invoke('config:validate')
+    expect(human.status).toBe(0)
+    expect(human.stdout).toContain(authentication.code)
+    expect(human.stdout + human.stderr).not.toContain(secret)
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 20000)
 
@@ -245,7 +257,7 @@ test('a late successful revision cannot clear a newer failure while the previous
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 })
 
-test('doctor reports unattempted probes when database initialization rejects', () => {
+test.each(['rejects', 'stalls'])('doctor reports unattempted probes when database initialization %s', mode => {
   const cwd = mkdtempSync(join(tmpdir(), 'aonida-doctor-init-'))
   try {
     writeFileSync(join(cwd, 'bunfig.toml'), 'preload = ["./reject.ts"]\n')
@@ -253,6 +265,10 @@ test('doctor reports unattempted probes when database initialization rejects', (
       import { mock } from 'bun:test'
       mock.module(${JSON.stringify(join(import.meta.dirname, 'database/postgres/index.ts'))}, () => ({
         postgres: () => ({ initialize: async () => {
+          if (${mode === 'stalls'}) {
+            setInterval(() => {}, 60000)
+            return new Promise(() => {})
+          }
           throw Object.assign(new Error('init-secret-sentinel'), { code: 'ECONNREFUSED' })
         } }),
       }))
