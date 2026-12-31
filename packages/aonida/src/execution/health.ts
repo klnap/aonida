@@ -180,9 +180,11 @@ export interface HealthDependencies {
 const probeMs = 3_000
 const overdueSeconds = 600
 
-export function bounded<T>(work: Promise<T>): Promise<T> {
+export function bounded<T>(work: Promise<T>, timeoutError = () => new Error('probe timed out')): Promise<T> {
   let timer: ReturnType<typeof setTimeout>
-  return Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('probe timed out')), probeMs) })]).finally(() => clearTimeout(timer))
+  return Promise.race([work, new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(timeoutError()), probeMs)
+  })]).finally(() => clearTimeout(timer))
 }
 
 /** Database reachable and its schema readable. An uninitialized project is ready: it is waiting for first-run setup. */

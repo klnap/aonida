@@ -245,7 +245,7 @@ test('a late successful revision cannot clear a newer failure while the previous
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 })
 
-test('doctor reports unattempted probes when database initialization rejects', () => {
+test.each(['rejects', 'stalls'])('doctor reports unattempted probes when database initialization %s', mode => {
   const cwd = mkdtempSync(join(tmpdir(), 'aonida-doctor-init-'))
   try {
     writeFileSync(join(cwd, 'bunfig.toml'), 'preload = ["./reject.ts"]\n')
@@ -253,6 +253,10 @@ test('doctor reports unattempted probes when database initialization rejects', (
       import { mock } from 'bun:test'
       mock.module(${JSON.stringify(join(import.meta.dirname, 'database/postgres/index.ts'))}, () => ({
         postgres: () => ({ initialize: async () => {
+          if (${mode === 'stalls'}) {
+            setInterval(() => {}, 60000)
+            return new Promise(() => {})
+          }
           throw Object.assign(new Error('init-secret-sentinel'), { code: 'ECONNREFUSED' })
         } }),
       }))
