@@ -238,7 +238,11 @@ test('a range is checked against the exact saved Rich Text block and source vers
     expect(await sql`SELECT id FROM public.editorial_comment_threads WHERE document_id=${document.id}`).toEqual([{ id: created.threadId }])
     denied = 'localized'
     const edited = await client.updateDocument('selectionStory', document.id, { locale: 'pl', scope: 'localized',
-      expectedVersion: current.version, data: { sections: document.sections.map(row => ({ ...row,
+      expectedVersion: current.version,
+      selectionMappings: [{ key: JSON.stringify(['localized', 'pl', anchor.path]), threadId: created.threadId, selection: {
+        start: { blockId: block.attrs.id, offset: 0 }, end: { blockId: block.attrs.id, offset: 7 }, quote: 'Changed', before: '', after: ' source.',
+      } }],
+      data: { sections: document.sections.map(row => ({ ...row,
         body: row.id === selected.id ? { ...source, content: [{ type: 'paragraph', attrs: { id: block.attrs.id }, content: [{ type: 'text', text: 'Changed source.' }] }] } : row.body,
       })) } })
     expect(edited.document.version).toBe(current.version + 1)

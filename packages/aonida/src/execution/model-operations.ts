@@ -979,6 +979,8 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       for (const item of selectionMappings) {
         const target = mappingAnchor(item.key)
         if (!target) continue
+        if ('authorizeSelectionMapping' in input && input.authorizeSelectionMapping &&
+          !await input.authorizeSelectionMapping(target.anchor)) continue
         if (item.selection) {
           const selection = { ...item.selection, version: 1 as const, sourceVersion: nextVersion, sourceUpdatedAt: document.updatedAt }
           validateMappedCommentSelection(model, { ...target.anchor, selection }, nextData, nextVersion, document.updatedAt)
