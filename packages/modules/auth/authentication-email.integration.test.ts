@@ -252,7 +252,7 @@ test('password enrollment, change and recovery share the local screen while lega
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const origin = 'https://editor.example.test'
-    const blocked = crypto.randomUUID()
+    const blocked = '1'.repeat(15)
     const additional = crypto.randomUUID()
     const email = 'account@example.test'
     let html = ''
@@ -264,7 +264,7 @@ test('password enrollment, change and recovery share the local screen while lega
       databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: true,
       secret: crypto.randomUUID(), logger: () => {}, email: createAuthenticationEmailService(delivery),
       legacyPasswordUntil: new Date(Date.now() + 600_000).toISOString(),
-      blockedPasswordSha256: [blocked, additional].map(value => createHash('sha256').update(value).digest('hex')),
+      blockedPasswordSha256: [additional].map(value => createHash('sha256').update(value).digest('hex')),
     })
     const post = (path: string, body: object, cookie = '') => auth.handle(new Request(origin + '/api/auth/' + path, {
       method: 'POST', headers: { origin, cookie, 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -444,6 +444,43 @@ test('only explicit activity renews a live human session and rotation preserves 
       await sql.unsafe(`UPDATE public.session SET "updatedAt" = now() - interval '61 minutes', "expiresAt" = now() - interval '1 minute'`)
       expect(await read(true)).toBeNull()
       expect((await auth.actor(request())).status).toBe('unauthenticated')
+    } finally { await auth.close() }
+  })
+}, 30_000)
+
+test('activity refresh respects a configured shorter absolute session deadline', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const origin = 'https://cms.example.test'
+    const auth = createAuthentication({
+      databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: true, sessionDays: 0.5,
+      secret: crypto.randomUUID(), logger: () => {},
+    })
+    const email = 'short-session@example.test'
+    const password = crypto.randomUUID()
+    try {
+      await auth.provisionSuperAdmin({ name: 'Owner', email, password })
+      const login = await auth.handle(new Request(origin + '/api/auth/sign-in/email', {
+        method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
+      }), '127.0.0.1')
+      expect(login.status).toBe(200)
+      const cookie = login.headers.getSetCookie().find(value => value.startsWith('__Host-tbd.session_token='))!.split(';')[0]!
+      const read = () => auth.handle(new Request(origin + '/api/auth/get-session', {
+        headers: { cookie, 'sec-fetch-site': 'same-origin', 'x-aonida-activity': '1' },
+      }), '127.0.0.1')
+
+      await sql.unsafe(`UPDATE public.session SET "createdAt" = now() - interval '11 hours 30 minutes',
+        "updatedAt" = now() - interval '59 minutes', "expiresAt" = now() + interval '1 minute'`)
+      expect((await read()).status).toBe(200)
+      const [session] = await sql.unsafe(`SELECT extract(epoch from ("expiresAt" - now()))::int AS remaining,
+        extract(epoch from ("expiresAt" - "createdAt"))::int AS lifetime FROM public.session`)
+      expect(session!.remaining).toBeGreaterThan(1700)
+      expect(session!.remaining).toBeLessThanOrEqual(1800)
+      expect(session!.lifetime).toBe(43_200)
+
+      await sql.unsafe(`UPDATE public.session SET "createdAt" = now() - interval '12 hours 1 second',
+        "updatedAt" = now() - interval '59 minutes', "expiresAt" = now() + interval '1 minute'`)
+      expect(await (await read()).json()).toBeNull()
     } finally { await auth.close() }
   })
 }, 30_000)

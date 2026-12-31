@@ -11,6 +11,7 @@ import { compileAppSchema } from '../src/application/app-services.js'
 import { createAppHost } from '../src/application/instance.js'
 import { Model, text, media as mediaField, group, richText } from '../src/models/declarations.js'
 import { fakeStorage } from '../src/testing/fakes.js'
+import { extractMediaReferences } from '../src/database/index.js'
 import { login } from './testing/workflows.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { compilePostgresSchema } from '../src/database/postgres/schema.js'
@@ -196,15 +197,16 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
     const schema = compilePostgresSchema(compileAppSchema({ models, providers }))
     const plan = await diffSchema({ url, schema })
     await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
-    const host = await createAppHost(
+    const openHost = (storageProvider = adapter) => createAppHost(
       {
         models,
         ...(contentAPI ? { contentAPI } : {}),
         database: { url, migrations: playgroundMigrations },
-        providers,
+        providers: { ...providers, storage: { ...providers.storage, default:storageProvider } },
       },
       { production: false },
     )
+    const host = await openHost()
     try {
       const credentials = { email: 'owner@example.test', password: crypto.randomUUID() }
       await host.authentication.provisionSuperAdmin({ name: 'Owner', ...credentials })
@@ -215,7 +217,7 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
         return { model: 'asset', id: document.id }
       }
       await run({
-        host,
+        host, openHost: () => openHost({ ...adapter, close:async () => {} }),
         credentials,
         sql,
         options,
@@ -1222,6 +1224,39 @@ test('asset usage redacts restricted paths and counts only authorized owners bef
   )
 }, 60000)
 
+test('a sole hidden reference blocks retirement without disclosing the owner or field', () => {
+  const gallery = Model({
+    name: 'gallery',
+    localization: 'none',
+    access: { read: { title: { eq: 'Visible' } } },
+    schema: { title: text({ required: false }), privateCover: mediaField({ required: false }) },
+  })
+  return library(async ({ host, media, options, upload }) => {
+    const asset = await upload('private-cover.png', 'Cover')
+    const owner = await host.services.api.create({
+      model: 'gallery',
+      data: { title: 'Private', privateCover: { model: asset.model, assetId: asset.id } },
+    })
+    expect(await media.usage(asset, options)).toMatchObject({
+      total: 1, docs: [{ id: owner.id, path: 'privateCover' }],
+    })
+    expect((await media.reconcile({}, options)).issues).toEqual([])
+    const restricted = host.services.media
+    expect(await restricted.usage(asset)).toMatchObject({
+      ready: true, total: 0, documents: 0, working: 0, docs: [],
+    })
+    await expect(host.services.api.delete({ ...asset, expectedVersion: 1 })).rejects.toMatchObject({
+      message: '[RELATIONSHIP_CONFLICT] Asset is still referenced.', errorReason: 'mediaDeleteReferences',
+    })
+    const result = await restricted.deleteMany([asset])
+    expect(result).toEqual([{
+      ...asset, status: 'blocked', reason: 'assetReferenced',
+      errorCode: 'RELATIONSHIP_CONFLICT', errorReason: 'mediaDeleteReferences',
+    }])
+    expect(await media.stat(asset, options)).not.toBeNull()
+  }, undefined, [gallery])
+}, 60000)
+
 test('localized asset usage preserves the same occurrence independently in each stored locale', () => {
   const localized = Model({
     name: 'localizedUsageStory',
@@ -1256,6 +1291,157 @@ test('localized asset usage preserves the same occurrence independently in each 
     expect(new Set(usage.docs.map(reference => reference.recordId)).size).toBe(2)
     expect(new Set(usage.docs.map(reference => reference.occurrenceId)).size).toBe(2)
   }, undefined, [localized])
+}, 60000)
+
+test('hand-authored usage ledger reconciles nested occurrences, locale totals and retirement protection', () => {
+  const declaration = Model({
+    name: 'ledgerStory',
+    localization: 'field',
+    content: { public: true },
+    schema: {
+      title: text({ required: true, localized: true }),
+      cover: mediaField({ required: false, localized: true, to: 'asset', content: { public: true, media: ['id', 'framing'] } }),
+      body: richText({ required: false, localized: true, editor: { features: ['media'] }, content: { public: true } }),
+    },
+  })
+  const story = { ...declaration, fields: [...declaration.fields,
+    { name: 'relatedAsset', type: 'relationship', relationTo: 'asset', weak: true, localized: false },
+  ] }
+  const privateStory = Model({
+    name: 'ledgerPrivateStory',
+    localization: 'none',
+    access: { read: { title: { eq: 'Visible' } } },
+    schema: { title: text({ required: false }), cover: mediaField({ required: false }) },
+  })
+  const delivered = []
+  const url = 'https://images.example.test/ledger.png'
+  return library(async ({ host, media, options, upload, sql }) => {
+    const asset = await upload('ledger.png', 'Ledger asset')
+    const use = { model: asset.model, assetId: asset.id, framing: { focalPoint: { x: 0.25, y: 0.75 } } }
+    const inline = { ...use, framing: { focalPoint: { x: 0.75, y: 0.25 } } }
+    const body = {
+      type: 'doc',
+      content: [
+        { type: 'mediaImage', attrs: { id: 'hero-image', usage: use } },
+        { type: 'mediaImage', attrs: { id: 'inline-image', usage: inline } },
+      ],
+    }
+    const english = await host.services.api.create({
+      model: 'ledgerStory', locale: 'en', data: { title: 'Ledger', relatedAsset: asset.id, cover: use, body },
+    })
+    await host.services.api.createLocale({
+      model: 'ledgerStory', id: english.id, expectedVersion: english.version, locale: 'pl',
+      data: { title: 'Rejestr', cover: use, body },
+    })
+    await host.services.api.create({
+      model: 'ledgerPrivateStory', data: { title: 'Hidden', cover: use },
+    })
+
+    const compiled = host.services.schema.models.find(model => model.id === 'ledgerStory')
+    const uploads = new Set(['asset'])
+    const values = { cover: use, body, relatedAsset: asset.id }
+    const weakReferences = await sql`SELECT target_model, target_id, weak FROM public.content_reference_index
+      WHERE source_model='ledgerStory' AND source_id=${english.id} AND path='relatedAsset'`
+    expect(weakReferences).toContainEqual({ target_model: 'asset', target_id: asset.id, weak: true })
+    const extracted = extractMediaReferences(compiled, values, uploads)
+    const sourceLedger = [
+      { model: asset.model, assetId: asset.id, path: 'cover', kind: 'visual' },
+      { model: asset.model, assetId: asset.id, path: 'body{hero-image}', kind: 'image' },
+      { model: asset.model, assetId: asset.id, path: 'body{inline-image}', kind: 'image' },
+    ]
+    expect(extracted.toSorted((a, b) => a.path.localeCompare(b.path))).toEqual(
+      sourceLedger.toSorted((a, b) => a.path.localeCompare(b.path)),
+    )
+
+    const usage = await media.usage(asset, options)
+    expect(usage).toMatchObject({ total: 7, documents: 2, working: 7, published: 0, historical: 0 })
+    expect(usage.docs.filter(ref => ref.model === 'ledgerStory')).toHaveLength(6)
+    expect(usage.docs.filter(ref => ref.model === 'ledgerPrivateStory')).toHaveLength(1)
+    expect(new Set(usage.docs.filter(ref => ref.model === 'ledgerStory').map(ref => ref.occurrenceId)).size).toBe(6)
+    expect(usage.docs.filter(ref => ref.model === 'ledgerStory').map(({ locale, path }) => `${locale}:${path}`).toSorted())
+      .toEqual(['en:body{hero-image}', 'en:body{inline-image}', 'en:cover',
+        'pl:body{hero-image}', 'pl:body{inline-image}', 'pl:cover'])
+    const restricted = await host.services.media.usage(asset)
+    expect(restricted).toMatchObject({ total: 6, documents: 1, working: 6, published: 0, historical: 0 })
+    expect(restricted.docs.filter(ref => ref.model === 'ledgerStory')).toHaveLength(6)
+    expect(JSON.stringify(restricted.docs)).not.toContain('ledgerPrivateStory')
+
+    for (const [view, read] of [
+      [usage, query => media.usage(query, options)],
+      [restricted, query => host.services.media.usage(query)],
+    ]) {
+      const occurrences = []
+      for (let page = 1; page <= view.total; page++) {
+        const slice = await read({ ...asset, page, limit:1 })
+        expect(slice).toMatchObject({ total:view.total, documents:view.documents })
+        expect(slice.docs).toHaveLength(1)
+        occurrences.push(slice.docs[0].occurrenceId)
+      }
+      expect(occurrences).toEqual(view.docs.map(row => row.occurrenceId))
+      expect(new Set(occurrences).size).toBe(view.total)
+    }
+
+    const scopedUsage = (locales, permissions) => host.services.media.usage({ ...asset, page:1, limit:1, context:{
+      actor:{ type:'integration', id:'usage-fixture' },
+      authorization:{ roles:[], superAdmin:false, permissions, locales },
+    } })
+    const polish = await scopedUsage(['pl'], ['content:draft'])
+    expect(polish).toMatchObject({ total:3, documents:1, docs:[{ locale:'pl' }] })
+    expect(await scopedUsage([], ['content:draft'])).toMatchObject({ total:0, docs:[] })
+    expect(await scopedUsage(['pl'], [])).toMatchObject({ total:0, docs:[] })
+    const storyKey = { model: 'ledgerStory', id: english.id, locale: 'en' }
+    const current = await host.services.api.findById(storyKey)
+    const reordered = await host.services.api.update({
+      ...storyKey, expectedVersion: current.version, data: { body: { ...body, content: body.content.toReversed() } },
+    })
+    expect(reordered.body.content.map(node => node.attrs.id)).toEqual(['inline-image', 'hero-image'])
+    const pages = async total => {
+      const rows = []
+      for (let page = 1; page <= 4; page++) {
+        const result = await host.services.media.usage({ ...asset, page, limit: 2 })
+        expect(result).toMatchObject({ total, documents: 1, working: total })
+        expect(result.docs).toHaveLength(Math.max(0, Math.min(2, total - rows.length)))
+        rows.push(...result.docs)
+      }
+      return rows.map(({ locale, path, occurrenceId }) => [locale, path, occurrenceId])
+    }
+    const identities = restricted.docs.map(({ locale, path, occurrenceId }) => [locale, path, occurrenceId])
+    expect(await pages(6)).toEqual(identities)
+    await host.services.api.update({
+      ...storyKey, expectedVersion: reordered.version, data: { body: { ...body, content: [body.content[1]] } },
+    })
+    expect(await pages(5)).toEqual(identities.filter(([locale, path]) => locale !== 'en' || path !== 'body{hero-image}'))
+
+    for (const locale of ['en', 'pl']) {
+      const beforeDelivery = delivered.length
+      const result = await host.services.content.query({
+        operation: 'findById', model: storyKey.model, id: storyKey.id, locale,
+        select: { cover: true, body: true },
+      })
+      expect(result.cover).toEqual({ id: asset.id, framing: use.framing })
+      expect(result.body.content.map(node => node.attrs.asset)).toMatchObject(
+        (locale === 'en' ? [inline] : [use, inline]).map(({ framing }) => ({ id: asset.id, url, framing })),
+      )
+      expect(delivered.slice(beforeDelivery)).toEqual([asset.id])
+    }
+    expect(await media.deleteMany([asset], options)).toMatchObject([{ status: 'blocked', reason: 'assetReferenced' }])
+    expect(await media.stat(asset, options)).not.toBeNull()
+
+    const weakAsset = await upload('legacy-only.png', 'Only a legacy use')
+    const legacy = await host.services.api.create({
+      model: 'ledgerStory', locale: 'en', data: { title: 'Legacy', relatedAsset: weakAsset.id },
+    })
+    await media.reconcile({}, options)
+    expect(await media.usage(weakAsset, options)).toMatchObject({ ready: true, total: 0, docs: [] })
+    expect(await media.deleteMany([asset], options)).toMatchObject([{ status: 'blocked', reason: 'assetReferenced' }])
+    expect(await media.delete(weakAsset, options)).toBe(true)
+    expect(await media.stat(weakAsset, options)).toBeNull()
+    expect(await host.services.api.findById({ model: 'ledgerStory', id: legacy.id, locale: 'en' }))
+      .toMatchObject({ relatedAsset: weakAsset.id })
+  }, undefined, [story, privateStory], {
+    publicMediaCollections: ['asset'],
+    publicMediaUrl: resource => { delivered.push(resource.id); return url },
+  })
 }, 60000)
 
 test('public delivery requires a ready asset and approved URL without exposing storage or unrelated usage properties', () => {
@@ -1525,7 +1711,7 @@ test('withdrawal retains rich content and media identifiers independently of new
     lifecycle: { drafts: true, revisions: true },
     schema: { cover: mediaField({ required: false, localized: false }), body: richText({ required: false, localized: true }) },
   })
-  return library(async ({ host, upload, media, options }) => {
+  return library(async ({ host, upload, media, options, sql }) => {
     const api = host.services.api
     const original = await upload('original.png', 'Original')
     const replacement = await upload('replacement.png', 'Replacement')
@@ -1548,6 +1734,29 @@ test('withdrawal retains rich content and media identifiers independently of new
     const retained = await media.usage(original, options)
     expect(retained).toMatchObject({ historical: 3, total: 3, documents: 1 })
     expect(retained.docs).toHaveLength(3)
+    const v1 = (await media.inspect(original, options)).sourceVersion
+    expect(retained.docs.map(row => row.sourceVersion)).toEqual([v1,v1,v1])
+    const selected = revisions.find(row => row.operation === 'publish')
+    const entries = [{ model:key.model, documentId:key.id, operation:'publish', locales:['en'],
+      includeShared:true, revisionIds:[selected.id], expectedVersion:4 }]
+    const release = async owner => sql`INSERT INTO public.cms_content_release (id, name, created_by, status, entries)
+      VALUES (gen_random_uuid(), 'Review', ${owner}, 'draft', ${JSON.stringify(entries)}::jsonb)`
+    await release('another-editor')
+    expect((await media.usage(original, options)).pinned).toBe(0)
+    await release(options.actor.id)
+    await release(options.actor.id)
+    const pinned = await media.usage(original, options)
+    expect(pinned).toMatchObject({ pinned:1, total:3, historical:3 })
+    expect(pinned.docs.filter(row => row.pinned).map(row => row.recordId)).toEqual([selected.id])
+    await sql`UPDATE public.cms_content_release SET status='cancelled' WHERE created_by=${options.actor.id}`
+    expect((await media.usage(original, options)).pinned).toBe(0)
+    await media.replace({ ...original, expectedSourceVersion:v1,
+      file:new File([Buffer.concat([bytes, Buffer.from('new source')])], 'next.png', { type:'image/png' }) }, options)
+    await media.reconcile({}, options)
+    const after = await media.usage(original, options)
+    expect(after.docs.map(row => row.sourceVersion)).toEqual([v1,v1,v1])
+    const prior = await media.get({ ...original, sourceVersion:after.docs[0].sourceVersion }, options)
+    expect(Buffer.from(await new Response(prior.body).arrayBuffer())).toEqual(bytes)
     for (const operation of ['create', 'publish', 'unpublish']) {
       const revision = revisions.find(row => row.operation === operation)
       expect(retained.docs).toContainEqual(expect.objectContaining({
@@ -1618,13 +1827,6 @@ test('named uploads reject private and ambiguous targets and read by persisted s
       expect([images, documents, transfer, publicStore].flatMap(store => store.calls.all.filter(call => call.method === 'put'))).toEqual([])
       id = (await upload('images')).document.id
     } finally { await first.close() }
-    const offline = await open({ media: stores.documents }, [asset([])])
-    try {
-      const options = { actor: await login(offline, credentials.email, credentials.password) }
-      expect(await offline.app.media.get({ model: 'asset', id }, options)).toBeNull()
-      await expect(offline.app.media.upload({ file: image('disabled.png') }, options)).rejects.toThrow('allowed upload destination')
-      expect(documents.calls.all.filter(call => ['put', 'get'].includes(call.method))).toEqual([])
-    } finally { await offline.close() }
     const second = await open({ ...stores, media: stores.documents })
     try {
       const options = { actor: await login(second, credentials.email, credentials.password) }
@@ -1637,6 +1839,15 @@ test('named uploads reject private and ambiguous targets and read by persisted s
       expect(Buffer.from(await new Response(file.body).arrayBuffer())).toEqual(bytes)
       expect(images.calls.all.some(call => call.method === 'get')).toBe(true)
     } finally { await second.close() }
+    const disabled = await open({ media: stores.documents }, [asset([])])
+    try {
+      const options = { actor: await login(disabled, credentials.email, credentials.password) }
+      const before = documents.calls.all.length
+      expect(await disabled.app.media.get({ model: 'asset', id }, options)).toBeNull()
+      await disabled.app.media.deleteMany([{ model: 'asset', id }], options)
+      await expect(disabled.app.media.upload({ file: image('disabled.png') }, options)).rejects.toThrow('allowed upload destination')
+      expect(documents.calls.all.slice(before).filter(call => ['get', 'delete', 'put'].includes(call.method))).toEqual([])
+    } finally { await disabled.close() }
   })
 }, 30000)
 
@@ -1777,10 +1988,12 @@ test('an interrupted replacement leaves the original readable and a retry preser
 }, 60000)
 
 test('asset replacement retains prior bytes, hides stale renditions, and protects shared archived keys on deletion', () =>
-  library(async ({ media, options, upload, storage, listing, sql }) => {
+  library(async ({ media, options, upload, storage, listing, sql, failedDeletes }) => {
     const asset = await upload('original.png', 'Original')
     const oldSourceVersion = (await media.inspect(asset, options)).sourceVersion
     const oldRendition = await derive(media, asset, options)
+    const [derivative] = await sql`SELECT object_key FROM public.media_renditions
+      WHERE model=${asset.model} AND asset_id=${asset.id} AND rendition_id=${oldRendition.renditionId}`
     const nextBytes = Buffer.concat([bytes, Buffer.from('replacement')])
 
     const replaced = await media.replace({
@@ -1810,7 +2023,15 @@ test('asset replacement retains prior bytes, hides stale renditions, and protect
       model: asset.model, id: asset.id, renditionId: oldRendition.renditionId, state: 'pending', status: 'pending',
     })]))
     expect(storage.calls.all.filter(call => call.method === 'put' || call.method === 'delete')).toHaveLength(writesBeforeInventory)
+    failedDeletes.add(derivative.object_key)
+    expect((await media.reconcile({}, options)).issues).toContainEqual(
+      expect.objectContaining({ id: oldRendition.renditionId, status: 'cleanup-failed' }),
+    )
+    expect(await media.get(oldRendition, options)).toBeNull()
+    failedDeletes.clear()
     await media.reconcile({}, options)
+    expect(await storage.adapter.stat(derivative.object_key)).toBeNull()
+    expect(await sql`SELECT rendition_id FROM public.media_renditions WHERE rendition_id=${oldRendition.renditionId}`).toEqual([])
     const other = await upload('other.png', 'Other')
     await sql`UPDATE public.media SET storage=${archived.storage}, object_key=${archived.object_key} WHERE model=${other.model} AND id=${other.id}`
     expect(await media.delete(asset, options)).toBe(true)
@@ -1818,6 +2039,36 @@ test('asset replacement retains prior bytes, hides stale renditions, and protect
     expect(Buffer.from(await new Response((await media.get(other, options)).body).arrayBuffer())).toEqual(bytes)
 
   }), 60000)
+
+test('archive survives reopening without breaking existing uses or allowing new attachments', () => {
+  const story = Model({ name:'archiveStory', localization:'none',
+    schema:{ title:text({ required:true }), photo:mediaField({ required:false }) } })
+  return library(async ({ host, openHost, credentials, media, upload, options }) => {
+    const asset = await upload('saved.png', 'Saved')
+    const photo = { model:asset.model, assetId:asset.id }
+    const model = 'archiveStory'
+    const create = () => host.services.api.create({ model, data:{ title:'Story', photo } })
+    const existing = await create()
+    const original = await media.inspect(asset, options)
+    await media.setArchived({ ...asset, archived:true }, options)
+    expect((await media.list({ model:['asset'] }, options)).results).toEqual([])
+    expect((await media.listVisual({ model:'asset' }, options)).results).toEqual([])
+    expect((await media.inspect(asset, options)).sourceVersion).toBe(original.sourceVersion)
+    await expect(create()).rejects.toMatchObject({ code:'RELATIONSHIP_CONFLICT' })
+    await host.services.api.update({ model, id:existing.id, expectedVersion:existing.version, data:{ title:'Edited' } })
+    expect(await media.usage(asset, options)).toMatchObject({ documents:1, working:1 })
+    const reopened = await openHost()
+    try {
+      const session = { actor:await login(reopened, credentials.email, credentials.password) }
+      expect((await reopened.app.media.list({ model:['asset'] }, session)).results).toEqual([])
+      await expect(reopened.app.media.setArchived({ ...asset, archived:false })).rejects.toThrow()
+      await reopened.app.media.setArchived({ ...asset, archived:false }, session)
+    } finally { await reopened.close() }
+    expect((await media.listVisual({ model:'asset' }, options)).results[0].document.id).toBe(asset.id)
+    await create()
+    expect(await media.usage(asset, options)).toMatchObject({ documents:2, working:2 })
+  }, undefined, [story])
+}, 60000)
 
 test('asset replacement uses source-version compare-and-swap and rejects invalid or unauthorized writes', () =>
   library(async ({ media, options, upload, storage }) => {

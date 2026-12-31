@@ -55,7 +55,7 @@ describe('PostgreSQL Content lifecycle', () => {
         { id: 'stories', localization: 'field' as const, lifecycle: { drafts: true, revisions: true }, fields: [
           { name: 'title', type: 'text' as const, localized: true },
           { name: 'writer', type: 'relationship' as const, relationTo: 'authors', localized: true },
-          { name: 'editor', type: 'relationship' as const, relationTo: 'authors', localized: false },
+          { name: 'editor', type: 'relationship' as const, relationTo: 'authors', localized: false, weak: true },
         ] },
       ]
       const schema = compilePostgresSchema(compileAppSchema({ models }))
@@ -69,13 +69,33 @@ describe('PostgreSQL Content lifecycle', () => {
           await api.publish({ model, id, locale, expectedVersion: current!.version })
         }
         const author = await api.create({ model: 'authors', locale: 'en', data: { title: 'Author' } })
+        await api.createLocale({ model: 'authors', id: author.id, locale: 'pl', data: { title: 'Autor' }, expectedVersion: requiredVersion(author) })
         await publish('authors', author.id, 'en')
-        const story = await api.create({ model: 'stories', locale: 'en', data: { title: 'Note', writer: author.id } })
-        await api.createLocale({ model: 'stories', id: story.id, locale: 'pl', data: { title: 'Notatka' }, expectedVersion: requiredVersion(story) })
+        await publish('authors', author.id, 'pl')
+        const story = await api.create({ model: 'stories', locale: 'en', data: { title: 'Note', writer: author.id, editor: author.id } })
+        await api.createLocale({ model: 'stories', id: story.id, locale: 'pl', data: { title: 'Notatka', writer: author.id }, expectedVersion: requiredVersion(story) })
         await publish('stories', story.id, 'en')
         await publish('stories', story.id, 'pl')
+        const expected = [
+          ['draft', 'localized', 'en', 'writer', false],
+          ['draft', 'localized', 'pl', 'writer', false],
+          ['draft', 'shared', '', 'editor', true],
+          ['published', 'localized', 'en', 'writer', false],
+          ['published', 'localized', 'pl', 'writer', false],
+          ['published', 'shared', '', 'editor', true],
+        ]
+        const ledger = async () => {
+          const preview = await api.previewImpact({ model: 'authors', id: author.id, operation: 'trash' })
+          expect(preview.status).toBe('blocked')
+          return preview.dependencies.map(row => [row.stage, row.scope, row.locale ?? '', row.path, row.weak ?? false]).sort()
+        }
+        expect(await ledger()).toEqual(expected)
         const rebuild = () => api.reindexReferences({ model: 'stories', context: { actor: { type: 'system', id: 'test' } } })
-        await expect(rebuild()).resolves.toMatchObject({ references: 2 })
+        await expect(rebuild()).resolves.toMatchObject({ references: 6 })
+        expect(await ledger()).toEqual(expected)
+        expect((await sql`SELECT stage, scope, locale, path, weak FROM public.content_reference_index
+          WHERE source_id=${story.id} AND target_id=${author.id} ORDER BY stage, scope, locale, path`)
+          .map(row => [row.stage, row.scope, row.locale, row.path, row.weak])).toEqual(expected)
         await sql`UPDATE stories SET editor=${createDocumentId('authors')} WHERE id=${story.id}`
         const failure = rebuild()
         await expect(failure).rejects.not.toHaveProperty('issues.0.locale')
@@ -301,6 +321,287 @@ describe('PostgreSQL Content lifecycle', () => {
         expect(await sql.unsafe(`SELECT id FROM public.operation_logs WHERE resource_type='document' AND resource_model=$1
           AND resource_id=$2 AND action='content.purge'`, ['categories', retire.id]))
           .toHaveLength(1)
+      } finally { await runtime.close() }
+    })
+  }, 60_000)
+
+  test('permanent deletion ignores a superseded published reference but keeps its historical identity', async () => {
+    await withDatabase(async url => {
+      await migrate({ url, folder: playgroundMigrations })
+      const models = [
+        { id: 'authors', lifecycle: { drafts: true, revisions: true }, localization: 'field' as const, fields: [
+          { name: 'name', type: 'text' as const, localized: true, required: true },
+          { name: 'slug', type: 'text' as const, localized: false },
+        ] },
+        { id: 'stories', lifecycle: { drafts: true, revisions: true }, localization: 'field' as const, fields: [
+          { name: 'title', type: 'text' as const, localized: true, required: true },
+          { name: 'author', type: 'relationship' as const, relationTo: 'authors', localized: false },
+        ] },
+      ]
+      const schema = compilePostgresSchema(compileAppSchema({ models }))
+      const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
+      try { await orm.schema.create() } finally { await orm.close() }
+      const runtime = await createAppServices({ models, database: postgres({ url, maxConnections: 8 }) })
+      try {
+        const retired = await runtime.api.create({ model: 'authors', locale: 'en', data: { name: 'Retired', slug: 'same-author' } })
+        const current = await runtime.api.create({ model: 'authors', locale: 'en', data: { name: 'Current', slug: 'current-author' } })
+        await runtime.api.publish({ model: 'authors', id: retired.id, locale: 'en', expectedVersion: requiredVersion(retired) })
+        await runtime.api.publish({ model: 'authors', id: current.id, locale: 'en', expectedVersion: requiredVersion(current) })
+        const article = await runtime.api.create({ model: 'stories', locale: 'en', data: { title: 'Article', author: retired.id } })
+        const publishedArticle = await runtime.api.publish({ model: 'stories', id: article.id, locale: 'en', expectedVersion: requiredVersion(article) })
+        const publishedHistory = await runtime.api.findRevisions({ model: 'stories', id: article.id, locale: 'en' })
+        const retiredReference = publishedHistory.results.find(revision => revision.operation === 'publish')!
+        expect((await runtime.api.findRevision({ model: 'stories', id: article.id, revisionId: retiredReference.id }))?.snapshot)
+          .toMatchObject({ author: retired.id })
+
+        const edited = await runtime.api.update({ model: 'stories', id: article.id, locale: 'en',
+          expectedVersion: requiredVersion(publishedArticle), data: { author: current.id } })
+        await runtime.api.publish({ model: 'stories', id: article.id, locale: 'en', includeShared: true, expectedVersion: requiredVersion(edited) })
+        const currentVersion = (await runtime.api.getLifecycleMetadata({ model: 'authors', ids: [current.id] }))[0]!.version
+        await expect(runtime.api.unpublish({ model: 'authors', id: current.id, locale: 'en', expectedVersion: currentVersion }))
+          .rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        const retiredVersion = (await runtime.api.getLifecycleMetadata({ model: 'authors', ids: [retired.id] }))[0]!.version
+        await runtime.api.unpublish({ model: 'authors', id: retired.id, locale: 'en', expectedVersion: retiredVersion })
+        const unpublished = (await runtime.api.getLifecycleMetadata({ model: 'authors', ids: [retired.id] }))[0]!
+        await expect(runtime.api.delete({ model: 'authors', id: retired.id, expectedVersion: unpublished.version })).resolves.toBe(true)
+
+        const trash = await runtime.api.listTrash({ model: 'authors', query: retired.id })
+        const entry = trash.results.find(item => item.id === retired.id)!
+        const impact = await runtime.api.previewImpact({ model: 'authors', id: retired.id, operation: 'purge' })
+        expect(impact.status).toBe('warnings')
+        await runtime.api.purgeTrash({ model: 'authors', id: retired.id, trashedAt: entry.trashedAt,
+          expectedVersion: requiredVersion(entry), impactToken: impact.token })
+
+        const replacement = await runtime.api.create({ model: 'authors', locale: 'en', data: { name: 'Replacement', slug: 'same-author' } })
+        expect(replacement.id).not.toBe(retired.id)
+        await expect(runtime.api.findById({ model: 'authors', id: retired.id, locale: 'en', stage: 'draft' })).resolves.toBeNull()
+        await expect(runtime.api.findById({ model: 'authors', id: retired.id, locale: 'en', stage: 'published' })).resolves.toBeNull()
+        expect((await runtime.api.findRevision({ model: 'stories', id: article.id, revisionId: retiredReference.id }))?.snapshot)
+          .toMatchObject({ author: retired.id })
+        const latest = (await runtime.api.getLifecycleMetadata({ model: 'stories', ids: [article.id] }))[0]!
+        await expect(runtime.api.restoreRevision({ model: 'stories', id: article.id, locale: 'en', revisionId: retiredReference.id,
+          expectedVersion: latest.version, includeShared: true }))
+          .rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        await expect(runtime.api.findById({ model: 'stories', id: article.id, locale: 'en', stage: 'published' }))
+          .resolves.toMatchObject({ author: current.id })
+      } finally { await runtime.close() }
+    })
+  }, 60_000)
+
+  test('an active release pin keeps a historical reference live during permanent deletion', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: playgroundMigrations })
+      let deletionGranted = true
+      const models = [
+        { id: 'authors', access: { delete: () => deletionGranted }, lifecycle: { drafts: true, revisions: true }, localization: 'field' as const, fields: [
+          { name: 'name', type: 'text' as const, localized: true, required: true },
+        ] },
+        { id: 'stories', lifecycle: { drafts: true, revisions: true }, localization: 'field' as const, fields: [
+          { name: 'title', type: 'text' as const, localized: true, required: true },
+          { name: 'author', type: 'relationship' as const, relationTo: 'authors', localized: false },
+        ] },
+      ]
+      const schema = compilePostgresSchema(compileAppSchema({ models }))
+      const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
+      try { await orm.schema.create() } finally { await orm.close() }
+      const ownerId = 'lifecycle-release-owner'
+      await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${ownerId}, 'Release owner', 'lifecycle-release-owner@example.test', false)`
+      await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES (${ownerId}, 'first-administrator')`
+      await sql`INSERT INTO public.cms_users (user_id, first_name, last_name, status) VALUES (${ownerId}, 'Release', 'Owner', 'active')`
+      const open = () => createAppServices({ models, database: postgres({ url, maxConnections: 4 }) })
+      const runtime = await open()
+      const peer = await open()
+      try {
+        const author = await runtime.api.create({ model: 'authors', locale: 'en', data: { name: 'Pinned author' } })
+        const story = await runtime.api.create({ model: 'stories', locale: 'en', data: { title: 'Pinned history', author: author.id } })
+        const history = await runtime.api.findRevisions({ model: 'stories', id: story.id, locale: 'en', includeSummaries: true })
+        const pinnedRevision = history.results.find(revision => revision.operation === 'create')!
+        const current = await runtime.api.update({ model: 'stories', id: story.id, locale: 'en',
+          expectedVersion: requiredVersion(story), data: { author: null } })
+        expect((await runtime.api.findRevision({ model: 'stories', id: story.id, revisionId: pinnedRevision.id }))?.snapshot)
+          .toMatchObject({ author: author.id })
+
+        const publication = await runtime.api.previewImpact({ model: 'authors', id: author.id, operation: 'publish', locale: 'en', includeShared: true })
+        const schedule = await runtime.publicationSchedules.create({ model: 'authors', documentId: author.id, action: 'publish',
+          locales: ['en'], startsAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(), timeZone: 'UTC', expectedVersion: requiredVersion(author),
+          includeShared: true, impactTokens: [{ locale: 'en', token: publication.token }] }, ownerId)
+        const moved = await runtime.api.delete({ model: 'authors', id: author.id, expectedVersion: requiredVersion(author) })
+        expect(moved).toBe(true)
+        const entry = (await runtime.api.listTrash({ model: 'authors', query: author.id })).results[0]!
+        const pending = await runtime.api.previewImpact({ model: 'authors', id: author.id, operation: 'purge' })
+        expect(pending).toMatchObject({ status: 'blocked', issues: [expect.objectContaining({ reason: 'ACTIVE_RELEASE_REFERENCE' })] })
+        await runtime.publicationSchedules.cancel(schedule.id, schedule.version, ownerId)
+        await sql`UPDATE stories_revisions SET snapshot=snapshot || '{"author":42}'::jsonb WHERE id=${pinnedRevision.id}`
+        const unknown = await runtime.api.previewImpact({ model: 'authors', id: author.id, operation: 'purge' })
+        expect(unknown).toMatchObject({ status: 'blocked', issues: [expect.objectContaining({ reason: 'HISTORICAL_CONTENT_UNSUPPORTED' })] })
+        await sql`UPDATE stories_revisions SET snapshot=jsonb_set(snapshot, '{author}', to_jsonb(${author.id}::text)) WHERE id=${pinnedRevision.id}`
+        await sql`INSERT INTO stories_revisions (id, document_id, operation, status, locale, version, snapshot)
+          SELECT 'budget-fixture-' || n, ${story.id}, 'update', 'historical', 'en', n + 10, '{"title":"Budget fixture","author":null}'::jsonb
+          FROM generate_series(1, 2001) n`
+        const tooMany = await runtime.api.previewImpact({ model: 'authors', id: author.id, operation: 'purge' })
+        expect(tooMany).toMatchObject({ status: 'blocked', issues: [expect.objectContaining({ reason: 'HISTORICAL_SCAN_LIMIT' })] })
+        await sql`DELETE FROM stories_revisions WHERE document_id=${story.id} AND id LIKE 'budget-fixture-%'`
+        const previouslyReviewed = await runtime.api.previewImpact({ model: 'authors', id: author.id, operation: 'purge' })
+        expect(previouslyReviewed.status).toBe('warnings')
+        const pin = { name: 'Pinned history review', entries: [{
+          model: 'stories', documentId: story.id, operation: 'publish' as const, locales: ['en'],
+          revisionIds: [pinnedRevision.id], expectedVersion: requiredVersion(current), includeShared: true,
+        }] }
+        const active = await runtime.contentReleases.create(pin, ownerId)
+        await sql`UPDATE public.cms_users SET status='inactive' WHERE user_id=${ownerId}`
+
+        await expect(runtime.api.purgeTrash({ model: 'authors', id: author.id, trashedAt: entry.trashedAt,
+          expectedVersion: requiredVersion(entry), impactToken: previouslyReviewed.token })).rejects.toMatchObject({ code: 'IMPACT_CHANGED' })
+        const impact = await runtime.api.previewImpact({ model: 'authors', id: author.id, operation: 'purge' })
+        expect(impact.status).toBe('blocked')
+        expect(impact.issues).toContainEqual(expect.objectContaining({ reason: 'ACTIVE_RELEASE_REFERENCE' }))
+        await expect(runtime.api.purgeTrash({ model: 'authors', id: author.id, trashedAt: entry.trashedAt,
+          expectedVersion: requiredVersion(entry), impactToken: impact.token })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        expect(await sql`SELECT id FROM authors WHERE id=${author.id}`).toHaveLength(1)
+        const withoutSource = await createAppServices({ models: [models[0]!], database: postgres({ url, maxConnections: 2 }) })
+        try {
+          const unverified = await withoutSource.api.previewImpact({ model: 'authors', id: author.id, operation: 'purge' })
+          expect(unverified).toMatchObject({ status: 'blocked', dependencies: [],
+            issues: [expect.objectContaining({ reason: 'HISTORICAL_REFERENCES_UNSUPPORTED' })] })
+          expect(JSON.stringify(unverified)).not.toContain(story.id)
+        } finally { await withoutSource.close() }
+        await sql`UPDATE public.cms_users SET status='active' WHERE user_id=${ownerId}`
+        const direct = await runtime.contentReleases.create({ name: 'Direct active target', entries: [{
+          model: 'authors', documentId: author.id, operation: 'publish', locales: ['en'],
+          expectedVersion: requiredVersion(entry), includeShared: true,
+        }] }, ownerId)
+        await sql`UPDATE public.cms_content_release SET status='completed' WHERE id=${active.id}::uuid`
+        const stillBlocked = await runtime.api.previewImpact({ model: 'authors', id: author.id, operation: 'purge' })
+        expect(stillBlocked.issues).toContainEqual(expect.objectContaining({ reason: 'ACTIVE_RELEASE_REFERENCE' }))
+        await sql`UPDATE public.cms_content_release SET status='completed' WHERE id=${direct.id}::uuid`
+        const terminal = await runtime.api.previewImpact({ model: 'authors', id: author.id, operation: 'purge' })
+        expect(terminal.status).toBe('warnings')
+        const confirmation = { model: 'authors', id: author.id, trashedAt: entry.trashedAt,
+          expectedVersion: requiredVersion(entry), impactToken: terminal.token }
+        deletionGranted = false
+        await expect(runtime.api.purgeTrash(confirmation)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+        expect(await sql`SELECT id FROM authors WHERE id=${author.id}`).toHaveLength(1)
+        deletionGranted = true
+        const rollback = new Error('roll back the first purge')
+        await expect(runtime.api.transaction(async transaction => {
+          expect(await transaction.purgeTrash(confirmation)).toMatchObject({ deleted: true })
+          await expect(peer.api.update({ model: 'stories', id: story.id, locale: 'en',
+            expectedVersion: requiredVersion(current), data: { author: author.id } })).rejects.toMatchObject({ code: 'REFERENCE_BUSY' })
+          await expect(peer.contentReleases.create(pin, ownerId)).rejects.toMatchObject({ code: 'REFERENCE_BUSY' })
+          throw rollback
+        })).rejects.toBe(rollback)
+        expect(await sql`SELECT id FROM authors WHERE id=${author.id}`).toHaveLength(1)
+        expect(await sql`SELECT id FROM public.operation_logs WHERE action='content.purge' AND resource_id=${author.id}`).toHaveLength(0)
+        expect(await sql`SELECT id FROM public.cms_content_release WHERE name=${pin.name}`).toHaveLength(1)
+        await expect(runtime.api.purgeTrash(confirmation)).resolves.toMatchObject({ deleted: true })
+        await expect(runtime.api.purgeTrash(confirmation)).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+        await expect(peer.contentReleases.create(pin, ownerId)).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        await expect(peer.api.findById({ model: 'stories', id: story.id, locale: 'en' })).resolves.toMatchObject({ author: null })
+        expect(await sql`SELECT source_id FROM public.content_reference_index WHERE target_id=${author.id}`).toHaveLength(0)
+        expect(await sql`SELECT id FROM public.operation_logs WHERE action='content.purge' AND resource_id=${author.id}`).toHaveLength(1)
+        expect((await runtime.api.findRevision({ model: 'stories', id: story.id, revisionId: pinnedRevision.id }))?.snapshot)
+          .toMatchObject({ author: author.id })
+      } finally { await peer.close(); await runtime.close() }
+    })
+  }, 60_000)
+
+  test('blocks moving a target with a hidden active reference without disclosing its source', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const runtime = await createAppServices({ models: [
+        { id: 'categories', localization: 'field', lifecycle: { drafts: true, revisions: true }, fields: [
+          { name: 'name', type: 'text', localized: true },
+        ] },
+        { id: 'articles', localization: 'field', lifecycle: { drafts: true, revisions: true },
+          access: { read: { title: { eq: 'Visible article' } } }, fields: [
+          { name: 'title', type: 'text', localized: true, required: true },
+          { name: 'category', type: 'relationship', relationTo: 'categories', localized: false },
+        ] },
+      ], database: postgres({ url, maxConnections: 4 }) })
+      try {
+        const category = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Private target' } })
+        const hiddenArticle = await runtime.api.create({ model: 'articles', locale: 'en', data: { title: 'Hidden article', category: category.id } })
+        const context = { actor: { type: 'user' as const, id: 'editor' }, authorization: {
+          roles: ['editor'], superAdmin: false, models: '*' as const, permissions: [
+            'model.article:read', 'field.article.category:read', 'field.article.title:read',
+          ],
+        } }
+
+        const impact = await runtime.api.previewImpact({ model: 'categories', id: category.id, operation: 'trash', context })
+        expect(impact).toMatchObject({ status: 'blocked', dependencies: [] })
+        expect(JSON.stringify(impact)).not.toContain(hiddenArticle.id)
+        expect(JSON.stringify(impact)).not.toContain('Hidden article')
+        const deletion = runtime.api.delete({ model: 'categories', id: category.id, expectedVersion: requiredVersion(category), context })
+        const error = await deletion.then(() => undefined, reason => reason)
+        expect(error).toMatchObject({ code: 'RELATIONSHIP_CONFLICT', errorReason: 'referenceIntegrityBlocked' })
+        expect(JSON.stringify([error, error.message])).not.toContain(hiddenArticle.id)
+        await expect(runtime.api.findById({ model: 'categories', id: category.id, locale: 'en' })).resolves.toMatchObject({ name: 'Private target' })
+        const [storedReference] = await sql`SELECT source_id FROM public.content_reference_index
+          WHERE source_model='articles' AND source_id=${hiddenArticle.id} AND target_model='categories' AND target_id=${category.id}`
+        expect(storedReference?.source_id).toBe(hiddenArticle.id)
+        await expect(runtime.api.listTrash({ model: 'categories', query: category.id })).resolves.toMatchObject({ results: [] })
+      } finally { await runtime.close() }
+    })
+  }, 60_000)
+
+  test('a current reference from Trash still vetoes deleting its target', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const models = [
+        { id: 'authors', lifecycle: { drafts: true, revisions: true }, localization: 'field' as const, fields: [
+          { name: 'name', type: 'text' as const, localized: true, required: true },
+        ] },
+        { id: 'stories', lifecycle: { drafts: true, revisions: true }, localization: 'field' as const, fields: [
+          { name: 'title', type: 'text' as const, localized: true, required: true },
+          { name: 'author', type: 'relationship' as const, relationTo: 'authors', localized: false },
+        ] },
+      ]
+      const schema = compilePostgresSchema(compileAppSchema({ models }))
+      const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
+      try { await orm.schema.create() } finally { await orm.close() }
+      const runtime = await createAppServices({ models, database: postgres({ url, maxConnections: 4 }) })
+      try {
+        const author = await runtime.api.create({ model: 'authors', locale: 'en', data: { name: 'Current author' } })
+        await runtime.api.publish({ model: 'authors', id: author.id, locale: 'en', expectedVersion: requiredVersion(author) })
+        const story = await runtime.api.create({ model: 'stories', locale: 'en', data: { title: 'Current draft', author: author.id } })
+        expect(await runtime.api.delete({ model: 'stories', id: story.id, expectedVersion: requiredVersion(story) })).toBe(true)
+        const trashed = (await runtime.api.listTrash({ model: 'stories', query: story.id })).results[0]!
+        expect(trashed.id).toBe(story.id)
+        expect(await sql`SELECT source_id FROM public.content_reference_index
+          WHERE source_model='stories' AND source_id=${story.id} AND target_model='authors' AND target_id=${author.id}`)
+          .toEqual([{ source_id: story.id }])
+
+        const authorState = (await runtime.api.getLifecycleMetadata({ model: 'authors', ids: [author.id] }))[0]!
+        await runtime.api.unpublish({ model: 'authors', id: author.id, locale: 'en', expectedVersion: authorState.version })
+        const withoutSource = await createAppServices({ models: [models[0]!], database: postgres({ url, maxConnections: 2 }) })
+        try {
+          const unavailable = await withoutSource.api.previewImpact({ model: 'authors', id: author.id, operation: 'trash' })
+          expect(unavailable).toMatchObject({ status: 'unavailable', dependencies: [],
+            issues: [expect.objectContaining({ reason: 'INCOMING_UNKNOWN' })] })
+          expect(JSON.stringify(unavailable)).not.toContain(story.id)
+        } finally { await withoutSource.close() }
+        const unpublished = (await runtime.api.getLifecycleMetadata({ model: 'authors', ids: [author.id] }))[0]!
+        const authorizedImpact = await runtime.api.previewImpact({ model: 'authors', id: author.id, operation: 'trash', context: {
+          authorization: { superAdmin: true, roles: [], permissions: [], models: '*' },
+        } })
+        expect(authorizedImpact).toMatchObject({ status: 'blocked', dependencies: [
+          expect.objectContaining({ sourceId: story.id, sourceTitle: 'Current draft', sourceTrashed: true }),
+        ] })
+        const restrictedImpact = await runtime.api.previewImpact({ model: 'authors', id: author.id, operation: 'trash', context: {
+          authorization: { superAdmin: false, roles: ['editor'], permissions: ['model.authors:read'], models: ['authors'] },
+        } })
+        expect(restrictedImpact.status).toBe('blocked')
+        expect(restrictedImpact.dependencies).toEqual([])
+        expect(JSON.stringify(restrictedImpact)).not.toContain(story.id)
+        expect(JSON.stringify(restrictedImpact)).not.toContain('Current draft')
+        await expect(runtime.api.delete({ model: 'authors', id: author.id, expectedVersion: unpublished.version }))
+          .rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        await expect(runtime.api.findById({ model: 'authors', id: author.id, locale: 'en' })).resolves.toMatchObject({ name: 'Current author' })
+
+        await expect(runtime.api.restoreTrash({ model: 'stories', id: story.id, trashedAt: trashed.trashedAt,
+          expectedVersion: requiredVersion(trashed) })).resolves.toBe(true)
+        await expect(runtime.api.findById({ model: 'stories', id: story.id, locale: 'en' }))
+          .resolves.toMatchObject({ author: author.id })
       } finally { await runtime.close() }
     })
   }, 60_000)

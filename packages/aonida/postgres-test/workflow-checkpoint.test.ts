@@ -1,6 +1,7 @@
 import { test, expect } from 'vite-plus/test'
 import { z } from 'zod'
 import { createAppHost, Event, Operation } from '../src/application/instance.js'
+import { withinApp } from '../src/application/runtime.js'
 import { Workflow } from '../../modules/workflows/contracts.js'
 import { local, manifest, transaction } from '../../modules/workflows/execution.js'
 import type { Run } from '../../modules/workflows/journal.js'
@@ -24,7 +25,9 @@ test('nested authorized effects and undo data roll back on failed checkpoint and
       modules: [{ name: 'order', operations: [reserve,child], workflows: [flow], events: [event],
         subscriptions: [app => app.events.on(event,async () => {},{ id: 'order.record' })] }] },{ production: false })
     try {
-      const services = { ...host.services, getApp: () => host.app }
+      const services = { ...host.services, getApp: () => host.app,
+        runOwned: <T>(owner: string, work: () => T) => withinApp(host.app, work, host.services.moduleLifecycle.view(owner)),
+      }
       const job = crypto.randomUUID(), id = crypto.randomUUID()
       const command = { key: 'reserve', position: 0, mode: 'local' as const, spec: 'test' }
       const run: Run = { id, name: flow.name, version: 1, manifest: manifest(services), input: 'ok',

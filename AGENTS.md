@@ -8,27 +8,29 @@ Follow [continuous improvement](docs/maintenance.md#continuous-improvement). Fix
 
 ### Continuous Integration & Merge Management
 
-Use one [integration coordinator](docs/maintenance.md#private-integration) and enforce [global capacity limits](docs/maintenance.md#parallel-development). At session start and end, immediately after each merge, subagent completion or CI result, before new batches and at least every two minutes, reconcile PRs, reviews, worktrees, GitHub Actions and Project #3.
+Maximize fully accepted issues verified on main. Own every started issue through Done.
+Never open a PR, including a draft, before [complete issue checks](docs/maintenance.md#complete-issue-checks). Normally one PR per issue.
 
-Unblock dependencies. Handle Required to update one candidate at a time. Refresh, resolve conflicts and reviews, retest and fix failures. Merge promptly after independent review and gates. Use native auto-merge when only enforced checks remain. Assess Merge Queue support.
+[Finish started work first](docs/maintenance.md#parallel-development). Continue during GitHub Actions. Handle Required to update one candidate at a time. See [integration](docs/maintenance.md#private-integration) for native auto-merge and Merge Queue.
 
-Own every started issue through Done.
-- **Backlog** until specified and any new product scope approved.
-- **Ready** when unblocked. Break ties by Epic priority, Dashboard UI/UX last.
-- **In Progress** for implementation. Check assignments and assign first. Return idle work to Ready with notes.
-- **In Review** during PRs, CI and integration.
-- **Blocked** for real obstacles. Link and recheck.
-- **Done** after full acceptance, tests, review, merge, verification on main and issue closure. Resume incomplete work and reassess dependents.
+- **Backlog** outside the approved queue.
+- **Ready** actionable, awaiting implementation.
+- **In Progress** active implementation including internal work. Assign first.
+- **In Review** fully implemented, awaiting review, CI, integration or final verification.
+- **Blocked** concrete dependency or external obstacle prevents progress.
+- **Done** after full acceptance, required checks, review, merge, verification on main and issue closure.
 
-Use one isolated worktree per issue with branch names `<type>/<number>-<description>`. Use Conventional Commits.
+Partial work never qualifies for In Review or Done. Never return unfinished work to Ready because a PR merged. Resume it and recheck dependents.
+
+[Recover and commit relevant unfinished work autonomously](docs/maintenance.md#autonomous-recovery). Reuse one isolated worktree per issue with branch names `<type>/<number>-<description>`. Use Conventional Commits.
 
 ## Engineering
 
-Use Bun workspaces. Keep Core domain-neutral and registrations explicit. Preserve API, migration, authorization, integrity and transaction contracts. Freeze features and `apps/medusa-reference`.
+Use Bun workspaces. Keep Core domain-neutral and registrations explicit. Preserve API, migration, authorization, integrity and transaction contracts. Keep `apps/medusa-reference` frozen.
 
 Write in English, reply to the maintainer briefly in Polish. Deny by default. Resolve identity server-side. Never log secrets. Preserve unrelated edits. Reconcile uncertain writes before retry. No deployment, publishing, production Remote MCP, force pushes or gate bypasses.
 
-Default: offline `bun run check:fast`; optional `--plan --json` or paths. No services, browsers, builds or architecture. `check:affected` is broad local reproduction; `check:full` is full verification. CI owns heavy checks. Docker/browser absence cannot block work. For service debugging check `docker info` and [Testcontainers](docs/quality-gates.md#ownership-and-isolation). Run `bun run check:agents`. Release needs approval.
+Default: offline `bun run check:fast` (optional `--plan --json` or paths). No services, browsers or architecture. `check:affected` is broad; `check:full`: non-UI. CI owns required heavy checks; Dashboard UI browser tests are not routine or required. Docker absence won't block work. For services, check `docker info` and [Testcontainers](docs/quality-gates.md#ownership-and-isolation). Run `bun run check:agents`. Release needs approval.
 
 [Verify](.agents/skills/aonida-verify/SKILL.md), [framework](docs/maintainer-framework.md), [interfaces](docs/maintainer-interfaces.md), [Dashboard](docs/maintainer-dashboard.md), [maintenance](docs/maintenance.md), [quality gates](docs/quality-gates.md), [security](SECURITY.md).
 

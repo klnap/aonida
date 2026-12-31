@@ -1,3 +1,5 @@
+import { inspectAccess, readPolicy, replaceIntegration } from './credential-policy.mjs'
+import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -256,10 +258,12 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
   const credentials = { email: 'recovery-owner@example.test', password: crypto.randomUUID() }
   const secret = crypto.randomUUID()
   const deliveryLedgerPath = join(scratch, 'external-effects.json')
+  const accessDecisionPath = join(scratch, 'current-access.json')
   const dispatchCalls = []
   const acceptedDeliveries = []
   const externalEffectLedger = []
   const jobSink = []
+  const emailMessages = []
   let dispatchPhase = 'source'
   const safeJob = Job({
     name: 'recovery.safe',
@@ -277,7 +281,11 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
     models,
     modules: [{ name: 'recovery', jobs: [safeJob] }],
     database: { url, migrations: playgroundMigrations },
-    providers: { storage: { default: localStorage({ directory: sourceStorage }) } },
+    providers: {
+      storage: { default: localStorage({ directory: sourceStorage }) },
+      email: { name: 'recovery-capture', delivers: true, defaultFrom: 'recovery@example.test',
+        async send(message) { emailMessages.push(message); return { accepted: true } } },
+    },
     media: { serverProcessor: {
       identity: 'paired-recovery-png-processor-v1',
       async process(source) { return source },
@@ -303,7 +311,7 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
         return { status: results.every(result => result.status === 'accepted') ? 'accepted' : 'partial', results }
       } },
     } },
-    authentication: { baseURL, secret },
+    authentication: { baseURL, secret, emailOtp: true },
   })
   let sourceCreated = false
   let sourceHost
@@ -327,9 +335,13 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
     }
     sourceHost = await createAppHost(hostConfig(sourceUrl), { root: aonidaRepositoryRoot, production: false })
     await sourceHost.authentication.provisionSuperAdmin({ name: 'Recovery Owner', ...credentials })
-    const signIn = host => host.authentication.handle(new Request(baseURL + '/api/auth/sign-in/email', {
+    const signIn = (host, identity = credentials) => host.authentication.handle(new Request(baseURL + '/api/auth/sign-in/email', {
       method: 'POST', headers: { origin: baseURL, 'content-type': 'application/json' },
-      body: JSON.stringify(credentials),
+      body: JSON.stringify(identity),
+    }), '127.0.0.1')
+    const requestEmailCode = host => host.authentication.handle(new Request(baseURL + '/api/auth/email-otp/send-verification-otp', {
+      method: 'POST', headers: { origin: baseURL, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: editorCredentials.email, type: 'sign-in' }),
     }), '127.0.0.1')
     const signedIn = await signIn(sourceHost)
     const cookie = signedIn.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
@@ -338,6 +350,41 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
     const access = { actor: authenticated.actor }
     const revocations = join(scratch, 'revocations.json')
     const userId = authenticated.actor.id.replace(/^user:/, '')
+
+    const accessManagement = sourceHost.services.accessManagement
+    const withdrawnRole = await accessManagement.createRole({
+      name: 'Recovery direct writer', actorId: userId,
+      permissions: ['documents:write', 'model.story:update', 'field.story.title:write'],
+    })
+    const retainedRole = await accessManagement.createRole({
+      name: 'Recovery team reader', actorId: userId,
+      permissions: ['documents:read', 'model.story:read', 'field.story.title:read'],
+    })
+    const retainedTeam = await accessManagement.createTeam({ name: 'Recovery editors' })
+    await accessManagement.changeTeamRoles({ teamId: retainedTeam.id, addRoleIds: [retainedRole.id], removeRoleIds: [], actorId: userId })
+    const editorCredentials = { email: 'recovery-editor@example.test', password: crypto.randomUUID() + 'A9!' }
+    const invitation = await accessManagement.createInvitation({
+      email: editorCredentials.email, roleIds: [withdrawnRole.id], teamIds: [retainedTeam.id],
+      expiresInDays: 1, actorId: userId,
+    })
+    const editorId = await sourceHost.authentication.establishInvitedAccount({
+      ...editorCredentials, firstName: 'Recovery', lastName: 'Editor',
+    })
+    await accessManagement.acceptInvitation({
+      token: invitation.token, userId: editorId, firstName: 'Recovery', lastName: 'Editor',
+    })
+    const editorSignedIn = await signIn(sourceHost, editorCredentials)
+    const editorCookie = editorSignedIn.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+    const editorResult = await sourceHost.authentication.roleActor(new Request(baseURL + '/api/admin/bootstrap', {
+      headers: { cookie: editorCookie, origin: baseURL },
+    }))
+    expect(editorResult.status).toBe('ok')
+    if (editorResult.status !== 'ok') throw new Error('Invited recovery editor did not authenticate.')
+    const expectedTeamPermissions = ['documents:read', 'field.story.title:read', 'model.story:read']
+    const initialEditorAccess = await accessManagement.resolveUser(editorId)
+    expect(initialEditorAccess?.permissions).toEqual(expect.arrayContaining([
+      ...expectedTeamPermissions, 'documents:write', 'model.story:update', 'field.story.title:write',
+    ]))
     const uploaded = await sourceHost.app.media.upload({ file: new File([original], 'recovery.png', { type: 'image/png' }) }, access)
     const asset = { model: 'asset', id: uploaded.document.id }
     const expectedSourceVersion = (await sourceHost.app.media.inspect(asset, access)).sourceVersion
@@ -380,6 +427,45 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
       expect(versionKey).toMatch(/^[a-f0-9]{64}$/)
       const expectedSchema = await schemaSignature(source, 'public')
       const expectedMigrations = (await source.query('SELECT name FROM public.mikro_orm_migrations ORDER BY id')).rows.map(row => row.name)
+    const challengeResponse = await requestEmailCode(sourceHost)
+    expect(challengeResponse.status).toBe(200)
+    const challengeCookie = challengeResponse.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+    const challengeCode = />([0-9]{8})</.exec(emailMessages.at(-1)?.html ?? '')?.[1]
+    expect(challengeCode).toBeTruthy()
+    const [outstandingChallenge] = (await source.query(`SELECT id, "expiresAt" FROM public.verification
+      WHERE identifier = $1`, ['mailbox:' + editorId])).rows
+    expect(outstandingChallenge?.id).toBeTruthy()
+    // Keep a future expiry so recovery proves deliberate retirement, not natural timeout.
+    await source.query(`UPDATE public.verification SET "expiresAt" = clock_timestamp() + interval '1 hour' WHERE id = $1`, [outstandingChallenge.id])
+    const challengeDecisionPath = join(scratch, 'outstanding-challenge.json')
+    const challengeDecision = {
+      installation: sourceName,
+      snapshot: { id: story.id, version: draftPl.version },
+      userId: editorId,
+      challengeId: outstandingChallenge.id,
+      expiresAfterRecoveryPoint: true,
+    }
+      const grant = {
+        name: 'Recovery integration', kind: 'secret', expiresInDays: 1,
+        permissions: ['content:read', 'content:draft', 'documents:read'],
+        locales: ['pl'], models: ['story'],
+        fieldGrants: [{ model: 'story', fields: [{ path: 'title', read: true, write: false }] }],
+      }
+      const originalKey = await sourceHost.authentication.createCredential(userId, grant)
+      const decision = {
+        installation: sourceName,
+        snapshot: { id: story.id, version: draftPl.version },
+        sessions: [userId, editorId],
+        integration: { retiredId: originalKey.id, grant },
+      }
+      const titles = 'models/story/documents?locale=pl&fields=title'
+      const verifyTitles = async (host, key) => {
+        const response = await inspectAccess(host, baseURL, key, titles)
+        expect(response.status).toBe(200)
+        expect(response.results).toMatchObject([{ title: 'Polish draft' }])
+        expect(response.results[0]).not.toHaveProperty('gallery')
+      }
+      await verifyTitles(sourceHost, originalKey)
       const result = await withPairedRestore({
         adminUrl,
         sourceUrl,
@@ -397,7 +483,20 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
             const newerFile = await sourceHost.app.media.get(asset, access)
             expect(Buffer.from(await new Response(newerFile.body).arrayBuffer())).toEqual(changed)
             await sourceHost.authentication.revokeUserSessions(userId)
-            await writeFile(revocations, JSON.stringify([userId]), { flag: 'wx', mode: 0o600 })
+            expect(await sourceHost.authentication.revokeCredential(originalKey.id)).toBe(true)
+            // This approved role withdrawal is held outside the database snapshot and replayed on restore.
+            await accessManagement.assignRoles({ userId: editorId, roleIds: [], actorId: userId })
+            await writeFile(accessDecisionPath, JSON.stringify({
+              installation: sourceName,
+              snapshot: { id: story.id, version: draftPl.version },
+              userId: editorId,
+              withdrawnRoleId: withdrawnRole.id,
+              retainedTeamId: retainedTeam.id,
+              retainedRoleId: retainedRole.id,
+              expectedPermissions: expectedTeamPermissions,
+            }), { flag: 'wx', mode: 0o600 })
+            await writeFile(challengeDecisionPath, JSON.stringify(challengeDecision), { flag: 'wx', mode: 0o600 })
+            await writeFile(revocations, JSON.stringify(decision), { flag: 'wx', mode: 0o600 })
             dispatchPhase = 'source'
             const delivered = await sourceHost.app.processOutbox({ limit: 10 })
             expect(delivered).toMatchObject({ accepted: 1, retrying: 1 })
@@ -425,15 +524,88 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
             const actualSchema = await schemaSignature(targetPool, 'public')
             assertRecoveryPoint({ expectedSchema, actualSchema, expectedMigrations,
               actualMigrations, expectedStorage: restored.manifest, actualStorage: await storageManifest(restored.storageDirectory) })
-            const targetConfig = { ...hostConfig(restored.databaseUrl), providers: { storage: { default: localStorage({ directory: restored.storageDirectory }) } } }
+            const baseConfig = hostConfig(restored.databaseUrl)
+            const targetConfig = { ...baseConfig, providers: {
+              ...baseConfig.providers, storage: { default: localStorage({ directory: restored.storageDirectory }) },
+            } }
             restoredHost = await createAppHost(targetConfig, { root: aonidaRepositoryRoot, production: false })
             // No listener is exposed until the external revocation ledger has been replayed.
             expect(await restoredHost.authentication.listUserSessions(userId)).toHaveLength(1)
-            for (const revoked of JSON.parse(await readFile(revocations, 'utf8')))
+            const policy = readPolicy(await readFile(revocations, 'utf8'), decision)
+            const snapshot = await restoredHost.services.api.findById({
+              model: 'story', id: policy.snapshot.id, locale: 'pl',
+            })
+            expect(snapshot.version).toBe(policy.snapshot.version)
+            for (const revoked of policy.sessions)
               await restoredHost.authentication.revokeUserSessions(revoked)
             expect(await restoredHost.authentication.listUserSessions(userId)).toHaveLength(0)
+            expect(await restoredHost.authentication.listUserSessions(editorId)).toHaveLength(0)
+            const accessDecision = JSON.parse(await readFile(accessDecisionPath, 'utf8'))
+            expect(accessDecision).toEqual({
+              installation: sourceName,
+              snapshot: { id: story.id, version: draftPl.version },
+              userId: editorId,
+              withdrawnRoleId: withdrawnRole.id,
+              retainedTeamId: retainedTeam.id,
+              retainedRoleId: retainedRole.id,
+              expectedPermissions: expectedTeamPermissions,
+            })
+            const restoredAccessManagement = restoredHost.services.accessManagement
+            const challengeDecisionObserved = JSON.parse(await readFile(challengeDecisionPath, 'utf8'))
+            expect(challengeDecisionObserved).toEqual(challengeDecision)
+            const restoredChallenge = (await targetPool.query(`SELECT id, "expiresAt" > clock_timestamp() AS live
+              FROM public.verification WHERE id = $1 AND identifier = $2`, [challengeDecisionObserved.challengeId, 'mailbox:' + challengeDecisionObserved.userId])).rows
+            expect(restoredChallenge).toEqual([{ id: outstandingChallenge.id, live: true }])
+            // Operator retirement uses the externally recorded row identity and confirms it was still live.
+            const retiredChallenge = await targetPool.query(`DELETE FROM public.verification
+              WHERE id = $1 AND identifier = $2 AND "expiresAt" > clock_timestamp() RETURNING id`,
+            [challengeDecisionObserved.challengeId, 'mailbox:' + challengeDecisionObserved.userId])
+            expect(retiredChallenge.rows).toEqual([{ id: outstandingChallenge.id }])
+            const staleCode = await restoredHost.authentication.handle(new Request(baseURL + '/api/auth/sign-in/email-otp', {
+              method: 'POST', headers: { origin: baseURL, cookie: challengeCookie, 'content-type': 'application/json' },
+              body: JSON.stringify({ email: editorCredentials.email, otp: challengeCode }),
+            }), '127.0.0.1')
+            expect(staleCode.status).toBe(400)
+            const deliveryCountBeforeFreshChallenge = emailMessages.length
+            const freshChallenge = await requestEmailCode(restoredHost)
+            expect(freshChallenge.status).toBe(200)
+            expect(emailMessages.length).toBe(deliveryCountBeforeFreshChallenge + 1)
+            expect(/>([0-9]{8})</.test(emailMessages.at(-1)?.html ?? '')).toBe(true)
+            const freshChallengeRows = (await targetPool.query(`SELECT id, "expiresAt" > clock_timestamp() AS live FROM public.verification
+              WHERE identifier = $1`, ['mailbox:' + editorId])).rows
+            expect(freshChallengeRows).toHaveLength(1)
+            expect(freshChallengeRows[0]).toMatchObject({ live: true })
+            expect(freshChallengeRows[0].id).not.toBe(retiredChallenge.rows[0].id)
+            expect((await restoredAccessManagement.resolveUser(editorId))?.permissions).toContain('field.story.title:write')
+            for (let attempt = 0; attempt < 2; attempt++)
+              await restoredAccessManagement.assignRoles({ userId: accessDecision.userId, roleIds: [], actorId: userId })
+            expect((await restoredAccessManagement.resolveUser(editorId))?.permissions).toEqual(expectedTeamPermissions)
             expect((await restoredHost.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie } }))).status)
               .not.toBe('ok')
+            expect((await restoredHost.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie: editorCookie } }))).status)
+              .not.toBe('ok')
+            const replacement = await replaceIntegration(restoredHost.authentication, userId, policy.integration)
+            await restoredHost.close()
+            restoredHost = await createAppHost(targetConfig, { root: aonidaRepositoryRoot, production: false })
+            await replaceIntegration(restoredHost.authentication, userId, policy.integration, replacement)
+            const freshEditorSession = await signIn(restoredHost, editorCredentials)
+            const freshEditorCookie = freshEditorSession.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+            const freshEditor = await restoredHost.authentication.roleActor(new Request(baseURL + '/api/admin/bootstrap', {
+              headers: { cookie: freshEditorCookie, origin: baseURL },
+            }))
+            expect(freshEditor.status).toBe('ok')
+            if (freshEditor.status !== 'ok') throw new Error('Recovery editor could not sign in after reconciliation.')
+            expect(freshEditor.actor.permissions).toEqual(expectedTeamPermissions)
+            expect((await restoredHost.app.api.findById({ model: 'story', id: story.id, locale: 'pl' }, { actor: freshEditor.actor }))?.title)
+              .toBe('Polish draft')
+            await expect(restoredHost.app.api.update({ model: 'story', id: story.id, locale: 'pl',
+              expectedVersion: draftPl.version, data: { title: 'Denied after role withdrawal' } }, { actor: freshEditor.actor }))
+              .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+            expect((await restoredHost.services.api.findById({ model: 'story', id: story.id, locale: 'pl' }))?.title)
+              .toBe('Polish draft')
+            expect(await inspectAccess(restoredHost, baseURL, originalKey, titles)).toEqual({ status: 401 })
+            await verifyTitles(restoredHost, replacement)
+            expect(await inspectAccess(restoredHost, baseURL, replacement, 'project')).toEqual({ status: 403 })
             const freshResponse = await signIn(restoredHost)
             const freshCookie = freshResponse.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
             const freshAuth = await restoredHost.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie: freshCookie } }))
@@ -538,7 +710,11 @@ test.skipIf(!adminUrl)('restored Aonida content, media and authenticated draft e
             expect(dispatchCalls.filter(call => call.target === 'accepted-target')).toHaveLength(1)
             expect(jobSink).toEqual(['safe-pending-job'])
             expect(await storageManifest(restored.storageDirectory)).toEqual(restored.manifest)
-            return { snapshotElapsedMs: restored.snapshotElapsedMs, restoreElapsedMs: restored.restoreElapsedMs }
+            return {
+              snapshotElapsedMs: restored.snapshotElapsedMs, restoreElapsedMs: restored.restoreElapsedMs,
+              revision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: aonidaRepositoryRoot, encoding: 'utf8' }).trim(),
+              integration: { retired: 401, titleRead: 200, projectRead: 403, activeReplacements: 1 },
+            }
           } finally {
             await restoredHost?.close()
             await targetPool.end()
@@ -698,3 +874,13 @@ test.skipIf(!adminUrl)('restore rotates the persisted Content cache epoch and re
     }
   }
 }, 60_000)
+
+test('the recovery policy rejects missing categories, mismatched snapshots and unexpected material', () => {
+  const policy = { installation: 'source', snapshot: { version: 3 }, sessions: ['owner'], integration: { retiredId: 'old' } }
+  for (const key of Object.keys(policy)) {
+    const incomplete = { ...policy, [key]: undefined }
+    expect(() => readPolicy(JSON.stringify(incomplete), policy)).toThrow(key)
+  }
+  expect(() => readPolicy(JSON.stringify({ ...policy, snapshot: { version: 4 } }), policy)).toThrow('snapshot')
+  expect(() => readPolicy(JSON.stringify({ ...policy, extra: true }), policy)).toThrow('Unexpected')
+})

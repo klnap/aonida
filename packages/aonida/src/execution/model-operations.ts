@@ -78,7 +78,7 @@ const supportedAggregates = new Set(['count', 'countDistinct', 'sum', 'avg', 'mi
 const aggregateInputKeys = new Set(['model', 'context', 'locale', 'stage', 'where', 'search', 'tags', 'publication',
   'translation', 'perspective', 'aggregate', 'field', 'dimension'])
 
-function compileMeasure(model: CompiledModel, input: AggregateInput) {
+function compileMeasure(model: CompiledModel, input: AggregateInput): NonNullable<Parameters<DatabaseOperations['findDocuments']>[0]['measure']> {
   const { aggregate, field, dimension } = input
   if (!supportedAggregates.has(aggregate) || Object.keys(input).some(key => !aggregateInputKeys.has(key)) ||
       (input.stage !== undefined && input.stage !== 'published' && input.stage !== 'draft') ||
@@ -97,8 +97,19 @@ function compileMeasure(model: CompiledModel, input: AggregateInput) {
       exact: candidate.dataType === 'decimal' || candidate.dataType === 'bigInteger' }
   }
 
+  function dimensionColumn(name: string) {
+    const candidate = model.fields.find(item => item.name === name)
+    if (candidate?.type === 'relationship') {
+      if (candidate.sensitive || candidate.encrypted || !candidate.relationTo || candidate.targets?.length)
+        throw new OperationError('QUERY_VALIDATION_ERROR', 'The requested reference dimension is unavailable.')
+      return { name: candidate.name, localized: candidate.localized, exact: false,
+        reference: { target: candidate.relationTo, many: !!candidate.hasMany } }
+    }
+    return column(name, false)
+  }
+
   return { aggregate, ...(aggregate !== 'count' && { field: column(field, aggregate !== 'countDistinct') }),
-    ...(dimension !== undefined && { dimension: column(dimension, false) }) }
+    ...(dimension !== undefined && { dimension: dimensionColumn(dimension) }) }
 }
 
 type PublishBatch = { readonly targets: ReadonlySet<string>; readonly publishedAt: string }
@@ -413,7 +424,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (input.operation === 'restore' && input.id) {
       const snapshot = await connection.integrity?.readTrashed({ model: model.id, id: input.id })
       if (!snapshot?.working) throw new OperationError('RECORD_ACCESS_DENIED', 'Record restore is not permitted for this record.')
-      requireTrashRestoreAccess(model, input.context, snapshot)
+      requireTrashedRecordAccess(model, input.context, snapshot, 'restore')
       return
     }
     const locale = await resolveLocale(model, input.locale, connection)
@@ -747,6 +758,8 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (integrity?.permanentDeletion && input.id !== undefined) {
       const identity = { model: model.id, id }
       await integrity.lock(identity, true)
+      if (await connection.contentReleases?.campaign?.reservesIdentity(model.id, id))
+        throw new OperationError('RELATIONSHIP_CONFLICT', 'The document identity is unavailable.')
       if (await integrity.permanentDeletion.wasDeleted(identity)) {
         throw new OperationError('RELATIONSHIP_CONFLICT', 'A permanently deleted document identity cannot be reused.', { errorReason: 'mediaIdentityReserved' })
       }
@@ -1860,12 +1873,27 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       if (measure?.dimension) return []
       return !measure || measure.aggregate === 'count' || measure.aggregate === 'countDistinct' ? 0 : null
     }
+    let measurePlan = measure
+    const dimension = measurePlan?.dimension
+    const reference = dimension?.reference
+    if (reference && dimension && measurePlan) {
+      const field = model.fields.find(item => item.name === dimension.name)
+      if (!field || field.type !== 'relationship') throw new OperationError('QUERY_VALIDATION_ERROR', 'The requested reference dimension is unavailable.')
+      const dimensionWhere = { [field.name]: field.hasMany
+        ? { some: { id: { isNull: false } } }
+        : { id: { isNull: false } } }
+      const visibility = await readPredicate(model, { ...input, where: dimensionWhere }, connection, locale, manifest)
+      if (!visibility || visibility.kind !== 'reference' || visibility.target !== reference.target)
+        throw new OperationError('QUERY_VALIDATION_ERROR', 'The requested reference dimension is unavailable.')
+      measurePlan = { ...measurePlan, dimension: { ...dimension,
+        reference: { ...reference, visibility: visibility.visibility } } }
+    }
     const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, input.stage)
     const where = combinePredicates(callerWhere, accessWhere)
     const stage = resolveStage(model, input.stage)
-    const result = await connection.findDocuments({ model: model.id, ...(measure && { measure }),
+    const result = await connection.findDocuments({ model: model.id, ...(measurePlan && { measure: measurePlan }),
       ...(manifest && { preview: manifest.byModel.get(model.id) ?? [], previewChain: manifest.chain(model, locale) }), ...await coveragePlan(model, where, connection), ...searchOptions(model, input), ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort: [], limit: 0, offset: 0 })
-    if (!measure) return result.totalDocs
+    if (!measurePlan) return result.totalDocs
     if (result.measure === undefined) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Document aggregation is unavailable.')
     return result.measure
   }
@@ -2320,7 +2348,10 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
 
   async function enforceReferences(db: DatabaseTransaction, model: CompiledModel, id: string, analysis: Parameters<typeof referenceIssues>[4],
     stage: 'draft' | 'published', locale?: string, selfPublished?: ReadonlySet<string>, scope?: 'shared' | 'localized'): Promise<void> {
-    const issues = await referenceIssues(db, schema, model, id, analysis, { stage, lock: true, ...(locale ? { locale } : {}), ...(selfPublished ? { selfPublished } : {}), ...(scope ? { scope } : {}) })
+    const issues = await referenceIssues(db, schema, model, id, analysis, { stage, lock: true,
+      // Draft enforcement receives only newly attached references. Existing uses remain readable and publishable.
+      ...(stage === 'draft' && { verifyMedia: async (_ref, object) => !object.archived }),
+      ...(locale ? { locale } : {}), ...(selfPublished ? { selfPublished } : {}), ...(scope ? { scope } : {}) })
     if (issues.length) throw new OperationError(stage === 'published' ? 'PUBLICATION_VALIDATION_ERROR' : 'RELATIONSHIP_CONFLICT', issues[0]!.message, { issues, errorReason: stage === 'published' ? 'publicationValidation' : 'referenceIntegrityBlocked' })
   }
 
@@ -2587,9 +2618,10 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const persistence = requireIntegrity(db).permanentDeletion
     if (!persistence) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter cannot permanently delete trashed documents.', { errorReason: 'permanentDeletionUnsupported' })
     const references: string[] = []
+    let activeReleaseReference = false
     let remaining = integrityScanLimit
     for (const model of schema.models) {
-      if (!model.publishing) continue
+      if (!model.lifecycle.revisions) continue
       let after: string | undefined
       while (true) {
         const limit = Math.min(remaining + 1, 50)
@@ -2603,13 +2635,16 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
           }
           const analysis = analyze(model, revision.snapshot)
           if (analysis.unsupported.length) return { complete: false, reason: 'A retained revision may contain unsupported references.', code: 'HISTORICAL_REFERENCES_UNSUPPORTED' } as const
-          if (analysis.references.some(ref => ref.model === target.model && ref.id === target.id)) references.push(revision.id)
+          if (analysis.references.some(ref => ref.model === target.model && ref.id === target.id)) {
+            if (revision.activeReleasePin) activeReleaseReference = true
+            else references.push(revision.id)
+          }
         }
         if (records.length < limit) break
         after = records.at(-1)!.id
       }
     }
-    return { complete: true, references } as const
+    return { complete: true, references, activeReleaseReference } as const
   }
 
   async function previewImpact(input: ImpactInput, tx?: DatabaseTransaction): Promise<ImpactResult> {
@@ -2730,13 +2765,21 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
           else if (!incoming.complete) add('REFERENCE_UNSUPPORTED', 'The incoming dependency scan exceeded its limit.', 'INCOMING_LIMIT')
         }
         if (!issues.length) {
-          const history = await historicalPurgeImpact(db, identity)
-          if (!history.complete) add('REFERENCE_UNSUPPORTED', history.reason, history.code)
-          else {
-            historicalReferences = history.references
-            permanentDeletion = { ...permanentDeletion, historicalReferences: history.references.length }
-            if (history.references.length) issues.push({ documentId: input.id, scope: 'shared', field: '', code: 'REFERENCE_UNAVAILABLE',
-              severity: 'warning', reason: 'HISTORICAL_REFERENCES', message: 'Independent historical revisions reference this document. Their content will be retained, but restoring those references will fail.' })
+          const publication = await persistence.activePublicationRisk(identity)
+          if (publication.usesDocument) {
+            add('REFERENCE_UNAVAILABLE', 'An active publication schedule or release uses this document.', 'ACTIVE_RELEASE_REFERENCE')
+          } else if (publication.unknownRevisionPins) {
+            add('REFERENCE_UNSUPPORTED', 'An active release pins revisions whose references cannot be evaluated.', 'HISTORICAL_REFERENCES_UNSUPPORTED')
+          } else {
+            const history = await historicalPurgeImpact(db, identity)
+            if (!history.complete) add('REFERENCE_UNSUPPORTED', history.reason, history.code)
+            else if (history.activeReleaseReference) add('REFERENCE_UNAVAILABLE', 'An active release uses this document.', 'ACTIVE_RELEASE_REFERENCE')
+            else {
+              historicalReferences = history.references
+              permanentDeletion = { ...permanentDeletion, historicalReferences: history.references.length }
+              if (history.references.length) issues.push({ documentId: input.id, scope: 'shared', field: '', code: 'REFERENCE_UNAVAILABLE',
+                severity: 'warning', reason: 'HISTORICAL_REFERENCES', message: 'Independent historical revisions reference this document. Their content will be retained, but restoring those references will fail.' })
+            }
           }
         }
       }
@@ -2750,7 +2793,8 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       if (input.operation === 'trash' && published.length) add('REFERENCE_UNAVAILABLE', 'Unpublish every published locale before moving this document to Trash.', 'TRASH_PUBLISHED')
       if (input.operation === 'unpublish' && !published.includes(removalLocale ?? '')) add('REFERENCE_UNAVAILABLE', 'There is no published version in this scope.', 'UNPUBLISH_NO_VERSION')
       const incoming = await inspectIncoming(db, schema, identity, uploadModels, referenceFree, {
-        ...(input.operation === 'unpublish' ? { stage: 'published' as const } : {}), ...(removalLocale ? { locale: removalLocale } : {}), limit: 26,
+        ...(input.operation === 'unpublish' ? { stage: 'published' as const } : {}), ...(removalLocale ? { locale: removalLocale } : {}),
+        ...(input.operation === 'trash' ? { includeTrash: true } : {}), limit: 26,
       })
       dependencies = incoming.entries.slice(0, 25)
       if (dependencies.length) add('REFERENCE_UNAVAILABLE', input.operation === 'unpublish'
@@ -2766,7 +2810,36 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const status = unavailable ? 'unavailable' : distinct.some(issue => issue.severity === 'blocking') ? 'blocked' : distinct.length ? 'warnings' : 'ready'
     const token = createHash('sha256').update(JSON.stringify([input.operation, input.model, input.id, input.locale, input.includeShared,
       snapshot.working.version, snapshot.working.updatedAt, observedTrash, locales, sharedImpact, distinct, dependencies, permanentDeletion, historicalReferences])).digest('hex')
-    return { token, status, issues: distinct, locales, sharedImpact, dependencies, ...(permanentDeletion ? { permanentDeletion } : {}), ...(snapshot.working.version === undefined ? {} : { version: snapshot.working.version }) }
+    const restricted = input.context?.authorization?.superAdmin === false
+    const visibleDependencies: Dependency[] = []
+    for (const dependency of dependencies) {
+      if (dependency.sourceTrashed && (restricted || input.operation === 'trash' && !input.context?.authorization?.superAdmin)) continue
+      if (!restricted) {
+        visibleDependencies.push(dependency)
+        continue
+      }
+      const source = modelMap.get(dependency.sourceModel)
+      const path = dependency.path.replace(/\[[^\]]+\]|\{[^}]+\}/g, '')
+      const field = source && fieldAtPath(source.fields, path)
+      if (!source || !field || field.sensitive || field.encrypted ||
+        !canReadComputedModel(source, input.context) || !canReadComputedLocale(source, dependency.locale, input.context) ||
+        !canReadComputedDependency(source, field, input.context)) continue
+      try {
+        await assertRecordAccess({ operation: 'read', model: source.id, id: dependency.sourceId, stage: dependency.stage,
+          ...(dependency.locale ? { locale: dependency.locale } : {}), ...(input.context ? { context: input.context } : {}) }, db)
+      } catch (error) {
+        if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED') continue
+        throw error
+      }
+      const title = source.fields.find(field => ['title', 'name', 'label'].includes(field.name) &&
+        field.dataType === 'string' && !field.sensitive && !field.encrypted && field.trackChanges)
+      const canShowTitle = title && (!title.localized || dependency.locale !== undefined) &&
+        canReadComputedDependency(source, title, input.context)
+      visibleDependencies.push(canShowTitle ? dependency : { ...dependency, sourceTitle: dependency.sourceId })
+    }
+    const visibleDeletion = permanentDeletion && !restricted ? permanentDeletion : undefined
+    return { token, status, issues: distinct, locales, sharedImpact, dependencies: visibleDependencies,
+      ...(visibleDeletion ? { permanentDeletion: visibleDeletion } : {}), ...(snapshot.working.version === undefined ? {} : { version: snapshot.working.version }) }
   }
 
   async function listTrash(input: Parameters<LocalTransactionAPI['listTrash']>[0], tx?: DatabaseTransaction): ReturnType<LocalTransactionAPI['listTrash']> {
@@ -2859,7 +2932,8 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (!entry || entry.trashedAt !== input.trashedAt) throw new OperationError('CONCURRENCY_CONFLICT', 'The document Trash state has changed.')
     const snapshot = await integrity.readTrashed(identity)
     if (!snapshot?.working) throw new OperationError('OPERATION_NOT_FOUND', 'The trashed document is unavailable.')
-    requireTrashRestoreAccess(model, input.context, snapshot)
+    requireTrashedRecordAccess(model, input.context, snapshot, 'delete')
+    requireTrashedRecordAccess(model, input.context, snapshot, 'restore')
     const version = snapshot.working.version
     if (!Number.isSafeInteger(input.expectedVersion) || version !== input.expectedVersion) {
       throw new OperationError('CONCURRENCY_CONFLICT', 'The trashed document version has changed.')
@@ -2898,7 +2972,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (!entry || entry.trashedAt !== input.trashedAt) throw new OperationError('CONCURRENCY_CONFLICT', 'The document Trash state has changed.')
     const snapshot = await integrity.readTrashed(identity)
     if (!snapshot?.working) throw new OperationError('OPERATION_NOT_FOUND', 'The trashed document is unavailable.')
-    requireTrashRestoreAccess(model, input.context, snapshot)
+    requireTrashedRecordAccess(model, input.context, snapshot, 'restore')
     requireLifecycleAction(model, 'restore')
     assertImpact(await previewImpact({ ...identity, operation: 'restore' }, db), input.impactToken)
     const issues = await restorationIssues(db, model, snapshot, true)
@@ -2920,21 +2994,22 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     return true
   }
 
-  function requireTrashRestoreAccess(model: CompiledModel, context: OperationContext | undefined, snapshot: LifecycleDocumentSnapshot): void {
+  function requireTrashedRecordAccess(model: CompiledModel, context: OperationContext | undefined,
+    snapshot: LifecycleDocumentSnapshot, operation: 'delete' | 'restore'): void {
     const shared = snapshot.working!.data
     if (model.localization === 'none') {
-      requireRecordAccess(model, 'restore', context, composeWithData(model, shared, {}, snapshot.id, ''))
+      requireRecordAccess(model, operation, context, composeWithData(model, shared, {}, snapshot.id, ''))
       return
     }
     const workingLocales = snapshot.locales.filter(variant => variant.working)
     if (!workingLocales.length) {
-      requireRecordAccess(model, 'restore', context, composeWithData(model, shared, {}, snapshot.id, ''))
+      requireRecordAccess(model, operation, context, composeWithData(model, shared, {}, snapshot.id, ''))
       return
     }
     for (const variant of workingLocales) {
       const localized = variant.working!.data
       const document = composeWithData(model, shared, localized, snapshot.id, variant.locale)
-      requireRecordAccess(model, 'restore', context, document, undefined, variant.locale)
+      requireRecordAccess(model, operation, context, document, undefined, variant.locale)
     }
   }
 

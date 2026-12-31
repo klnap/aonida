@@ -57,6 +57,13 @@ const article: CompiledModel = {
 }
 const schema: CompiledSchema = { version: 1, models: [author, article] }
 
+const schemaWithTitleAccess = (access: ContentFieldAccess): CompiledSchema => ({
+  ...schema,
+  models: schema.models.map(model => model.id === 'articles'
+    ? { ...model, fields: model.fields.map(field => field.name === 'title' ? text('title', access) : field) }
+    : model),
+})
+
 describe('Content query relationship planning', () => {
   test('normalizes canonical page, cursor, and disabled pagination requests', () => {
     expect(createContentQueryPlan(schema, { model: 'articles' }).queries[0]?.pagination).toMatchObject({
@@ -67,7 +74,36 @@ describe('Content query relationship planning', () => {
     expect(createContentQueryPlan(schema, { model: 'articles', pagination: { mode: 'cursor', before: 'opaque' } }).queries[0]?.pagination)
       .toMatchObject({ mode: 'cursor', before: 'opaque', limit: 20 })
     expect(createContentQueryPlan(schema, { model: 'authors', pagination: false }).queries[0]?.pagination).toMatchObject({ mode: 'off' })
-    expect(createContentQueryPlan(schema, { model: 'articles', sort: 'title:nulls-first' }).queries[0]?.sort[0]).toMatchObject({ nulls: 'first' })
+  })
+
+  test('plans the shared ascending and descending null-order sort matrix', () => {
+    const cases: { sort: string; direction: 'asc' | 'desc'; nulls?: 'first' | 'last' }[] = [
+      { sort: 'title', direction: 'asc' },
+      { sort: '-title', direction: 'desc' },
+      { sort: 'title:nulls-first', direction: 'asc', nulls: 'first' },
+      { sort: 'title:nulls-last', direction: 'asc', nulls: 'last' },
+      { sort: '-title:nulls-first', direction: 'desc', nulls: 'first' },
+      { sort: '-title:nulls-last', direction: 'desc', nulls: 'last' },
+    ] as const
+
+    for (const { sort, direction, nulls } of cases) {
+      expect(createContentQueryPlan(schema, { model: 'articles', sort }).queries[0]?.sort[0]).toMatchObject({
+        path: ['title'], direction, ...(nulls ? { nulls } : {}),
+      })
+    }
+  })
+
+  test('rejects unknown or repeated null-order suffixes', () => {
+    for (const sort of [
+      'title:nulls-middle',
+      'title:nulls-first:nulls-last',
+      'title:nulls-last:nulls-first',
+      ['title:nulls-first', '-title:nulls-last'],
+    ]) {
+      expect(() => createContentQueryPlan(schema, { model: 'articles', sort })).toThrow(
+        expect.objectContaining({ code: 'INVALID_SORT' }),
+      )
+    }
   })
 
   test('rejects pagination bounds and unknown options', () => {
@@ -97,6 +133,16 @@ describe('Content query relationship planning', () => {
         value: 'Ada',
       },
     })
+  })
+
+  test('rejects nested filters when the relationship target model is removed', () => {
+    const articlesOnly: CompiledSchema = { ...schema, models: [article] }
+
+    expect(() => createContentQueryPlan(articlesOnly, {
+      operation: 'find',
+      model: 'articles',
+      where: { author: { name: { equals: 'Ada' } } },
+    })).toThrow(expect.objectContaining({ code: 'INVALID_FILTER' }))
   })
 
   test('requires explicit quantifiers for many-reference filters', () => {
@@ -132,6 +178,30 @@ describe('Content query relationship planning', () => {
       ).toThrow(expect.objectContaining({ code: 'INVALID_SORT' }))
     }
   })
+})
+
+test('rejects a public field request when only its matching capability is removed', () => {
+  const original = schemaWithTitleAccess({ public: true, filter: ['equals', 'contains'], sort: true })
+  const selectTitle = { model: 'articles', select: { title: true } }
+  const filterTitle = { model: 'articles', where: { title: { contains: 'A' } } }
+  const sortTitle = { model: 'articles', sort: 'title' }
+
+  expect(() => createContentQueryPlan(original, selectTitle)).not.toThrow()
+  expect(() => createContentQueryPlan(original, filterTitle)).not.toThrow()
+  expect(() => createContentQueryPlan(original, sortTitle)).not.toThrow()
+
+  expect(() => createContentQueryPlan(
+    schemaWithTitleAccess({ public: true, filter: ['equals', 'contains'], sort: false }),
+    sortTitle,
+  )).toThrow(expect.objectContaining({ code: 'INVALID_SORT' }))
+  expect(() => createContentQueryPlan(
+    schemaWithTitleAccess({ public: true, filter: ['equals'], sort: true }),
+    filterTitle,
+  )).toThrow(expect.objectContaining({ code: 'INVALID_FILTER' }))
+  expect(() => createContentQueryPlan(
+    schemaWithTitleAccess({ public: false, filter: ['equals', 'contains'], sort: true }),
+    selectTitle,
+  )).toThrow(expect.objectContaining({ code: 'INVALID_SELECTION' }))
 })
 
 test('single queries require matching model cardinality and reject obsolete target keys', () => {

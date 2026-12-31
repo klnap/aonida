@@ -41,7 +41,8 @@ export interface CommentCounts { total: number; fields: Record<string, number>; 
 export interface DashboardIdentityOption { id: string; name: string }
 export interface DocumentCoordination {
   version: number
-  leases: readonly { key: string; path: readonly string[]; mine: boolean; fence?: string; expiresAt: string }[]
+  leases: readonly { key: string; path: readonly string[]; mine: boolean; fence?: string; expiresAt: string;
+    holder?: { sameAccount: boolean; name?: string } }[]
   participants: readonly { id: string; name: string }[]
   now: string
 }
@@ -212,7 +213,9 @@ export class DashboardClient {
       (value): value is DocumentCoordination => isRecord(value) && isNumber(value.version) &&
         Array.isArray(value.leases) && value.leases.every(item => isRecord(item) && isString(item.key) && Array.isArray(item.path) &&
           item.path.every(isString) && typeof item.mine === 'boolean' &&
-          (item.fence === undefined || isString(item.fence)) && isString(item.expiresAt)) &&
+          (item.fence === undefined || isString(item.fence)) && isString(item.expiresAt) &&
+          (item.holder === undefined || isRecord(item.holder) && typeof item.holder.sameAccount === 'boolean' &&
+            (item.holder.name === undefined || isString(item.holder.name)))) &&
         Array.isArray(value.participants) && value.participants.every(item => isRecord(item) && isString(item.id) && isString(item.name)) && isString(value.now), {}, signal, input.action === 'release')
   }
 
@@ -1841,8 +1844,11 @@ function isMediaCatalog(value: unknown): value is MediaCatalogPage {
 }
 function isMediaUsage(value: unknown): value is MediaUsagePage {
   return isRecord(value) && typeof value.ready === 'boolean' &&
+    (value.pinned === undefined || isNumber(value.pinned) && Number.isSafeInteger(value.pinned) && value.pinned >= 0) &&
     ['total', 'documents', 'working', 'published', 'historical', 'posters'].every(key => isNumber(value[key])) &&
     Array.isArray(value.docs) && value.docs.every(row => isRecord(row) && isString(row.occurrenceId) && isString(row.model) && isString(row.id) &&
+      (row.pinned === undefined || typeof row.pinned === 'boolean') &&
+      (row.sourceVersion === undefined || isString(row.sourceVersion) && /^[a-f0-9]{64}$/.test(row.sourceVersion)) &&
       isString(row.recordId) && isString(row.path) && ['working', 'published', 'revision'].includes(String(row.scope)))
 }
 function isMediaDeletion(value: unknown): value is { results: readonly MediaDeleteResult[] } {
