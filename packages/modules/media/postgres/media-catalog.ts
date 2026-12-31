@@ -25,7 +25,7 @@ export function metadataSearch(table: PhysicalTable, paths: readonly string[], q
 }
 
 export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, fingerprint: string,
-  tagPredicate: (filter: NonNullable<CatalogInput['tags']>, model: string, document: SQL) => SQL) {
+  tagPredicate: (filter: NonNullable<CatalogInput['tags']>, model: string, document: SQL) => SQL, releasePins: (owner: string) => SQL) {
   return {
     async listCatalog(input: CatalogInput) {
       const { plan } = input
@@ -56,7 +56,7 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
           ${posterDocumentJoin}
           LEFT JOIN public.media poster ON poster.model = ${target} AND poster.id = ${posterId}
             AND poster.state = 'ready' AND poster.kind = 'image' ${posterEntry ? sql`` : sql`AND FALSE`}
-          WHERE asset.id IS NOT NULL ${recordConstraint} ${metadataSearch(entry.document, input.searchFields.get(id) ?? [], input.search)}
+          WHERE asset.id IS NOT NULL AND object.archived IS NOT TRUE ${recordConstraint} ${metadataSearch(entry.document, input.searchFields.get(id) ?? [], input.search)}
             ${input.tags ? sql`AND ${tagPredicate(input.tags, id, sql`asset.id`)}` : sql``}
         `
       })
@@ -109,6 +109,10 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
         ? sql`(path = 'poster' AND owner_model IN (${sql.join(uploadModels, sql`, `)}))`
         : sql`false`
       const ownerAccess: SQL[] = []
+      if (input.locales) ownerAccess.push(sql`(locale = '' OR locale IN (
+        SELECT jsonb_array_elements_text(${JSON.stringify(input.locales)}::jsonb)))`)
+      if (input.hideWorking) ownerAccess.push(sql`scope <> 'working'`)
+      if (input.hideHistory) ownerAccess.push(sql`scope <> 'revision'`)
       for (const access of input.recordWhereByModel ?? []) {
         if (access.deny) {
           ownerAccess.push(sql`owner_model <> ${access.model}`)
@@ -153,8 +157,10 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
       }
       const titles = titleBranches.length ? sql.join(titleBranches, sql` UNION ALL `) : sql`SELECT NULL::bigint AS page_ordinal, NULL::text AS title WHERE false`
       const result = rows(await db.execute(sql`
-        WITH refs AS (
-          SELECT *, (path LIKE '%.poster' OR ${assetPoster}) AS poster
+        WITH pins AS (${input.releaseOwner ? releasePins(input.releaseOwner) : sql`SELECT NULL::text AS revision_id WHERE false`}),
+        refs AS (
+          SELECT *, (scope='revision' AND record_id IN (SELECT revision_id FROM pins)) AS pinned,
+            (path LIKE '%.poster' OR ${assetPoster}) AS poster
           FROM public.media_reference WHERE asset_model = ${input.model} AND asset_id = ${input.id}
           ${ownerAccess.length ? sql`AND ${sql.join(ownerAccess, sql` AND `)}` : sql``}
           ${hiddenUsage.length ? sql`AND NOT (${sql.join(hiddenUsage, sql` OR `)})` : sql``}
@@ -169,6 +175,7 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
           count(*) FILTER (WHERE scope = 'working') AS working,
           count(*) FILTER (WHERE scope = 'published') AS published,
           count(*) FILTER (WHERE scope = 'revision') AS historical,
+          count(*) FILTER (WHERE pinned) AS pinned,
           count(*) FILTER (WHERE poster) AS posters,
           COALESCE((SELECT jsonb_agg(to_jsonb(page) || jsonb_build_object('title', titles.title) ORDER BY page.page_ordinal)
             FROM page LEFT JOIN titles USING (page_ordinal)), '[]'::jsonb) AS docs
@@ -177,7 +184,7 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
       return {
         ready: result.ready === true, total: Number(result.total), documents: Number(result.documents),
         working: Number(result.working), published: Number(result.published),
-        historical: Number(result.historical), posters: Number(result.posters),
+        historical: Number(result.historical), ...(input.releaseOwner && { pinned:Number(result.pinned) }), posters: Number(result.posters),
         docs: (result.docs as Row[]).map(referenceEntry),
       }
     },
@@ -247,6 +254,8 @@ function referenceEntry(row: Row): MediaReferenceEntry {
   return {
     occurrenceId: JSON.stringify([model, id, recordId, locale, scope, path]),
     model, id, recordId, locale, scope, path,
+    ...(row.pinned === true && { pinned:true }),
+    ...(typeof row.source_version === 'string' && { sourceVersion:row.source_version }),
     title: typeof row.title === 'string' ? row.title : null, poster: Boolean(row.poster),
   }
 }

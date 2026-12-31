@@ -95,6 +95,7 @@ export interface MediaStorageMigrationResult {
 }
 
 export interface MediaAPI {
+  setArchived(input: MediaIdentity & { readonly archived: boolean; readonly context?: OperationContext }): Promise<void>
   replace(input: MediaIdentity & { readonly expectedSourceVersion: string; readonly file: File; readonly context?: OperationContext }): Promise<{ readonly file: MediaMetadata; readonly sourceVersion: string }>
   list(input?: import('./catalog.js').MediaCatalogQuery): Promise<import('./catalog.js').MediaCatalogPage>
   usage(input: import('./catalog.js').MediaIdentity & { readonly page?: number; readonly limit?: number; readonly context?: import('../content/types.js').OperationContext }): Promise<import('./catalog.js').MediaUsagePage>
@@ -1076,7 +1077,17 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
         model: source.id,
         paths: hiddenMediaUsagePaths(source.fields).map(path => path.replaceAll('[*]', '')),
       }))
-      const result = await queryMedia().listUsage({ model: input.model, id: input.id, limit, offset: (page - 1) * limit, recordWhereByModel, visibility })
+      const grants = input.context?.authorization
+      const actor = input.context?.actor
+      const result = await queryMedia().listUsage({
+        model: input.model, id: input.id, limit, offset: (page - 1) * limit, recordWhereByModel, visibility,
+        ...(grants?.locales && grants.locales !== '*' && { locales:grants.locales }),
+        ...(grants && !grants.superAdmin && {
+          hideHistory:!grants.permissions.includes('revisions:read'),
+          hideWorking:actor?.type === 'integration' && !grants.unrestrictedSecretFields && !grants.permissions.includes('content:draft'),
+        }),
+        ...(actor?.type === 'user' && actor.id && { releaseOwner:actor.id }),
+      })
       return result
     },
     async renditions(input): Promise<readonly MediaRendition[]> {
@@ -1322,6 +1333,21 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     async upload(input) {
       const { document, file } = await writeUpload(input)
       return { document, file }
+    },
+    async setArchived(input) {
+      checkIdentity(input)
+      if (typeof input.archived !== 'boolean') throw new OperationError('INVALID_OPERATION', 'Expected a boolean archive state.')
+      const { model } = modelFor(input.model)
+      requireLifecycleAction(model, 'update')
+      const target = { model: model.id, id: input.id }
+      await transaction(async (tx, db) => {
+        if (!db.integrity) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Media archive requires reference locks.')
+        await db.integrity.lock(target, true)
+        const context = input.context ? { context:input.context } : {}
+        await tx.assertRecordAccess({ ...target, ...context, operation:'read' })
+        await tx.assertRecordAccess({ ...target, ...context, operation:'update' })
+        await dbMedia(db).setArchived(target, input.archived)
+      })
     },
     async replace(input) {
       checkIdentity(input)

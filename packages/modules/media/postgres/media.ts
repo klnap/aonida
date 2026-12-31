@@ -15,7 +15,8 @@ type Row = Record<string, unknown>
 type ReadData = (executor: Executor, model: PostgresModelSchema, table: PhysicalTable, row: Row) => Promise<DocumentData>
 
 export function postgresMedia(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, readData: ReadData,
-  tagPredicate: Parameters<typeof postgresMediaCatalog>[3], readWindow: <T>(run: (tx: Executor) => Promise<T>) => Promise<T>) {
+  tagPredicate: Parameters<typeof postgresMediaCatalog>[3], readWindow: <T>(run: (tx: Executor) => Promise<T>) => Promise<T>,
+  releasePins: Parameters<typeof postgresMediaCatalog>[4]) {
   const uploads = new Set([...models.values()].filter(entry => entry.model.upload).map(entry => entry.model.id))
   const fingerprint = JSON.stringify([2, ...[...models.values()].map(entry => entry.model)])
   const canReference = (model: PostgresModelSchema) => {
@@ -26,7 +27,7 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
     return visit(model.model.fields)
   }
 
-  const writeReferences = async (model: PostgresModelSchema, ownerId: string, scope: string, recordId: string, locale: string, data: unknown): Promise<number> => {
+  const writeReferences = async (model: PostgresModelSchema, ownerId: string, scope: string, recordId: string, locale: string, data: unknown, captureSource = false): Promise<number> => {
     // Index every declared identity, including unavailable assets retained in draft or historical content.
     // The Operations Engine validates additions and public availability before commit.
     const refs = extractMediaReferences(model.model, data, uploads)
@@ -34,6 +35,16 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
     for (let offset = 0; offset < values.length; offset += 500) {
       await db.execute(sql`INSERT INTO public.media_reference (asset_model, asset_id, owner_model, owner_id, scope, record_id, locale, path)
         VALUES ${sql.join(values.slice(offset, offset + 500), sql`, `)} ON CONFLICT DO NOTHING`)
+    }
+    // Only the original revision transaction knows the active source. A rebuild
+    // must never attribute today's bytes to an earlier revision.
+    if (captureSource && refs.length) {
+      await db.execute(sql`UPDATE public.media_reference r
+        SET source_version = asset.file->'inspection'->>'sourceVersion'
+        FROM public.media asset
+        WHERE r.owner_model=${model.model.id} AND r.owner_id=${ownerId} AND r.scope='revision'
+          AND r.record_id=${recordId} AND r.source_version IS NULL
+          AND asset.model=r.asset_model AND asset.id=r.asset_id AND asset.state='ready'`)
     }
     return refs.length
   }
@@ -67,8 +78,8 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
     db.execute(sql`SELECT pg_advisory_xact_lock(741130, hashtext(${JSON.stringify([storage, key])}))`)
 
   const operations: DatabaseMediaOperations = {
-    ...postgresMediaCatalog(db, models, fingerprint, tagPredicate),
-    listCatalog: input => readWindow(tx => postgresMediaCatalog(tx, models, fingerprint, tagPredicate).listCatalog(input)),
+    ...postgresMediaCatalog(db, models, fingerprint, tagPredicate, releasePins),
+    listCatalog: input => readWindow(tx => postgresMediaCatalog(tx, models, fingerprint, tagPredicate, releasePins).listCatalog(input)),
     async invalidateIndex() {
       await operations.lockIndex()
       await db.execute(sql`DELETE FROM public.media_index_state WHERE id = 'references'`)
@@ -106,9 +117,9 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       await db.execute(sql`SELECT id FROM ${sql.identifier(target.document.name)} WHERE id = ${input.id} FOR UPDATE`)
       const state = rows(await db.execute(sql`SELECT schema FROM public.media_index_state WHERE id = 'references'`))[0]
       if (state?.schema !== fingerprint) throw new OperationError('RELATIONSHIP_CONFLICT', 'Media deletion is disabled until the reference index is rebuilt for the current schema.', { errorReason: 'mediaReferenceIndexUnavailable' })
-      const owner = rows(await db.execute(sql`SELECT owner_model, owner_id, scope FROM public.media_reference
+      const owner = rows(await db.execute(sql`SELECT 1 FROM public.media_reference
         WHERE asset_model = ${input.model} AND asset_id = ${input.id} LIMIT 1`))[0]
-      if (owner) throw new OperationError('RELATIONSHIP_CONFLICT', `Asset is referenced by ${owner.owner_model}/${owner.owner_id} (${owner.scope}).`, { errorReason: 'mediaDeleteReferences' })
+      if (owner) throw new OperationError('RELATIONSHIP_CONFLICT', 'Asset is still referenced.', { errorReason: 'mediaDeleteReferences' })
     },
     async sharedKey({ model, id, storage, objectKey }, owner) {
       await lockKey(storage, objectKey)
@@ -178,6 +189,11 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
         FOR UPDATE ${skipLocked ? sql`SKIP LOCKED` : sql``}`))[0]
       return row ? objectRecord(row) : null
     },
+    async setArchived(input, archived) {
+      const updated = await db.execute(sql`UPDATE public.media SET archived=${archived}
+        WHERE model=${input.model} AND id=${input.id} AND state='ready' RETURNING id`)
+      if (!updated.length) throw new OperationError('OPERATION_NOT_FOUND', 'A ready asset is required.')
+    },
     async removeObject(input) {
       await db.execute(sql`DELETE FROM public.media WHERE model = ${input.model} AND id = ${input.id}`)
     },
@@ -232,7 +248,7 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       const { rows, pagination } = await readWindow(tx => databaseWindow(tx, {
         ...input.window, select: sql`object.id`, from: sql`FROM public.media object
         JOIN ${sql.identifier(table.name)} asset ON asset.id = object.id
-        WHERE object.model = ${input.model} AND object.state = 'ready' AND ${kind} ${search} ${where}`,
+        WHERE object.model = ${input.model} AND object.state = 'ready' AND NOT object.archived AND ${kind} ${search} ${where}`,
         order: [
           { expression: sql`asset.created_at`, direction: 'desc', nullable: false },
           { expression: sql`object.id`, direction: 'desc', nullable: false },
@@ -253,7 +269,7 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
   return {
     operations,
     insertRevision: (input: { model: string; documentId: string; id: string; locale?: string; snapshot: unknown }) =>
-      writeReferences(models.get(input.model)!, input.documentId, 'revision', input.id, input.locale ?? '', input.snapshot),
+      writeReferences(models.get(input.model)!, input.documentId, 'revision', input.id, input.locale ?? '', input.snapshot, true),
     async purgeReferences(input: DocumentReference) {
       await db.execute(sql`DELETE FROM public.media_reference WHERE owner_model = ${input.model} AND owner_id = ${input.id}`)
     },
@@ -293,6 +309,7 @@ function objectRecord(row: Row): MediaObjectRecord {
     model: String(row.model), id: String(row.id), storage: String(row.storage), objectKey: String(row.object_key ?? row.id), state: row.state as MediaObjectRecord['state'],
     ...(row.kind ? { kind: row.kind as NonNullable<MediaObjectRecord['kind']> } : {}),
     ...(row.file ? { file: row.file as NonNullable<MediaObjectRecord['file']> } : {}),
+    ...(row.archived === true && { archived: true }),
     ...(row.upload_intent ? { uploadIntent: row.upload_intent as MediaUploadIntentRecord } : {}),
     createdAt: new Date(String(row.created_at)).toISOString(),
   }
