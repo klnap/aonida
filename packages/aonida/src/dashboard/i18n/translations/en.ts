@@ -2524,6 +2524,7 @@ export const en = {
     usageUnavailable: 'Usage is unavailable.',
     usageBlocked: 'Usage counts are unavailable until the media index is reconciled. Deletion is blocked.',
     retirementActiveUse: 'Active uses are visible. Resolve them before considering permanent deletion.',
+    retirementActiveRelease: 'A historical use is included in one of your active releases. Resolve the release before considering permanent deletion.',
     retirementIndexUnavailable: 'Reference coverage is incomplete. Permanent deletion cannot be assessed.',
     retirementHistoricalUse: 'Historical uses remain. Scheduled or retryable obligations are not verified, so deletion safety is unknown.',
     retirementNoVisibleUse: 'No uses are visible here. Hidden or scheduled uses may remain, so deletion safety is unknown.',

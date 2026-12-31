@@ -17,6 +17,15 @@ test('media impact stays incomplete when coverage is unavailable or uses are onl
   })
 })
 
+test('media impact blocks when an authorized active release pins a historical use', () => {
+  expect(assessMediaRetirement({ ready: true, working: 0, published: 0, historical: 1, pinned: 1 })).toEqual({
+    status: 'blocked', reason: 'active-release', message: 'media.retirementActiveRelease',
+  })
+  expect(assessMediaRetirement({ ready: true, working: 0, published: 0, historical: 1 })).toMatchObject({
+    status: 'incomplete', reason: 'historical-use',
+  })
+})
+
 test('no visible use never proves permanent deletion is safe', () => {
   expect(assessMediaRetirement({ ready: true, working: 0, published: 0, historical: 0 })).toEqual({
     status: 'incomplete', reason: 'no-visible-use', message: 'media.retirementNoVisibleUse',
