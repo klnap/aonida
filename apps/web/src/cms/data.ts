@@ -51,7 +51,7 @@ export async function listArticles(ns: string, locale: string, page: number) {
   cacheLife('cmsContent')
   cacheTag(cache.tags.localization({ ns }), cache.tags.modelLocale({ ns, model: 'articles', locale }))
   return upstream(() => cms().find({
-    model: 'articles', locale, select: { id: true, title: true, slug: true, excerpt: true },
+    model: 'articles', locale, draft: false, select: { id: true, title: true, slug: true, excerpt: true },
     sort: '-title', pagination: { mode: 'page', page, limit: 12 },
   }))
 }
@@ -61,7 +61,7 @@ export async function getArticleBySlug(ns: string, locale: string, slug: string)
   cacheLife('cmsContent')
   cacheTag(cache.tags.localization({ ns }), cache.tags.slug({ ns, model: 'articles', locale, slug }), cache.tags.model({ ns, model: 'categories' }), cache.tags.model({ ns, model: 'articles' }))
   const article = await upstream(() => cms().findOne({
-    model: 'articles', locale, where: { slug: { equals: slug } },
+    model: 'articles', locale, draft: false, where: { slug: { equals: slug } },
     select: { id: true, title: true, slug: true, excerpt: true, content: true, illustration: true,
       category: { name: true, ancestors: { name: true } }, seo: { metaTitle: true } },
   }))
@@ -75,6 +75,6 @@ export async function getArticleSlug(ns: string, locale: string, id: string) {
   'use cache'
   cacheLife('cmsContent')
   cacheTag(cache.tags.localization({ ns }), cache.tags.documentLocale({ ns, model: 'articles', id, locale }))
-  const article = await upstream(() => cms().findById({ model: 'articles', id, locale, select: { slug: true } }))
+  const article = await upstream(() => cms().findById({ model: 'articles', id, locale, draft: false, select: { slug: true } }))
   return article?.slug ?? null
 }

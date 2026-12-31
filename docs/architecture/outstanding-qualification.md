@@ -16,7 +16,7 @@ Use one short row per decision. Keep its stable ID, kind, affected behavior, imp
 | --- | --- | --- |
 | MODEL-1 · Write integrity | **RESOLVED** · Incomplete replacements, missing nullable keys at publication and misassigned nested row IDs could escape validation. | [PostgreSQL write regressions](../../packages/aonida/postgres-test/field-rules.test.mjs) and [encrypted fields](../../packages/aonida/postgres-test/encryption.test.mjs) cover these cases. Historical materialized nulls remain ambiguous. |
 | MODEL-2 · TypeScript scale | **ACCEPTED** · Exporting one large inferred configuration can exceed the compiler's declaration limit. | [Measured cases and bounded export](model-engine.md#typescript-and-scale) preserve inference inside the app. Recheck on compiler or declaration changes. |
-| DEP-1 · Dependency audit | The workspace pins patched domutils 4.1.2. The former development exception is retired. | Verify rendering and both locked graphs with `bun run check:dependencies`. Release remains subject to Level 3. |
+| DEP-1 · Dependency audit | The workspace pins patched domutils 4.1.2. The former development exception is retired. | **Release blocked.** Workspace and CI client locks passed policy at `7c34ba11`. [Installed consumers](#dep-1-installed-consumers) remain unverified. |
 | MOD-1 · Transitional runtime imports | **DEFERRED** · Direct native imports still tie domain change to Framework and other modules. | [Ownership matrix and exact import pairs](native-module-boundaries.md) assign removal to the corresponding 16.9 feature migrations. The static check covers resolved source edges. Review package export maps separately when moving a boundary. |
 | MOD-2 · Dashboard registration | **DEFERRED** · The builder injects a fixed set of built-in extensions. | The [architecture test](../../tooling/maintainers/architecture.test.mjs) prevents additions to the legacy list. Migrate each entry through public Dashboard extensions and retire the list with the final Dashboard owner. |
 | MOD-3 · Notification parity | **RESOLVED** · Native registration bypassed module contributions and strict in-app definitions inherited incompatible email callbacks. | [Module examples](../aonida/external-modules.md#contribute-inbox-notifications) and [verification](../feature-completion.md#stage-169-module-boundaries-and-extensions) cover registration, collision rejection, disabled modules and portable declarations. |
@@ -151,6 +151,19 @@ The [installed inventory](stage-15-1/distribution.tsv) covers 497 Linux producti
 The redirect MIT notice existed in source but staging omitted it. `d0625e7` copies it and checks pack inclusion alongside starter and Dashboard notices. Review Inter and Roboto Mono OFL files, Chillax outlined artwork attribution, Medusa licensing exclusions, shadcn, circle flags and locale catalogue notices. exif-parser 0.1.12 has MIT in LICENSE.md despite missing manifest license. Review mediabunny and lightningcss MPL terms and any shipped native variants, including libvips and FFmpeg where supplied. Check caniuse-lite attribution if distributed. A missing root notice marker is a review lead, not a license conclusion. Check the bundled PWDB MIT notice against the pinned source.
 
 Frozen install, 14 build tasks, public TypeScript, exports, architecture and i18n passed. Offline 428 tests, V8 statements/branches/functions/lines 12.32/11.57/9.47/13.72%. PostgreSQL 147, modules 78, BullMQ 2, cross-package 6, upload adapter 4 and migrations 17 passed. Frozen workspace and production audits reported no advisories for 846 and 608 entries at test time. Expanded archive matched installed files except Bun installer metadata. External Orders compiled and passed shipment, denial, rollback, duplicate rejection, delivery, timeline, mentions, revocation, disposal and readiness. Exact fixture-secret comparisons in prior logs and generated assets found no matches. Gitleaks covers reviewed changes only. Hosted CI and integrated hashes belong to the delivery PR.
+
+### DEP-1 installed consumers
+
+On 2026-12-30, the strict workspace audit at `7c34ba11` reported one non-blocking Moderate finding in development tooling. The CI client audit reported none. Four isolated installations used the same candidate archives without workspace overrides. All four rendered the Polish subject, escaped HTML, plain text and action link into a local capture sink with no external delivery.
+
+| Installer | Consumer lock SHA-256 | Incomplete graph evidence |
+| --- | --- | --- |
+| bun 1.4.5 | `3c9758b431522bc1452fe31187ae8d983fbf2315f4ee4c1ebeea3f183c61425c` | Version range |
+| npm 11.20.0 | `4ad6f8650584040d6dcd848bee24e92a3ecadce24244ce49fa3fd1f6a717ed50` | Version range |
+| pnpm 10.34.10 | `80369296741ecb8f1874decc534f2b5a0cffd6239df7acbe34b009119526cda4` | Version range |
+| yarn 1.22.22 | `b18c0ce296618e0da0b830d485ea670d18ed5db66b29419c001aeac3474a76ce` | Version range and missing dependency |
+
+The installed graph checker rejected a peer range containing a distribution tag. Yarn also lacked a reachable dependency. The full advisory comparison could not run. The separate targeted advisory check also blocks release. Keep the affected paths and advisory details in the private qualification record for #300. Verify corrected candidate archives with all four installers, including complete graph and advisory checks, before reconsidering DEP-1.
 
 ## Stage 15.2 · Review of the twelve outstanding decisions
 

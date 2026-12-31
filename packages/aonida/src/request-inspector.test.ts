@@ -48,6 +48,24 @@ test('aggregates only observed safe spans and reports nested overlap without inv
   expect(trace?.spans).toHaveLength(3)
 })
 
+test('does not expose sensitive content passed as operation metadata', () => {
+  const inspector = createRequestInspector({
+    development: true,
+    sessionId: 'session-one',
+  })
+  inspector.record({
+    ...span(firstRequest, 'content', 5),
+    operation: 'private-content-sentinel',
+  })
+
+  inspector.record({ ...span(firstRequest, 'content', 10), operation: 'findById' })
+  const [trace] = inspector.traces()
+  expect(trace?.spans).toHaveLength(2)
+  expect(trace?.spans[0]).not.toHaveProperty('operation')
+  expect(trace?.spans[1]?.operation).toBe('findById')
+  expect(JSON.stringify(trace)).not.toContain('private-content-sentinel')
+})
+
 test('wall time includes the outer span when a nested span starts later', () => {
   let now = 30
   const inspector = createRequestInspector({
