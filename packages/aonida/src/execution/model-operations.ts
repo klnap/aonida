@@ -1,3 +1,4 @@
+import { validateMappedCommentSelection } from '@aonida/modules/comments'
 import {
   applyLifecycleMetadata,
   assertExistingStructureIds,
@@ -942,6 +943,42 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!updated) throw new OperationError('DATABASE_OPERATION_ERROR', 'Updated document could not be read back.')
     const document = composeDocument(model, updated, nextVersion)
+    const selectionMappingKeys = 'selectionMappingKeys' in input ? input.selectionMappingKeys ?? [] : []
+    const selectionMappings = 'selectionMappings' in input ? input.selectionMappings ?? [] : []
+    if (selectionMappingKeys.length || selectionMappings.length) {
+      if (!connection.comments?.mapSelections || version === undefined || nextVersion === undefined)
+        throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This database cannot atomically map inline discussion selections.')
+      const groups = new Map<string, NonNullable<UpdateInput['selectionMappings']>[number][]>()
+      const changedTopLevelFields = new Set(Object.keys(materialized))
+      const expectedScope = scope === 'shared' ? 'shared' : 'localized'
+      const validateMappingKey = (key: string) => {
+        let parsed: unknown
+        try { parsed = JSON.parse(key) } catch { throw new OperationError('INVALID_OPERATION', 'Invalid Rich Text discussion mapping.') }
+        if (!Array.isArray(parsed) || parsed.length !== 3 || parsed[0] !== expectedScope ||
+          parsed[1] !== (expectedScope === 'localized' ? locale ?? null : null) || !Array.isArray(parsed[2]) ||
+          parsed[2].length === 0 || !parsed[2].every((part: unknown) => typeof part === 'string') ||
+          !parsed[2].some((part: string) => changedTopLevelFields.has(part)))
+          throw new OperationError('INVALID_OPERATION', 'Rich Text discussion mappings must target a changed field in the current edit scope.')
+        return parsed as [string, string | null, string[]]
+      }
+      for (const key of selectionMappingKeys) {
+        validateMappingKey(key)
+        groups.set(key, [])
+      }
+      for (const item of selectionMappings) {
+        const parsed = validateMappingKey(item.key)
+        if (item.selection) {
+          const validatedSelection = { version: 1 as const, sourceVersion: nextVersion, sourceUpdatedAt: document.updatedAt, ...item.selection }
+          validateMappedCommentSelection(model, { scope: parsed[0] as 'shared' | 'localized', path: parsed[2] as string[],
+            ...(parsed[0] === 'localized' && typeof parsed[1] === 'string' ? { locale: parsed[1] } : {}), selection: validatedSelection }, contentData(model, document), nextVersion, document.updatedAt)
+        }
+        const group = groups.get(item.key) ?? []
+        group.push({ key: item.key, threadId: item.threadId, selection: item.selection })
+        groups.set(item.key, group)
+      }
+      for (const [key, mapped] of groups) await connection.comments.mapSelections({ model: model.id, id: input.id, keys: [key],
+        sourceVersion: version, targetVersion: nextVersion, targetUpdatedAt: document.updatedAt, mapped })
+    }
     await runAfterHooks(after, connection, model.id, 'update', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
     return document
   }

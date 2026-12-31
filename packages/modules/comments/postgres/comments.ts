@@ -2,8 +2,8 @@ import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Executor } from 'aonida/database/postgres/types'
 import type { SQL } from 'aonida/database/postgres/orm/sql'
 import { commentAnchorKey } from "../types.js"
-import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentThread, EditorPresence } from "../types.js"
-import type { CommentStorage } from "../storage.js"
+import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentSelection, EditorPresence } from "../types.js"
+import type { CommentStorage, StoredCommentThread } from "../storage.js"
 import type { DocumentReference } from '../../content/persistence.js'
 
 type Row = Record<string, unknown>
@@ -28,12 +28,17 @@ function replyReference(row: Row) {
   return { authorName: author.name, excerpt: text.length > 180 ? `${text.slice(0, 179).trimEnd()}…` : text }
 }
 
-function thread(row: Row): CommentThread {
-  return { id: String(row.id), anchor: row.public_anchor as CommentAnchor, root: entry(row.root as Row), replies: Number(row.replies),
+function thread(row: Row): StoredCommentThread {
+  return { id: String(row.id), anchor: row.public_anchor as CommentAnchor,
+    ...(typeof row.mapped_version === 'number' ? { mappedVersion: row.mapped_version } : {}),
+    ...(typeof row.detached_quote === 'string' ? { detachedQuote: row.detached_quote } : {}),
+    root: entry(row.root as Row), replies: Number(row.replies),
     resolvedBy: row.resolved_by as CommentIdentity | null, resolvedAt: row.resolved_at ? time(row.resolved_at) : null, version: Number(row.version) }
 }
 
-const threadProjection = sql`t.*, (t.anchor - 'originalSelection') as public_anchor, to_jsonb(c) as root,
+const threadProjection = sql`t.*, (t.anchor - 'originalSelection' - 'selectionMapping') as public_anchor, to_jsonb(c) as root,
+  t.anchor #> '{selectionMapping,targetVersion}' as mapped_version,
+  case when not (t.anchor ? 'selection') then t.anchor #>> '{originalSelection,quote}' end as detached_quote,
   (select count(*)::int from public.editorial_comments r where r.thread_id = t.id and not r.is_root) as replies`
 const threadJoin = sql`public.editorial_comment_threads t join public.editorial_comments c on c.thread_id = t.id and c.is_root`
 
@@ -41,6 +46,12 @@ export function postgresComments(db: Executor): CommentStorage {
   async function insert(threadId: string, comment: CommentEntry, root: boolean) {
     await db.execute(sql`insert into public.editorial_comments (id, thread_id, is_root, author, content, created_at, reply_to_comment_id)
       values (${comment.id}, ${threadId}, ${root}, ${JSON.stringify(comment.author)}::jsonb, ${JSON.stringify(comment.content)}::jsonb, ${comment.createdAt}, ${comment.replyToCommentId ?? null})`)
+  }
+
+  function trackedAnchor(anchor: CommentAnchor) {
+    if (anchor.scope === 'document' || !anchor.selection) return anchor
+    const { sourceVersion } = anchor.selection
+    return { ...anchor, selectionMapping: { sourceVersion, targetVersion: sourceVersion } }
   }
 
   return {
@@ -73,9 +84,9 @@ export function postgresComments(db: Executor): CommentStorage {
       return result.length
     },
     async anchors(input) {
-      return (await rows(db, sql`select (t.anchor - 'selection' - 'originalSelection') as anchor,
+      return (await rows(db, sql`select (t.anchor - 'selection' - 'originalSelection' - 'selectionMapping') as anchor,
           (count(*) filter (where t.resolved_at is null))::int as open
-        from public.editorial_comment_threads t where ${identity(input)} group by t.anchor_key, (t.anchor - 'selection' - 'originalSelection')`))
+        from public.editorial_comment_threads t where ${identity(input)} group by t.anchor_key, (t.anchor - 'selection' - 'originalSelection' - 'selectionMapping')`))
         .map(row => ({ anchor: row.anchor as CommentAnchor, open: Number(row.open) }))
     },
     async list(input) {
@@ -95,7 +106,7 @@ export function postgresComments(db: Executor): CommentStorage {
     },
     async findTargets(input) {
       if (!input.length) return []
-      const result = await rows(db, sql`select t.model, t.document_id, (t.anchor - 'originalSelection') as anchor, t.id as thread_id, c.id as comment_id
+      const result = await rows(db, sql`select t.model, t.document_id, (t.anchor - 'originalSelection' - 'selectionMapping') as anchor, t.id as thread_id, c.id as comment_id
         from jsonb_to_recordset(${JSON.stringify(input)}::jsonb) as target("threadId" text, "commentId" text)
         join public.editorial_comment_threads t on t.id = target."threadId"
         join public.editorial_comments c on c.thread_id = t.id and c.id = target."commentId"`)
@@ -104,7 +115,7 @@ export function postgresComments(db: Executor): CommentStorage {
     },
     async create(input) {
       await db.execute(sql`insert into public.editorial_comment_threads (id, model, document_id, anchor_key, anchor, created_at)
-        values (${input.threadId}, ${input.model}, ${input.id}, ${commentAnchorKey(input.anchor)}, ${JSON.stringify(input.anchor)}::jsonb, ${input.root.createdAt})`)
+        values (${input.threadId}, ${input.model}, ${input.id}, ${commentAnchorKey(input.anchor)}, ${JSON.stringify(trackedAnchor(input.anchor))}::jsonb, ${input.root.createdAt})`)
       await insert(input.threadId, input.root, true)
     },
     async replies(threadId, offset, limit, around) {
@@ -193,10 +204,41 @@ export function postgresComments(db: Executor): CommentStorage {
         where id = ${input.threadId} and version = ${input.version} returning id`)
       return updated.length === 1
     },
+    async mapSelections(input) {
+      // Only lock inline threads on the affected fields. A page is bounded even
+      // when a busy document has many overlapping selections.
+      const limit = 128
+      let after: string | undefined
+      while (true) {
+        const page = await rows(db, sql`select t.id, t.anchor_key, t.anchor->'selection' as selection,
+            t.anchor #> '{selectionMapping,targetVersion}' as mapped_version
+          from public.editorial_comment_threads t where ${identity(input)}
+            and t.anchor_key in (select jsonb_array_elements_text(${JSON.stringify(input.keys)}::jsonb))
+            and t.anchor ? 'selection' ${after ? sql`and t.id > ${after}` : sql``}
+          order by t.id limit ${limit} for update`)
+        if (!page.length) return
+        const mapped = new Map(input.mapped.map(item => [item.threadId, item.selection]))
+        const changes = page.map(row => {
+          const existing = row.selection as CommentSelection
+          const next = row.mapped_version === existing.sourceVersion ? mapped.get(String(row.id)) ?? null : null
+          return { id: String(row.id), key: String(row.anchor_key), selection: next ? { version: 1, sourceVersion: input.targetVersion, sourceUpdatedAt: input.targetUpdatedAt, ...next } : null }
+        })
+        await db.execute(sql`update public.editorial_comment_threads t
+          set anchor = (t.anchor - 'selection') || jsonb_build_object(
+            'originalSelection', coalesce(t.anchor->'originalSelection', t.anchor->'selection'),
+            'selectionMapping', jsonb_build_object('sourceVersion', ${input.sourceVersion}::int, 'targetVersion', ${input.targetVersion}::int)
+          ) || case when change.selection is null then '{}'::jsonb else jsonb_build_object('selection', change.selection) end,
+          version = t.version + 1
+          from jsonb_to_recordset(${JSON.stringify(changes)}::jsonb) as change(id text, key text, selection jsonb)
+          where ${identity(input)} and t.id = change.id and t.anchor_key = change.key`)
+        if (page.length < limit) return
+        after = String(page.at(-1)!.id)
+      }
+    },
     async reattach(input) {
       // Keep the first quotation in storage. The normal thread and link
       // projections omit it because current access does not prove old visibility.
-      const replacement = JSON.stringify(input.anchor)
+      const replacement = JSON.stringify(trackedAnchor(input.anchor))
       const updated = await rows(db, sql`update public.editorial_comment_threads
         set anchor = ${replacement}::jsonb || jsonb_build_object('originalSelection',
               coalesce(anchor->'originalSelection', anchor->'selection', ${replacement}::jsonb->'selection')),

@@ -55,8 +55,11 @@ export function mapRichTextSelection(range: RichTextSelectionRange, transaction:
   for (const [index, map] of transaction.mapping.maps.entries()) {
     const after = transaction.docs[index + 1] ?? transaction.doc
     let coversSelection = false
-    map.forEach((oldStart, oldEnd) => {
+    let replacementInsideSelection = false
+    map.forEach((oldStart, oldEnd, newStart, newEnd) => {
       if (oldEnd > oldStart && oldStart <= from && oldEnd >= to) coversSelection = true
+      if (oldStart < to && oldEnd > from && newEnd > newStart) replacementInsideSelection = true
+      if (oldStart === oldEnd && oldStart > from && oldStart < to && newEnd > newStart) replacementInsideSelection = true
     })
     const nextFrom = map.map(from, 1)
     const nextTo = map.map(to, -1)
@@ -68,8 +71,7 @@ export function mapRichTextSelection(range: RichTextSelectionRange, transaction:
         selectionWasReplaced = true
       } else if (blocks.get(current.start.blockId)?.count === 1 && blocks.get(current.end.blockId)?.count === 1) {
         const mapped = captureRichTextSelection(after, nextFrom, nextTo)
-        if (mapped.status !== 'attached' || mapped.range.selectedText !== current.selectedText)
-          selectionWasReplaced = true
+        if (replacementInsideSelection || mapped.status !== 'attached') selectionWasReplaced = true
       }
     }
     from = nextFrom
@@ -179,4 +181,25 @@ export const richTextDiscussionSelections = Extension.create({
 
 export function setRichTextDiscussionSelections(editor: Editor, selections: readonly SavedEditorSelection[]) {
   editor.view.dispatch(editor.state.tr.setMeta(discussionSelectionKey, selections))
+}
+
+export interface MappedDiscussionSelection {
+  readonly threadId: string
+  readonly selection: { readonly start: RichTextSelectionRange['start']; readonly end: RichTextSelectionRange['end']; readonly quote: string; readonly before: string; readonly after: string } | null
+}
+
+export function mappedRichTextDiscussionSelections(editor: Editor): readonly MappedDiscussionSelection[] {
+  const tracked = discussionSelectionKey.getState(editor.state) ?? []
+  return tracked.map(({ saved, current }) => {
+    if (current.status !== 'attached' || current.range.start.blockId !== current.range.end.blockId)
+      return { threadId: saved.threadId, selection: null }
+    const blockPosition = current.range.from - current.range.start.offset - 1
+    const block = editor.state.doc.nodeAt(blockPosition)
+    if (!block?.isTextblock || block.attrs.id !== current.range.start.blockId) return { threadId: saved.threadId, selection: null }
+    const text = block.textContent
+    const start = current.range.start.offset
+    const end = current.range.end.offset
+    return { threadId: saved.threadId, selection: { start: current.range.start, end: current.range.end,
+      quote: current.range.selectedText, before: text.slice(Math.max(0, start - 16), start), after: text.slice(end, end + 16) } }
+  })
 }

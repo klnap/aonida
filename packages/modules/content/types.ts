@@ -238,6 +238,9 @@ export interface UpdateInput extends FindByIdInput {
   readonly data: Readonly<Record<string, JsonValue>>
   readonly expectedVersion?: number
   readonly mode?: 'draft' | 'autosave'
+  /** Internal Rich Text anchor updates committed with this source version. */
+  readonly selectionMappingKeys?: readonly string[]
+  readonly selectionMappings?: readonly { readonly key: string; readonly threadId: string; readonly selection: { readonly start: { readonly blockId: string; readonly offset: number }; readonly end: { readonly blockId: string; readonly offset: number }; readonly quote: string; readonly before: string; readonly after: string } | null }[]
 }
 
 export interface SingletonUpdateInput {

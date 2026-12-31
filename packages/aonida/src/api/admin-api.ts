@@ -2156,7 +2156,9 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       }
       const expectedVersion = requiredVersion(revision, model.publishing)
       const input: ManagementDocumentUpdateInput = { ...(locale ? { locale } : {}), ...(scope ? { scope } : {}),
-        data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion === undefined ? {} : { expectedVersion }) }
+        data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion === undefined ? {} : { expectedVersion }),
+        ...(Array.isArray(body.selectionMappingKeys) ? { selectionMappingKeys: body.selectionMappingKeys as string[] } : {}),
+        ...(Array.isArray(body.selectionMappings) ? { selectionMappings: body.selectionMappings as NonNullable<ManagementDocumentUpdateInput['selectionMappings']> } : {}) }
       const document = await runtime.api.update({ model: model.id, id: context.req.param('id'), ...input, context: dashboardContext })
       const response: ManagementDocumentMutationResponse = { contractVersion: 1, result: managementMutationResult(model.id, document) }
       return context.json(response)
@@ -3828,14 +3830,20 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['locale', 'data', 'expectedVersion', 'expectedUpdatedAt', 'mode', 'scope', 'edit'])
+      assertKeys(body, ['locale', 'data', 'expectedVersion', 'expectedUpdatedAt', 'mode', 'scope', 'edit', 'selectionMappingKeys', 'selectionMappings'])
       const scope = body.scope as 'shared' | 'localized' | undefined
       if (scope !== undefined && scope !== 'shared' && scope !== 'localized') throw new OperationError('INVALID_OPERATION', 'Unknown edit scope.')
       if (scope === 'shared' && body.locale !== undefined) throw new OperationError('INVALID_OPERATION', 'Shared edits must omit locale.')
       const locale = scope === 'shared' ? undefined : await requestedLocale(model, scope === 'localized' ? requiredString(body.locale, 'locale') : optionalString(body.locale, 'locale'), runtime)
       const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
       const expectedUpdatedAt = optionalString(body.expectedUpdatedAt, 'expectedUpdatedAt')
-      const update = { model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), ...(scope ? { scope } : {}), context: dashboardContext, data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion !== undefined ? { expectedVersion } : {}), ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}), ...(body.mode === 'autosave' ? { mode: 'autosave' as const } : {}) } as const
+      const selectionMappingInput = validateManagementInput('documentUpdate', { data: body.data, ...(body.locale === undefined ? {} : { locale: body.locale }),
+        ...(body.scope === undefined ? {} : { scope: body.scope }), ...(body.expectedVersion === undefined ? {} : { expectedVersion: body.expectedVersion }),
+        ...(body.selectionMappingKeys === undefined ? {} : { selectionMappingKeys: body.selectionMappingKeys }),
+        ...(body.selectionMappings === undefined ? {} : { selectionMappings: body.selectionMappings }) })
+      const update = { model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), ...(scope ? { scope } : {}), context: dashboardContext, data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion !== undefined ? { expectedVersion } : {}), ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}), ...(body.mode === 'autosave' ? { mode: 'autosave' as const } : {}),
+        ...(selectionMappingInput.selectionMappingKeys ? { selectionMappingKeys: selectionMappingInput.selectionMappingKeys } : {}),
+        ...(selectionMappingInput.selectionMappings ? { selectionMappings: selectionMappingInput.selectionMappings } : {}) } as const
       const editor = body.edit === undefined ? undefined : editorIdentity(body.edit)
       const document = editor ? await runtime.api.transaction(async (api, db) => {
         await lockEditorAccess(db, editor)

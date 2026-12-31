@@ -57,6 +57,8 @@ export interface CommentThread {
 export interface CommentThreadView extends CommentThread {
   readonly label: string
   readonly unavailable: boolean
+  readonly detached?: true
+  readonly originalQuote?: string
   readonly writable?: boolean
 }
 

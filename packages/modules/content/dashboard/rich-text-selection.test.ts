@@ -90,6 +90,11 @@ test('selection maps edits before it, paragraph splits and partial edits while f
   expect(afterPartial.status).toBe('attached')
   if (afterPartial.status === 'attached') expect(afterPartial.range.selectedText).toBe('1924')
 
+  const surviving = state.tr.delete(range.from + 1, range.from + 2)
+  const afterDeletion = mapRichTextSelection(range, surviving)
+  expect(afterDeletion.status).toBe('attached')
+  if (afterDeletion.status === 'attached') expect(afterDeletion.range.selectedText).toBe('123')
+
   const replacement = state.tr.insertText('1924', range.from, range.to)
   expect(mapRichTextSelection(range, replacement)).toEqual({ status: 'detached', reason: 'content-changed' })
 })

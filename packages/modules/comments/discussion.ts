@@ -10,7 +10,8 @@ import { fieldPermissionId } from "../auth/permissions.js"
 import type { LocalAPI, OperationContext } from "../content/types.js"
 import type { NotificationAPI } from "../notifications/registry.js"
 import { commentAnchorKey } from './types.js'
-import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentSelection, CommentThread } from './types.js'
+import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentSelection } from './types.js'
+import type { StoredCommentThread } from './storage.js'
 
 interface DiscussionServices {
   readonly schema: Pick<CompiledSchema, 'models'>
@@ -179,6 +180,13 @@ function validateSelection(model: CompiledModel, anchor: CommentAnchor, data: un
     block.text.slice(end.offset, end.offset + selection.after.length) !== selection.after) {
     return invalid('The selected text no longer matches the saved Rich Text block. Refresh and confirm the selection.', 'commentSelectionStale')
   }
+}
+
+export function validateMappedCommentSelection(model: CompiledModel, input: { readonly scope: 'shared' | 'localized'; readonly path: readonly string[]; readonly locale?: string; readonly selection: import('./types.js').CommentSelection }, data: unknown, version: number, updatedAt: string): void {
+  const anchor: CommentAnchor = input.scope === 'localized'
+    ? { scope: 'localized', path: input.path, locale: input.locale!, selection: input.selection }
+    : { scope: 'shared', path: input.path, selection: input.selection }
+  validateSelection(model, anchor, data, version, updatedAt)
 }
 
 function fieldAnchor(anchor: CommentAnchor): CommentAnchor {
@@ -353,7 +361,7 @@ export function discussion(runtime: DiscussionServices, access: CommentAccess | 
     }
     const paged = <T>(offset: number, limit: number, items: readonly T[]) =>
       ({ items: items.slice(0, limit), next: items.length > limit ? offset + limit : null })
-    const threadView = async (item: CommentThread) => {
+    const threadView = async (item: StoredCommentThread) => {
       const field = await fieldView(item.anchor)
       const writable = subject.stage === 'draft' && await allows('write', item.anchor)
       let valid = field.valid
@@ -365,7 +373,10 @@ export function discussion(runtime: DiscussionServices, access: CommentAccess | 
       const fieldOnly = fieldAnchor(item.anchor)
       const anchor = valid && fieldOnly.scope !== 'document' && item.anchor.scope !== 'document' && item.anchor.selection
         ? { ...fieldOnly, selection: item.anchor.selection } : fieldOnly
-      return { ...item, anchor, label: field.label, unavailable: !valid, writable }
+      const originalQuote = item.detachedQuote ?? (!valid && item.anchor.scope !== 'document' ? item.anchor.selection?.quote : undefined)
+      const detached = item.anchor.scope !== 'document' && (!item.anchor.selection || !valid) && originalQuote !== undefined
+      return { ...item, anchor, label: field.label, unavailable: !valid, writable,
+        ...(detached ? { detached: true as const, originalQuote } : {}) }
     }
 
     if (body === undefined) {

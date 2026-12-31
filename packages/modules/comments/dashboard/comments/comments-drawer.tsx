@@ -508,6 +508,7 @@ function CommentDiscussion({ identity, thread, actorId, writable, busy, metadata
             <Icon icon={fieldAnchor ? icons.editor.tag : icons.content.document} size={14} className="mt-0.5" />
             <span className="wrap-anywhere">{label}</span>
           </span>}
+        {thread.originalQuote && <blockquote className="mt-1 border-s-2 border-ui-border-base ps-2 text-xs text-ui-fg-subtle">{thread.originalQuote}</blockquote>}
       </div>
       {writable && <Tooltip content={resolutionAction}>
         <IconButton type="button" size="small" variant="ghost" disabled={busy || Boolean(target)}

@@ -1,5 +1,5 @@
 import type { DocumentReference } from "aonida/database"
-import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentScope, CommentStatus, CommentThread, EditorPresence } from './types.js'
+import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentScope, CommentStatus, CommentThread, CommentSelection, EditorPresence } from './types.js'
 
 export interface CommentThreadQuery extends DocumentReference {
   readonly keys: readonly string[]
@@ -10,14 +10,25 @@ export interface CommentThreadQuery extends DocumentReference {
   readonly limit: number
 }
 
+export interface CommentSelectionMapping {
+  readonly key: string
+  readonly threadId: string
+  readonly selection: Pick<CommentSelection, 'start' | 'end' | 'quote' | 'before' | 'after'> | null
+}
+
+export interface StoredCommentThread extends CommentThread {
+  readonly mappedVersion?: number
+  readonly detachedQuote?: string
+}
+
 export interface CommentStorage {
   presence(input: { readonly model: string; readonly id: string }): Promise<readonly EditorPresence[]>
   heartbeat(input: { readonly model: string; readonly id: string; readonly sessionId: string; readonly clientId: string; readonly actor: CommentIdentity; readonly locale: string | null; readonly fieldPath: readonly string[] | null; readonly now: Date; readonly expiresAt: Date }): Promise<void>
   leave(input: { readonly model: string; readonly id: string; readonly actorId: string; readonly sessionId: string; readonly clientId: string }): Promise<void>
   prunePresence(limit?: number): Promise<number>
   anchors(input: DocumentReference): Promise<readonly { anchor: CommentAnchor; open: number }[]>
-  list(input: CommentThreadQuery): Promise<readonly CommentThread[]>
-  get(input: DocumentReference & { threadId: string; lock?: boolean }): Promise<CommentThread | null>
+  list(input: CommentThreadQuery): Promise<readonly StoredCommentThread[]>
+  get(input: DocumentReference & { threadId: string; lock?: boolean }): Promise<StoredCommentThread | null>
   /** Resolve comment destinations in bulk without retrieving message bodies. */
   findTargets(input: readonly { readonly threadId: string; readonly commentId: string }[]): Promise<readonly (DocumentReference & {
     readonly threadId: string; readonly commentId: string; readonly anchor: CommentAnchor
@@ -36,5 +47,12 @@ export interface CommentStorage {
   edit(input: { threadId: string; commentId: string; actorId: string; version: number; content: readonly CommentPart[]; editedAt: string }): Promise<boolean>
   delete(input: { threadId: string; commentId: string; actorId: string; version: number }): Promise<boolean>
   resolve(input: { threadId: string; version: number; actor: CommentIdentity | null; resolvedAt: string | null }): Promise<boolean>
+  mapSelections?(input: DocumentReference & {
+    readonly keys: readonly string[]
+    readonly sourceVersion: number
+    readonly targetVersion: number
+    readonly targetUpdatedAt: string
+    readonly mapped: readonly CommentSelectionMapping[]
+  }): Promise<void>
   reattach?(input: { threadId: string; version: number; anchor: CommentAnchor }): Promise<boolean>
 }

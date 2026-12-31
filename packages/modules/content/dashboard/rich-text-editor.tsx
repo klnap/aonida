@@ -38,7 +38,7 @@ import { mediaQueryKey } from 'aonida/dashboard/api/media-state.js'
 import { isDashboardMessage, message } from 'aonida/dashboard/i18n/errors.js'
 import { DashboardRequestError } from 'aonida/contracts/dashboard'
 import { countRichTextCharacters, countRichTextWords, findRichTextMatches, refreshRichTextSearch, replaceRichTextMatch, richTextSearchExtension } from './rich-text-search.js'
-import { richTextDiscussionSelections, setRichTextDiscussionSelections } from './rich-text-selection.js'
+import { mappedRichTextDiscussionSelections, richTextDiscussionSelections, setRichTextDiscussionSelections } from './rich-text-selection.js'
 import type { SavedEditorSelection } from './rich-text-selection.js'
 import { clipboardTextNodes } from './rich-text-markdown.js'
 
@@ -53,10 +53,11 @@ type SlashMenu = {
   select(item: Command): void
 }
 
-export function RichTextFieldEditor({ field, disabled, name, client, locale, direction, focused, focusLabel, describedBy, invalid, discussionSelections, onCloseFocus, restoreFieldFocus }: {
+export function RichTextFieldEditor({ field, disabled, name, client, locale, direction, focused, focusLabel, describedBy, invalid, discussionSelections, onDiscussionMappings, onCloseFocus, restoreFieldFocus }: {
   field: DashboardField; disabled: boolean; name: Path<Record<string, unknown>>; client: DashboardClient; locale?: string | undefined
   direction?: 'ltr' | 'rtl' | undefined
   discussionSelections?: readonly SavedEditorSelection[] | undefined
+  onDiscussionMappings?: (mappings: ReturnType<typeof mappedRichTextDiscussionSelections>) => void
   focused: boolean; focusLabel: string; describedBy?: string | undefined; invalid?: boolean; onCloseFocus(): void; restoreFieldFocus(): void
 }) {
   const { control } = useFormContext()
@@ -96,6 +97,8 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
   const [schemaError, setSchemaError] = useState<'unsupported' | 'incompatible'>()
   const [initializedEditor, setInitializedEditor] = useState<Editor | null>(null)
   const lastEmittedValue = useRef<string | undefined>(undefined)
+  const discussionMappingsRef = useRef(onDiscussionMappings)
+  discussionMappingsRef.current = onDiscussionMappings
   const hydrated = useRef(false)
   const value = controlled.field.value
   const incoming = useMemo(() => {
@@ -154,6 +157,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
       if (transaction.getMeta('dashboardLanguage') || !hydrated.current || invalidRef.current) return
       const json = current.getJSON()
       lastEmittedValue.current = JSON.stringify(json)
+      discussionMappingsRef.current?.(mappedRichTextDiscussionSelections(current))
       controlled.field.onChange(json)
     },
     editorProps: {

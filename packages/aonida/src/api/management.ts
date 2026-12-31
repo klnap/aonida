@@ -333,6 +333,8 @@ export interface ManagementDocumentUpdateInput {
   readonly data: Readonly<Record<string, JsonValue>>
   /** Required when the model uses versioned publication; absent for unversioned content. */
   readonly expectedVersion?: number
+  readonly selectionMappingKeys?: readonly string[]
+  readonly selectionMappings?: readonly { readonly key: string; readonly threadId: string; readonly selection: { readonly start: { readonly blockId: string; readonly offset: number }; readonly end: { readonly blockId: string; readonly offset: number }; readonly quote: string; readonly before: string; readonly after: string } | null }[]
 }
 
 export interface ManagementDocumentLifecycleInput {

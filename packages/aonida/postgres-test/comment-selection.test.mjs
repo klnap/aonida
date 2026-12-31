@@ -405,3 +405,50 @@ test('inline and field discussions share field counts and keep stable paged thre
     actor: { id: actor.id, name: actor.name }, allows: () => true, mentionable: async () => [],
   }), undefined, { models: [selectionStory] })
 )
+
+test('Rich Text comment mapping commits with its source version and rolls back invalid mappings', () =>
+  scenario(async ({ dashboard }) => {
+    const client = await dashboard()
+    const body = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Keep 1923 here.' }] }] }
+    const { document } = await client.createDocument('selectionStory', { locale: 'pl', data: { title: 'Mapped selection', body } })
+    const current = (await client.getDocument('selectionStory', document.id, 'pl')).document
+    const block = current.body.content[0]
+    const anchor = { scope: 'localized', locale: 'pl', path: ['body'], selection: {
+      version: 1, sourceVersion: current.version, sourceUpdatedAt: current.updatedAt,
+      start: { blockId: block.attrs.id, offset: 5 }, end: { blockId: block.attrs.id, offset: 9 }, quote: '1923', before: '', after: ' here.',
+    } }
+    const { threadId } = await client.changeComment('selectionStory', document.id, 'draft', {
+      action: 'create', anchor, content: [{ type: 'text', text: 'Keep this highlight.' }],
+    }, 'pl')
+    const { threadId: hiddenThreadId } = await client.changeComment('selectionStory', document.id, 'draft', {
+      action: 'create', anchor, content: [{ type: 'text', text: 'This thread is not mapped by the editor.' }],
+    }, 'pl')
+    const nextBody = { ...current.body, content: [{ ...block, content: [{ type: 'text', text: 'Added. Keep 1923 here.' }] }] }
+    const key = JSON.stringify(['localized', 'pl', ['body']])
+    const moved = await client.updateDocument('selectionStory', document.id, {
+      locale: 'pl', scope: 'localized', expectedVersion: current.version, data: { body: nextBody },
+      selectionMappingKeys: [key],
+      selectionMappings: [{ key, threadId, selection: { start: { blockId: block.attrs.id, offset: 12 }, end: { blockId: block.attrs.id, offset: 16 }, quote: '1923', before: 'Added. Keep ', after: ' here.' } }],
+    })
+    const thread = (await client.commentThread('selectionStory', document.id, 'draft', threadId, undefined, 'pl')).thread
+    expect(thread.anchor.selection).toMatchObject({ sourceVersion: moved.document.version, sourceUpdatedAt: moved.document.updatedAt,
+      start: { offset: 12 }, end: { offset: 16 }, quote: '1923' })
+    const detached = (await client.commentThread('selectionStory', document.id, 'draft', hiddenThreadId, undefined, 'pl')).thread
+    expect(detached).toMatchObject({ detached: true, originalQuote: '1923', anchor: { scope: 'localized', path: ['body'] } })
+    expect(detached.anchor).not.toHaveProperty('selection')
+    const before = (await client.getDocument('selectionStory', document.id, 'pl')).document
+    await expect(client.updateDocument('selectionStory', document.id, {
+      locale: 'pl', scope: 'localized', expectedVersion: before.version, data: { title: 'Must roll back', body: before.body },
+      selectionMappingKeys: [JSON.stringify(['localized', 'en', ['body']])],
+    })).rejects.toThrow()
+    expect((await client.getDocument('selectionStory', document.id, 'pl')).document.version).toBe(before.version)
+    const invalidBody = { ...before.body, content: [{ ...before.body.content[0], content: [{ type: 'text', text: 'Changed.' }] }] }
+    await expect(client.updateDocument('selectionStory', document.id, {
+      locale: 'pl', scope: 'localized', expectedVersion: before.version, data: { body: invalidBody },
+      selectionMappings: [{ key, threadId, selection: { start: { blockId: block.attrs.id, offset: 0 }, end: { blockId: block.attrs.id, offset: 4 }, quote: '1923', before: '', after: '' } }],
+    })).rejects.toThrow()
+    expect((await client.getDocument('selectionStory', document.id, 'pl')).document).toMatchObject({ version: before.version, body: before.body })
+  }, [], undefined, (_request, actor) => ({
+    actor: { id: actor.id, name: actor.name }, allows: () => true, mentionable: async () => [],
+  }), undefined, { models: [selectionStory] })
+)
