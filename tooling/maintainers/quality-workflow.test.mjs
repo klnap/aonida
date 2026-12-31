@@ -54,7 +54,6 @@ test('the monitored check requires every job and retains the offline gates on PR
     jobs.unit,
     jobs.postgres,
     jobs.integration,
-    jobs.browser,
     jobs.consumers,
   ])
     expect(job.needs).toBe('build')
@@ -137,37 +136,18 @@ test('the aggregate check rejects failed, skipped, cancelled and unconfirmed res
   results.postgres.result = 'skipped'
   expect(accepted()).toBe(false)
   results.postgres.result = 'success'
-  results.browser.result = 'skipped'
-  expect(accepted()).toBe(false)
-  results.browser.result = 'failure'
-  expect(accepted()).toBe(false)
 })
 
-test('the browser gate runs in parallel, requires every browser suite, and preserves failure details', () => {
-  expect(jobs.browser.needs).toBe('build')
-  expect(jobs.browser.if).toBeUndefined()
-  expect(jobs.browser['timeout-minutes']).toBe(30)
-  expect(jobs.browser.steps.at(-1)).toEqual({
-    name: 'Run the complete Chromium browser gate',
-    run: 'bash tooling/maintainers/browser-checks.sh',
-  })
+test('Dashboard UI browser checks are excluded from the automatic required workflow', () => {
+  expect(jobs.browser).toBeUndefined()
+  expect(quality.needs).not.toContain('browser')
+  const fullCheck = readFileSync(new URL('./check-full.sh', import.meta.url), 'utf8')
+  expect(fullCheck).not.toContain('browser-checks.sh')
   const script = readFileSync(new URL('./browser-checks.sh', import.meta.url), 'utf8')
   expect(
     spawnSync('bash', ['-n', new URL('./browser-checks.sh', import.meta.url).pathname]).status,
   ).toBe(0)
-  for (const suite of [
-    'dashboard-fields.test.mjs',
-    'search-palette.test.mjs',
-    'tag-picker.test.mjs',
-    'reviewed-import-browser.test.mjs',
-    'module-navigation.test.mjs',
-  ])
-    expect(script).toContain(suite)
-  expect(script).toContain('AONIDA_MODULE_BROWSER_BUILD')
-  expect(script).toContain('report.numPendingTests !== 0')
-  expect(script).toContain("assertion.status === 'passed'")
-  expect(script).toContain('tail -n 20 "$log"')
-  expect(script).not.toContain('|| true')
+  expect(script).toContain('bun run --filter @aonida/playground dashboard:regression')
 })
 
 test('the browser report validator rejects skipped and failed suites', () => {

@@ -15,7 +15,7 @@ import {
   playgroundMigrations,
 } from '../../tooling/testing/postgres/support.js'
 
-async function runScenario(seed, reconcile = false) {
+async function runScenario(seed, reconcile = false, { beforeSeededRead, editFirstArticle = false } = {}) {
   const database = await createTestDatabase({ adminUrl: playgroundAdminUrl, migrations: playgroundMigrations })
   const author = Model({ name: 'fixtureRunAuthor', schema: { name: text({ required: true }) } })
   const article = Model({
@@ -79,6 +79,7 @@ async function runScenario(seed, reconcile = false) {
     const createdByKey = new Map(created.map(result => [result.key, result]))
     const authorId = createdByKey.get(authorFixture.key)?.id
     expect(authorId).toBeDefined()
+    await beforeSeededRead?.()
     const owner = await app.api.findById({ model: author.id, id: authorId }, { actor: authenticated.actor })
     const articles = []
     for (const fixture of articleFixtures) {
@@ -127,6 +128,21 @@ async function runScenario(seed, reconcile = false) {
       .rejects.toThrow(fileFixture.key + '.file')
     await expect(app.applyFixtures(request, { scenario: 'file-stage', records: [{ ...fileFixture, stage: 'published' }] }))
       .rejects.toThrow(fileFixture.key + '.file')
+
+    if (editFirstArticle) {
+      const firstFixture = articleFixtures[0]
+      const firstResult = createdByKey.get(firstFixture.key)
+      const firstStored = await app.api.findById({ model: article.id, id: firstResult.id }, { actor: authenticated.actor })
+      await app.api.update({
+        model: article.id,
+        id: firstStored.id,
+        expectedVersion: firstStored.version,
+        data: { title: 'Preview-only edit' },
+      }, { actor: authenticated.actor })
+      expect(await app.api.findById({ model: article.id, id: firstStored.id }, { actor: authenticated.actor }))
+        .toMatchObject({ title: 'Preview-only edit' })
+      articles[0].title = 'Preview-only edit'
+    }
 
     const snapshot = {
       articles,
@@ -245,4 +261,26 @@ test('independent databases reproduce seeded relationships and localized values'
   const changed = await runScenario(320)
   expect(changed.articles.map(record => record.key)).toEqual(first.articles.map(record => record.key))
   expect(changed.articles.map(record => record.title)).not.toEqual(first.articles.map(record => record.title))
+}, 90_000)
+
+test('concurrent seeded preview sessions isolate edits after one session stops', async () => {
+  let releasePeer
+  let markPeerReady
+  const peerReady = new Promise(resolve => { markPeerReady = resolve })
+  const peerGate = new Promise(resolve => { releasePeer = resolve })
+  const peer = runScenario(319, false, {
+    beforeSeededRead: async () => {
+      markPeerReady()
+      await peerGate
+    },
+  })
+
+  await Promise.race([peerReady, peer])
+  const editing = runScenario(319, false, { editFirstArticle: true }).finally(releasePeer)
+  const [edited, untouched] = await Promise.all([editing, peer])
+
+  expect(edited.articles.map(record => record.key)).toEqual(untouched.articles.map(record => record.key))
+  expect(edited.articles[0].title).toBe('Preview-only edit')
+  expect(untouched.articles[0].title).not.toBe('Preview-only edit')
+  expect(edited.articles.slice(1)).toEqual(untouched.articles.slice(1))
 }, 90_000)

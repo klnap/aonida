@@ -38,6 +38,38 @@ test('previews without writes and moves an explicitly registered model only once
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
+test('previews a module in its owner and applies its public registration once', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'declarations-'))
+  const config = join(root, 'app.config.ts')
+  const source = "import { Config } from 'aonida'\nexport default Config({ modules: [] })"
+  try {
+    await writeFile(config, source)
+    const preview = await generateDeclaration(root, 'module', 'inventory')
+    expect(preview).toMatchObject({
+      status: 'new',
+      file: 'modules/inventory/index.ts',
+      config: 'app.config.ts',
+      binding: 'Inventory',
+      owner: 'inventory',
+      placement: { owner: 'inventory', test: 'modules/inventory/index.test.ts' },
+      imported: "import Inventory from './modules/inventory/index.js'",
+      registration: 'modules: [Inventory]',
+      content: "import { Module } from 'aonida'\n\nexport default Module({ name: 'inventory', inheritDefaults: true, models: [] })\n",
+      files: [{ path: 'modules/inventory/index.ts', status: 'new' }, { path: 'app.config.ts', status: 'update' }],
+    })
+    expect(preview.content).not.toContain('packages/aonida/src')
+    expect(await readdir(root)).toEqual(['app.config.ts'])
+    if (!('revision' in preview)) throw Error('Expected module preview')
+
+    await generateDeclaration(root, 'module', 'inventory', undefined, preview.revision)
+    const registered = await readFile(config, 'utf8')
+    expect(registered.match(/import Inventory from '\.\/modules\/inventory\/index\.js'/g)).toHaveLength(1)
+    expect(registered.match(/modules:\s*\[Inventory\]/g)).toHaveLength(1)
+    expect(await readFile(join(root, 'modules/inventory/index.ts'), 'utf8')).toBe(preview.content)
+    expect(await generateDeclaration(root, 'module', 'inventory')).toMatchObject({ status: 'unchanged' })
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
 test('preserves computed, stale and symlinked targets', async () => {
   const root = await mkdtemp(join(tmpdir(), 'declarations-'))
   const config = join(root, 'app.config.ts')
