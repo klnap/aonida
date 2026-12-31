@@ -3,7 +3,7 @@ import { useSidebar } from './ui/sidebar.js'
 import { Tabs } from './ui/tabs.js'
 import { DropdownMenu } from './ui/dropdown-menu.js'
 import { ColorPicker } from './ui/color-picker.js'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
@@ -17,6 +17,8 @@ import { Button } from './ui/button.js'
 import { Input } from './ui/input.js'
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from './ui/dialog.js'
 import { useDashboardToast } from './dashboard-toast.js'
+import { DropHandle, DropZone, useDropActive } from './drop-surface.js'
+import type { DropRequest, DropTarget } from './drop-operation.js'
 
 const tagKey = ['dashboard','native-tags'] as const
 const control = 'w-full rounded-md border border-ui-border-base bg-ui-bg-base p-2 text-sm'
@@ -97,6 +99,85 @@ function useChange(snapshot?: Tag) {
         (key[1] === 'collection' && Boolean(key[13]) || key[1] === 'media' && Boolean((key[2] as { tags?: unknown })?.tags)) })
     },
   })
+}
+
+function useTagDropAssignment() {
+  const client = useDashboardClient()
+  const cache = useQueryClient()
+  const toast = useDashboardToast()
+  const access = useTagAccess()
+  const latestAccess = useRef(access)
+  const requests = useRef(new Map<string, string>())
+  latestAccess.current = access
+
+  async function refreshAssignments(model: string) {
+    await cache.invalidateQueries({ queryKey: [...tagKey, 'assigned', model] })
+    await cache.invalidateQueries({ predicate: ({ queryKey: key }) => key[0] === 'dashboard' &&
+      (key[1] === 'collection' && Boolean(key[13]) || key[1] === 'media' && Boolean((key[2] as { tags?: unknown })?.tags)) })
+  }
+
+  return async function assign(model: string, documentIds: readonly string[], tagId: string) {
+    const key = JSON.stringify([model, documentIds, tagId])
+    const requestId = requests.current.get(key) ?? crypto.randomUUID()
+    requests.current.set(key, requestId)
+    const result = await client.tags({ action: 'assign', model, documentIds, ids: [tagId], requestId })
+    requests.current.delete(key)
+    await refreshAssignments(model)
+    const canUndo = Boolean(result.undo && latestAccess.current.write('assign') && latestAccess.current.write('remove') &&
+      (documentIds.length === 1 || latestAccess.current.write('bulk')))
+    const contextAction = canUndo && result.undo ? {
+      label: message('common.actions.undo'), success: message('nativeTags.undone'), error: message('nativeTags.undoUnavailable'),
+      run: async () => {
+        const current = latestAccess.current
+        if (!current.write('assign') || !current.write('remove') || documentIds.length > 1 && !current.write('bulk')) return false
+        await client.tags({ action: 'undo', receipt: result.undo!.receipt })
+        await refreshAssignments(model)
+      },
+    } : undefined
+    const summary = message('nativeTags.assignmentSummary', { added: result.added ?? 0, unchanged: result.unchanged ?? documentIds.length })
+    if (result.added) toast.success(summary, contextAction ? { contextAction } : undefined)
+    else toast.info(summary)
+  }
+}
+
+export function TagDropHandle({ resources, preview }: {
+  resources: readonly { readonly model: string; readonly id: string }[]
+  preview?: React.ReactNode
+}) {
+  const { t } = useTranslation('dashboard')
+  const access = useTagAccess()
+  const assign = useTagDropAssignment()
+  const items = [...new Map(resources.map(resource => [JSON.stringify(resource), resource])).values()]
+  const source = {
+    items: items.map(item => ({ kind: item.model, id: item.id })), intents: ['assign'] as const,
+    label: t('nativeTags.selection', { count: items.length }),
+    ...(items.length === 1 && preview ? { preview } : {}),
+    commit: async (request: DropRequest) => {
+      const selectedModel = request.items[0]?.kind
+      if (!selectedModel || request.items.length > 100 || request.items.some(item => item.kind !== selectedModel)) throw new Error('Invalid tag assignment selection.')
+      await assign(selectedModel, request.items.map(item => item.id), request.target.id)
+    },
+  }
+  return access.assignments && access.write('assign')
+    ? <DropHandle source={source} /> : null
+}
+
+function TagAssignmentDropZone({ tag, expand, children }: { tag: Item; expand?: (() => void) | undefined; children: React.ReactNode }) {
+  const { t } = useTranslation('dashboard')
+  const access = useTagAccess()
+  const target: DropTarget = {
+    identity: { kind: 'tag', id: tag.id }, intent: 'assign', label: tag.path,
+    accepts: (request: DropRequest) => {
+      if (!access.assignments || !access.write('assign')) return t('nativeTags.denied')
+      if (request.items.length > 100 || request.items.length > 1 && !access.write('bulk')) return t('nativeTags.limit')
+      if (!request.items.length || request.items.some(item => item.kind !== request.items[0]?.kind)) return t('nativeTags.limit')
+      return true
+    },
+    ...(expand ? { expand } : {}),
+  }
+  return <DropZone target={target}>
+    {children}
+  </DropZone>
 }
 
 function Feedback({ change }: { change: ReturnType<typeof useChange> }) {
@@ -256,8 +337,9 @@ export function TagNavigation({children,expanded,onToggle}: NavigationProps) {
   const { t } = useTranslation('dashboard')
   const access = useTagAccess()
   const sidebar = useSidebar()
+  const dropActive = useDropActive()
   if (!access.read || (!sidebar.isMobile && sidebar.state === "collapsed")) return children
-  return <Tabs className="min-w-0 flex-col" value={expanded['tags:panel'] ? 'tags' : 'browse'} onValueChange={value => onToggle('tags:panel',value === 'tags')}>
+  return <Tabs className="min-w-0 flex-col" value={dropActive || expanded['tags:panel'] ? 'tags' : 'browse'} onValueChange={value => onToggle('tags:panel',value === 'tags')}>
     <Tabs.List aria-label={t('navigation.primary')} className="h-8 w-full">
       <Tabs.Trigger value="browse">{t('nativeTags.primary')}</Tabs.Trigger>
       <Tabs.Trigger value="tags">{t('nativeTags.title')}</Tabs.Trigger>
@@ -279,6 +361,11 @@ function TagTree({expanded,onToggle}: Omit<NavigationProps,'children'>) {
   const returnTo = useRef<HTMLButtonElement | null>(null)
   const [panel,show] = useState<{tag?:Item; mode:string}>()
   const [search,find] = useState('')
+  const [dropExpanded, setDropExpanded] = useState<readonly string[]>([])
+  const dropActive = useDropActive()
+  useEffect(() => {
+    if (!dropActive) setDropExpanded([])
+  }, [dropActive])
   const catalog = useCatalog(true)
   const groups = useMemo(() => {
     const children = new Map<string | null, Item[]>()
@@ -297,10 +384,11 @@ function TagTree({expanded,onToggle}: Omit<NavigationProps,'children'>) {
   function row(tag:Item) {
     const key = 'tags:branch:'+tag.id
     const branch = !search && groups.has(tag.id)
-    const open = !!expanded[key]
+    const open = !!expanded[key] || dropExpanded.includes(key)
     const Chevron = open ? ChevronDownMini : ChevronRightMini
     const menu = actions.filter(([permission,mode]) => access.write(permission) && !(mode === 'target' && groups.has(tag.id)))
     return <li key={tag.id}>
+      <TagAssignmentDropZone tag={tag} expand={branch ? () => setDropExpanded(previous => previous.includes(key) ? previous : [...previous, key]) : undefined}>
       <div className="flex items-center rounded-md hover:bg-ui-bg-base-hover data-[active=true]:bg-ui-bg-base-pressed" data-active={selected === tag.id}>
         {branch ? <Button variant="ghost" size="sm" className="w-6 px-0" aria-label={t('nativeTags.toggle',{name:tag.name})}
           aria-expanded={open} onClick={() => onToggle(key,!open)}><Chevron /></Button> : !search && <span className="w-6 shrink-0" />}
@@ -314,6 +402,7 @@ function TagTree({expanded,onToggle}: Omit<NavigationProps,'children'>) {
         </DropdownMenu>}
       </div>
       {branch && open && <ul className="ps-3">{groups.get(tag.id)?.map(row)}</ul>}
+      </TagAssignmentDropZone>
     </li>
   }
   const visible = search ? catalog.data?.filter(tag => tag.path.toLowerCase().includes(search.toLowerCase())) : groups.get(null)

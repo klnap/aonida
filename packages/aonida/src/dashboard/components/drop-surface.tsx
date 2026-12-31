@@ -26,6 +26,10 @@ interface Surface {
 export const DropScope = createContext('')
 const Context = createContext<Surface | null>(null)
 
+export function useDropActive() {
+  return Boolean(useContext(Context)?.active)
+}
+
 function useSurface() {
   const surface = useContext(Context)
   if (!surface) throw new Error('Drop controls require a Dashboard drop surface.')
@@ -145,6 +149,7 @@ export function DropSurface({ scope, children }: { scope: string; children: Reac
     {children}
     <div role="status" aria-atomic="true" className="sr-only">{view.scope === scope && view.message}</div>
     {active && <div className="pointer-events-none fixed bottom-4 start-4 z-50 rounded border bg-ui-bg-base p-2 motion-reduce:transition-none" aria-hidden>
+      {active.source().preview}
       {active.source().label} ({active.operation.items.length}) {'·'} {view.message}
     </div>}
   </Context.Provider></DropScope.Provider>

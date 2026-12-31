@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 export type DropIntent = 'assign' | 'reparent' | 'before' | 'after'
 export interface DropIdentity {
   readonly kind: string
@@ -13,6 +15,7 @@ export interface DropSource {
   readonly intents: readonly DropIntent[]
   /** Only use text already authorized for this selection. */
   readonly label: string
+  readonly preview?: ReactNode
   commit(request: DropRequest, signal: AbortSignal): Promise<void> | void
 }
 export interface DropTarget {
