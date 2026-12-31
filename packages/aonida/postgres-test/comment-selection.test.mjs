@@ -160,6 +160,39 @@ test('a range is checked against the exact saved Rich Text block and source vers
     await expect(client.changeComment('selectionStory', document.id, 'draft', {
       action: 'create', anchor: stale, content: [{ type: 'text', text: 'Stale selection must fail.' }],
     }, 'pl')).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+
+    const changed = await client.getDocument('selectionStory', document.id, 'pl')
+    const changedText = 'Changed source.'
+    const changedSelection = { ...anchor, selection: { ...anchor.selection,
+      sourceVersion: changed.document.version, sourceUpdatedAt: changed.document.updatedAt,
+      start: { blockId: block.attrs.id, offset: 0 }, end: { blockId: block.attrs.id, offset: changedText.length },
+      quote: changedText, before: '', after: '',
+    } }
+    await expect(client.changeComment('selectionStory', document.id, 'draft', {
+      action: 'reattach', threadId: created.threadId, version: refreshedThread.version - 1, anchor: changedSelection,
+    }, 'pl')).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    const reattached = await client.changeComment('selectionStory', document.id, 'draft', {
+      action: 'reattach', threadId: created.threadId, version: refreshedThread.version, anchor: changedSelection,
+    }, 'pl')
+    expect(reattached).toMatchObject({ ok: true })
+    const restoredThread = (await client.commentThread('selectionStory', document.id, 'draft', created.threadId, undefined, 'pl')).thread
+    expect(restoredThread).toMatchObject({ id: created.threadId, anchor: changedSelection, unavailable: false,
+      root: { content: [{ type: 'text', text: 'Review this occurrence.' }] } })
+    const [persisted] = await sql`SELECT anchor FROM public.editorial_comment_threads WHERE id=${created.threadId}`
+    expect(persisted.anchor.originalSelection).toEqual(anchor.selection)
+    expect(restoredThread.anchor).not.toHaveProperty('originalSelection')
+    await client.updateDocument('selectionStory', document.id, {
+      locale: 'pl', scope: 'localized', expectedVersion: changed.document.version,
+      data: { sections: changed.document.sections.map(row => ({ ...row,
+        body: row.id === selected.id ? { ...source, content: [{ type: 'paragraph',
+          attrs: { id: block.attrs.id }, content: [{ type: 'text', text: 'Changed again.' }],
+        }] } : row.body,
+      })) },
+    })
+    const afterReattach = (await client.commentThread('selectionStory', document.id, 'draft', created.threadId, undefined, 'pl')).thread
+    expect(afterReattach).toMatchObject({ unavailable: true, anchor: { scope: anchor.scope, path: anchor.path } })
+    expect(afterReattach.anchor).not.toHaveProperty('selection')
+    expect(afterReattach.anchor).not.toHaveProperty('originalSelection')
   }, [], undefined, (_request, actor) => ({
     actor: { id: actor.id, name: actor.name }, allows: (_subject, _action, anchor) => anchor.scope !== denied, mentionable: async () => [],
   }), undefined, { models: [selectionStory] })

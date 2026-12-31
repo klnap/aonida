@@ -65,6 +65,7 @@ export type CommentMutation = { action: 'create'; anchor: CommentAnchor; content
   | { action: 'edit'; threadId: string; commentId: string; version: number; content: readonly CommentPart[] }
   | { action: 'delete'; threadId: string; commentId: string; version: number }
   | { action: 'resolve' | 'reopen'; threadId: string; version: number }
+  | { action: 'reattach'; threadId: string; version: number; anchor: CommentAnchor }
 
 export interface DashboardRedirectRule {
   id: string; scopeId: string; scopeKey: string; scopeName: string; sourcePath: string; destinationPath: string; statusCode: 301 | 302; enabled: boolean

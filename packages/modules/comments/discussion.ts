@@ -182,9 +182,9 @@ function validateSelection(model: CompiledModel, anchor: CommentAnchor, data: un
 }
 
 function fieldAnchor(anchor: CommentAnchor): CommentAnchor {
-  if (anchor.scope === 'document' || !anchor.selection) return anchor
-  const { selection: _selection, ...field } = anchor
-  return field
+  if (anchor.scope === 'document') return documentAnchor
+  if (anchor.scope === 'localized') return { scope: anchor.scope, path: anchor.path, locale: anchor.locale }
+  return { scope: anchor.scope, path: anchor.path }
 }
 
 function inspectAnchor(model: CompiledModel, anchor: CommentAnchor, data: unknown): { label: string; valid: boolean } {
@@ -294,6 +294,7 @@ export function discussion(runtime: DiscussionServices, access: CommentAccess | 
     const localization = await runtime.readLocales(db)
     const locales = localization?.forModel(model) ?? []
     if (!store || !await access.allows(subject, action, documentAnchor)) return denied()
+    if (body?.action === 'reattach') await db.lockLifecycleDocument(subject)
     if (action === 'write') await db.integrity?.lock(subject, false)
     const parent = await db.getDocument({ ...subject, stage: subject.stage })
     if (!parent || subject.stage === 'published' && !model.publishing) return missing()
@@ -361,7 +362,9 @@ export function discussion(runtime: DiscussionServices, access: CommentAccess | 
         try { validateSelection(model, item.anchor, source.data, source.version, source.updatedAt) }
         catch { valid = false }
       }
-      const anchor = !valid ? fieldAnchor(item.anchor) : item.anchor
+      const fieldOnly = fieldAnchor(item.anchor)
+      const anchor = valid && fieldOnly.scope !== 'document' && item.anchor.scope !== 'document' && item.anchor.selection
+        ? { ...fieldOnly, selection: item.anchor.selection } : fieldOnly
       return { ...item, anchor, label: field.label, unavailable: !valid, writable }
     }
 
@@ -428,10 +431,11 @@ export function discussion(runtime: DiscussionServices, access: CommentAccess | 
     }
 
     const intent = body.action
-    if (intent !== 'create' && intent !== 'reply' && intent !== 'edit' && intent !== 'delete' && intent !== 'resolve' && intent !== 'reopen') return invalid('Unknown comment action.')
+    if (intent !== 'create' && intent !== 'reply' && intent !== 'edit' && intent !== 'delete' && intent !== 'resolve' && intent !== 'reopen' && intent !== 'reattach') return invalid('Unknown comment action.')
     const allowed = intent === 'create' ? ['action', 'anchor', 'content'] : intent === 'reply' ? ['action', 'threadId', 'content', 'replyToCommentId']
       : intent === 'edit' ? ['action', 'threadId', 'commentId', 'version', 'content']
-        : intent === 'delete' ? ['action', 'threadId', 'commentId', 'version'] : ['action', 'threadId', 'version']
+        : intent === 'delete' ? ['action', 'threadId', 'commentId', 'version']
+          : intent === 'reattach' ? ['action', 'threadId', 'version', 'anchor'] : ['action', 'threadId', 'version']
     if (Object.keys(body).some(key => !allowed.includes(key))) return invalid('Unknown comment input.')
     const thread = intent === 'create' ? undefined : await readThread(body.threadId, true)
     const anchor = thread?.anchor ?? readAnchor(body.anchor, model, locales)
@@ -442,7 +446,21 @@ export function discussion(runtime: DiscussionServices, access: CommentAccess | 
       validateSelection(model, anchor, source.data, source.version, source.updatedAt)
     }
     const date = new Date().toISOString()
-    if (intent === 'resolve' || intent === 'reopen') {
+    if (intent === 'reattach') {
+      const version = body.version
+      if (!thread || typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1 || version !== thread.version) return conflict()
+      const target = readAnchor(body.anchor, model, locales)
+      await authorize(target)
+      if (target.scope === 'document' || !target.selection || commentAnchorKey(target) !== commentAnchorKey(thread.anchor)) {
+        return invalid('Choose a new text selection on the discussion’s original field.', 'commentSelectionStale')
+      }
+      const field = await fieldView(target)
+      if (!field.valid) return invalid('This field is not available for reattachment.', 'commentFieldUnavailable')
+      const source = await sourceFor(target)
+      validateSelection(model, target, source.data, source.version, source.updatedAt)
+      if (!store.reattach) return invalid('This comment store does not support reattachment.')
+      if (!await store.reattach({ threadId: thread.id, version, anchor: target })) return conflict()
+    } else if (intent === 'resolve' || intent === 'reopen') {
       if (!thread || body.version !== thread.version || Boolean(thread.resolvedAt) !== (intent === 'reopen')) return conflict()
       if (!await store.resolve({ threadId: thread.id, version: thread.version, actor: intent === 'resolve' ? access.actor : null,
         resolvedAt: intent === 'resolve' ? date : null })) return conflict()

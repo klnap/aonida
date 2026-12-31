@@ -36,4 +36,5 @@ export interface CommentStorage {
   edit(input: { threadId: string; commentId: string; actorId: string; version: number; content: readonly CommentPart[]; editedAt: string }): Promise<boolean>
   delete(input: { threadId: string; commentId: string; actorId: string; version: number }): Promise<boolean>
   resolve(input: { threadId: string; version: number; actor: CommentIdentity | null; resolvedAt: string | null }): Promise<boolean>
+  reattach?(input: { threadId: string; version: number; anchor: CommentAnchor }): Promise<boolean>
 }

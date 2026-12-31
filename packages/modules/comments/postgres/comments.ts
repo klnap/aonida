@@ -29,11 +29,11 @@ function replyReference(row: Row) {
 }
 
 function thread(row: Row): CommentThread {
-  return { id: String(row.id), anchor: row.anchor as CommentAnchor, root: entry(row.root as Row), replies: Number(row.replies),
+  return { id: String(row.id), anchor: row.public_anchor as CommentAnchor, root: entry(row.root as Row), replies: Number(row.replies),
     resolvedBy: row.resolved_by as CommentIdentity | null, resolvedAt: row.resolved_at ? time(row.resolved_at) : null, version: Number(row.version) }
 }
 
-const threadProjection = sql`t.*, to_jsonb(c) as root,
+const threadProjection = sql`t.*, (t.anchor - 'originalSelection') as public_anchor, to_jsonb(c) as root,
   (select count(*)::int from public.editorial_comments r where r.thread_id = t.id and not r.is_root) as replies`
 const threadJoin = sql`public.editorial_comment_threads t join public.editorial_comments c on c.thread_id = t.id and c.is_root`
 
@@ -73,9 +73,9 @@ export function postgresComments(db: Executor): CommentStorage {
       return result.length
     },
     async anchors(input) {
-      return (await rows(db, sql`select (t.anchor - 'selection') as anchor,
+      return (await rows(db, sql`select (t.anchor - 'selection' - 'originalSelection') as anchor,
           (count(*) filter (where t.resolved_at is null))::int as open
-        from public.editorial_comment_threads t where ${identity(input)} group by t.anchor_key, (t.anchor - 'selection')`))
+        from public.editorial_comment_threads t where ${identity(input)} group by t.anchor_key, (t.anchor - 'selection' - 'originalSelection')`))
         .map(row => ({ anchor: row.anchor as CommentAnchor, open: Number(row.open) }))
     },
     async list(input) {
@@ -95,7 +95,7 @@ export function postgresComments(db: Executor): CommentStorage {
     },
     async findTargets(input) {
       if (!input.length) return []
-      const result = await rows(db, sql`select t.model, t.document_id, t.anchor, t.id as thread_id, c.id as comment_id
+      const result = await rows(db, sql`select t.model, t.document_id, (t.anchor - 'originalSelection') as anchor, t.id as thread_id, c.id as comment_id
         from jsonb_to_recordset(${JSON.stringify(input)}::jsonb) as target("threadId" text, "commentId" text)
         join public.editorial_comment_threads t on t.id = target."threadId"
         join public.editorial_comments c on c.thread_id = t.id and c.id = target."commentId"`)
@@ -191,6 +191,18 @@ export function postgresComments(db: Executor): CommentStorage {
       const updated = await rows(db, sql`update public.editorial_comment_threads set resolved_at = ${input.resolvedAt},
         resolved_by = ${input.actor ? JSON.stringify(input.actor) : null}::jsonb, version = version + 1
         where id = ${input.threadId} and version = ${input.version} returning id`)
+      return updated.length === 1
+    },
+    async reattach(input) {
+      // Keep the first quotation in storage. The normal thread and link
+      // projections omit it because current access does not prove old visibility.
+      const replacement = JSON.stringify(input.anchor)
+      const updated = await rows(db, sql`update public.editorial_comment_threads
+        set anchor = ${replacement}::jsonb || jsonb_build_object('originalSelection',
+              coalesce(anchor->'originalSelection', anchor->'selection', ${replacement}::jsonb->'selection')),
+            anchor_key = ${commentAnchorKey(input.anchor)}, version = version + 1
+        where id = ${input.threadId} and version = ${input.version}
+        returning id`)
       return updated.length === 1
     },
   }
