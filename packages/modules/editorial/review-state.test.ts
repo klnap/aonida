@@ -1,6 +1,8 @@
 import { expect, test } from 'vite-plus/test'
 import {
   transitionEditorialReview,
+  publicationReviewBlocker,
+  type RequiredPublicationReview,
   type EditorialReviewCandidate,
   type EditorialReviewState,
 } from './review-state.js'
@@ -102,4 +104,36 @@ test('pins effective media bytes and distinguishes a replacement from an unresol
   // Regenerating a thumbnail or editing metadata leaves the pinned bytes unchanged.
   const pinned = candidate({ mediaVersions: { logo: 'file-B/v2', cover: 'file-A/v1' } })
   expect(transition(submitted.state, 'approve', pinned)).toMatchObject({ ok: true, state: { status: 'approved' } })
+})
+
+test('publication requires an exact approval for every governed scope and the pinned definition', () => {
+  const approved = (reviewed: EditorialReviewCandidate): RequiredPublicationReview => {
+    const submitted = transition(draftState, 'submit', reviewed)
+    if (!submitted.ok) throw new Error('Expected submission.')
+    const result = transition(submitted.state, 'approve', reviewed)
+    if (!result.ok) throw new Error('Expected approval.')
+    const definition = { definitionId: 'news', definitionVersion: 1 }
+    return { ...definition, candidate: reviewed, decision: { ...definition, state: result.state } }
+  }
+  const pl = approved(candidate())
+  const shared = approved(candidate({ locale: null, mediaVersions: { cover: 'photo/v1' } }))
+  const check = (...scopes: RequiredPublicationReview[]) => publicationReviewBlocker({ kind: 'required', scopes })
+  expect(publicationReviewBlocker({ kind: 'unbound' })).toBeUndefined()
+  expect(publicationReviewBlocker(null)).toBe('review-unavailable')
+  expect(check()).toBe('review-unavailable')
+  expect(check(pl, shared)).toBeUndefined()
+  for (const change of [
+    { decision: null },
+    { decision: pl.decision },
+    { definitionId: 'other' },
+    { definitionVersion: 2 },
+    { candidate: { ...shared.candidate, version: 5 } },
+    { candidate: { ...shared.candidate, source: { kind: 'revision', id: 'snapshot' } as const } },
+    { candidate: { ...shared.candidate, mediaVersions: { cover: 'photo/v2' } } },
+  ]) {
+    expect(check(pl, { ...shared, ...change })).toBe('review-required')
+    expect(check(pl)).toBeUndefined()
+  }
+  expect(check(pl, { ...shared, candidate: { ...shared.candidate, mediaVersions: { cover: null } } }))
+    .toBe('review-unavailable')
 })

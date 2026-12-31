@@ -9,6 +9,11 @@ class ArchiveReplay(unittest.TestCase):
         self.limits = {"read": dict(cap95="5", rounds="3")}
         self.runs = [{"read": dict(rounds="3", total="120", p95=str(v))} for v in (1, 3, 2, 4)]
 
+    def test_sample_totals_may_vary_from_reference_counts(self):
+        runs = [{"read": {**run["read"], "total": str(total)}}
+                for run, total in zip(self.runs, (120, 119, 121, 118))]
+        verify(self.rows, self.limits, runs)
+
     def test_interleaved_observations(self):
         verify(self.rows, self.limits, self.runs)
         with self.assertRaisesRegex(ValueError, "Measurement mismatch"):

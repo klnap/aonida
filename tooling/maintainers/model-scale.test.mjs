@@ -1,3 +1,4 @@
+import { acceptedCompilerSample } from './model-scale-result.mjs'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { test } from 'vite-plus/test'
@@ -42,6 +43,43 @@ test('records an invalid compiler sample instead of losing the failed case', () 
   assert.deepEqual(result.runtime, { status: 'not-requested' })
 })
 
+test('keeps fixture and process metadata comparable across export variants', () => {
+  const samples = ['bounded', 'inferred'].map(mode => {
+    const child = spawnSync(process.execPath, [script, '--sample', '10', 'minimal', mode, '2'], { encoding: 'utf8' })
+    assert.equal(child.status, 0, child.stderr)
+    return JSON.parse(child.stdout)
+  })
+  const [bounded, inferred] = samples
+  assert.equal(bounded.fixtureHash, inferred.fixtureHash)
+  assert.equal(bounded.inputHash, bounded.schemaHash)
+  assert.equal(inferred.inputHash, inferred.schemaHash)
+  assert.equal(bounded.schemaHash, inferred.schemaHash)
+  for (const sample of samples) {
+    assert.match(sample.fixtureHash, /^[a-f0-9]{64}$/)
+    assert.equal(sample.sample, 2)
+    assert.equal(sample.run, 2)
+    assert.equal(sample.sampleCount, 1)
+    assert.equal(typeof sample.processIdentity.pid, 'number')
+    assert.equal(sample.processIdentity.state, 'cold')
+    assert.equal(typeof sample.memory.rssBytes, 'number')
+    assert.equal(typeof sample.memory.heapUsedBytes, 'number')
+    assert.equal(typeof sample.memory.peakRssBytes, 'number')
+  }
+}, 30_000)
+
+test('inferred export limits cannot mask an independent declaration emit failure', () => {
+  const limit = { phase: 'typecheck', status: 'failed', diagnostics: [{ code: 7056 }] }
+  const emit = { ...limit, phase: 'declaration-emit' }
+  const sample = { compilerStatus: 'failed', failedSamples: [limit, emit] }
+  assert.equal(acceptedCompilerSample('inferred', sample), true)
+  assert.equal(acceptedCompilerSample('bounded', sample), false)
+  for (const other of [
+    { ...emit, diagnostics: [] },
+    { ...emit, diagnostics: [{ code: 7056 }, { code: 2307 }] },
+    { ...emit, phase: 'harness' },
+  ]) assert.equal(acceptedCompilerSample('inferred', { ...sample, failedSamples: [limit, other] }), false)
+})
+
 test('marks runtime measurements unavailable without a disposable PostgreSQL fixture', () => {
   const env = { ...process.env }
   delete env.AONIDA_TEST_POSTGRES_ADMIN_URL
@@ -57,6 +95,7 @@ test('marks runtime measurements unavailable without a disposable PostgreSQL fix
   assert.equal(result.sample, 1)
   assert.equal(result.sampleCount, 1)
   assert.deepEqual(result.processIdentity, { pid: result.pid, state: 'cold' })
+  assert.equal(result.processIdentity.state, 'cold')
   const repeated = spawnSync(process.execPath, [script, '--runtime', '10', 'nested', '1'], { encoding: 'utf8', env })
   assert.equal(repeated.status, 0, repeated.stderr)
   assert.equal(JSON.parse(repeated.stdout).fixtureHash, result.fixtureHash)

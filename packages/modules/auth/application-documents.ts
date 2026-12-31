@@ -149,8 +149,8 @@ export function authorizeApplicationDocument(
   if (input.where && [...whereFieldNames(input.where as Where, model.fields)].some(path => path !== 'id' && !isRoleQueryablePath(model.id, model.fields, path, grants, true))) {
     deny('The credential cannot filter by one or more fields.')
   }
-  if (method === 'aggregate' && [input.field, input.dimension].some(path =>
-    path !== undefined && (typeof path !== 'string' || !isRoleQueryablePath(model.id, model.fields, path, grants)))) {
+  if (method === 'aggregate' && [input.field, input.dimension].some((path, index) =>
+    path !== undefined && (typeof path !== 'string' || !isRoleQueryablePath(model.id, model.fields, path, grants, index === 1)))) {
     deny('The credential cannot aggregate one or more fields.')
   }
   const sorts = typeof input.sort === 'string' ? [input.sort] : input.sort
