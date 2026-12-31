@@ -1,7 +1,255 @@
 import type { CompiledField } from '../models/schema.js'
+import { taskIntent } from './task-route.js'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+export const frameworkCommandAliases = new Map([
+  ['models:list', 'models'],
+  ['search status', 'search:status'],
+  ['search reindex', 'search:reindex'],
+])
+
+export const frameworkCommands = [
+  'encryption:key:generate <new-file>  Write a new random key to an exclusive private file.',
+  'encryption:verify <model>  Authenticate stored values and check exact indexes.',
+  'encryption:rotate <model> [--apply]  Check or rewrap retained key versions.',
+  'encryption:convert <model> <path> <protect|disclose> [--apply]  Convert staged storage.',
+  'dev [--built]       Run the development Dashboard and API.',
+  'build               Build the Dashboard and server configuration.',
+  'start               Start the built application behind an HTTPS reverse proxy.',
+  'config:validate    Validate app.config.ts without connecting to PostgreSQL.',
+  'auth:reset-password <email>  Recover a credential locally using password input on stdin.',
+  'commands [describe <command>|check <command> ...|management] --json  Inspect installed framework help without loading a project.',
+  'capabilities        List installed capabilities and examples.',
+  'components list     List reusable controls.',
+  'docs search <term>  Search installed guidance.',
+  'docs route "<task>" [paths...] [--expand=id]  Route application work offline.',
+  'examples search <term>  Search public examples.',
+  'app:info            Inspect declarations and providers. Use --only modules --json for registration.',
+  'app:contract <model> [--baseline file]  Snapshot or compare public query capabilities offline.',
+  'model:create <name> [--apply revision]  Preview or create a model.',
+  'module:create <name> [--move model] [--apply revision]  Preview or create a module.',
+  'seed [--list] | seed <name> --plan [--seed integer]  List or preview local fixture scenarios without writing.',
+  'models              List compiled models.',
+  'models:list         Alias for models.',
+  'models:inspect <model> [--field path|--storage|--indexes|--relationships|--encryption|--database]  Inspect compiled storage.',
+  'models:audit        Check all configured models against PostgreSQL.',
+  'migration:adopt <module> [--dry-run|--baseline]  Transfer reviewed application storage.',
+  'migration:review [baseline.json] [--database]  Compare schema impact without applying migrations.',
+  'migration:create [name] [--module id | --baseline report.json]  Generate a migration against the configured database.',
+  'migrate             Apply pending migrations.',
+  'migration:status [--module id]  Report migration history and pending changes.',
+  'migration:rollback <owner> <name>  Reverse the latest reviewed owner migration.',
+  'migration:recover <name>  Apply one reviewed out-of-order migration by exact immutable name.',
+  'references:reindex <model>  Verify live targets and rebuild the dependency index atomically.',
+  'search:status       Report PostgreSQL search projection readiness.',
+  'search:reindex [--model id]  Prepare or resume bounded PostgreSQL search indexing.',
+  'doctor              Check configured application and runtime readiness (--json supported).',
+  'outbox:process      Process one delivery batch from the configured Outbox.',
+  'outbox:worker       Run a persistent PostgreSQL-backed Outbox worker.',
+  'jobs:process [limit] Process one bounded batch of due schedules and jobs.',
+  'jobs:worker         Run a persistent PostgreSQL-backed job worker.',
+  'types:generate [output-file]  Generate Content API types. Add --check [--json] with a file to compare without writing.',
+  'agents:update [--check]  Refresh or check the managed aonida section in AGENTS.md.',
+] as const
+
+export const frameworkJsonCommands = new Set([
+  'capabilities', 'components', 'docs', 'examples', 'commands', 'seed', 'model:create', 'module:create',
+  'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit',
+  'migration:review', 'migration:adopt', 'config:validate', 'app:info', 'app:contract', 'references:reindex', 'search:status',
+  'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover',
+  'outbox:process', 'jobs:process',
+])
+
+type CommandEffects = {
+  applicationConfig: 'none' | 'loads' | 'unknown'
+  localReads: readonly string[]
+  localWrites: readonly string[]
+  database: 'none' | 'reads' | 'writes' | 'reads-writes' | 'unknown'
+  externalCalls: 'none' | 'provider' | 'database' | 'server' | 'unknown'
+  backgroundWork: boolean | 'unknown'
+  longRunning: boolean | 'unknown'
+  classification: 'read-only' | 'write' | 'mixed' | 'unclassified'
+}
+
+const effects = (value: Partial<CommandEffects>): CommandEffects => ({
+  applicationConfig: value.applicationConfig ?? 'unknown',
+  localReads: value.localReads ?? [],
+  localWrites: value.localWrites ?? [],
+  database: value.database ?? 'unknown',
+  externalCalls: value.externalCalls ?? 'unknown',
+  backgroundWork: value.backgroundWork ?? 'unknown',
+  longRunning: value.longRunning ?? 'unknown',
+  classification: value.classification ?? 'unclassified',
+})
+
+const commandDetails: Record<string, {
+  arguments: readonly { name: string, type: 'string' | 'integer' | 'boolean', required: boolean, value?: string }[]
+  mutuallyExclusive: readonly (readonly string[])[]
+  input: 'arguments' | 'arguments-and-stdin' | 'none' | 'unknown'
+  outputFormat: string
+  exits: readonly { code: number, meaning: string }[]
+  prerequisites: readonly string[]
+  documentation: string
+  effects: CommandEffects
+}> = {
+  'models': {
+    arguments: [], mutuallyExclusive: [], input: 'none', outputFormat: 'framework.models.v1',
+    exits: [{ code: 0, meaning: 'models listed' }, { code: 1, meaning: 'configuration or model diagnostic' }],
+    prerequisites: ['app.config.ts'], documentation: 'docs/aonida/cli-and-diagnostics.md',
+    effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts', 'registered module sources'], database: 'none', externalCalls: 'none', classification: 'read-only' }),
+  },
+  'docs': {
+    arguments: [{ name: 'subcommand', type: 'string', required: true, value: 'search|route' }, { name: 'term', type: 'string', required: true }],
+    mutuallyExclusive: [], input: 'arguments', outputFormat: 'offline.documentation.v1',
+    exits: [{ code: 0, meaning: 'match or no matches for a valid search' }, { code: 1, meaning: 'invalid route or diagnostic' }],
+    prerequisites: ['installed package'], documentation: 'docs/aonida/cli-and-diagnostics.md',
+    effects: effects({ applicationConfig: 'none', localReads: ['installed documentation and examples'], database: 'none', externalCalls: 'none', classification: 'read-only' }),
+  },
+  'app:info': {
+    arguments: [], mutuallyExclusive: [], input: 'none', outputFormat: 'framework.application-info.v1',
+    exits: [{ code: 0, meaning: 'application report produced' }, { code: 1, meaning: 'configuration diagnostic' }],
+    prerequisites: ['app.config.ts'], documentation: 'docs/aonida/cli-and-diagnostics.md',
+    effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts', 'registered module sources'], database: 'none', externalCalls: 'none', classification: 'read-only' }),
+  },
+  'app:contract': {
+    arguments: [{ name: 'model', type: 'string', required: true }, { name: 'baseline', type: 'string', required: false, value: '--baseline file' }],
+    mutuallyExclusive: [], input: 'arguments', outputFormat: 'aonida.public-contract v2',
+    exits: [{ code: 0, meaning: 'baseline produced or no breaking changes found' }, { code: 1, meaning: 'breaking change or public contract diagnostic' }],
+    prerequisites: ['app.config.ts', 'public Content model'], documentation: 'docs/aonida/agent-experience.md',
+    effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts', 'optional baseline file'], database: 'none', externalCalls: 'none', classification: 'read-only' }),
+  },
+  'agents:update': {
+    arguments: [{ name: 'check', type: 'boolean', required: false, value: '--check' }],
+    mutuallyExclusive: [], input: 'arguments', outputFormat: 'text',
+    exits: [{ code: 0, meaning: 'guidance matched or updated' }, { code: 1, meaning: 'guidance missing, outdated or markers invalid' }],
+    prerequisites: ['consumer project root'], documentation: 'docs/aonida/cli-and-diagnostics.md',
+    effects: effects({ applicationConfig: 'none', localReads: ['AGENTS.md'], localWrites: ['AGENTS.md only without --check'], database: 'none', externalCalls: 'none', classification: 'mixed' }),
+  },
+  'types:generate': {
+    arguments: [{ name: 'output', type: 'string', required: false }, { name: 'check', type: 'boolean', required: false, value: '--check' }],
+    mutuallyExclusive: [['--check', 'stdout-only']],
+    input: 'arguments', outputFormat: 'typescript | framework.content-types-check.v1',
+    exits: [{ code: 0, meaning: 'types emitted, written or current' }, { code: 1, meaning: 'check mismatch or unsafe output' }],
+    prerequisites: ['app.config.ts'], documentation: 'docs/aonida/cli-and-diagnostics.md',
+    effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts', 'registered module sources', 'destination file when --check'], localWrites: ['destination file only in generate mode'], database: 'none', externalCalls: 'none', classification: 'mixed' }),
+  },
+  'model:create': {
+    arguments: [{ name: 'name', type: 'string', required: true }, { name: 'move', type: 'string', required: false, value: '--move path' }, { name: 'apply', type: 'string', required: false, value: '--apply revision' }],
+    mutuallyExclusive: [], input: 'arguments', outputFormat: 'framework.declaration-plan.v1',
+    exits: [{ code: 0, meaning: 'preview or apply accepted' }, { code: 1, meaning: 'conflict, manual review or generation failure' }],
+    prerequisites: ['app.config.ts'], documentation: 'docs/aonida/cli-and-diagnostics.md',
+    effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts'], localWrites: ['model source file', 'app.config.ts with --apply'], database: 'none', externalCalls: 'none', classification: 'mixed' }),
+  },
+  'migration:review': {
+    arguments: [{ name: 'baseline', type: 'string', required: false }, { name: 'database', type: 'boolean', required: false, value: '--database' }],
+    mutuallyExclusive: [],
+    input: 'arguments', outputFormat: 'framework.migration-review.v1',
+    exits: [{ code: 0, meaning: 'review succeeded' }, { code: 1, meaning: 'review failed' }, { code: 2, meaning: 'migration review unresolved or invalid arguments' }],
+    prerequisites: ['app.config.ts', 'database may be required'], documentation: 'docs/aonida/cli-and-diagnostics.md',
+    effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts', 'optional baseline report'], database: 'reads', externalCalls: 'database', classification: 'mixed' }),
+  },
+  'migration:adopt': {
+    arguments: [{ name: 'module', type: 'string', required: true }, { name: 'dry-run', type: 'boolean', required: false, value: '--dry-run' }, { name: 'baseline', type: 'boolean', required: false, value: '--baseline' }],
+    mutuallyExclusive: [['--dry-run', '--baseline']],
+    input: 'arguments', outputFormat: 'framework.migration-adoption.v1',
+    exits: [{ code: 0, meaning: 'adoption review or application succeeded' }, { code: 1, meaning: 'adoption failed or configuration error' }],
+    prerequisites: ['app.config.ts', 'reviewed migration state', 'database'], documentation: 'docs/aonida/cli-and-diagnostics.md',
+    effects: effects({ applicationConfig: 'loads', localReads: ['app.config.ts', 'migration state'], localWrites: ['migration state by default apply mode'], database: 'reads-writes', externalCalls: 'database', classification: 'mixed' }),
+  },
+}
+
+export function frameworkCommandIndex() {
+  return frameworkCommands.map(line => line.split(' ')[0]!)
+}
+
+export function frameworkCommandMetadata(name: string) {
+  const canonical = frameworkCommandAliases.get(name) ?? name
+  const detail = commandDetails[canonical]
+  const aliases = [...frameworkCommandAliases].filter(([, target]) => target === canonical).map(([alias]) => alias)
+  return {
+    name: canonical,
+    aliases,
+    json: canonical === 'types:generate' ? 'check-only' : frameworkJsonCommands.has(canonical) ? 'supported' : 'unsupported',
+    effects: effects(detail?.effects ?? {}),
+    applicationCodeEffects: detail?.effects.applicationConfig === 'none' ? 'none' : 'unknown',
+    arguments: detail?.arguments ?? [],
+    mutuallyExclusive: detail?.mutuallyExclusive ?? [],
+    input: detail?.input ?? 'unknown',
+    outputFormat: detail?.outputFormat ?? 'unknown',
+    exits: detail?.exits ?? [{ code: 0, meaning: 'success semantics unknown' }, { code: 1, meaning: 'failure semantics unknown' }],
+    prerequisites: detail?.prerequisites ?? ['unknown; use framework help and package documentation'],
+    documentation: detail?.documentation ?? 'docs/aonida/cli-and-diagnostics.md',
+  }
+}
+
+export function validateFrameworkArguments(name: string, argv: readonly string[]) {
+  const canonical = frameworkCommandAliases.get(name) ?? name
+  const issues: { code: string, meaning: string }[] = []
+  const [first, second] = argv
+  function invalid() {
+    issues.push({ code: 'INVALID_ARGUMENTS', meaning: 'Check the command usage and argument order.' })
+  }
+  switch (canonical) {
+    case 'models':
+    case 'app:info':
+      if (argv.length && !(canonical === 'app:info' && argv.length === 2 && argv[0] === '--only' && argv[1] === 'modules')) invalid()
+      break
+    case 'docs':
+      if (first === 'route') {
+        if (!taskIntent(argv.slice(1))) invalid()
+      } else if (first !== 'search' || !second?.trim() || second.startsWith('-') ||
+        second.trim().length > 128 || argv.length !== 2) invalid()
+      break
+    case 'app:contract':
+      if (!first || first.startsWith('-') || argv.length > 3 ||
+        (argv.length > 1 && (second !== '--baseline' || !argv[2]))) invalid()
+      break
+    case 'agents:update':
+      if (argv.length && (first !== '--check' || argv.length !== 1)) invalid()
+      break
+    case 'types:generate':
+      if (first?.startsWith('-') || argv.length > 2 || (argv.length === 2 && second !== '--check')) invalid()
+      break
+    case 'model:create': {
+      const flags = argv.slice(1)
+      if (flags[0] === '--apply' && flags[1] && !flags[1].startsWith('-')) flags.splice(0, 2)
+      if (!first || first.startsWith('-') || flags.length) invalid()
+      break
+    }
+    case 'module:create': {
+      const flags = argv.slice(1)
+      if (flags[0] === '--move' && flags[1] && !flags[1].startsWith('-')) flags.splice(0, 2)
+      if (flags[0] === '--apply' && flags[1] && !flags[1].startsWith('-')) flags.splice(0, 2)
+      if (!first || first.startsWith('-') || flags.length) invalid()
+      break
+    }
+    case 'migration:review':
+      if (first?.startsWith('-') || argv.length > 2 || (argv.length === 2 && second !== '--database')) invalid()
+      break
+    case 'migration:adopt':
+      if (!first || first.startsWith('-') || argv.length > 2 ||
+        (argv.length === 2 && second !== '--dry-run' && second !== '--baseline')) invalid()
+      break
+    default:
+      issues.push({ code: 'UNSUPPORTED_COMMAND', meaning: 'Offline argument validation is unavailable for this command.' })
+  }
+  const variant = frameworkCommandMetadata(canonical).effects
+  if (issues.length) return { valid: false, issues, effects: effects({}) }
+  if (canonical === 'migration:review' && second !== '--database') {
+    variant.database = 'none'
+    variant.externalCalls = 'none'
+  }
+  if (canonical === 'migration:adopt' && second) variant.database = 'reads'
+  const writes = (canonical === 'migration:adopt' && !second) ||
+    (canonical === 'agents:update' && !first) ||
+    (canonical === 'types:generate' && first && !second) ||
+    (canonical === 'model:create' && argv.includes('--apply'))
+  if (!writes) variant.localWrites = []
+  if (variant.classification !== 'unclassified') variant.classification = writes ? 'write' : 'read-only'
+  return { valid: true, issues, effects: variant }
+}
 
 export async function installedVersion() {
   let directory = dirname(fileURLToPath(import.meta.url))
