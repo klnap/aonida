@@ -208,6 +208,7 @@ export function postgresComments(db: Executor): CommentStorage {
       // Only lock inline threads on the affected fields. A page is bounded even
       // when a busy document has many overlapping selections.
       const limit = 128
+      const mapped = new Map(input.mapped.map(item => [item.threadId, item.selection]))
       let after: string | undefined
       while (true) {
         const page = await rows(db, sql`select t.id, t.anchor_key, t.anchor->'selection' as selection,
@@ -217,7 +218,6 @@ export function postgresComments(db: Executor): CommentStorage {
             and t.anchor ? 'selection' ${after ? sql`and t.id > ${after}` : sql``}
           order by t.id limit ${limit} for update`)
         if (!page.length) return
-        const mapped = new Map(input.mapped.map(item => [item.threadId, item.selection]))
         const changes = page.map(row => {
           const existing = row.selection as CommentSelection
           const next = row.mapped_version === existing.sourceVersion ? mapped.get(String(row.id)) ?? null : null
