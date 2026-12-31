@@ -452,7 +452,8 @@ function LocalizedDashboard({ instance, resources, documentLanguage }: {
     if (!import.meta.hot) return
     let active = true
     let revision = 0
-    const update = (next: DashboardI18nResources) => {
+    const update = (next?: DashboardI18nResources) => {
+      if (!next) return
       const current = ++revision
       void refreshDashboardResources(instance, client.recoveryEndpoint, next).then(accepted => {
         if (active && current === revision && accepted) setVisibleResources(next)
