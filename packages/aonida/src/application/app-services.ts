@@ -593,7 +593,8 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       input: args.input, ctx: args.ctx, get app() { return moduleLifecycle.view(module.name) },
     }), args.ctx.signal),
   })))
-  const contentReleases = createContentReleases({ canonicalLocaleCode, contentOptions, api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: getDomainJobs })
+  const contentReleases = createContentReleases({ canonicalLocaleCode, locales: async model => effectiveModelLocales(model, await project.get()),
+    contentOptions, api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: getDomainJobs })
   const workflowRuntime = createWorkflows({ runOwned, api, execution, accessManagement, permissions, modules: compiled.moduleRegistry,
     getApp: () => { if (!getApp) throw new OperationError('INVALID_CONFIG', 'Workflow needs an application host.'); return getApp() },
   },logger)

@@ -322,6 +322,14 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
     const release = ['listContentReleases', 'getContentRelease', 'createContentRelease', 'updateContentRelease',
       'reviewContentRelease', 'publishContentRelease', 'retryContentRelease', 'scheduleContentRelease',
       'rescheduleContentRelease', 'cancelContentRelease', 'archiveContentRelease'].includes(operation)
+    // Private authoring is checked again against the actual member and its source.
+    if (operation === 'editContentReleaseCampaign')
+      return authorizeHumanPermissions(actor, ['documents:read', 'documents:write'])
+    if (operation === 'createContentRelease' && !releaseScope(actor).length) {
+      const body = await readBody(request.clone(), 1_048_576)
+      if (isRecord(body) && Array.isArray(body.entries) && body.entries.length === 0)
+        return authorizeHumanPermissions(actor, ['documents:read', 'documents:write'])
+    }
     if (release) {
       // The handlers bind this scope to the stored version and any replacement entries.
       if (!releaseScope(actor).length) return { allowed: false, reason: 'No eligible publication scope.' }

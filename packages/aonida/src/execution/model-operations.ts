@@ -758,6 +758,8 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (integrity?.permanentDeletion && input.id !== undefined) {
       const identity = { model: model.id, id }
       await integrity.lock(identity, true)
+      if (await connection.contentReleases?.campaign?.reservesIdentity(model.id, id))
+        throw new OperationError('RELATIONSHIP_CONFLICT', 'The document identity is unavailable.')
       if (await integrity.permanentDeletion.wasDeleted(identity)) {
         throw new OperationError('RELATIONSHIP_CONFLICT', 'A permanently deleted document identity cannot be reused.', { errorReason: 'mediaIdentityReserved' })
       }

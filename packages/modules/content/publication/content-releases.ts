@@ -15,10 +15,11 @@ import type { CompiledModel } from "aonida/models/schema"
 import type { LocalAPI } from '../types.js'
 import { OperationError } from "aonida/errors"
 import type { JsonValue } from 'aonida/models'
+import { campaignVersions } from './campaign.js'
 
 const jobName = 'cms.content-release.execute'
-type JobInput = { readonly releaseId: string; readonly version: number }
-const input = z.object({ releaseId: z.string().uuid(), version: z.number().int().positive() })
+const input = z.object({ releaseId: z.string().uuid(), version: z.number().int().positive(), publisherId: z.string().min(1).optional() })
+type JobInput = z.infer<typeof input>
 
 export interface ContentReleaseInput {
   readonly name: string
@@ -37,6 +38,7 @@ export interface ContentReleaseFinding {
   readonly message: string
 }
 export interface ContentReleaseAPI {
+  campaign: ReturnType<typeof campaignVersions>
   create(input: ContentReleaseInput, actorId: string): Promise<ContentRelease>
   get(id: string): Promise<ContentRelease | null>
   list(input?: ContentReleaseFilters & { readonly pagination?: PaginationInput; readonly actorId?: string }): Promise<Paginated<ContentRelease, PaginationInput>>
@@ -51,6 +53,7 @@ export interface ContentReleaseAPI {
 }
 
 export function createContentReleases(options: {
+  readonly locales: (model: CompiledModel) => Promise<readonly string[]>
   readonly canonicalLocaleCode: (input: unknown) => string
   readonly contentOptions?: { readonly pagination?: PaginationConfig; readonly cursorSecret?: string }
   readonly api: LocalAPI
@@ -84,7 +87,12 @@ export function createContentReleases(options: {
     requireLifecycleAction(model, entry.operation)
     if (entry.revisionIds?.length) requireLifecycleAction(model, 'restore')
   }
+  const requirePlanner = async (actorId: string) => {
+    if (!await options.accessManagement.canUser(actorId, 'documents:write'))
+      throw new OperationError('RECORD_ACCESS_DENIED', 'Planning a release requires content editing access.')
+  }
   const assertManager = async (record: StoredContentRelease, actorId: string) => {
+    if (!record.entries.length) return requirePlanner(actorId)
     if (record.createdBy !== actorId && !await options.accessManagement.canUser(actorId, 'documents:write')) throw new OperationError('INVALID_OPERATION', 'Only the release owner or an authorized editor can manage this release.')
     for (const entry of record.entries) await authorize(actorId, entry)
   }
@@ -93,13 +101,15 @@ export function createContentReleases(options: {
     return { ...record, ...(execution ? { execution } : {}) }
   }
   const resolveEntries = (entries: readonly StoredContentReleaseEntry[]) => {
-    if (!Array.isArray(entries) || entries.length < 1 || entries.length > 100) throw new OperationError('INVALID_OPERATION', 'A release must contain between 1 and 100 content operations.')
+    if (!Array.isArray(entries) || entries.length > 100) throw new OperationError('INVALID_OPERATION', 'A release can contain at most 100 content operations.')
     const resolved: StoredContentReleaseEntry[] = []
     const intents = new Map<string, StoredContentReleaseEntry['operation']>()
     const documentVersions = new Map<string, number>()
     const sharedSources = new Set<string>()
     let pairs = 0
     for (const entry of entries) {
+      if ('source' in entry || !['publish', 'unpublish'].includes(entry.operation))
+        throw new OperationError('INVALID_OPERATION', 'Unsupported release source or operation.')
       const model = modelFor(entry.model)
       if (entry.revisionIds && !model.lifecycle.revisions) throw new OperationError('INVALID_REVISION', 'This model has no historical revisions.')
       if (!entry.documentId || !Number.isSafeInteger(entry.expectedVersion) || entry.expectedVersion < 1 || !Array.isArray(entry.locales) || new Set(entry.locales).size !== entry.locales.length) throw new OperationError('INVALID_OPERATION', 'Every release entry needs a document, reviewed version, and unique locale selection.')
@@ -138,7 +148,7 @@ export function createContentReleases(options: {
     return resolved
   }
   const uploads = new Set(options.models.filter(model => model.upload).map(model => model.id))
-  const lockNewPins = async (database: DatabaseTransaction, entries: readonly StoredContentReleaseEntry[]) => {
+  const lockNewPins = async (database: DatabaseTransaction, entries: readonly Pick<StoredContentReleaseEntry, 'model' | 'documentId' | 'revisionIds'>[]) => {
     const integrity = database.integrity
     const permanentDeletion = integrity?.permanentDeletion
     if (!integrity || !permanentDeletion) return
@@ -185,6 +195,7 @@ export function createContentReleases(options: {
   }
   const review = async (record: StoredContentRelease, actor: string) => {
     const entries = resolveEntries(record.entries)
+    if (!entries.length) return { issues: ['Add a content operation before publication.'], findings: [] }
     const context = await options.accessManagement.operationContext(actor, `content-release:${record.id}`)
     const issues: string[] = []
     const findings: ContentReleaseFinding[] = []
@@ -277,6 +288,7 @@ export function createContentReleases(options: {
     if (!record || record.version !== expectedVersion && !recoveringExecution) throw new JobError('Release definition changed after review.', { code: 'RELEASE_STALE', retryable: false })
     if (!executionId && record.status !== 'draft') throw new OperationError('INVALID_OPERATION', 'Only a draft release can be published immediately.')
     if (record.status !== 'draft' && record.status !== 'scheduled' && record.status !== 'executing') return { outcome: record.status }
+    if (!record.entries.length) throw new OperationError('INVALID_OPERATION', 'An empty release cannot execute.')
     const activeExecutionId = executionId ?? randomUUID()
     const previous = record.history ?? []
     const history: readonly ContentReleaseExecutionRecord[] = previous.some(item => item.id === activeExecutionId)
@@ -372,14 +384,16 @@ export function createContentReleases(options: {
   const job = Job<JobInput, JsonValue>({ name: jobName, input, run: async ({ input: data, ctx: { executionId, signal } }) => {
     const record = await store().get(data.releaseId)
     if (!record) return { outcome: 'missing' }
-    const result = await run(data.releaseId, data.version, record.createdBy, executionId, signal)
+    if (record.executionId !== executionId) return { outcome: 'superseded' }
+    // Jobs queued before publisher binding ran as the release creator.
+    const result = await run(data.releaseId, data.version, data.publisherId ?? record.createdBy, executionId, signal)
     return ('id' in result ? result.result ?? { outcome: result.status } : { outcome: result.outcome }) as JsonValue
   } })
-  const persistSchedule = async (record: StoredContentRelease, expectedVersion: number, at: Date, timeZone: string) => options.api.transaction(async (_transaction, database) => {
+  const persistSchedule = async (record: StoredContentRelease, expectedVersion: number, at: Date, timeZone: string, publisherId: string) => options.api.transaction(async (_transaction, database) => {
     if (!database.jobs || !database.contentReleases) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter cannot atomically schedule content releases with native jobs.')
     const generation = expectedVersion + 1
     const executionId = randomUUID()
-    const scheduledInput = input.parse({ releaseId: record.id, version: generation })
+    const scheduledInput = input.parse({ releaseId: record.id, version: generation, publisherId })
     await database.jobs.enqueue({ id: executionId, name: jobName, input: scheduledInput as JsonValue, scheduledAt: at.toISOString(),
       maxAttempts: job.maxAttempts ?? 3, idempotencyKey: `content-release:${record.id}:${generation}`, actorType: 'system' })
     const updated = await database.contentReleases.update({ id: record.id, expectedVersion, status: 'scheduled', scheduledAt: at.toISOString(), timeZone, executionId })
@@ -387,8 +401,10 @@ export function createContentReleases(options: {
     return { updated, executionId }
   })
   const api: ContentReleaseAPI = {
+    campaign: campaignVersions({ ...options, lockNewPins }),
     async create(inputData, actorId) {
       const entries = resolveEntries(inputData.entries)
+      if (!entries.length) await requirePlanner(actorId)
       if (!inputData.name.trim() || inputData.name.trim().length > 160 || (inputData.description?.length ?? 0) > 2000) throw new OperationError('INVALID_OPERATION', 'Release name and description exceed their allowed lengths.')
       for (const entry of entries) await authorize(actorId, entry)
       entries.forEach(requireEntry)
@@ -409,10 +425,12 @@ export function createContentReleases(options: {
     },
     async update(id, inputData, actorId) {
       const entries = resolveEntries(inputData.entries)
+      if (!entries.length) await requirePlanner(actorId)
       for (const entry of entries) await authorize(actorId, entry)
       entries.forEach(requireEntry)
       const current = await store().get(id)
       if (!current || !['draft','failed','conflict'].includes(current.status)) throw new OperationError('INVALID_OPERATION', 'Only draft releases or releases requiring review can be edited.')
+      if (current.campaignCount && entries.length) throw new OperationError('INVALID_OPERATION', 'Campaign versions cannot be replaced with working entries.')
       await assertManager(current, actorId)
       const updated = await options.api.transaction(async (_transaction, database) => {
         await lockNewPins(database, entries)
@@ -453,7 +471,7 @@ export function createContentReleases(options: {
       await assertManager(record, actorId)
       const reviewResult = await review(record, actorId)
       if (reviewResult.issues.length) throw new OperationError('INVALID_OPERATION', `Release requires review: ${reviewResult.issues.slice(0, 5).join(' ')}`)
-      const { updated } = await persistSchedule(record, expectedVersion, at, timeZone)
+      const { updated } = await persistSchedule(record, expectedVersion, at, timeZone, actorId)
       return executions(updated)
     },
     async reschedule(id, expectedVersion, at, timeZone, actorId) {
@@ -464,7 +482,7 @@ export function createContentReleases(options: {
       await assertManager(record, actorId)
       const reviewResult = await review(record, actorId)
       if (reviewResult.issues.length) throw new OperationError('INVALID_OPERATION', `Release requires review: ${reviewResult.issues.slice(0, 5).join(' ')}`)
-      const { updated } = await persistSchedule(record, expectedVersion, at, timeZone)
+      const { updated } = await persistSchedule(record, expectedVersion, at, timeZone, actorId)
       if (record.executionId) await options.getJobs().cancel(record.executionId)
       return executions(updated)
     },
