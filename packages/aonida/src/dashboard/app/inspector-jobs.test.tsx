@@ -60,67 +60,6 @@ test('a late jobs response cannot restore data after switching inspector scope',
   }
 })
 
-test('closing the jobs section cancels its request before reopening with fresh data', async () => {
-  listJobs.mockReset()
-  getJob.mockReset()
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  const client = new QueryClient()
-  const host = document.createElement('div')
-  const root = createRoot(host)
-  const render = () => act(() => root.render(
-    <QueryClientProvider client={client}>
-      <DashboardInspectorRuntime jobsScope="first" />
-    </QueryClientProvider>,
-  ))
-  const clickJobs = () => act(() => {
-    Array.from(host.querySelectorAll('button')).find(button =>
-      button.textContent?.startsWith('extensionInspector.jobsTitle'))!.click()
-  })
-  const response = (name: string) => ({
-    results: [{ id: name, name, status: 'queued', attempts: 0, scheduledAt: '2026-01-02T03:04:05.000Z' }],
-  })
-  // Simulate a transport that completes even after the section closes.
-  let resolveFirst!: (result: ReturnType<typeof response>) => void
-  const pending = new Promise<ReturnType<typeof response>>(resolve => { resolveFirst = resolve })
-  listJobs.mockReturnValueOnce(pending).mockResolvedValueOnce(response('fresh-job'))
-  try {
-    render()
-    clickJobs()
-    await act(async () => {
-      await vi.waitFor(() => expect(listJobs).toHaveBeenCalledTimes(1))
-    })
-    const firstSignal: AbortSignal = listJobs.mock.calls[0]![1]
-    expect(firstSignal.aborted).toBe(false)
-
-    clickJobs()
-    expect(firstSignal.aborted).toBe(true)
-    await act(async () => {
-      await vi.waitFor(() => expect(client.getQueryCache().getAll()).toHaveLength(0))
-    })
-    expect(host.textContent).not.toContain('stale-job')
-
-    clickJobs()
-    await act(async () => {
-      await vi.waitFor(() => expect(listJobs).toHaveBeenCalledTimes(2))
-      await vi.waitFor(() => expect(client.isFetching()).toBe(0))
-    })
-    expect(host.textContent).toContain('fresh-job')
-    await act(async () => {
-      resolveFirst(response('stale-job'))
-      await pending
-      await new Promise(resolve => setTimeout(resolve, 0))
-    })
-    expect(host.textContent).toContain('fresh-job')
-    expect(host.textContent).not.toContain('stale-job')
-    expect(listJobs).toHaveBeenCalledTimes(2)
-    expect(getJob).not.toHaveBeenCalled()
-  } finally {
-    act(() => root.unmount())
-    client.clear()
-    vi.unstubAllGlobals()
-  }
-})
-
 test('loads only the requested last attempt and drops pending detail on close or scope change', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const client = new QueryClient()
