@@ -11,7 +11,7 @@ import { fieldPermissionId } from "../auth/permissions.js"
 import type { LocalAPI, OperationContext } from "../content/types.js"
 import type { NotificationAPI } from "../notifications/registry.js"
 import { commentAnchorKey } from './types.js'
-import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentSelection } from './types.js'
+import type { CommentAnchor, CommentEntry, CommentHighlight, CommentIdentity, CommentPart, CommentSelection } from './types.js'
 import type { StoredCommentThread } from './storage.js'
 
 interface DiscussionServices {
@@ -425,7 +425,7 @@ export function discussion(runtime: DiscussionServices, access: CommentAccess | 
           },
         }
       }
-      if (view !== 'threads' && view !== 'counts') return invalid('Unknown comments view.')
+      if (view !== 'threads' && view !== 'counts' && view !== 'selections') return invalid('Unknown comments view.')
       const anchors = (await Promise.all((await store.anchors(subject)).map(async item =>
         await allows('read', item.anchor) ? item : undefined))).filter(item => item !== undefined)
       if (view === 'counts') return {
@@ -433,6 +433,21 @@ export function discussion(runtime: DiscussionServices, access: CommentAccess | 
         fields: Object.fromEntries(anchors.map(item => [commentAnchorKey(item.anchor), item.open])),
         writable: subject.stage === 'draft' && await allows('write', documentAnchor),
         actorId: access.actor.id,
+      }
+      if (view === 'selections') {
+        const keys = anchors.flatMap(({ anchor }) => anchor.scope === 'document' ? [] : [commentAnchorKey(anchor)])
+        const selections = await store.selections?.({ ...subject, keys, limit: 128 }) ?? []
+        const items = await Promise.all(selections.map(async ({ threadId, anchor }): Promise<CommentHighlight | undefined> => {
+          if (anchor.scope === 'document' || !anchor.selection || !await allows('read', anchor)) return
+          const source = await sourceFor(anchor)
+          try { validateSelection(model, anchor, source.data, source.version, source.updatedAt) }
+          catch { return }
+          const { sourceVersion, sourceUpdatedAt, start, end, quote } = anchor.selection
+          const field = anchor.scope === 'localized' ? { scope: anchor.scope, path: anchor.path, locale: anchor.locale }
+            : { scope: anchor.scope, path: anchor.path }
+          return { threadId, anchor: field, range: { sourceVersion, sourceUpdatedAt, start, end, quote } }
+        }))
+        return { items: items.filter(item => item !== undefined) }
       }
       const anchor = parseQueryAnchor(query, model, locales)
       if (anchor) await authorize(anchor)

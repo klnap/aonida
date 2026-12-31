@@ -87,6 +87,15 @@ export function postgresComments(db: Executor): CommentStorage {
         from public.editorial_comment_threads t where ${identity(input)} group by t.anchor_key, (t.anchor - 'selection' - 'originalSelection' - 'selectionMapping')`))
         .map(row => ({ anchor: row.anchor as CommentAnchor, open: Number(row.open) }))
     },
+    async selections(input) {
+      if (!input.keys.length) return []
+      const result = await rows(db, sql`select t.id, (t.anchor - 'originalSelection' - 'selectionMapping') as anchor
+        from public.editorial_comment_threads t where ${identity(input)}
+          and t.anchor_key in (select jsonb_array_elements_text(${JSON.stringify(input.keys)}::jsonb))
+          and t.anchor ? 'selection'
+        order by t.created_at desc, t.id desc limit ${input.limit}`)
+      return result.map(row => ({ threadId: String(row.id), anchor: row.anchor as CommentAnchor }))
+    },
     async list(input) {
       if (!input.keys.length) return []
       const clauses = [identity(input), sql`t.anchor_key in (select jsonb_array_elements_text(${JSON.stringify(input.keys)}::jsonb))`]

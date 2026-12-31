@@ -195,11 +195,17 @@ export function mappedRichTextDiscussionSelections(editor: Editor): readonly Map
       return { threadId: saved.threadId, selection: null }
     const blockPosition = current.range.from - current.range.start.offset - 1
     const block = editor.state.doc.nodeAt(blockPosition)
-    if (!block?.isTextblock || block.attrs.id !== current.range.start.blockId) return { threadId: saved.threadId, selection: null }
-    const text = block.textContent
+    if (!block || block.attrs.id !== current.range.start.blockId ||
+      !['paragraph', 'heading'].includes(block.type.name) || current.range.selectedText.length > 240)
+      return { threadId: saved.threadId, selection: null }
+    const text = block.textBetween(0, block.content.size, '', node => node.type.name === 'hardBreak' ? '\n' : inlineAtomMarker)
     const start = current.range.start.offset
     const end = current.range.end.offset
+    if (text.includes(inlineAtomMarker)) return { threadId: saved.threadId, selection: null }
+    // A context window may end at half of an emoji even when the selection is valid.
+    const before = text.slice(Math.max(0, start - 16), start).replace(/^[\uDC00-\uDFFF]/u, '')
+    const after = text.slice(end, end + 16).replace(/[\uD800-\uDBFF]$/u, '')
     return { threadId: saved.threadId, selection: { start: current.range.start, end: current.range.end,
-      quote: current.range.selectedText, before: text.slice(Math.max(0, start - 16), start), after: text.slice(end, end + 16) } }
+      quote: current.range.selectedText, before, after } }
   })
 }

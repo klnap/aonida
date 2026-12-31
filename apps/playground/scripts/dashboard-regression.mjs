@@ -145,6 +145,66 @@ async function contrast(locator) {
 
 try {
   await open()
+  if (process.env.AONIDA_COMMENT_SELECTION_ONLY === '1') {
+    const phrase = '1923'
+    const text = 'In 1923 and again in 1923.'
+    const baseline = await read()
+    const seed = await request(endpoint, 'PATCH', {
+      locale: 'pl', scope: 'localized', expectedVersion: baseline.version,
+      data: { richContent: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] } },
+    })
+    assert.equal(seed.status, 200)
+    const source = await read()
+    const block = source.richContent.content[0]
+    const offset = text.lastIndexOf(phrase)
+    const position = offset => ({ blockId: block.attrs.id, offset })
+    const comments = endpoint + '/comments?stage=draft&locale=pl'
+    const created = await request(comments, 'POST', {
+      action: 'create',
+      anchor: { scope: 'localized', locale: 'pl', path: ['richContent'], selection: {
+        version: 1, sourceVersion: source.version, sourceUpdatedAt: source.updatedAt,
+        start: position(offset), end: position(offset + phrase.length), quote: phrase,
+        before: text.slice(0, offset), after: '.',
+      } },
+      content: [{ type: 'text', text: 'Discuss the second year.' }],
+    })
+    assert.equal(created.data.ok, true, JSON.stringify(created.data))
+    const thread = () => request(comments + '&view=thread&thread=' + created.data.threadId)
+    const story = page.getByRole('tab', { name: 'Story', exact: true })
+    const body = page.locator('[contenteditable=true][id$=".richContent"]')
+    const highlight = body.locator('.bg-ui-bg-highlight')
+    let prefix = ''
+    const assertHighlight = async () => {
+      await highlight.waitFor()
+      assert.equal(await highlight.count(), 1)
+      assert.equal(await highlight.textContent(), phrase)
+      assert.equal(await highlight.evaluate(node => node.previousSibling?.textContent), prefix + text.slice(0, offset))
+    }
+    await open()
+    await story.click()
+    await assertHighlight()
+    for (const addition of ['First. ', 'Second. ']) {
+      const updated = patchResponse(true)
+      await body.press('Control+Home')
+      await page.keyboard.insertText(addition)
+      prefix = addition + prefix
+      await updated
+      await saved()
+      const current = await read()
+      const { data } = await thread()
+      assert.deepEqual(data.thread.anchor.selection.start, position(offset + prefix.length))
+      assert.equal(data.thread.anchor.selection.sourceVersion, current.version)
+      assert.equal(current.richContent.content[0].content[0].text, prefix + text)
+      await assertHighlight()
+    }
+    await open()
+    await story.click()
+    await assertHighlight()
+    assert.deepEqual(errors, [])
+    console.log('Passed duplicate Rich Text selection mapping through two autosaves and a fresh reload.')
+    await browser.close()
+    process.exit(0)
+  }
   if (process.env.AONIDA_LEASE_LIFECYCLE_ONLY === '1') {
     await waitForTitle('Original Polish')
     const baseline = await read()

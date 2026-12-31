@@ -31,7 +31,7 @@ import { useBlocker, useLocation } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { bootstrapKey, useBootstrap } from '../../api/dashboard-queries.js'
 import type { CommentTarget } from '@aonida/modules/comments/dashboard/comments/comments-drawer.js'
-import type { CommentAnchor } from '@aonida/modules/browser'
+import type { CommentAnchor, CommentHighlight } from '@aonida/modules/browser'
 import type { MappedDiscussionSelection } from '@aonida/modules/content/dashboard/rich-text-selection.js'
 import { commentAnchorKey } from '@aonida/modules/browser'
 import { icons } from '../../components/icons.js'
@@ -583,17 +583,11 @@ export function DocumentEditor(props: {
     return () => cancelAnimationFrame(frame)
   }, [reveal, form.setFocus])
   const [commentContext, setCommentContext] = useState<CommentTarget | null>(null)
-  const [visibleCommentSelections, setVisibleCommentSelections] = useState<{
-    scope: string; selections: readonly VisibleCommentSelection[]
-  }>()
   const commentOpener = useRef<HTMLElement | null>(null)
   const commentStage: 'draft' | 'published' = props.readOnly ? 'published' : 'draft'
   const commentIdentity = { model: props.model.id, documentId: props.document.id, stage: commentStage, locale: props.locale } as const
   const commentSession = JSON.stringify([schema?.workspaceIdentity, props.recoveryIdentity, props.model.id, props.document.id, commentStage])
   const commentSelectionScope = JSON.stringify([commentSession, props.resetKey, props.locale])
-  const receiveVisibleCommentSelections = useCallback((selections: readonly VisibleCommentSelection[]) => {
-    setVisibleCommentSelections({ scope: commentSelectionScope, selections })
-  }, [commentSelectionScope])
   useEffect(() => {
     if (!props.commentsEnabled || props.onCloseGuard) return
     const message = parseCommentLink(hash)
@@ -612,10 +606,14 @@ export function DocumentEditor(props: {
     commentOpener.current = opener
     setCommentContext(target)
   }
-  const currentCommentSelections = useMemo(() => {
-    if (!commentContext || visibleCommentSelections?.scope !== commentSelectionScope) return []
-    return visibleCommentSelections.selections.filter(({ anchor }) => anchor.selection?.sourceVersion === props.document.version)
-  }, [commentContext, visibleCommentSelections, commentSelectionScope, props.document.version])
+  const highlights = useQuery({
+    queryKey: [...commentQueryKey(commentIdentity), 'selections', commentSelectionScope],
+    enabled: Boolean(props.commentsEnabled),
+    queryFn: ({ signal }) => props.client.commentHighlights(commentIdentity.model, commentIdentity.documentId, commentStage, signal, commentIdentity.locale),
+  })
+  const currentCommentSelections = useMemo(() => highlights.isError ? [] :
+    (highlights.data ?? []).filter(({ range }) => range.sourceVersion === props.document.version || state === 'saving'),
+  [highlights.data, highlights.isError, props.document.version, state])
   const fieldComments = props.commentsEnabled
     ? { counts: commentCounts.data?.fields ?? {}, open: openComments, workspace: isMultilingual, selections: currentCommentSelections,
         mapSelections: (anchor: FieldCommentAnchor, mappings: readonly MappedDiscussionSelection[], value: unknown) => {
@@ -1841,7 +1839,7 @@ export function DocumentEditor(props: {
     })()}
     {props.commentsEnabled && <CommentsDrawer key={commentSession} fields={props.model.fields} {...commentIdentity}
       client={props.client} context={commentContext} allowWrite={!editingDisabled}
-      metadata={props.localeMetadata} onContextChange={setCommentContext} onVisibleSelections={receiveVisibleCommentSelections} opener={commentOpener}
+      metadata={props.localeMetadata} onContextChange={setCommentContext} opener={commentOpener}
       canRevealField={anchor => anchor.scope !== 'localized' || Boolean(props.allLocales || anchor.locale === props.locale)}
       onRevealField={anchor => openField(JSON.stringify([
         anchor.scope === 'localized' ? anchor.locale : null,
@@ -2827,7 +2825,6 @@ function hasUnparsedField(errors: object): boolean {
 }
 
 type FieldCommentAnchor = Exclude<CommentAnchor, { scope: 'document' }>
-type VisibleCommentSelection = { readonly threadId: string; readonly anchor: FieldCommentAnchor }
 type DiscussionMappingSnapshot = Map<string, {
   readonly anchor: FieldCommentAnchor
   readonly mappings: readonly MappedDiscussionSelection[]
@@ -2848,7 +2845,7 @@ function discussionMappingPatch(snapshot: DiscussionMappingSnapshot | undefined,
   }
   return keys.length ? { selectionMappingKeys: keys, selectionMappings: mappings } : {}
 }
-type FieldComments = { counts: Readonly<Record<string, number>>; workspace: boolean; selections: readonly VisibleCommentSelection[]; open(target: CommentTarget, opener: HTMLElement | null): void; mapSelections?(anchor: FieldCommentAnchor, mappings: readonly MappedDiscussionSelection[], value: unknown): void }
+type FieldComments = { counts: Readonly<Record<string, number>>; workspace: boolean; selections: readonly CommentHighlight[]; open(target: CommentTarget, opener: HTMLElement | null): void; mapSelections?(anchor: FieldCommentAnchor, mappings: readonly MappedDiscussionSelection[], value: unknown): void }
 const FieldFocusContext = createContext(false)
 
 export function FieldFocusModal({ label, readOnly, wide = false, canClose, onClose, restoreFocus, children }: {
@@ -3226,12 +3223,9 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
 
   const anchorKey = anchor ? commentAnchorKey(anchor) : undefined
   const selections = comments?.selections
-  const discussionSelections = useMemo(() => selections?.flatMap(({ threadId, anchor }) => {
-    const selection = anchor.selection
-    if (!selection || commentAnchorKey(anchor) !== anchorKey) return []
-    return [{ threadId, selectedText: selection.quote, start: selection.start, end: selection.end,
-      sourceVersion: selection.sourceVersion, sourceUpdatedAt: selection.sourceUpdatedAt }]
-  }), [anchorKey, selections])
+  const discussionSelections = useMemo(() => selections?.flatMap(({ threadId, anchor, range }) =>
+    commentAnchorKey(anchor) === anchorKey ? [{ threadId, selectedText: range.quote, start: range.start, end: range.end,
+      sourceVersion: range.sourceVersion, sourceUpdatedAt: range.sourceUpdatedAt }] : []), [anchorKey, selections])
 
   const fieldActionProps: ComponentProps<typeof FieldActions> = {
     ...actionOptions,

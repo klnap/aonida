@@ -26,6 +26,9 @@ export interface CommentStorage {
   leave(input: { readonly model: string; readonly id: string; readonly actorId: string; readonly sessionId: string; readonly clientId: string }): Promise<void>
   prunePresence(limit?: number): Promise<number>
   anchors(input: DocumentReference): Promise<readonly { anchor: CommentAnchor; open: number }[]>
+  selections?(input: DocumentReference & { readonly keys: readonly string[]; readonly limit: number }): Promise<readonly {
+    readonly threadId: string; readonly anchor: CommentAnchor
+  }[]>
   list(input: CommentThreadQuery): Promise<readonly StoredCommentThread[]>
   get(input: DocumentReference & { threadId: string; lock?: boolean }): Promise<StoredCommentThread | null>
   /** Resolve comment destinations in bulk without retrieving message bodies. */

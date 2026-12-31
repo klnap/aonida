@@ -204,6 +204,13 @@ test('a range is checked against the exact saved Rich Text block and source vers
     const thread = (await client.commentThread('selectionStory', document.id, 'draft', created.threadId, undefined, 'pl')).thread
     expect(thread.anchor.selection).toEqual(anchor.selection)
     expect(thread.anchor.path).toEqual(anchor.path)
+    const highlights = () => client.commentHighlights('selectionStory', document.id, 'draft', undefined, 'pl')
+    expect(await highlights()).toEqual([{
+      threadId: created.threadId,
+      anchor: { scope: 'localized', locale: 'pl', path: anchor.path },
+      range: { sourceVersion: current.version, sourceUpdatedAt: current.updatedAt,
+        start: anchor.selection.start, end: anchor.selection.end, quote: phrase },
+    }])
 
     await expect(client.changeComment('selectionStory', document.id, 'draft', {
       action: 'create', anchor: { ...anchor, selection: { ...anchor.selection, quote: 'forged' } },
@@ -216,6 +223,8 @@ test('a range is checked against the exact saved Rich Text block and source vers
 
     for (const scope of ['localized', 'document']) {
       denied = scope
+      if (scope === 'localized') expect(await highlights()).toEqual([])
+      else await expect(highlights()).rejects.toMatchObject({ code: 'COMMENT_ACCESS_DENIED' })
       await expect(client.commentThread('selectionStory', document.id, 'draft', created.threadId, undefined, 'pl'))
         .rejects.toMatchObject({ code: 'COMMENT_ACCESS_DENIED' })
       await expect(client.changeComment('selectionStory', document.id, 'draft', {
@@ -227,10 +236,14 @@ test('a range is checked against the exact saved Rich Text block and source vers
       action: 'create', anchor: { ...anchor, locale: 'removed' }, content: [{ type: 'text', text: 'Missing locale.' }],
     }, 'pl')).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
     expect(await sql`SELECT id FROM public.editorial_comment_threads WHERE document_id=${document.id}`).toEqual([{ id: created.threadId }])
+    denied = 'localized'
     const edited = await client.updateDocument('selectionStory', document.id, { locale: 'pl', scope: 'localized',
       expectedVersion: current.version, data: { sections: document.sections.map(row => ({ ...row,
         body: row.id === selected.id ? { ...source, content: [{ type: 'paragraph', attrs: { id: block.attrs.id }, content: [{ type: 'text', text: 'Changed source.' }] }] } : row.body,
       })) } })
+    expect(edited.document.version).toBe(current.version + 1)
+    expect(await highlights()).toEqual([])
+    denied = undefined
     const refreshedThread = (await client.commentThread('selectionStory', document.id, 'draft', created.threadId, undefined, 'pl')).thread
     expect(refreshedThread).toMatchObject({ unavailable: true, anchor: { path: anchor.path } })
     expect(refreshedThread.anchor.selection).toBeUndefined()

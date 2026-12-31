@@ -1,7 +1,7 @@
 import { FieldError, IconButton, Icon, Avatar, Button, RadioGroup, DropdownMenu, Select, Tooltip, Text, Skeleton, Drawer, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, InputGroup, InputGroupAddon, InputGroupTextarea } from 'aonida/ui'
 import { InlineError } from 'aonida/dashboard/components/dashboard-states.js'
 import { useDashboardPrompt } from 'aonida/dashboard/components/dashboard-prompt.js'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type { FormEvent, KeyboardEvent, RefObject } from 'react'
@@ -19,10 +19,6 @@ import { localeName } from 'aonida/dashboard/components/locale-label.js'
 import { humanize } from 'aonida/dashboard/components/dashboard-format.js'
 
 type MessageLink = { threadId: string; commentId: string; anchor?: CommentAnchor }
-export type VisibleCommentSelection = {
-  readonly threadId: string
-  readonly anchor: Exclude<CommentAnchor, { scope: 'document' }>
-}
 export interface CommentTarget { anchor: CommentAnchor; label?: string; message?: MessageLink }
 export function parseCommentLink(hash: string): MessageLink | undefined {
   const params = new URLSearchParams(hash.replace(/^#/, ''))
@@ -59,7 +55,7 @@ export function commentQueryKey({ model, documentId, stage }: Omit<Identity, 'cl
   return ['dashboard', 'comments', model, documentId, stage] as const
 }
 
-export function CommentsDrawer({ client, model, documentId, stage, locale, context, metadata, fields, onContextChange, opener, allowWrite = true, onRevealField, canRevealField, linkBase, onVisibleSelections }: Identity & {
+export function CommentsDrawer({ client, model, documentId, stage, locale, context, metadata, fields, onContextChange, opener, allowWrite = true, onRevealField, canRevealField, linkBase }: Identity & {
   context: CommentTarget | null
   fields: readonly DashboardField[]
   metadata?: DashboardBootstrap['localeMetadata']
@@ -69,7 +65,6 @@ export function CommentsDrawer({ client, model, documentId, stage, locale, conte
   onRevealField?: ((anchor: Exclude<CommentAnchor, { scope: 'document' }>) => void) | undefined
   canRevealField?: ((anchor: Exclude<CommentAnchor, { scope: 'document' }>) => boolean) | undefined
   linkBase?: (() => URL) | undefined
-  onVisibleSelections?: ((selections: readonly VisibleCommentSelection[]) => void) | undefined
 }) {
   const { t } = useTranslation('dashboard')
   const identity = { client, model, documentId, stage, locale }
@@ -112,15 +107,6 @@ export function CommentsDrawer({ client, model, documentId, stage, locale, conte
   }, [context])
   const requestedMessage = jump
   const threads = inaccessible(query.error) ? [] : query.data?.pages.flatMap(page => page.items) ?? []
-  const visibleSelections = useMemo((): VisibleCommentSelection[] => {
-    if (!context || !fieldContext || query.isError || query.isPlaceholderData) return []
-    return (query.data?.pages ?? []).flatMap(page => page.items.flatMap(thread => {
-      const anchor = thread.anchor
-      return anchor.scope !== 'document' && anchor.selection
-        ? [{ threadId: thread.id, anchor }] : []
-    }))
-  }, [context, fieldContext, query.data, query.isError, query.isPlaceholderData])
-  useEffect(() => { onVisibleSelections?.(visibleSelections) }, [onVisibleSelections, visibleSelections])
   const activeThreadId = target?.thread.id ?? requestedMessage?.threadId
   const activeThread = threads.find(thread => thread.id === activeThreadId)
   const detail = useQuery({

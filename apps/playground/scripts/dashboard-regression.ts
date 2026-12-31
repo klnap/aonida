@@ -157,7 +157,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     }
 
     const app = createAdminAPI(runtime, { allowLocalMutations: true, authentication: fixtureAuthentication,
-      ...(editorial ? { comments: () => ({
+      ...(editorial || process.env.AONIDA_COMMENT_SELECTION_ONLY === '1' ? { comments: () => ({
         actor: { id: fixtureActor.id, name: fixtureActor.name },
         allows: () => true,
         mentionable: async () => [{ id: 'user:reader', name: 'Editorial Reader' }],
