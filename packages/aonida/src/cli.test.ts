@@ -245,6 +245,29 @@ test('a late successful revision cannot clear a newer failure while the previous
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 })
 
+test('operation:create previews and applies a reviewed operation and test through public CLI help', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-operation-cli-'))
+  const module = join(cwd, 'modules', 'orders')
+  const invoke = (...args: string[]) => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'operation:create', ...args, '--json'], { cwd, encoding: 'utf8' })
+  try {
+    mkdirSync(module, { recursive: true })
+    const index = join(module, 'index.ts')
+    writeFileSync(index, "import { Module } from 'aonida'\nexport default Module({ name: 'orders' })\n")
+    const preview = invoke('approveOrder', '--module', 'orders', '--permission', 'orders:approveOrder')
+    expect(preview.status, preview.stderr).toBe(0)
+    const plan = JSON.parse(preview.stdout)
+    expect(plan).toMatchObject({ status: 'new', name: 'orders.approveOrder', permission: 'orders:approveOrder' })
+    expect(readdirSync(module)).toEqual(['index.ts'])
+    const applied = invoke('approveOrder', '--module', 'orders', '--permission', 'orders:approveOrder', '--apply', plan.revision)
+    expect(applied.status, applied.stderr).toBe(0)
+    expect(JSON.parse(applied.stdout)).toMatchObject({ status: 'created' })
+    expect(readdirSync(join(module, 'operations')).sort()).toEqual(['approveOrder.test.ts', 'approveOrder.ts'])
+    expect(readFileSync(index, 'utf8')).toContain('operations: [ApproveOrder]')
+    expect(invoke('approveOrder', '--permission', 'orders:approveOrder').status).toBe(1)
+    expect(invoke('approveOrder', '--module', 'orders', '--module', 'orders', '--permission', 'orders:approveOrder').status).toBe(1)
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 20000)
+
 test('doctor reports unattempted probes when database initialization rejects', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'aonida-doctor-init-'))
   try {
@@ -585,6 +608,9 @@ test('static discovery mirrors help and normalizes aliases without importing a p
     })
     expect(check('model:create', 'post', '--move', 'existing')).toMatchObject({ valid: false })
     expect(check('model:create', 'post')).toMatchObject({ effects: { localWrites: [], classification: 'read-only' } })
+    expect(check('operation:create', 'approveOrder', '--module', 'orders', '--permission', 'orders:approveOrder')).toMatchObject({ valid: true, effects: { localWrites: [], classification: 'read-only' } })
+    expect(check('operation:create', 'approveOrder', '--module', 'orders', '--permission', 'other:approveOrder')).toMatchObject({ valid: false })
+    expect(check('operation:create', 'approveOrder', '--module', 'orders', '--permission', 'orders:approveOrder', '--apply', 'a'.repeat(64))).toMatchObject({ effects: { classification: 'write' } })
     expect(check('docs', 'search')).toMatchObject({ valid: false })
     expect(check('docs', 'search', 'offline')).toMatchObject({ valid: true, executed: false })
     expect(check('agents:update', '--check')).toMatchObject({ valid: true })

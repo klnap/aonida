@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
 import { generateDeclaration } from './declaration-generator.js'
+import { generateOperation } from './operation-generator.js'
 
 test('previews without writes and moves an explicitly registered model only once', async () => {
   const root = await mkdtemp(join(tmpdir(), 'declarations-'))
@@ -175,4 +176,155 @@ test('detects an existing ID under another file and binding without executing it
     expect(await generateDeclaration(root, 'model', 'author')).toMatchObject({ status: 'new' })
     expect(await readdir(root)).toEqual(['app.config.ts', 'news.ts'])
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('previews and applies a permission-scoped operation, its test and one module registration', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'operations-'))
+  const module = join(root, 'modules/orders')
+  try {
+    await mkdir(module, { recursive: true })
+    const index = join(module, 'index.ts')
+    const original =
+      "import { Module } from 'aonida'\nexport default Module({ name: 'orders', models: [] })\n"
+    await writeFile(index, original)
+    const preview = await generateOperation(root, 'orders', 'approveOrder', 'orders:approve')
+    expect(await readdir(module)).toEqual(['index.ts'])
+    expect(preview).toMatchObject({
+      status: 'new',
+      name: 'orders.approveOrder',
+      permission: 'orders:approve',
+    })
+    if (!('revision' in preview)) throw Error('Expected operation preview')
+    expect(preview.files.map((file) => file.path)).toEqual([
+      'modules/orders/operations/approveOrder.ts',
+      'modules/orders/operations/approveOrder.test.ts',
+      'modules/orders/index.ts',
+    ])
+    const operation = preview.files[0]!.content
+    expect(operation).toContain('Operation.mutation({')
+    expect(operation).toContain("access: { permission: 'orders:approve' }")
+    expect(operation).toContain('input: z.object({ id: z.string().min(1) })')
+    expect(operation).not.toContain('orderId')
+    expect(operation).toContain('run: ({ input }) => ({ accepted: true, id: input.id })')
+    await generateOperation(root, 'orders', 'approveOrder', 'orders:approve', preview.revision)
+    const registered = await readFile(index, 'utf8')
+    expect(registered).toContain("import ApproveOrder from './operations/approveOrder.js'")
+    expect(registered).toContain('operations: [ApproveOrder]')
+    expect(registered).toContain("permissions: { approve: 'Run operation' }")
+    expect(await generateOperation(root, 'orders', 'approveOrder', 'orders:approve')).toMatchObject(
+      { status: 'unchanged' },
+    )
+    const testSource = await readFile(join(module, 'operations/approveOrder.test.ts'), 'utf8')
+    expect(testSource).toContain("operation.access.permission).toBe('orders:approve')")
+    expect(testSource).toContain("operation.input.parse({ id: '' })")
+    expect(testSource).toContain('authorizeAccess(unauthorized, operation.access, {}).allowed).toBe(false)')
+    expect(testSource).toContain('authorizeAccess(authorized, operation.access, {}).allowed).toBe(true)')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('operation generation refuses stale previews, unsupported registration and unsafe permissions', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'operations-'))
+  const module = join(root, 'modules/orders')
+  try {
+    await mkdir(module, { recursive: true })
+    const index = join(module, 'index.ts')
+    await writeFile(
+      index,
+      "import { Module } from 'aonida'\nexport default Module({ name: 'orders' })\n",
+    )
+    await expect(generateOperation(root, 'orders', 'approveOrder', 'system:admin')).rejects.toThrow(
+      'Invalid',
+    )
+    const preview = await generateOperation(root, 'orders', 'approveOrder', 'orders:approveOrder')
+    if (!('revision' in preview)) throw Error('Expected operation preview')
+    await writeFile(
+      index,
+      "import { Module } from 'aonida'\nexport default Module({ name: 'orders', operations: dynamic })\n",
+    )
+    expect(
+      await generateOperation(root, 'orders', 'approveOrder', 'orders:approveOrder'),
+    ).toMatchObject({ status: 'manual' })
+    await writeFile(
+      index,
+      "import { Module } from 'aonida'\nexport default Module({ name: 'orders', models: [] })\n",
+    )
+    await expect(
+      generateOperation(root, 'orders', 'approveOrder', 'orders:approveOrder', preview.revision),
+    ).rejects.toThrow('Stale')
+    expect(await readdir(module)).toEqual(['index.ts'])
+    await writeFile(
+      index,
+      "import { Module } from 'aonida'\nexport default Module({ name: 'orders', operations: [] })\n",
+    )
+    const safe = await generateOperation(root, 'orders', 'approveOrder', 'orders:approveOrder')
+    if (!('revision' in safe)) throw Error('Expected operation preview')
+    const operationPath = join(module, 'operations/approveOrder.ts')
+    await mkdir(join(module, 'operations'))
+    await writeFile(operationPath, 'export default false\n')
+    expect(
+      await generateOperation(root, 'orders', 'approveOrder', 'orders:approveOrder'),
+    ).toMatchObject({ status: 'conflict' })
+    expect(await readFile(index, 'utf8')).toContain('operations: []')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('operation paths reject symlinked directories and escaped owners before writing', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'operations-'))
+  const outside = await mkdtemp(join(tmpdir(), 'operation-outside-'))
+  const module = join(root, 'modules/orders')
+  try {
+    await mkdir(module, { recursive: true })
+    await writeFile(
+      join(module, 'index.ts'),
+      "import { Module } from 'aonida'\nexport default Module({ name: 'orders', operations: [] })\n",
+    )
+    await symlink(outside, join(module, 'operations'))
+    await expect(
+      generateOperation(root, 'orders', 'approveOrder', 'orders:approveOrder'),
+    ).rejects.toThrow('Unsafe')
+    await expect(
+      generateOperation(root, '../outside', 'approveOrder', 'orders:approveOrder'),
+    ).rejects.toThrow('Invalid')
+    expect(await readdir(outside)).toEqual([])
+    expect((await readdir(module)).sort()).toEqual(['index.ts', 'operations'])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+    await rm(outside, { recursive: true, force: true })
+  }
+})
+
+test('operation registration preserves trailing commas and rejects duplicate bindings and permissions', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'operations-'))
+  const module = join(root, 'modules/orders')
+  const index = join(module, 'index.ts')
+  try {
+    await mkdir(module, { recursive: true })
+    const trailingComma = "import { Module } from 'aonida'\nexport default Module({ name: 'orders', })\n"
+    await writeFile(index, trailingComma)
+    const preview = await generateOperation(root, 'orders', 'approveOrder', 'orders:approveOrder')
+    if (!('revision' in preview)) throw Error('Expected operation preview')
+    await generateOperation(root, 'orders', 'approveOrder', 'orders:approveOrder', preview.revision)
+    const registered = await readFile(index, 'utf8')
+    expect(registered).toContain("Module({ operations: [ApproveOrder], permissions: { approveOrder: 'Run operation' }, name: 'orders', })")
+
+    await rm(join(module, 'operations'), { recursive: true, force: true })
+    const conflicts = [
+      "import { Module } from 'aonida'\nconst ApproveOrder = 1\nexport default Module({ name: 'orders' })\n",
+      "import { Module } from 'aonida'\nexport default Module({ name: 'orders', permissions: { approveOrder: 'one', approveOrder: 'two' } })\n",
+      "import { Module } from 'aonida'\nexport default Module({ name: 'other', name: 'orders' })\n",
+      "import { Module as AppModule } from 'aonida'\nexport default Module({ name: 'orders' })\n",
+    ]
+    for (const source of conflicts) {
+      await writeFile(index, source)
+      expect(await generateOperation(root, 'orders', 'approveOrder', 'orders:approveOrder')).toMatchObject({ status: 'manual' })
+      expect(await readFile(index, 'utf8')).toBe(source)
+      expect(await readdir(module)).toEqual(['index.ts'])
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

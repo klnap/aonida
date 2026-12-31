@@ -64,6 +64,30 @@ export function checkCommandArguments(
       }
       break
     }
+    case 'operation:create': {
+      const flags = new Map<string, string>()
+      const restArgs = args.slice(1)
+      let malformed = restArgs.length % 2 !== 0
+      for (let index = 0; index < restArgs.length; index += 2) {
+        const flag = restArgs[index]
+        const value = restArgs[index + 1]
+        if (!['--module', '--permission', '--apply'].includes(flag ?? '') || !value || flags.has(flag!)) malformed = true
+        else flags.set(flag!, value)
+      }
+      const owner = flags.get('--module')
+      const permission = flags.get('--permission')
+      const apply = flags.get('--apply')
+      const valid = declarationName.test(first ?? '') && !!owner && declarationName.test(owner) && !!permission &&
+        permission.startsWith(owner + ':') && /^[a-z][A-Za-z0-9]*$/.test(permission.slice(owner.length + 1)) &&
+        (apply === undefined || /^[a-f0-9]{64}$/.test(apply))
+      if (!valid || malformed) issue = invalid()
+      const writes = apply !== undefined
+      effects = {
+        applicationConfig: 'none', localWrites: writes ? ['operation source', 'test source', 'module registration'] : [],
+        database: 'none', externalCalls: 'none', classification: writes ? 'write' : 'read-only',
+      }
+      break
+    }
     case 'migration:review': {
       const valid = first === undefined || !first.startsWith('-')
       const database = second === '--database' && rest.length === 0

@@ -197,6 +197,26 @@ async function run(): Promise<number> {
     present(plan, 'Declaration plan')
     return plan.status === 'conflict' || plan.status === 'manual' ? 1 : 0
   }
+  if (command === 'operation:create') {
+    if (!argument || argument.startsWith('-')) throw commandFailure('Specify an operation name and its module and permission flags.')
+    const flags = new Map<string, string>()
+    for (let index = 0; index < extra.length; index += 2) {
+      const flag = extra[index]
+      const value = extra[index + 1]
+      if (!['--module', '--permission', '--apply'].includes(flag ?? '') || !value || value.startsWith('-') || flags.has(flag!))
+        throw commandFailure('Use operation:create <name> --module <owner> --permission <owner:action> [--apply revision].')
+      flags.set(flag!, value)
+    }
+    const owner = flags.get('--module')
+    const permission = flags.get('--permission')
+    const apply = flags.get('--apply')
+    if (!owner || !permission) throw commandFailure('Specify both --module and --permission for the operation.')
+    const { generateOperation } = await import('./application/operation-generator.js')
+    const plan = await generateOperation(root, owner, argument, permission, apply)
+      .catch(() => { throw commandFailure('Cannot generate safely. Check the name, paths and current configuration, then preview again.') })
+    present(plan, 'Operation plan')
+    return plan.status === 'conflict' || plan.status === 'manual' ? 1 : 0
+  }
   if (command === 'agents:update') {
     if (extra.length || (argument !== undefined && argument !== '--check')) throw commandFailure('Use agents:update [--check] from the consumer project root.')
     if (argument === '--check') {

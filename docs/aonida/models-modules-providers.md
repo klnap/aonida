@@ -1054,3 +1054,14 @@ The `files` list reports the declaration and configuration separately. For examp
 The move reuses the generated model file and replaces its root registration with a module that inherits model defaults. A computed configuration or unfamiliar import requires manual registration. Review the suggested import and array change before editing. A conflict leaves the existing file intact. The preview lists exact edits to `app.config.ts` in application order, with zero-based UTF-16 offsets and exclusive ends. After an interrupted write, preview again. A `resume` plan registers an identical declaration without rewriting it. Review and apply the new revision.
 
 Generation runs offline. Review schema changes separately with the migration commands.
+
+## Preview an operation declaration
+
+Operation generation requires an existing static module declaration. Preview the operation, its input-validation test and module registration, including the explicit permission. Apply only the revision from the preview you reviewed.
+
+```sh
+bun run aonida operation:create requestReview --module editorial --permission editorial:requestReview --json
+bun run aonida operation:create requestReview --module editorial --permission editorial:requestReview --apply <revision>
+```
+
+A manual or conflict plan writes nothing. The generated permission is declared by the module. Assign it to an authorized role separately before callers can execute the operation.
