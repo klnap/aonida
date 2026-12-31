@@ -1,6 +1,7 @@
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Database, Executor } from 'aonida/database/postgres/types'
 import { cloneDraft, type EditorialChange, type EditorialRecord, type EditorialStore } from '../persistence.js'
+import type { EditorialReviewRun } from '../review-run.js'
 
 function change(row: { draft: EditorialChange['draft']; action: EditorialChange['action']; actor: string; changed_at: Date | string }): EditorialChange {
   return { draft: row.draft, action: row.action, actor: row.actor, changedAt: new Date(row.changed_at).toISOString() }
@@ -31,6 +32,39 @@ export function editorialStore(context: object): EditorialStore | undefined {
 
 function postgresEditorial(db: Database): EditorialStore {
   return {
+    async createRun(run) {
+      return db.transaction(async tx => {
+          const inserted = await tx.execute(sql`INSERT INTO public.editorial_review_run
+            (id,definition_id,definition_version,version,status,model_id,document_id,locale,candidate,snapshot)
+            VALUES (${run.id},${run.definitionId},${run.definitionVersion},${run.version},${run.status},
+              ${run.candidate.model},${run.candidate.documentId},${run.candidate.locale},
+              ${JSON.stringify(run.candidate)}::jsonb,${JSON.stringify(run)}::jsonb)
+            ON CONFLICT DO NOTHING RETURNING id`)
+          if (!inserted.length) return false
+          for (const item of run.events)
+            await tx.execute(sql`INSERT INTO public.editorial_review_event (run_id,version,event)
+              VALUES (${run.id},${item.version},${JSON.stringify(item)}::jsonb)`)
+          return true
+      })
+    },
+    async readRun(id) {
+      const [row] = await db.execute(sql`SELECT snapshot FROM public.editorial_review_run WHERE id=${id}`)
+      return row?.snapshot as EditorialReviewRun | undefined ?? null
+    },
+    async updateRun(expectedVersion, run) {
+      return db.transaction(async tx => {
+        const updated = await tx.execute(sql`UPDATE public.editorial_review_run
+          SET version=${run.version},status=${run.status},candidate=${JSON.stringify(run.candidate)}::jsonb,
+            snapshot=${JSON.stringify(run)}::jsonb,updated_at=clock_timestamp()
+          WHERE id=${run.id} AND version=${expectedVersion} RETURNING id`)
+        if (!updated.length) return false
+        const latest = run.events.at(-1)
+        if (!latest || latest.version !== run.version) throw new Error('Review transition must append one matching audit event.')
+        await tx.execute(sql`INSERT INTO public.editorial_review_event (run_id,version,event)
+          VALUES (${run.id},${latest.version},${JSON.stringify(latest)}::jsonb)`)
+        return true
+      })
+    },
     async list(after = '') {
       const rows = await db.execute(sql`SELECT d.id, c.draft->>'name' AS name, d.version, d.active_version, d.archived
         FROM public.editorial_definition d

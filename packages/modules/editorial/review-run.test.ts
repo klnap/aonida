@@ -1,0 +1,71 @@
+import { expect, test } from 'vite-plus/test'
+import type { EditorialDefinitionDraft } from './definitions.js'
+import { transitionEditorialRun, type EditorialReviewRun } from './review-run.js'
+
+const definition: EditorialDefinitionDraft = {
+  id: 'news', name: 'News', expectedVersion: 2, modelIds: ['articles'],
+  steps: [
+    { id: 'verify', name: 'Verify', reviewers: [], approvalThreshold: 2, editPolicy: 'no-edit', authorMayApprove: false,
+      returnTo: 'draft', rejectionReason: 'required', tasks: { enabled: false, notifications: false } },
+    { id: 'ready', name: 'Ready', reviewers: [], approvalThreshold: 1, editPolicy: 'no-edit', authorMayApprove: false,
+      returnTo: 'verify', rejectionReason: 'required', tasks: { enabled: false, notifications: false } },
+  ],
+}
+const run: EditorialReviewRun = {
+  id: 'run-1', version: 1, definitionId: 'news', definitionVersion: 2, definition,
+  candidate: { model: 'articles', documentId: 'article-1', version: 4, locale: 'pl', source: { kind: 'draft' } },
+  authors: ['author'], status: 'draft', round: 0, stepIndex: 0, votes: [], events: [],
+}
+const context = (id: string, eligibleUserIds = new Set(['reviewer-1', 'reviewer-2', 'publisher'])) => ({
+  actor: { type: 'user', id } as const, eligibleUserIds, now: '2026-12-31T12:00:00.000Z',
+})
+const command = (action: Parameters<typeof transitionEditorialRun>[1]['action'], expectedVersion: number, extra = {}) =>
+  ({ action, expectedVersion, ...extra }) as Parameters<typeof transitionEditorialRun>[1]
+
+test('requires distinct eligible human votes and advances a step exactly once', () => {
+  const submitted = transitionEditorialRun(run, command('submit', 1), context('author'))
+  expect(submitted).toMatchObject({ ok: true, run: { status: 'in-review', round: 1, stepIndex: 0 } })
+  if (!submitted.ok) return
+  const first = transitionEditorialRun(submitted.run, command('approve', 2), context('reviewer-1'))
+  expect(first).toMatchObject({ ok: true, run: { status: 'in-review', stepIndex: 0, votes: [{ userId: 'reviewer-1' }] } })
+  if (!first.ok) return
+  expect(transitionEditorialRun(first.run, command('approve', 3), context('reviewer-1'))).toEqual({ ok: false, error: 'complete' })
+  const second = transitionEditorialRun(first.run, command('approve', 3), context('reviewer-2'))
+  expect(second).toMatchObject({ ok: true, run: { status: 'in-review', stepIndex: 1, events: [{ action: 'submit' }, {}, { action: 'approve', stepId: 'verify' }] } })
+})
+
+test('requires reasons and returns to the explicit configured step before a new round', () => {
+  const submitted = transitionEditorialRun(run, command('submit', 1), context('author'))
+  if (!submitted.ok) throw new Error('Expected submission.')
+  const requested = transitionEditorialRun(submitted.run, command('request-changes', 2), context('reviewer-1'))
+  expect(requested).toEqual({ ok: false, error: 'reason-required' })
+  const returned = transitionEditorialRun(submitted.run, command('request-changes', 2, { reason: 'Correct the title.' }), context('reviewer-1'))
+  if (!returned.ok) throw new Error('Expected changes request.')
+  expect(returned.run).toMatchObject({ status: 'changes-requested', stepIndex: 0 })
+  const unchanged = { ...returned.run.candidate, contentDigest:'b'.repeat(64) }
+  expect(transitionEditorialRun({ ...returned.run, candidate:unchanged }, {
+    action:'resubmit', expectedVersion:3, candidate:{ ...unchanged, version:unchanged.version + 1 },
+  }, context('author'))).toEqual({ ok:false, error:'candidate-unchanged' })
+  expect(transitionEditorialRun(returned.run, { action:'resubmit', expectedVersion:3, candidate:{ ...returned.run.candidate, version:5,
+    contentDigest:'a'.repeat(64) } }, context('author')))
+    .toMatchObject({ ok: true, run: { status: 'in-review', round: 2, stepIndex: 0, votes: [] } })
+})
+
+test('rechecks staffing and authorization, and pins definition and candidate snapshots', () => {
+  expect(transitionEditorialRun(run, command('submit', 1), context('author', new Set(['reviewer-1']))))
+    .toEqual({ ok: false, error: 'unstaffed' })
+  const submitted = transitionEditorialRun(run, command('submit', 1), context('author'))
+  if (!submitted.ok) throw new Error('Expected submission.')
+  expect(transitionEditorialRun(submitted.run, command('approve', 2), context('unknown')))
+    .toEqual({ ok: false, error: 'ineligible' })
+  expect(submitted.run.definition).toEqual(definition)
+  expect(submitted.run.events[0]).toMatchObject({ action: 'submit', actorId: 'author' })
+})
+
+test('uses expected versions to reject concurrent commands and retains audit after cancellation', () => {
+  const submitted = transitionEditorialRun(run, command('submit', 1), context('author'))
+  if (!submitted.ok) throw new Error('Expected submission.')
+  const cancelled = transitionEditorialRun(submitted.run, command('cancel', 2, { reason: 'Withdrawn.' }), context('reviewer-1'))
+  expect(cancelled).toMatchObject({ ok: true, run: { status: 'cancelled', events: [{ action: 'submit' }, { action: 'cancel', reason: 'Withdrawn.' }] } })
+  expect(transitionEditorialRun(submitted.run, command('approve', 1), context('reviewer-2'))).toEqual({ ok: false, error: 'stale' })
+})
