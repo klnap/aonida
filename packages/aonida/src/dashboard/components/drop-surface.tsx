@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { beginDrop, selectionKey, targetKey, type DropSource, type DropTarget } from './drop-operation.js'
+import { beginDrop, selectionKey, targetKey, type DropIntent, type DropSource, type DropTarget } from './drop-operation.js'
 import { trackDropPointer } from './drop-pointer.js'
 
 type Session = {
@@ -26,8 +26,8 @@ interface Surface {
 export const DropScope = createContext('')
 const Context = createContext<Surface | null>(null)
 
-export function useDropActive() {
-  return Boolean(useContext(Context)?.active)
+export function useDropIntent(intent: DropIntent) {
+  return useContext(Context)?.active?.source().intents.includes(intent) ?? false
 }
 
 function useSurface() {
@@ -51,7 +51,7 @@ export function DropSurface({ scope, children }: { scope: string; children: Reac
   }
   function cancel(handle?: HTMLButtonElement) {
     const session = current.current
-    if (!session || handle && session.handle !== handle) return
+    if (!session || session.pending || handle && session.handle !== handle) return
     clear(session)
     session.operation.cancel()
     if (!handle) session.handle.focus({ preventScroll: true })
@@ -67,13 +67,18 @@ export function DropSurface({ scope, children }: { scope: string; children: Reac
       }
     }
   }, [scope])
-  function ordered() {
-    return [...targets.keys()].filter(node => node.isConnected && node.getClientRects().length)
+  function ordered(session: Session) {
+    const { intents } = session.source()
+    return [...targets].filter(([node, target]) => intents.includes(target.intent) && node.isConnected && node.getClientRects().length)
+      .map(([node]) => node)
       .sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
   }
-  function locate(hit: Element | null) {
+  function locate(session: Session, hit: Element | null) {
+    const { intents } = session.source()
     for (let node = hit; node; node = node.parentElement) {
-      if (node instanceof HTMLElement && targets.has(node)) return node
+      if (!(node instanceof HTMLElement)) continue
+      const target = targets.get(node)
+      if (target && intents.includes(target.intent)) return node
     }
   }
   function hover(session: Session, node?: HTMLElement) {
@@ -93,13 +98,13 @@ export function DropSurface({ scope, children }: { scope: string; children: Reac
       if (current.current === session && match && session.key === targetKey(match) &&
         session.operation.evaluate(session.source(), match)?.decision === true) match.expand?.()
     }, 550)
-    const nodes = ordered()
+    const nodes = ordered(session)
     update(session, t('drop.position', { label: target.label, position: nodes.indexOf(node) + 1, total: nodes.length }))
   }
   function navigate(direction: number) {
     const session = current.current
     if (!session || session.pending) return
-    const nodes = ordered()
+    const nodes = ordered(session)
     if (!nodes.length) return
     const index = session.hover ? nodes.indexOf(session.hover) : direction > 0 ? -1 : 0
     const node = nodes[(index + direction + nodes.length) % nodes.length]
@@ -134,9 +139,9 @@ export function DropSurface({ scope, children }: { scope: string; children: Reac
       return
     }
     session.stop = trackDropPointer(handle, pointer, {
-      move(hit) { hover(session, locate(hit)) },
+      move(hit) { hover(session, locate(session, hit)) },
       finish(hit) {
-        const node = locate(hit)
+        const node = locate(session, hit)
         if (!node || session.hover && session.hover !== node) return cancel()
         if (!session.hover) hover(session, node)
         submit()
@@ -160,13 +165,13 @@ export function DropHandle({ source }: { source: DropSource }) {
   const ref = useRef<HTMLButtonElement>(null)
   const latest = useRef(source)
   useLayoutEffect(() => { latest.current = source })
-  const key = JSON.stringify([selectionKey(source.items), source.intents, source.label])
+  const key = JSON.stringify([selectionKey(source.items), source.intents, source.label, source.revision])
   useLayoutEffect(() => {
     const handle = ref.current
     return () => { if (handle) surface.cancel(handle) }
   }, [key])
   const picked = Boolean(surface.active && surface.active.handle === ref.current)
-  return <button type="button" ref={ref} aria-pressed={picked} aria-busy={picked && surface.active?.pending}
+  return <button type="button" ref={ref} data-drop-handle aria-pressed={picked} aria-busy={picked && surface.active?.pending}
     className="touch-none cursor-grab select-none focus-visible:outline-2"
     disabled={!source.items.length || !source.intents.length}
     onPointerDown={event => {
@@ -174,6 +179,7 @@ export function DropHandle({ source }: { source: DropSource }) {
         surface.start(event.currentTarget, () => latest.current, event.nativeEvent)
     }}
     onClick={event => {
+      event.stopPropagation()
       if (event.detail > 0) return
       if (picked) surface.submit()
       else surface.start(event.currentTarget, () => latest.current)

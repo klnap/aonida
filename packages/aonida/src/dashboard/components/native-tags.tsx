@@ -17,7 +17,7 @@ import { Button } from './ui/button.js'
 import { Input } from './ui/input.js'
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from './ui/dialog.js'
 import { useDashboardToast } from './dashboard-toast.js'
-import { DropHandle, DropZone, useDropActive } from './drop-surface.js'
+import { DropHandle, DropZone, useDropIntent } from './drop-surface.js'
 import type { DropRequest, DropTarget } from './drop-operation.js'
 
 const tagKey = ['dashboard','native-tags'] as const
@@ -80,7 +80,8 @@ function useChange(snapshot?: Tag) {
       return client.tags(command)
     },
     onError: async (_,command) => {
-      if (command.action === 'update') await cache.invalidateQueries({queryKey:[...tagKey,'catalog']})
+      if (command.action === 'update' || command.action === 'move')
+        await cache.invalidateQueries({queryKey:[...tagKey,'catalog']})
     },
     onSuccess: async (result, command) => {
       if ('documentIds' in command) {
@@ -337,7 +338,7 @@ export function TagNavigation({children,expanded,onToggle}: NavigationProps) {
   const { t } = useTranslation('dashboard')
   const access = useTagAccess()
   const sidebar = useSidebar()
-  const dropActive = useDropActive()
+  const dropActive = useDropIntent('assign')
   if (!access.read || (!sidebar.isMobile && sidebar.state === "collapsed")) return children
   return <Tabs className="min-w-0 flex-col" value={dropActive || expanded['tags:panel'] ? 'tags' : 'browse'} onValueChange={value => onToggle('tags:panel',value === 'tags')}>
     <Tabs.List aria-label={t('navigation.primary')} className="h-8 w-full">
@@ -357,12 +358,16 @@ function preview(color:string) {
 function TagTree({expanded,onToggle}: Omit<NavigationProps,'children'>) {
   const { t } = useTranslation('dashboard')
   const access = useTagAccess()
+  const client = useDashboardClient()
+  const cache = useQueryClient()
+  const toast = useDashboardToast()
   const [selected,select] = useState<string>()
+  const rows = useRef(new Map<string, HTMLLIElement>())
   const returnTo = useRef<HTMLButtonElement | null>(null)
   const [panel,show] = useState<{tag?:Item; mode:string}>()
   const [search,find] = useState('')
   const [dropExpanded, setDropExpanded] = useState<readonly string[]>([])
-  const dropActive = useDropActive()
+  const dropActive = useDropIntent('assign')
   useEffect(() => {
     if (!dropActive) setDropExpanded([])
   }, [dropActive])
@@ -381,28 +386,87 @@ function TagTree({expanded,onToggle}: Omit<NavigationProps,'children'>) {
     ['update','color',t('nativeTags.changeColor')], ['update','description',t('nativeTags.editDescription')],
     ['move','move',t('nativeTags.move')], ['merge','target',t('nativeTags.into')], ['delete','delete',t('nativeTags.delete')],
   ] as const
+  function moveDecision(itemId: string, parentId: string | null): true | string {
+    const moving = catalog.data?.find(item => item.id === itemId)
+    if (!moving) return t('nativeTags.stale')
+    if (!access.write('move')) return t('nativeTags.denied')
+    if (itemId === parentId) return t('nativeTags.invalid')
+    let parent = parentId
+    while (parent) {
+      if (parent === itemId) return t('nativeTags.invalid')
+      parent = catalog.data?.find(item => item.id === parent)?.parentId ?? null
+    }
+    if (moving.parentId === parentId) return t('nativeTags.invalid')
+    if (catalog.data?.some(item => item.id !== itemId && item.parentId === parentId && item.name.normalize() === moving.name.normalize()))
+      return t('nativeTags.conflict')
+    return true
+  }
+  async function commitMove(request: DropRequest, signal: AbortSignal) {
+    const moving = catalog.data?.find(item => item.id === request.items[0]?.id)
+    if (request.items.length !== 1 || request.items[0]?.kind !== 'tag' || request.intent !== 'reparent' || !moving)
+      throw new Error('Tag move request is stale.')
+    const parentId = request.target.id === 'root' ? null : request.target.id
+    if (moveDecision(moving.id, parentId) !== true) throw new Error('Tag move is not allowed.')
+    signal.throwIfAborted()
+    try {
+      await client.tags({ action:'move', id:moving.id, parentId, expectedParentId:moving.parentId })
+    } catch (error) {
+      await cache.invalidateQueries({ queryKey:tagKey })
+      const code = error instanceof DashboardRequestError ? error.code : undefined
+      toast.error(code === 'CONCURRENCY_CONFLICT' ? message('nativeTags.stale') :
+        code === 'UNIQUE_CONFLICT' ? message('nativeTags.conflict') :
+        code === 'RECORD_ACCESS_DENIED' ? message('nativeTags.denied') :
+        code === 'INVALID_OPERATION' ? message('nativeTags.invalid') : message('nativeTags.error'))
+      throw error
+    }
+    await cache.invalidateQueries({ queryKey:tagKey })
+    await cache.invalidateQueries({ predicate:({ queryKey:key }) => key[0] === 'dashboard' &&
+      (key[1] === 'collection' && Boolean(key[13]) || key[1] === 'media' && Boolean((key[2] as { tags?: unknown })?.tags)) })
+    select(moving.id)
+    let parent = parentId
+    while (parent) {
+      onToggle('tags:branch:'+parent,true)
+      parent = catalog.data?.find(item => item.id === parent)?.parentId ?? null
+    }
+    requestAnimationFrame(() => {
+      rows.current.get(moving.id)?.querySelector<HTMLButtonElement>('[data-drop-handle]')?.focus({ preventScroll: true })
+    })
+  }
+  function moveTarget(id: string, label: string): DropTarget {
+    const parentId = id === 'root' ? null : id
+    return {
+      identity:{ kind:'tag-parent',id }, intent:'reparent',label,
+      accepts: request => request.items.length === 1 && request.items[0]?.kind === 'tag'
+        ? moveDecision(request.items[0].id,parentId) : t('nativeTags.invalid'),
+      ...(id !== 'root' && groups.has(id) && { expand:() => onToggle('tags:branch:'+id,true) }),
+    }
+  }
   function row(tag:Item) {
     const key = 'tags:branch:'+tag.id
     const branch = !search && groups.has(tag.id)
     const open = !!expanded[key] || dropExpanded.includes(key)
     const Chevron = open ? ChevronDownMini : ChevronRightMini
     const menu = actions.filter(([permission,mode]) => access.write(permission) && !(mode === 'target' && groups.has(tag.id)))
-    return <li key={tag.id}>
+    return <li key={tag.id} ref={node => {
+      if (node) rows.current.set(tag.id, node)
+      else rows.current.delete(tag.id)
+    }}>
       <TagAssignmentDropZone tag={tag} expand={branch ? () => setDropExpanded(previous => previous.includes(key) ? previous : [...previous, key]) : undefined}>
-      <div className="flex items-center rounded-md hover:bg-ui-bg-base-hover data-[active=true]:bg-ui-bg-base-pressed" data-active={selected === tag.id}>
+      <DropZone target={moveTarget(tag.id,tag.path)}><div className="flex items-center rounded-md hover:bg-ui-bg-base-hover data-[active=true]:bg-ui-bg-base-pressed" data-active={selected === tag.id}>
         {branch ? <Button variant="ghost" size="sm" className="w-6 px-0" aria-label={t('nativeTags.toggle',{name:tag.name})}
           aria-expanded={open} onClick={() => onToggle(key,!open)}><Chevron /></Button> : !search && <span className="w-6 shrink-0" />}
         <Button variant="ghost" size="sm" className="min-w-0 flex-1 justify-start px-1 aria-pressed:font-semibold" aria-pressed={selected === tag.id}
           onClick={event => {returnTo.current = event.currentTarget; select(tag.id); show({tag,mode:'browse'})}}>{preview(tag.color)}<span className="truncate" title={tag.path}>{search ? tag.path : tag.name}</span></Button>
+        {access.write('move') && <DropHandle source={{ items:[{kind:'tag',id:tag.id}], intents:['reparent'], revision:tag.updatedAt, label:t('hierarchy.drag',{title:tag.path}), commit:commitMove }} />}
         {!!menu.length && <DropdownMenu>
           <DropdownMenu.Trigger asChild><Button onFocus={event => { returnTo.current = event.currentTarget }} size="sm" variant="ghost" className="w-7 px-0" aria-label={t('nativeTags.actions',{name:tag.name})}><EllipsisHorizontal /></Button></DropdownMenu.Trigger>
           <DropdownMenu.Content align="start">
             {menu.map(([,mode,label]) => <DropdownMenu.Item key={mode} onSelect={() => show({tag,mode})}>{label}</DropdownMenu.Item>)}
           </DropdownMenu.Content>
         </DropdownMenu>}
-      </div>
-      {branch && open && <ul className="ps-3">{groups.get(tag.id)?.map(row)}</ul>}
+      </div></DropZone>
       </TagAssignmentDropZone>
+      {branch && open && <ul className="ps-3">{groups.get(tag.id)?.map(row)}</ul>}
     </li>
   }
   const visible = search ? catalog.data?.filter(tag => tag.path.toLowerCase().includes(search.toLowerCase())) : groups.get(null)
@@ -411,6 +475,9 @@ function TagTree({expanded,onToggle}: Omit<NavigationProps,'children'>) {
     <div className="flex items-center justify-between text-xs font-medium text-ui-fg-subtle">{t('nativeTags.title')}
       {access.write('create') && <Button variant="ghost" size="sm" aria-label={t('nativeTags.create')} onClick={event => {returnTo.current=event.currentTarget; show({mode:'create'})}}><Plus /></Button>}
     </div>
+    {access.write('move') && <DropZone target={moveTarget('root',t('nativeTags.root'))}>
+      <div className="rounded border border-dashed px-2 py-1 text-xs text-ui-fg-subtle">{t('nativeTags.root')}</div>
+    </DropZone>}
     {catalog.error ? <p role="alert">{t('nativeTags.failed')}</p> : !catalog.data ? <p role="status">{t('nativeTags.loading')}</p>
       : !visible?.length ? <p>{t(search ? 'nativeTags.noResults':'nativeTags.empty')}</p> : <ul>{visible.map(row)}</ul>}
     <Dialog open={!!panel} onOpenChange={open => { if (!open) show(undefined) }}>
@@ -449,7 +516,23 @@ function Manage({ tag,tags,close,initial }: { initial?:string; tag: Item | undef
   const [descendants,include] = useState(true)
   const [deletion,decide] = useState<'branch'|'promote'>()
   const run = (command: TagCommand) => change.mutate(command,{ onSuccess:close })
-  const options = tags.filter(item => mode === 'create' || item.id !== tag?.id).map(item => <option key={item.id} value={item.id}>{item.path}</option>)
+  const invalidParents = new Set(tag ? [tag.id] : [])
+  if (tag) {
+    const pending = [tag.id]
+    while (pending.length) {
+      const current = pending.pop()!
+      for (const child of tags) if (child.parentId === current && !invalidParents.has(child.id)) {
+        invalidParents.add(child.id)
+        pending.push(child.id)
+      }
+    }
+  }
+  const options = tags.filter(item => mode === 'create' || !invalidParents.has(item.id)).map(item => <option key={item.id} value={item.id}>{item.path}</option>)
+  const destination = tags.find(item => item.id === parent)
+  const duplicateSibling = Boolean(tag && tags.some(item => item.id !== tag.id && item.parentId === (parent || null) &&
+    item.name.normalize() === tag.name.normalize()))
+  const destinationPath = destination ? `${destination.path}/${tag?.name ?? ''}` : tag?.name ?? ''
+  const sameParent = tag?.parentId === (parent || null)
   const filter = { ids:tag ? [tag.id] : [], includeDescendants:descendants }
   return <div className="grid gap-3">
     {tag && mode === 'color' && <ColorPicker label={t('nativeTags.color')} defaultOpen renderPreview={preview} value={tag.color}
@@ -498,7 +581,10 @@ function Manage({ tag,tags,close,initial }: { initial?:string; tag: Item | undef
     </form>}
     {mode === 'move' && tag && <>
       <label>{t('nativeTags.parent')}<select className={control} value={parent} onChange={event => move(event.target.value)}><option value="">{t('nativeTags.root')}</option>{options}</select></label>
-      <Button disabled={change.isPending} onClick={() => run({ action:'move',id:tag.id,parentId:parent || null })}>{t('nativeTags.move')}</Button>
+      <p>{tag.path} → {destinationPath}</p>
+      {duplicateSibling && <p role="alert">{t('nativeTags.conflict')}</p>}
+      <Feedback change={change} />
+      <Button disabled={sameParent || duplicateSibling || change.isPending} onClick={() => run({ action:'move',id:tag.id,parentId:parent || null,expectedParentId:tag.parentId })}>{t('nativeTags.move')}</Button>
     </>}
     {mode === 'merge' && tag && <>
       <p>{t('nativeTags.mergeWarning')}</p>

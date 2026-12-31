@@ -769,6 +769,7 @@ export function DocumentEditor(props: {
       trace?.record('pending', version.current)
       pending.current = structuredClone(data)
       await activeSave.current
+      if (!autosave) await releaseEditing()
       return latestDocument.current
     }
     if (!unconfirmed.current && stable(data) === saved.current) {
@@ -777,6 +778,7 @@ export function DocumentEditor(props: {
         setMessage(undefined)
         setState('saved')
       }
+      if (!autosave) await releaseEditing()
       return latestDocument.current
     }
     pending.current = structuredClone(data)
@@ -824,10 +826,11 @@ export function DocumentEditor(props: {
             const response = creating && scope.locale ? await currentProps.client.createLocale(currentProps.model.id, workspace.id, {
               locale: scope.locale, data, explicitOnly: true, ...expected,
             }) : await currentProps.client.updateDocument(currentProps.model.id, workspace.id, {
-              ...(scope.locale ? { locale: scope.locale } : {}), scope: scope.localized ? 'localized' : 'shared', data, ...expected, ...(edit && { edit: { ...edit, releaseOnSave: true } }),
+              ...(scope.locale ? { locale: scope.locale } : {}), scope: scope.localized ? 'localized' : 'shared', data, ...expected,
+              ...(edit && { edit: autosave ? edit : { ...edit, releaseOnSave: true } }),
               ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
             })
-            if (edit) editing.current.get(scope.locale ?? '')?.committed()
+            if (edit && !autosave) editing.current.get(scope.locale ?? '')?.committed()
             if (!response.document?.version) throw new DashboardMessageError('editor.document.scopeReloadFailed')
             trace?.record('acknowledged', version.current)
             if (creating && scope.locale) createdTranslationLocale = scope.locale
@@ -882,11 +885,11 @@ export function DocumentEditor(props: {
         const response = await currentProps.client.updateDocument(currentProps.model.id, currentProps.document.id, {
           ...(saveShared ? { scope: 'shared' as const }
             : currentProps.locale ? { scope: 'localized' as const, locale: currentProps.locale } : {}),
-          data: persistedStructureData(fields, patch), ...(edit && { edit: { ...edit, releaseOnSave: true } }),
+          data: persistedStructureData(fields, patch), ...(edit && { edit: autosave ? edit : { ...edit, releaseOnSave: true } }),
           expectedVersion: version.current,
           ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
         })
-        if (edit) editing.current.get(saveShared ? '' : currentProps.locale ?? '')?.committed()
+        if (edit && !autosave) editing.current.get(saveShared ? '' : currentProps.locale ?? '')?.committed()
         const committed = response.document
         if (!committed?.version || committed.id !== currentProps.document.id)
           throw new DashboardMessageError('editor.document.reloadAfterSaveFailed')
@@ -955,7 +958,7 @@ export function DocumentEditor(props: {
           return next
         })
       }
-      await releaseEditing()
+      if (!autosave) await releaseEditing()
       if (activeSave.current === operation) activeSave.current = null
       if (createdTranslationLocale && currentProps.onOpenCreatedTranslation) {
         const openLocale = currentProps.onOpenCreatedTranslation

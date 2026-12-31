@@ -13,6 +13,7 @@ export interface DropRequest {
 export interface DropSource {
   readonly items: readonly DropIdentity[]
   readonly intents: readonly DropIntent[]
+  readonly revision?: string
   /** Only use text already authorized for this selection. */
   readonly label: string
   readonly preview?: ReactNode
@@ -45,10 +46,11 @@ export function beginDrop(source: DropSource) {
   if (!items.length || items.some(item => !item.kind || !item.id) ||
     new Set(items.map(item => JSON.stringify(item))).size !== items.length) return
   const allowed = new Set(source.intents)
+  const revision = source.revision
   const controller = new AbortController()
   let committed = false
   function evaluate(current: DropSource, target: DropTarget) {
-    if (committed || controller.signal.aborted || selectionKey(current.items) !== selectionKey(items) ||
+    if (committed || controller.signal.aborted || current.revision !== revision || selectionKey(current.items) !== selectionKey(items) ||
       !allowed.has(target.intent) || !current.intents.includes(target.intent)) return
     const request = Object.freeze({ items, target: identity(target.identity), intent: target.intent })
     return { request, decision: target.accepts(request) }
