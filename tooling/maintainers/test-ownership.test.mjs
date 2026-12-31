@@ -76,6 +76,29 @@ test('review reports new private and fixture edges without repeating historical 
   expect(ownership(file, [], 101, 650).reasons[0]).toContain('101 lines')
 })
 
+test('review reports new Dashboard runtime edges against the runtime import policy', () => {
+  const file = 'packages/modules/media/dashboard/media/media-inspector.tsx'
+  const blocked = `import { assess } from '../../persistence.js'`
+  const policyFinding = 'native-imports-modules-media-dashboard-media-media-inspector-tsx'
+  expect(reviewChange(file, blocked).reasons).toContainEqual(expect.stringContaining(policyFinding))
+  expect(reviewChange(file, `import '../../ui/index.js'`).reasons).toEqual([])
+  expect(reviewChange(file, `import type { MediaAPI } from '../../api.js'`).reasons).toEqual([])
+  expect(reviewChange(file, `import { type MediaAPI } from '../../api.js'`).reasons).toEqual([])
+  expect(reviewChange(file, `export type { MediaAPI } from '../../api.js'`).reasons).toEqual([])
+  expect(reviewChange(file, `export { localValue }`).reasons).toEqual([])
+  expect(reviewChange(file, `import { type MediaAPI, inspect } from '../../api.js'`).reasons)
+    .toContainEqual(expect.stringContaining(policyFinding))
+  expect(reviewChange(file, `import('../../persistence.js')`).reasons)
+    .toContainEqual(expect.stringContaining(policyFinding))
+  expect(reviewChange(file, `import type { Persistence } from '../../persistence.js'; import('../../persistence.js')`).reasons)
+    .toContainEqual(expect.stringContaining(policyFinding))
+  expect(reviewChange(file, `require('../../persistence.js')`).reasons)
+    .toContainEqual(expect.stringContaining(policyFinding))
+  expect(reviewChange(file, blocked, `import type { Assessment } from '../../persistence.js'`).reasons)
+    .toContainEqual(expect.stringContaining(policyFinding))
+  expect(reviewChange('packages/modules/media/api.ts', `import './retirement-impact.js'`).reasons).toEqual([])
+})
+
 test('a declaration preview and the same manual application change share placement', async () => {
   const root = mkdtempSync(join(tmpdir(), 'placement-'))
   try {

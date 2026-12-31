@@ -259,6 +259,20 @@ test('a removed OR operand invalidates the entire saved expression and warns bef
   })
 })
 
+test('saved views warn before dropping an operator unsupported by its current field', () => {
+  const state = {
+    q: 'news',
+    filterExpression: [{ field: 'score', operator: 'contains', value: '10' }],
+  }
+  const result = prepareSavedView(
+    { state },
+    [{ name: 'score', type: 'integer', dataType: 'number' }],
+    collectionFilterPerspective({ publishing: false, localization: 'none' }, 'draft'),
+    ['score'],
+  )
+  expect(result).toEqual({ state: { q: 'news' }, criteriaUnavailable: true })
+})
+
 test('bulk editing excludes unsafe fields and rejects ambiguous or invalid values', () => {
   const title = { type: 'text' }
   expect(collectionEditable(title)).toBe(true)
