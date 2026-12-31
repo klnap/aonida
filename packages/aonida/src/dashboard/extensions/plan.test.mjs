@@ -83,6 +83,14 @@ test('rejects duplicate IDs, scoped singleton conflicts, missing targets and cyc
   ] }])).not.toThrow()
 })
 
+test('conflict diagnostics identify both extension owners for a canonical Inspector target', () => {
+  const replacement = (id) => entry(id, 'replace', { target: 'page.title' })
+  expect(() => compileDashboardPlan([
+    { id: 'editorial', plan: [replacement('title')] },
+    { id: 'branding', plan: [replacement('title')] },
+  ])).toThrow(/Conflicting Dashboard replace at page\.title: editorial\.title, branding\.title/)
+})
+
 test('renders zones, wraps and replacements through an actual React render', () => {
   const Mark = () => h('strong', null, 'SEO')
   const Wrap = ({ children }) => h('section', null, children)

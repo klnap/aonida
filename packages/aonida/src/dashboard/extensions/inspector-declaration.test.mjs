@@ -1,5 +1,6 @@
 import { expect, test } from 'vite-plus/test'
 import { inspectorDeclaration } from './inspector-declaration.js'
+import { dashboardPlanTargets } from './dashboard-actions.js'
 
 test('creates a zone contribution with the selected scope filters', () => {
   expect(inspectorDeclaration('page.aside', { model: 'article', view: 'edit', field: 'slug' })).toBe(
@@ -29,6 +30,12 @@ test('uses replace for an element target and omits unused filters', () => {
   expect(declaration).toContain('models: ["article"]')
   expect(declaration).not.toContain('views:')
   expect(declaration).not.toContain('fields:')
+})
+
+test('generated declarations preserve canonical targets available from the public Dashboard entry point', () => {
+  const target = dashboardPlanTargets.find((item) => item === 'page.title')
+  expect(target).toBe('page.title')
+  expect(inspectorDeclaration(target)).toContain('target: "page.title"')
 })
 
 test('escapes scope values and rejects unsafe target or filter values', () => {
