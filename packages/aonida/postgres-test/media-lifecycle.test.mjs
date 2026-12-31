@@ -11,6 +11,7 @@ import { compileAppSchema } from '../src/application/app-services.js'
 import { createAppHost } from '../src/application/instance.js'
 import { Model, text, media as mediaField, group, richText } from '../src/models/declarations.js'
 import { fakeStorage } from '../src/testing/fakes.js'
+import { extractMediaReferences } from '../src/database/index.js'
 import { login } from './testing/workflows.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { compilePostgresSchema } from '../src/database/postgres/schema.js'
@@ -1286,6 +1287,95 @@ test('localized asset usage preserves the same occurrence independently in each 
     expect(new Set(usage.docs.map(reference => reference.recordId)).size).toBe(2)
     expect(new Set(usage.docs.map(reference => reference.occurrenceId)).size).toBe(2)
   }, undefined, [localized])
+}, 60000)
+
+test('hand-authored usage ledger reconciles nested occurrences, locale totals and retirement protection', () => {
+  const story = Model({
+    name: 'ledgerStory',
+    localization: 'field',
+    schema: {
+      title: text({ required: true, localized: true }),
+      cover: mediaField({ required: false, localized: true }),
+      body: richText({ required: false, localized: true, editor: { features: ['media'] } }),
+    },
+  })
+  const privateStory = Model({
+    name: 'ledgerPrivateStory',
+    localization: 'none',
+    access: { read: { title: { eq: 'Visible' } } },
+    schema: { title: text({ required: false }), cover: mediaField({ required: false }) },
+  })
+  return library(async ({ host, media, options, upload }) => {
+    const asset = await upload('ledger.png', 'Ledger asset')
+    const use = { model: asset.model, assetId: asset.id }
+    const body = {
+      type: 'doc',
+      content: [
+        { type: 'mediaImage', attrs: { id: 'hero-image', usage: use } },
+        { type: 'mediaImage', attrs: { id: 'inline-image', usage: use } },
+      ],
+    }
+    const english = await host.services.api.create({
+      model: 'ledgerStory', locale: 'en', data: { title: 'Ledger', cover: use, body },
+    })
+    await host.services.api.createLocale({
+      model: 'ledgerStory', id: english.id, expectedVersion: english.version, locale: 'pl',
+      data: { title: 'Rejestr', cover: use, body },
+    })
+    await host.services.api.create({
+      model: 'ledgerPrivateStory', data: { title: 'Hidden', cover: use },
+    })
+
+    const compiled = host.services.schema.models.find(model => model.id === 'ledgerStory')
+    const extracted = extractMediaReferences(compiled, { cover: use, body }, new Set(['asset']))
+    const sourceLedger = [
+      { model: asset.model, assetId: asset.id, path: 'cover', kind: 'visual' },
+      { model: asset.model, assetId: asset.id, path: 'body{hero-image}', kind: 'image' },
+      { model: asset.model, assetId: asset.id, path: 'body{inline-image}', kind: 'image' },
+    ]
+    expect(extracted.toSorted((a, b) => a.path.localeCompare(b.path))).toEqual(
+      sourceLedger.toSorted((a, b) => a.path.localeCompare(b.path)),
+    )
+
+    const usage = await media.usage(asset, options)
+    expect(usage).toMatchObject({ total: 7, documents: 2, working: 7, published: 0, historical: 0 })
+    expect(usage.docs.filter(ref => ref.model === 'ledgerStory')).toHaveLength(6)
+    expect(usage.docs.filter(ref => ref.model === 'ledgerPrivateStory')).toHaveLength(1)
+    expect(new Set(usage.docs.filter(ref => ref.model === 'ledgerStory').map(ref => ref.occurrenceId)).size).toBe(6)
+    expect(usage.docs.filter(ref => ref.model === 'ledgerStory').map(({ locale, path }) => `${locale}:${path}`).toSorted())
+      .toEqual(['en:body{hero-image}', 'en:body{inline-image}', 'en:cover',
+        'pl:body{hero-image}', 'pl:body{inline-image}', 'pl:cover'])
+    const restricted = await host.services.media.usage(asset)
+    expect(restricted).toMatchObject({ total: 6, documents: 1, working: 6, published: 0, historical: 0 })
+    expect(restricted.docs.filter(ref => ref.model === 'ledgerStory')).toHaveLength(6)
+    expect(JSON.stringify(restricted.docs)).not.toContain('ledgerPrivateStory')
+
+    const storyKey = { model: 'ledgerStory', id: english.id, locale: 'en' }
+    const current = await host.services.api.findById(storyKey)
+    const reordered = await host.services.api.update({
+      ...storyKey, expectedVersion: current.version, data: { body: { ...body, content: body.content.toReversed() } },
+    })
+    expect(reordered.body.content.map(node => node.attrs.id)).toEqual(['inline-image', 'hero-image'])
+    const pages = async total => {
+      const rows = []
+      for (let page = 1; page <= 4; page++) {
+        const result = await host.services.media.usage({ ...asset, page, limit: 2 })
+        expect(result).toMatchObject({ total, documents: 1, working: total })
+        expect(result.docs).toHaveLength(Math.max(0, Math.min(2, total - rows.length)))
+        rows.push(...result.docs)
+      }
+      return rows.map(({ locale, path, occurrenceId }) => [locale, path, occurrenceId])
+    }
+    const identities = restricted.docs.map(({ locale, path, occurrenceId }) => [locale, path, occurrenceId])
+    expect(await pages(6)).toEqual(identities)
+    await host.services.api.update({
+      ...storyKey, expectedVersion: reordered.version, data: { body: { ...body, content: [body.content[1]] } },
+    })
+    expect(await pages(5)).toEqual(identities.filter(([locale, path]) => locale !== 'en' || path !== 'body{hero-image}'))
+
+    expect(await media.deleteMany([asset], options)).toMatchObject([{ status: 'blocked', reason: 'assetReferenced' }])
+    expect(await media.stat(asset, options)).not.toBeNull()
+  }, undefined, [story, privateStory])
 }, 60000)
 
 test('public delivery requires a ready asset and approved URL without exposing storage or unrelated usage properties', () => {

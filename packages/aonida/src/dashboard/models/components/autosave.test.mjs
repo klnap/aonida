@@ -9,6 +9,25 @@ test('dependent option results become stale when an array row moves at the same 
   expect(isCurrentOptionRequest(moved, moved.generation, 'items.0.choice', 'itm_00000000000000000000000001')).toBe(true)
 })
 
+test('dependent option results become stale when their source values change for the same row', () => {
+  const first = advanceOptionRequest(
+    { key: '', fieldPath: '', generation: 0 },
+    '["en",["category-a"],"items.0.choice","itm_00000000000000000000000000"]',
+    'items.0.choice',
+    'itm_00000000000000000000000000',
+  )
+  const changed = advanceOptionRequest(
+    first,
+    '["en",["category-b"],"items.0.choice","itm_00000000000000000000000000"]',
+    'items.0.choice',
+    'itm_00000000000000000000000000',
+  )
+
+  expect(changed.generation).toBe(first.generation + 1)
+  expect(isCurrentOptionRequest(changed, first.generation, 'items.0.choice', 'itm_00000000000000000000000000')).toBe(false)
+  expect(isCurrentOptionRequest(changed, changed.generation, 'items.0.choice', 'itm_00000000000000000000000000')).toBe(true)
+})
+
 test('only the last scheduled edit runs and disabling autosave cancels a queued callback', () => {
   const timer = { current: undefined }
   const callbacks = []
@@ -98,7 +117,7 @@ test('save observations isolate editors, retain the submitted baseline and relea
   expect(notifications).toBe(44)
 })
 
-test('reopening the save inspector cannot attribute a later response to a previous subscription', () => {
+test('reopening the save inspector preserves in-flight attempt timing without retaining history', () => {
   let time = 10
   const trace = saveObservations(() => time)
   const first = trace.subscribe(() => {})
@@ -114,8 +133,25 @@ test('reopening the save inspector cannot attribute a later response to a previo
   time += 1000
   const close = trace.subscribe(() => {})
   trace.record('acknowledged', 8)
-  expect(trace.snapshot()).toEqual([{ phase: 'acknowledged', attempt: 0, baseline: 8, elapsed: 0 }])
+  expect(trace.snapshot()).toEqual([{ phase: 'acknowledged', attempt: 2, baseline: 7, elapsed: 1000 }])
   trace.record('sending', 8)
-  expect(trace.snapshot().at(-1)).toEqual({ phase: 'sending', attempt: 1, baseline: 8, elapsed: 0 })
+  expect(trace.snapshot().at(-1)).toEqual({ phase: 'sending', attempt: 3, baseline: 8, elapsed: 0 })
   close()
+})
+
+test('a completed attempt cannot lend its baseline to later observations', () => {
+  let time = 10
+  const trace = saveObservations(() => time)
+  const first = trace.subscribe(() => {})
+  trace.record('sending', 4)
+  first()
+  time += 12
+  trace.record('acknowledged', 4)
+
+  const second = trace.subscribe(() => {})
+  trace.record('pending', 9)
+  expect(trace.snapshot()).toEqual([{ phase: 'pending', attempt: 1, baseline: 9, elapsed: 0 }])
+  trace.record('sending', 9)
+  expect(trace.snapshot().at(-1)).toEqual({ phase: 'sending', attempt: 2, baseline: 9, elapsed: 0 })
+  second()
 })
