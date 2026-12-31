@@ -606,6 +606,20 @@ test('maps a shared selection through the ordinary update of an unlocalized docu
     })
     expect(thread).not.toHaveProperty('mappedVersion')
     expect(thread).not.toHaveProperty('detachedQuote')
+
+    const ambiguous = 'Still keep 1923. Also 1923.'
+    const copiedOffset = ambiguous.lastIndexOf('1923')
+    const appended = await client.updateDocument(model, document.id, {
+      expectedVersion: saved.version,
+      data: { body: { type: 'doc', content: [{ ...paragraph, content: [{ type: 'text', text: ambiguous }] }] } },
+      selectionMappings: [{ key, threadId, selection: {
+        ...selection, start: point(copiedOffset), end: point(copiedOffset + 4), before: 'Also ',
+      } }],
+    })
+    expect(appended.document.version).toBe(saved.version + 1)
+    const rejected = (await client.commentThread(model, document.id, 'draft', threadId)).thread
+    expect(rejected).toMatchObject({ detached: true, originalQuote: '1923' })
+    expect(rejected.anchor).not.toHaveProperty('selection')
   }, [], undefined, (_request, actor) => ({
     actor: { id: actor.id, name: actor.name }, allows: () => true, mentionable: async () => [],
   }), undefined, { models: [story] })

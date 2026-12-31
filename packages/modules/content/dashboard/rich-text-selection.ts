@@ -56,13 +56,18 @@ export function mapRichTextSelection(range: RichTextSelectionRange, transaction:
     const after = transaction.docs[index + 1] ?? transaction.doc
     let coversSelection = false
     let replacementInsideSelection = false
+    let nextFrom = map.map(from, 1)
+    let nextTo = map.map(to, -1)
     map.forEach((oldStart, oldEnd, newStart, newEnd) => {
-      if (oldEnd > oldStart && oldStart <= from && oldEnd >= to) coversSelection = true
-      if (oldStart < to && oldEnd > from && newEnd > newStart) replacementInsideSelection = true
-      if (oldStart === oldEnd && oldStart > from && oldStart < to && newEnd > newStart) replacementInsideSelection = true
+      if (oldEnd > oldStart && oldStart <= from && oldEnd >= to) {
+        coversSelection = true
+        replacementInsideSelection ||= newEnd > newStart
+      } else if (newEnd > newStart) {
+        if (oldStart > from && oldEnd < to) selectionWasReplaced = true
+        if (oldStart <= from && oldEnd > from) nextFrom = Math.max(nextFrom, newEnd)
+        if (oldStart < to && oldEnd >= to) nextTo = Math.min(nextTo, newStart)
+      }
     })
-    const nextFrom = map.map(from, 1)
-    const nextTo = map.map(to, -1)
     if (coversSelection) {
       const blocks = textBlocksById(after, [current.start.blockId, current.end.blockId])
       if (!blocks.has(current.start.blockId) || !blocks.has(current.end.blockId)) {

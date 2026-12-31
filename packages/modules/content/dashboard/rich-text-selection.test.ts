@@ -88,7 +88,9 @@ test('selection maps edits before it, paragraph splits and partial edits while f
   const partial = state.tr.insertText('4', range.to - 1, range.to)
   const afterPartial = mapRichTextSelection(range, partial)
   expect(afterPartial.status).toBe('attached')
-  if (afterPartial.status === 'attached') expect(afterPartial.range.selectedText).toBe('1924')
+  if (afterPartial.status === 'attached') expect(afterPartial.range.selectedText).toBe('192')
+  expect(mapRichTextSelection(range, state.tr.insertText('New', range.from + 2)))
+    .toEqual({ status: 'detached', reason: 'content-changed' })
 
   const surviving = state.tr.delete(range.from + 1, range.from + 2)
   const afterDeletion = mapRichTextSelection(range, surviving)

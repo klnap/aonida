@@ -55,6 +55,7 @@ export interface CommentStorage {
     readonly targetVersion: number
     readonly targetUpdatedAt: string
     readonly preserveOffsets?: boolean
+    readonly accepts: (source: CommentSelection, target: NonNullable<CommentSelectionMapping['selection']>) => boolean
     readonly mapped: readonly CommentSelectionMapping[]
   }): Promise<void>
   reattach?(input: { threadId: string; version: number; anchor: CommentAnchor }): Promise<boolean>

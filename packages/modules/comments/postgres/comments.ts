@@ -228,8 +228,9 @@ export function postgresComments(db: Executor): CommentStorage {
         const changes = page.map(row => {
           const existing = row.selection as CommentSelection
           const sourceVersion = row.mapped_version ?? existing.sourceVersion
+          const hint = mapped.get(String(row.id))
           const next = sourceVersion === existing.sourceVersion && sourceVersion === input.sourceVersion
-            ? (input.preserveOffsets ? existing : mapped.get(String(row.id)) ?? null) : null
+            ? (input.preserveOffsets ? existing : hint && input.accepts(existing, hint) ? hint : null) : null
           return { id: String(row.id), key: String(row.anchor_key), selection: next ? { ...next, version: 1, sourceVersion: input.targetVersion, sourceUpdatedAt: input.targetUpdatedAt } : null }
         })
         await db.execute(sql`update public.editorial_comment_threads t

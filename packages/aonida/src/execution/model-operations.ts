@@ -1,4 +1,4 @@
-import { commentSelectionFieldChange, validateMappedCommentSelection } from '@aonida/modules/comments'
+import { commentSelectionFieldChange, commentSelectionMapper, validateMappedCommentSelection } from '@aonida/modules/comments'
 import type { CommentAnchor, CommentSelectionMapping } from '@aonida/modules/comments'
 import {
   applyLifecycleMetadata,
@@ -989,9 +989,12 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
         group.push({ key: item.key, threadId: item.threadId, selection: item.selection })
         groups.set(item.key, group)
       }
-      for (const [key, mapped] of groups) await connection.comments.mapSelections({ model: model.id, id: input.id, keys: [key],
-        sourceVersion: version, targetVersion: nextVersion, targetUpdatedAt: document.updatedAt, mapped,
-        preserveOffsets: parsedKeys.get(key)?.moved === true })
+      for (const [key, mapped] of groups) {
+        const target = parsedKeys.get(key)!
+        await connection.comments.mapSelections({ model: model.id, id: input.id, keys: [key],
+          sourceVersion: version, targetVersion: nextVersion, targetUpdatedAt: document.updatedAt, mapped,
+          preserveOffsets: target.moved, accepts: commentSelectionMapper(model, target.anchor, currentData, nextData) })
+      }
     }
     await runAfterHooks(after, connection, model.id, 'update', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
     return document

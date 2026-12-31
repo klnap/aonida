@@ -12,7 +12,7 @@ import type { LocalAPI, OperationContext } from "../content/types.js"
 import type { NotificationAPI } from "../notifications/registry.js"
 import { commentAnchorKey } from './types.js'
 import type { CommentAnchor, CommentEntry, CommentHighlight, CommentIdentity, CommentPart, CommentSelection } from './types.js'
-import type { StoredCommentThread } from './storage.js'
+import type { CommentSelectionMapping, StoredCommentThread } from './storage.js'
 
 interface DiscussionServices {
   readonly schema: Pick<CompiledSchema, 'models'>
@@ -140,16 +140,8 @@ function fieldValue(model: CompiledModel, anchor: CommentAnchor, data: unknown):
   return { field, value: undefined, rowPositions }
 }
 
-function validateSelection(model: CompiledModel, anchor: CommentAnchor, data: unknown, version: number | undefined, updatedAt: string | undefined): void {
-  if (anchor.scope === 'document') return invalid('Document discussions cannot select Rich Text.')
-  const selection = anchor.selection
-  if (!selection) return
-  const { field, value } = fieldValue(model, anchor, data)
-  if (field?.type !== 'richText' || !record(value) || record(value)?.type !== 'doc')
-    return invalid('This field does not support saved text selections.', 'commentSelectionStale')
-  if (!version || selection.sourceVersion !== version || selection.sourceUpdatedAt !== updatedAt)
-    return invalid('The saved content version changed. Refresh the selection before commenting.', 'commentSelectionStale')
-  const blocks: { id: string; text: string }[] = []
+function selectionBlocks(value: unknown) {
+  const blocks = new Map<string, string | undefined>()
   const walk = (node: unknown) => {
     const item = record(node)
     if (!item) return
@@ -169,19 +161,30 @@ function validateSelection(model: CompiledModel, anchor: CommentAnchor, data: un
         else supported = false
       }
       content.forEach(append)
-      if (supported) blocks.push({ id, text })
+      if (supported) blocks.set(id, blocks.has(id) ? undefined : text)
       return
     }
     content.forEach(walk)
   }
   walk(value)
-  const matches = blocks.filter(item => item.id === selection.start.blockId)
-  const block = matches.length === 1 ? matches[0] : undefined
+  return blocks
+}
+
+function validateSelection(model: CompiledModel, anchor: CommentAnchor, data: unknown, version: number | undefined, updatedAt: string | undefined): void {
+  if (anchor.scope === 'document') return invalid('Document discussions cannot select Rich Text.')
+  const selection = anchor.selection
+  if (!selection) return
+  const { field, value } = fieldValue(model, anchor, data)
+  if (field?.type !== 'richText' || !record(value) || record(value)?.type !== 'doc')
+    return invalid('This field does not support saved text selections.', 'commentSelectionStale')
+  if (!version || selection.sourceVersion !== version || selection.sourceUpdatedAt !== updatedAt)
+    return invalid('The saved content version changed. Refresh the selection before commenting.', 'commentSelectionStale')
+  const text = selectionBlocks(value).get(selection.start.blockId)
   const { start, end } = selection
-  if (!block || start.offset >= end.offset || end.offset > block.text.length ||
-    block.text.slice(start.offset, end.offset) !== selection.quote ||
-    block.text.slice(Math.max(0, start.offset - selection.before.length), start.offset) !== selection.before ||
-    block.text.slice(end.offset, end.offset + selection.after.length) !== selection.after) {
+  if (text === undefined || start.offset >= end.offset || end.offset > text.length ||
+    text.slice(start.offset, end.offset) !== selection.quote ||
+    text.slice(Math.max(0, start.offset - selection.before.length), start.offset) !== selection.before ||
+    text.slice(end.offset, end.offset + selection.after.length) !== selection.after) {
     return invalid('The selected text no longer matches the saved Rich Text block. Refresh and confirm the selection.', 'commentSelectionStale')
   }
 }
@@ -194,6 +197,62 @@ export function commentSelectionFieldChange(model: CompiledModel, anchor: Exclud
     return invalid('Rich Text discussion mappings must target a Rich Text field in the current edit scope.')
   if (!equalContent(previous.value, next.value)) return 'edited'
   if (!equalContent(previous.rowPositions, next.rowPositions)) return 'moved'
+}
+
+/** Confirm a client hint against stable block identities and the two committed values. */
+export function commentSelectionMapper(model: CompiledModel, anchor: Exclude<CommentAnchor, { scope: 'document' }>, before: unknown, after: unknown) {
+  const sources = selectionBlocks(fieldValue(model, anchor, before).value)
+  const targets = selectionBlocks(fieldValue(model, anchor, after).value)
+  return (previous: CommentSelection, target: NonNullable<CommentSelectionMapping['selection']>): boolean => {
+    const source = sources.get(previous.start.blockId)
+    const result = targets.get(target.start.blockId)
+    if (source === undefined || result === undefined) return false
+    const { offset: start } = previous.start
+    const { offset: end } = previous.end
+    if (source.slice(start, end) !== previous.quote) return false
+    const matches = (from: number, to: number) => target.start.offset === from && target.end.offset === to
+    if (previous.start.blockId !== target.start.blockId) {
+      // A split must leave the complementary text in the original block.
+      const remainingSource = targets.get(previous.start.blockId)
+      const split = source.indexOf(result)
+      if (result && split >= 0 && split === source.lastIndexOf(result) &&
+        (remainingSource === source.slice(0, split) || remainingSource === source.slice(split + result.length)))
+        return matches(start - split, end - split)
+      // A join can preserve a uniquely identifiable source after removing its original block.
+      const joined = result.indexOf(source)
+      return !targets.has(previous.start.blockId) && joined >= 0 && joined === result.lastIndexOf(source) &&
+        matches(start + joined, end + joined)
+    }
+    if (source === result) return matches(start, end)
+
+    let prefix = 0
+    let suffix = 0
+    const limit = Math.min(source.length, result.length)
+    while (prefix < limit && source[prefix] === result[prefix]) prefix++
+    while (suffix < limit && source[source.length - suffix - 1] === result[result.length - suffix - 1]) suffix++
+    const delta = result.length - source.length
+    const inPrefix = end <= prefix
+    const inSuffix = start >= source.length - suffix
+    if (inPrefix && inSuffix && delta !== 0) return false // Repeated text admits two plausible locations.
+    if (inPrefix) return matches(start, end)
+    if (inSuffix) return matches(start + delta, end + delta)
+
+    // Independent changes on either side can preserve one unique context.
+    const contextStart = Math.max(0, start - 16)
+    const context = source.slice(contextStart, end + 16)
+    const contextTarget = result.indexOf(context)
+    if (contextTarget >= 0 && contextTarget === result.lastIndexOf(context) &&
+      contextStart === source.indexOf(context) && contextStart === source.lastIndexOf(context))
+      return matches(contextTarget + start - contextStart, contextTarget + end - contextStart)
+
+    // A single replacement may leave an unchanged edge or close a deletion gap.
+    const oldChangeEnd = Math.max(prefix, source.length - suffix)
+    const newChangeEnd = oldChangeEnd + delta
+    const left = start < prefix
+    const right = end > oldChangeEnd
+    if ((!left && !right) || (left && right && newChangeEnd !== prefix)) return false
+    return matches(left ? start : newChangeEnd, right ? end + delta : prefix)
+  }
 }
 
 export function validateMappedCommentSelection(model: CompiledModel, anchor: Exclude<CommentAnchor, { scope: 'document' }>, data: unknown, version: number, updatedAt: string): void {
