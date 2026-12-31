@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, use, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { FormProvider, useForm } from 'react-hook-form'
@@ -6,6 +7,13 @@ import { expect, test, vi } from 'vite-plus/test'
 import { EditorRuleInspector, EditorRuleTrace, EditorSaveInspector, ruleObservations, saveObservations } from './autosave.js'
 import { InspectorRules, InspectorSaves, SaveInspectorScope } from './save-inspector.js'
 import { FieldRenderer } from './model-form.js'
+
+vi.mock('../../components/ui/combobox.js', () => ({ Combobox: {
+  Root: ({ onOpenChange, value }: { onOpenChange: (open: boolean) => void; value?: { label: string } }) =>
+    <button data-options type="button" onClick={() => onOpenChange(true)}>{value?.label}</button>,
+  Trigger: () => null, Content: () => null, Input: () => null, Empty: () => null,
+  List: () => null, Collection: () => null, Item: () => null,
+} }))
 
 vi.mock('../../components/dashboard-prompt.js', () => ({ useDashboardPrompt: () => async () => false }))
 vi.mock('../../components/dashboard-toast.js', () => ({ useDashboardToast: () => ({ error() {}, info() {}, success() {} }) }))
@@ -225,4 +233,48 @@ test('editor rule inspection preserves the required control state, saved payload
   const uninspectedInvalid = await run(false, '')
   expect(inspectedInvalid).toEqual(uninspectedInvalid)
   expect(inspectedInvalid).toEqual({ visible: true, required: [false, true], writes: 0, payloads: [], invalidFields: ['title'] })
+})
+
+test('late category options are discarded for the original contributor after a move', async () => {
+  const element = document.createElement('div')
+  const root = createRoot(element)
+  const queries = new QueryClient()
+  const trace = ruleObservations()
+  const close = trace.subscribe(() => {})
+  const first = { id: 'itm_00000000000000000000000000', category: 'A', choice: 'old' }
+  const second = { id: 'itm_00000000000000000000000001', category: 'B', choice: 'new' }
+  let move!: () => void
+  const responses = new Map<string, (items: { label: string; value: string }[]) => void>()
+  const client = {
+    fieldOptions: (_model: string, _path: string, [category]: string[]) =>
+      new Promise(resolve => responses.set(category!, resolve)),
+  }
+  function Article() {
+    const form = useForm({ defaultValues: { contributors: [first, second] } })
+    move = () => form.setValue('contributors', [second, first])
+    return <QueryClientProvider client={queries}><EditorRuleTrace.Provider value={trace}><FormProvider {...form}>
+      <FieldRenderer field={{
+        name: 'contributors.0.choice', path: 'contributors.0.choice', type: 'select', dataType: 'string',
+        required: false, localized: false, optionSource: { path: 'contributors.choice', dependsOn: ['category'] },
+      }} disabled={false} modelId="articles" client={client as never} />
+    </FormProvider></EditorRuleTrace.Provider></QueryClientProvider>
+  }
+  try {
+    await act(async () => root.render(<Article />))
+    await act(async () => element.querySelector<HTMLButtonElement>('[data-options]')!.click())
+    expect([...responses.keys()]).toEqual(['A'])
+    await act(async () => move())
+    expect([...responses.keys()]).toEqual(['A', 'B'])
+    await act(async () => responses.get('B')!([{ label: 'New choice', value: 'new' }]))
+    await act(async () => responses.get('A')!([{ label: 'Old choice', value: 'old' }]))
+    await vi.waitFor(() => expect(element.textContent).toContain('New choice'))
+    expect(element.textContent).not.toContain('Old choice')
+    expect(trace.snapshot().filter(item => item.kind === 'options').map(item => [item.rowIdentity, item.result]))
+      .toEqual([[first.id, 'pending'], [second.id, 'pending'], [second.id, 'accepted'], [first.id, 'discarded:stale']])
+    expect(JSON.stringify(trace.snapshot())).not.toContain('New choice')
+  } finally {
+    close()
+    await act(async () => root.unmount())
+    queries.clear()
+  }
 })
