@@ -122,6 +122,18 @@ describe('PostgreSQL content releases', () => {
         const campaignB = await runtime.contentReleases.campaign(campaign.id, { action: 'add', expectedVersion: campaignVersion,
           model: 'categories', documentId: second.id, scope: 'locale', locale: 'en', from: { kind: 'published' } }, ownerId)
         expect(campaignB.member?.snapshot.values.name).toBe('Second')
+        const heads = (releaseVersion: number) => runtime.api.transaction(async (_api, db) => {
+          const store = db.contentReleases?.campaign
+          if (!store?.readHeads) throw new Error('Expected campaign head resolution.')
+          return store.readHeads(campaign.id, releaseVersion)
+        })
+        expect(await heads(campaignVersion)).toBeNull()
+        const currentHeads = await heads(campaignB.releaseVersion)
+        expect(currentHeads).toHaveLength(2)
+        expect(currentHeads).toEqual(expect.arrayContaining([
+          expect.objectContaining({ id: campaignA.member!.id, version: 2 }),
+          expect.objectContaining({ id: campaignB.member!.id, version: 1 }),
+        ]))
         const checkpoints = await runtime.contentReleases.campaign(campaign.id, { action: 'history', memberId: campaignA.member!.id }, ownerId)
         expect(checkpoints.history?.map(item => item.version)).toEqual([2, 1])
         await runtime.contentReleases.campaign(campaign.id, { action: 'discard', memberId: campaignB.member!.id,
@@ -130,6 +142,8 @@ describe('PostgreSQL content releases', () => {
         expect(await runtime.api.findById({ model: 'categories', id: first.id, locale: 'en' })).toMatchObject({ name: 'Ordinary draft edit' })
         expect((await runtime.contentReleases.review(campaign.id, (await runtime.contentReleases.get(campaign.id))!.version, ownerId)).ready).toBe(false)
         const emptyVersion = (await runtime.contentReleases.get(campaign.id))!.version
+        expect(await heads(campaignB.releaseVersion)).toBeNull()
+        expect(await heads(emptyVersion)).toEqual([expect.objectContaining({ id: campaignA.member!.id, version: 2 })])
         await expect(runtime.contentReleases.publish(campaign.id, emptyVersion, ownerId)).rejects.toThrow()
         await expect(runtime.contentReleases.schedule(campaign.id, emptyVersion, new Date(Date.now() + 60_000), 'UTC', ownerId)).rejects.toThrow()
 

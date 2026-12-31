@@ -119,6 +119,8 @@ export interface CampaignStore {
   reservesIdentity(model: string, documentId: string): Promise<boolean>
   hasDocument(releaseId: string, model: string, documentId: string): Promise<boolean>
   read(releaseId: string, id: string, version?: number): Promise<CampaignMember | null>
+  /** Bind every active head to one checked release version without exposing a partial manifest. */
+  readHeads?(releaseId: string, expectedVersion: number): Promise<readonly CampaignMember[] | null>
   history(releaseId: string, id: string, before?: number): Promise<readonly { version: number; author: string }[]>
   /** Requires the enclosing Local API transaction. */
   save(member: CampaignMember, action: 'add' | 'edit' | 'discard', expectedReleaseVersion?: number): Promise<number>
