@@ -333,3 +333,25 @@ The authentication logger samples the first and every 256th occurrence of each f
 | Failed authorization | The API returns a structured denial to the caller; current access is evaluated by the server (the Management API and Auth authorization boundary). `identity.denied` concerns identity resolution and does not record a permission denial. | No general per-request durable denial event or shared decision reference is established by these paths. Reconcile ingress and operator audit evidence without treating client retries as separate server decisions. |
 
 The `operation_logs` table and Activity views record content operations; they are not an authentication, session or access-management audit trail. The application does not configure an external log sink, immutable retention, delivery monitoring or provider-side audit access. Operators who require individual security-event evidence must provide a restricted, retained and monitored source at the relevant ingress, identity-provider and database boundaries, correlate only with safe server-generated references where available, and document gaps where no application reference exists. Do not collect credential material, cookies, one-time codes, authorization headers or document contents as substitutes for missing event records. External identity-provider coverage remains unverified by this guide.
+
+## Campaign versions
+
+Campaign members live in an unsealed draft content release and keep private, immutable checkpoints. The Management API's `POST /api/admin/management/v1/content-releases/{id}/campaign` accepts one typed command for adding, reading, editing, inspecting history or discarding a member. Discard removes the editable head. Authorized reads of an explicit checkpoint version remain available so independent copies survive the discard. Every add uses the expected release version. Edits use the expected member version. Reload after a conflict and retain the editor's submitted values for recovery.
+
+A member selects one document, shared or locale scope. Published content is the default source. An editor may explicitly select a permitted working draft or revision, or copy a checkpoint from another accessible release. The service records its source version and current published base. A changed published base is returned as `baseChanged` for reconciliation. New members use a reserved document identity and remain absent from ordinary content, search, reference indexes and public reads. Empty releases are planning containers and cannot publish or schedule until they contain supported release operations.
+
+Campaign membership does not grant content access. The actor must be active and have content, model and field read/write grants for the selected content. Current access is checked when a source is loaded. Restricted model configurations and dynamic fields that cannot be enforced for private snapshots are denied. Campaign editing does not grant publication, schedule, unpublish or review permission. A campaign snapshot is not a public preview and is not included in release lists or job input.
+
+For example, create a planning release with an empty `entries` array. Use the returned release ID in the campaign URL and send the following commands as separate JSON requests. Use the returned release version for membership changes and the returned member ID and version for subsequent edits.
+
+```json
+{ "action": "add", "expectedVersion": 1, "model": "pages", "scope": "document", "from": { "kind": "new" } }
+```
+
+```json
+{ "action": "patch", "memberId": "c3eadeac-efc0-41fb-84c9-8074061e84c2", "expectedMemberVersion": 1, "patch": { "title": "Winter opening" } }
+```
+
+Use `read` with a member ID and optional checkpoint version. Use `history` with an optional exclusive `before` version to retrieve up to 50 checkpoint summaries. To copy a checkpoint, use `add` with a `from` object containing `kind: "checkpoint"`, `releaseId`, `memberId` and `version`. A patch can record `intent: "withdraw"` without changing live content. Discard requires both version guards. Each release supports up to 100 active members. Keep each snapshot within 256 KiB.
+
+A shared scope has no locale. A locale scope requires an enabled locale. New private content cannot initialize a singleton or claim an ordinary document ID. A private slug does not reserve a public URL. Execution remains disabled for campaign members, including scheduling and conversion to ordinary release entries. Resolve any changed publication base before preparing a replacement. Existing working and revision entries retain their publication behavior.
