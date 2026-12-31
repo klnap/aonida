@@ -38,10 +38,10 @@ const pickPerspective = async name => {
   }
 }
 const saved = () => page.getByRole('status').filter({ hasText: /^Saved$/ }).waitFor()
-const request = (path, method = 'GET', body) => page.evaluate(async ({ path, method, body }) => {
-  const response = await fetch(path, { method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) })
+const request = (path, method = 'GET', body) => page.evaluate(async ({ path, method, body, origin }) => {
+  const response = await fetch(new URL(path, origin), { method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) })
   return { status: response.status, data: await response.json() }
-}, { path, method, body })
+}, { path, method, body, origin })
 const patchResponse = ok => page.waitForResponse(response => response.url().includes(endpoint) && response.request().method() === 'PATCH' && response.ok() === ok)
 const read = async (locale = 'pl', stage = 'draft') => (await request(`${endpoint}?locale=${locale}&stage=${stage}`)).data.document
 const waitForTitle = async (value, field = title) => {
@@ -67,6 +67,7 @@ let controlledSaveFailure = false
 let controlledConflict = false
 let rejectingBootstrap = false
 let expectedBootstrap401ConsoleErrors = 0
+let undoTestTagId
 page.on('pageerror', error => errors.push(error.message))
 page.on('console', message => {
   if (rejectingBootstrap && expectedBootstrap401ConsoleErrors > 0 &&
@@ -143,6 +144,61 @@ async function contrast(locator) {
 }
 
 try {
+  await open()
+  const tagName = `browser-undo-${Date.now()}`
+  const tagEndpoint = '/api/admin/management/v1/tags'
+  const createdTag = await request(tagEndpoint, 'POST', { action: 'create', name: tagName, color: '#2563eb' })
+  assert.equal(createdTag.status, 200, 'The regression tag should be created through the management API.')
+  const tagId = createdTag.data.tags[0]?.id
+  assert(tagId, 'The management API should return the created tag.')
+  undoTestTagId = tagId
+  await button('Resource tags').click()
+  const tagDialog = page.getByRole('dialog', { name: 'Resource tags', exact: true })
+  await tagDialog.getByText(tagName, { exact: true }).locator('..').getByRole('checkbox').check()
+  let droppedAssignmentResponse = false
+  let retriedAssignment = false
+  const assignmentRequests = []
+  await page.route('**/api/admin/management/v1/tags', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const body = route.request().postDataJSON()
+    if (body.action !== 'assign') return route.continue()
+    assignmentRequests.push(body)
+    if (droppedAssignmentResponse) {
+      retriedAssignment = true
+      return route.continue()
+    }
+    droppedAssignmentResponse = true
+    await route.fetch()
+    await route.abort('failed')
+  })
+  const assignedTag = page.waitForResponse(response => response.url().includes(tagEndpoint) &&
+    response.request().method() === 'POST' && response.request().postDataJSON().action === 'assign' && response.ok())
+  await tagDialog.getByRole('button', { name: 'Assign tags', exact: true }).click()
+  await page.getByRole('alert').waitFor()
+  const firstRequestId = assignmentRequests[0]?.requestId
+  assert(firstRequestId, 'The first assignment request should have an idempotency key.')
+  await tagDialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await button('Resource tags').click()
+  const reopenedTagDialog = page.getByRole('dialog', { name: 'Resource tags', exact: true })
+  await reopenedTagDialog.getByText(tagName, { exact: true }).locator('..').getByRole('checkbox').check()
+  await reopenedTagDialog.getByRole('button', { name: 'Assign tags', exact: true }).click()
+  const assignmentResponse = await assignedTag
+  await page.unroute('**/api/admin/management/v1/tags')
+  const assignment = await assignmentResponse.json()
+  assert(retriedAssignment, 'The UI should retry after the first assignment response is lost.')
+  assert.equal(assignmentRequests.length, 2, 'The UI should send one retry after losing the first response.')
+  assert.equal(assignmentRequests[1].requestId, firstRequestId, 'The retry after reopening should reuse its request ID.')
+  assert(assignment.undo?.receipt, 'A single new assignment should return an Undo receipt.')
+  await button('Undo').click()
+  await page.getByText('Tag assignments undone.', { exact: true }).waitFor()
+  const afterUndo = await request(tagEndpoint, 'POST', { action: 'assigned', model: 'articles', documentIds: [ids.draft], locale: 'pl' })
+  assert.equal(afterUndo.status, 200)
+  assert.equal(afterUndo.data.assignments[ids.draft]?.includes(tagId), false, 'Undo should remove the assignment created by the UI.')
+  const deletedTag = await request(tagEndpoint, 'POST', { action: 'delete', id: tagId })
+  assert.equal(deletedTag.status, 200, 'The regression tag should be removed after the Undo check.')
+  undoTestTagId = undefined
+  console.log('Passed single-tag assignment and Dashboard Undo receipt flow.')
+
   const followUsage = async (name, id, locale, stage, tab, target) => {
     const link = page.getByRole('link', { name })
     await link.press('Enter')
@@ -847,4 +903,7 @@ try {
     console.error('Alerts:', await page.getByRole('alert').allTextContents())
   } catch (diagnosticError) { console.error('Could not collect page diagnostics:', diagnosticError.message) }
   throw error
-} finally { await browser.close() }
+} finally {
+  if (undoTestTagId) await request('/api/admin/management/v1/tags', 'POST', { action: 'delete', id: undoTestTagId }).catch(() => {})
+  await browser.close()
+}

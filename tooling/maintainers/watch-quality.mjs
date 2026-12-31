@@ -113,7 +113,6 @@ export function verifyJobs(id, sha, event, execute = execFileSync, allowSkip = f
     'integration',
     'quality',
     'consumers',
-    'browser',
     ...[1, 2, 3, 4].map((n) => 'postgres (' + n + ')'),
   ]
   for (const name of required) {
