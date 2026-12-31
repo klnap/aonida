@@ -10,6 +10,12 @@ Run `bun run aonida types:generate ../frontend/content.generated.ts --check --js
 
 Exit 0 means `current`. Exit 1 means `missing`, `different`, `unmanaged` (including symlinks), `unavailable` or `changed-during-inspection`. A difference could be stale output or a manual edit. Review ownership and changes before regenerating explicitly without `--check --json`. A missing file includes repair arguments. The check never runs them.
 
+## Inspect installed commands
+
+Run `bun run aonida commands --json` for the installed framework's command names, aliases, JSON modes and effect classifications. Use `commands describe <name> --json` for argument details, prerequisites and exit meanings. Use `commands management --json` for the separate Management index.
+
+For a specific invocation, run `bun run aonida commands check model:create article --json`. A successful check returns `valid: true` and `executed: false`. Exit 2 means the argument variant was rejected or lacks an offline checker. The checker describes framework effects without loading the app, consuming handler stdin or invoking the command. An operation that loads project code may have additional effects from that code. Persistent writes and temporary facade bindings have separate effect fields. Before reusing a report, match its schema version, installed version and command contract against the current executable.
+
 ## Common local workflows
 
 ```sh
