@@ -18,7 +18,7 @@ export const en = {
     composite: 'No direct element to outline',
     declaration: 'Copy extension declaration',
     path: 'Copy field path',
-    mismatch: 'Unmatched {{filter}} filter',
+    mismatch: 'Unmatched {{filter}} filter: expected {{expected}}, found {{actual}}',
     eligible: 'Selected by the plan',
     unavailable: 'No selection evidence',
     failed: 'Clipboard unavailable',
