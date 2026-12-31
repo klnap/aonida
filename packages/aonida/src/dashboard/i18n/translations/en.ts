@@ -87,6 +87,7 @@ export const en = {
     warning: 'Assignments to deleted tags will be removed from all resources. Resources will be kept.',
     confirm: 'Confirm deletion', browse: 'Browse resources', empty: 'No tags yet', loading: 'Loading tags…',
     failed: 'Could not load tags. Reopen to retry.', changed: 'Tag changes saved.',
+    undone: 'Tag assignments undone.', undoUnavailable: 'These tag assignments can no longer be undone.',
     conflict: 'A sibling with this name already exists.', denied: 'You no longer have permission for this action.',
     invalid: 'Check the name and hierarchy. A tag cannot contain itself and only leaf tags outside the target branch can merge.',
     error: 'Could not save tag changes. Refresh before trying again.', limit: 'Select up to 100 resources from one collection.',
