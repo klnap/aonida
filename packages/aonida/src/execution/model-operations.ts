@@ -424,7 +424,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (input.operation === 'restore' && input.id) {
       const snapshot = await connection.integrity?.readTrashed({ model: model.id, id: input.id })
       if (!snapshot?.working) throw new OperationError('RECORD_ACCESS_DENIED', 'Record restore is not permitted for this record.')
-      requireTrashRestoreAccess(model, input.context, snapshot)
+      requireTrashedRecordAccess(model, input.context, snapshot, 'restore')
       return
     }
     const locale = await resolveLocale(model, input.locale, connection)
@@ -2616,9 +2616,10 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const persistence = requireIntegrity(db).permanentDeletion
     if (!persistence) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter cannot permanently delete trashed documents.', { errorReason: 'permanentDeletionUnsupported' })
     const references: string[] = []
+    let activeReleaseReference = false
     let remaining = integrityScanLimit
     for (const model of schema.models) {
-      if (!model.publishing) continue
+      if (!model.lifecycle.revisions) continue
       let after: string | undefined
       while (true) {
         const limit = Math.min(remaining + 1, 50)
@@ -2632,13 +2633,16 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
           }
           const analysis = analyze(model, revision.snapshot)
           if (analysis.unsupported.length) return { complete: false, reason: 'A retained revision may contain unsupported references.', code: 'HISTORICAL_REFERENCES_UNSUPPORTED' } as const
-          if (analysis.references.some(ref => ref.model === target.model && ref.id === target.id)) references.push(revision.id)
+          if (analysis.references.some(ref => ref.model === target.model && ref.id === target.id)) {
+            if (revision.activeReleasePin) activeReleaseReference = true
+            else references.push(revision.id)
+          }
         }
         if (records.length < limit) break
         after = records.at(-1)!.id
       }
     }
-    return { complete: true, references } as const
+    return { complete: true, references, activeReleaseReference } as const
   }
 
   async function previewImpact(input: ImpactInput, tx?: DatabaseTransaction): Promise<ImpactResult> {
@@ -2759,13 +2763,21 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
           else if (!incoming.complete) add('REFERENCE_UNSUPPORTED', 'The incoming dependency scan exceeded its limit.', 'INCOMING_LIMIT')
         }
         if (!issues.length) {
-          const history = await historicalPurgeImpact(db, identity)
-          if (!history.complete) add('REFERENCE_UNSUPPORTED', history.reason, history.code)
-          else {
-            historicalReferences = history.references
-            permanentDeletion = { ...permanentDeletion, historicalReferences: history.references.length }
-            if (history.references.length) issues.push({ documentId: input.id, scope: 'shared', field: '', code: 'REFERENCE_UNAVAILABLE',
-              severity: 'warning', reason: 'HISTORICAL_REFERENCES', message: 'Independent historical revisions reference this document. Their content will be retained, but restoring those references will fail.' })
+          const publication = await persistence.activePublicationRisk(identity)
+          if (publication.usesDocument) {
+            add('REFERENCE_UNAVAILABLE', 'An active publication schedule or release uses this document.', 'ACTIVE_RELEASE_REFERENCE')
+          } else if (publication.unknownRevisionPins) {
+            add('REFERENCE_UNSUPPORTED', 'An active release pins revisions whose references cannot be evaluated.', 'HISTORICAL_REFERENCES_UNSUPPORTED')
+          } else {
+            const history = await historicalPurgeImpact(db, identity)
+            if (!history.complete) add('REFERENCE_UNSUPPORTED', history.reason, history.code)
+            else if (history.activeReleaseReference) add('REFERENCE_UNAVAILABLE', 'An active release uses this document.', 'ACTIVE_RELEASE_REFERENCE')
+            else {
+              historicalReferences = history.references
+              permanentDeletion = { ...permanentDeletion, historicalReferences: history.references.length }
+              if (history.references.length) issues.push({ documentId: input.id, scope: 'shared', field: '', code: 'REFERENCE_UNAVAILABLE',
+                severity: 'warning', reason: 'HISTORICAL_REFERENCES', message: 'Independent historical revisions reference this document. Their content will be retained, but restoring those references will fail.' })
+            }
           }
         }
       }
@@ -2796,11 +2808,36 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const status = unavailable ? 'unavailable' : distinct.some(issue => issue.severity === 'blocking') ? 'blocked' : distinct.length ? 'warnings' : 'ready'
     const token = createHash('sha256').update(JSON.stringify([input.operation, input.model, input.id, input.locale, input.includeShared,
       snapshot.working.version, snapshot.working.updatedAt, observedTrash, locales, sharedImpact, distinct, dependencies, permanentDeletion, historicalReferences])).digest('hex')
-    const visibleDependencies = input.operation === 'trash' && input.context?.authorization?.superAdmin !== true
-      ? dependencies.filter(dependency => !dependency.sourceTrashed)
-      : dependencies
+    const restricted = input.context?.authorization?.superAdmin === false
+    const visibleDependencies: Dependency[] = []
+    for (const dependency of dependencies) {
+      if (dependency.sourceTrashed && (restricted || input.operation === 'trash' && !input.context?.authorization?.superAdmin)) continue
+      if (!restricted) {
+        visibleDependencies.push(dependency)
+        continue
+      }
+      const source = modelMap.get(dependency.sourceModel)
+      const path = dependency.path.replace(/\[[^\]]+\]|\{[^}]+\}/g, '')
+      const field = source && fieldAtPath(source.fields, path)
+      if (!source || !field || field.sensitive || field.encrypted ||
+        !canReadComputedModel(source, input.context) || !canReadComputedLocale(source, dependency.locale, input.context) ||
+        !canReadComputedDependency(source, field, input.context)) continue
+      try {
+        await assertRecordAccess({ operation: 'read', model: source.id, id: dependency.sourceId, stage: dependency.stage,
+          ...(dependency.locale ? { locale: dependency.locale } : {}), ...(input.context ? { context: input.context } : {}) }, db)
+      } catch (error) {
+        if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED') continue
+        throw error
+      }
+      const title = source.fields.find(field => ['title', 'name', 'label'].includes(field.name) &&
+        field.dataType === 'string' && !field.sensitive && !field.encrypted && field.trackChanges)
+      const canShowTitle = title && (!title.localized || dependency.locale !== undefined) &&
+        canReadComputedDependency(source, title, input.context)
+      visibleDependencies.push(canShowTitle ? dependency : { ...dependency, sourceTitle: dependency.sourceId })
+    }
+    const visibleDeletion = permanentDeletion && !restricted ? permanentDeletion : undefined
     return { token, status, issues: distinct, locales, sharedImpact, dependencies: visibleDependencies,
-      ...(permanentDeletion ? { permanentDeletion } : {}), ...(snapshot.working.version === undefined ? {} : { version: snapshot.working.version }) }
+      ...(visibleDeletion ? { permanentDeletion: visibleDeletion } : {}), ...(snapshot.working.version === undefined ? {} : { version: snapshot.working.version }) }
   }
 
   async function listTrash(input: Parameters<LocalTransactionAPI['listTrash']>[0], tx?: DatabaseTransaction): ReturnType<LocalTransactionAPI['listTrash']> {
@@ -2893,7 +2930,8 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (!entry || entry.trashedAt !== input.trashedAt) throw new OperationError('CONCURRENCY_CONFLICT', 'The document Trash state has changed.')
     const snapshot = await integrity.readTrashed(identity)
     if (!snapshot?.working) throw new OperationError('OPERATION_NOT_FOUND', 'The trashed document is unavailable.')
-    requireTrashRestoreAccess(model, input.context, snapshot)
+    requireTrashedRecordAccess(model, input.context, snapshot, 'delete')
+    requireTrashedRecordAccess(model, input.context, snapshot, 'restore')
     const version = snapshot.working.version
     if (!Number.isSafeInteger(input.expectedVersion) || version !== input.expectedVersion) {
       throw new OperationError('CONCURRENCY_CONFLICT', 'The trashed document version has changed.')
@@ -2932,7 +2970,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (!entry || entry.trashedAt !== input.trashedAt) throw new OperationError('CONCURRENCY_CONFLICT', 'The document Trash state has changed.')
     const snapshot = await integrity.readTrashed(identity)
     if (!snapshot?.working) throw new OperationError('OPERATION_NOT_FOUND', 'The trashed document is unavailable.')
-    requireTrashRestoreAccess(model, input.context, snapshot)
+    requireTrashedRecordAccess(model, input.context, snapshot, 'restore')
     requireLifecycleAction(model, 'restore')
     assertImpact(await previewImpact({ ...identity, operation: 'restore' }, db), input.impactToken)
     const issues = await restorationIssues(db, model, snapshot, true)
@@ -2954,21 +2992,22 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     return true
   }
 
-  function requireTrashRestoreAccess(model: CompiledModel, context: OperationContext | undefined, snapshot: LifecycleDocumentSnapshot): void {
+  function requireTrashedRecordAccess(model: CompiledModel, context: OperationContext | undefined,
+    snapshot: LifecycleDocumentSnapshot, operation: 'delete' | 'restore'): void {
     const shared = snapshot.working!.data
     if (model.localization === 'none') {
-      requireRecordAccess(model, 'restore', context, composeWithData(model, shared, {}, snapshot.id, ''))
+      requireRecordAccess(model, operation, context, composeWithData(model, shared, {}, snapshot.id, ''))
       return
     }
     const workingLocales = snapshot.locales.filter(variant => variant.working)
     if (!workingLocales.length) {
-      requireRecordAccess(model, 'restore', context, composeWithData(model, shared, {}, snapshot.id, ''))
+      requireRecordAccess(model, operation, context, composeWithData(model, shared, {}, snapshot.id, ''))
       return
     }
     for (const variant of workingLocales) {
       const localized = variant.working!.data
       const document = composeWithData(model, shared, localized, snapshot.id, variant.locale)
-      requireRecordAccess(model, 'restore', context, document, undefined, variant.locale)
+      requireRecordAccess(model, operation, context, document, undefined, variant.locale)
     }
   }
 

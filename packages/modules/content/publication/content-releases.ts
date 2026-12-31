@@ -3,6 +3,8 @@ import type { Paginated, PaginationConfig, PaginationInput } from '@aonida/sdk/c
 import type { ContentReleaseFilters } from './persistence.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { canManagePublication } from '../../auth/field-access.js'
+import { inspectReferences } from '../references.js'
+import type { DatabaseTransaction } from 'aonida/database'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { Job, JobError } from '../../jobs/jobs.js'
@@ -134,6 +136,52 @@ export function createContentReleases(options: {
       }
     }
     return resolved
+  }
+  const uploads = new Set(options.models.filter(model => model.upload).map(model => model.id))
+  const lockNewPins = async (database: DatabaseTransaction, entries: readonly StoredContentReleaseEntry[]) => {
+    const integrity = database.integrity
+    const permanentDeletion = integrity?.permanentDeletion
+    if (!integrity || !permanentDeletion) return
+
+    const documents = new Map<string, Set<string>>()
+    const add = (model: string, id: string) => {
+      const ids = documents.get(model) ?? new Set<string>()
+      ids.add(id)
+      documents.set(model, ids)
+    }
+    const locked = new Map<string, Set<string>>()
+    const lockAndCheck = async () => {
+      for (const [model, ids] of documents) {
+        const previous = locked.get(model) ?? new Set<string>()
+        const current = [...ids].filter(id => !previous.has(id))
+        if (!current.length) continue
+        if (integrity.lockTargets) await integrity.lockTargets(model, current)
+        else for (const id of current) await integrity.lock({ model, id }, false)
+        for (const id of current) {
+          if (await permanentDeletion.wasDeleted({ model, id })) {
+            throw new OperationError('RELATIONSHIP_CONFLICT', 'A release entry uses content that is no longer available.')
+          }
+          previous.add(id)
+        }
+        locked.set(model, previous)
+      }
+    }
+
+    // Lock selected documents before reading revisions so revision pruning
+    // and permanent deletion cannot pass a concurrent newly created pin.
+    for (const entry of entries) add(entry.model, entry.documentId)
+    await lockAndCheck()
+    for (const entry of entries) {
+      for (const revisionId of entry.revisionIds ?? []) {
+        const revision = await database.getRevision({ model: entry.model, id: entry.documentId, revisionId })
+        if (!revision) continue // Missing or ineligible revisions are handled during release review.
+        const { references } = inspectReferences(modelFor(entry.model), revision.snapshot, uploads, new Set())
+        for (const reference of references) {
+          if (reference.kind !== 'media') add(reference.model, reference.id)
+        }
+      }
+    }
+    await lockAndCheck()
   }
   const review = async (record: StoredContentRelease, actor: string) => {
     const entries = resolveEntries(record.entries)
@@ -344,7 +392,13 @@ export function createContentReleases(options: {
       if (!inputData.name.trim() || inputData.name.trim().length > 160 || (inputData.description?.length ?? 0) > 2000) throw new OperationError('INVALID_OPERATION', 'Release name and description exceed their allowed lengths.')
       for (const entry of entries) await authorize(actorId, entry)
       entries.forEach(requireEntry)
-      return executions(await store().create({ id: randomUUID(), name: inputData.name.trim(), ...(inputData.description ? { description: inputData.description.trim() } : {}), status: 'draft', entries, createdBy: actorId }))
+      const created = await options.api.transaction(async (_transaction, database) => {
+        if (!database.contentReleases) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter does not provide transactional content releases.')
+        await lockNewPins(database, entries)
+        return database.contentReleases.create({ id: randomUUID(), name: inputData.name.trim(),
+          ...(inputData.description ? { description: inputData.description.trim() } : {}), status: 'draft', entries, createdBy: actorId })
+      })
+      return executions(created)
     },
     async get(id) { const result = await store().get(id); return result ? executions(result) : null },
     async list({ pagination, actorId, ...filters } = {}) {
@@ -360,7 +414,12 @@ export function createContentReleases(options: {
       const current = await store().get(id)
       if (!current || !['draft','failed','conflict'].includes(current.status)) throw new OperationError('INVALID_OPERATION', 'Only draft releases or releases requiring review can be edited.')
       await assertManager(current, actorId)
-      const updated = await store().update({ id, expectedVersion: inputData.expectedVersion, name: inputData.name.trim(), description: inputData.description ?? null, entries, status: 'draft', failure: null })
+      const updated = await options.api.transaction(async (_transaction, database) => {
+        await lockNewPins(database, entries)
+        if (!database.contentReleases) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter does not provide transactional content releases.')
+        return database.contentReleases.update({ id, expectedVersion: inputData.expectedVersion, name: inputData.name.trim(),
+          description: inputData.description ?? null, entries, status: 'draft', failure: null })
+      })
       if (!updated) throw new OperationError('CONCURRENCY_CONFLICT', 'The release changed. Reload it before saving.')
       return executions(updated)
     },
