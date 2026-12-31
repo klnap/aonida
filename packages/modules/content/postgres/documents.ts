@@ -3,7 +3,8 @@ import { databaseWindow } from 'aonida/database/postgres/pagination'
 import { postgresAdministrativeMatches } from './search.js'
 import { tagPredicate } from './tags.js'
 import { fieldLeases } from './leases.js'
-import { postgresContentReleases } from '../publication/postgres/content-releases.js'
+import { postgresContentReleases, releaseHasUnknownRevisionPins, releaseUsesDocument } from '../publication/postgres/content-releases.js'
+import { pendingPublicationUsesDocument } from '../publication/postgres/publication-schedules.js'
 import { documentSource, localizedSource, relationSource, releaseSource } from 'aonida/database/postgres/document-source'
 import { includesMissingLocale } from '../query.js'
 import { effectiveModelLocales } from '../../localization/localization.js'
@@ -272,14 +273,24 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
           if (!row) throw new OperationError('DATABASE_OPERATION_ERROR', 'Could not count document-owned history.')
           return { revisions: Number(row.revisions), checkpoints: Number(row.checkpoints), threads: Number(row.threads), comments: Number(row.comments) }
         },
+        async activePublicationRisk(input) {
+          const row = firstRow(await executor.execute(sql`SELECT (${releaseUsesDocument(input)} OR ${pendingPublicationUsesDocument(input)}) AS used,
+            ${releaseHasUnknownRevisionPins([...models.keys()])} AS unknown_revision_pins`))
+          if (!row) throw new OperationError('DATABASE_OPERATION_ERROR', 'Could not evaluate active publication targets.')
+          return { usesDocument: row.used === true, unknownRevisionPins: row.unknown_revision_pins === true }
+        },
         async revisionPage(input) {
           const table = getModel(models, input.model).revisionTable
           if (!table) return []
           const after = input.after ? sql`AND id > ${input.after}` : sql``
           const exclude = input.excludeDocument ? sql`AND document_id <> ${input.excludeDocument}` : sql``
-          const result = await executor.execute(sql`SELECT * FROM ${sql.identifier(table)} WHERE TRUE ${after} ${exclude}
-            ORDER BY id LIMIT ${input.limit}`)
-          return rowsOf(result).map(row => revisionRow(getModel(models, input.model), { ...row, model: input.model }))
+          const result = await executor.execute(sql`SELECT revision.*, ${domains.releaseUsesRevision(sql`revision.id`)} AS active_release_pin
+            FROM (SELECT * FROM ${sql.identifier(table)} WHERE TRUE ${after} ${exclude}
+              ORDER BY id LIMIT ${input.limit}) revision ORDER BY revision.id`)
+          return rowsOf(result).map(row => ({
+            ...revisionRow(getModel(models, input.model), { ...row, model: input.model }),
+            activeReleasePin: row.active_release_pin === true,
+          }))
         },
         async removeEditorialData(input) {
           const table = getModel(models, input.model).revisionTable

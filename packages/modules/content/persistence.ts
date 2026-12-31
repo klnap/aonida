@@ -141,7 +141,8 @@ export interface DatabaseContentIntegrity {
   readonly permanentDeletion?: {
     wasDeleted(input: DocumentReference): Promise<boolean>
     ownedHistory(input: DocumentReference): Promise<{ revisions: number; checkpoints: number; comments: number; threads: number }>
-    revisionPage(input: { model: string; excludeDocument?: string; after?: string; limit: number }): Promise<readonly RevisionRecord[]>
+    activePublicationRisk(input: DocumentReference): Promise<{ usesDocument: boolean; unknownRevisionPins: boolean }>
+    revisionPage(input: { model: string; excludeDocument?: string; after?: string; limit: number }): Promise<readonly (RevisionRecord & { readonly activeReleasePin: boolean })[]>
     removeEditorialData(input: DocumentReference): Promise<void>
   }
 }

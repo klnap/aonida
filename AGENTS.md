@@ -22,7 +22,7 @@ Never open a PR, including a draft, before [complete issue checks](docs/maintena
 
 Partial work never qualifies for In Review or Done. Never return unfinished work to Ready because a PR merged. Resume it and recheck dependents.
 
-Use one isolated worktree per issue with branch names `<type>/<number>-<description>`. Use Conventional Commits.
+[Recover and commit relevant unfinished work autonomously](docs/maintenance.md#autonomous-recovery). Reuse one isolated worktree per issue with branch names `<type>/<number>-<description>`. Use Conventional Commits.
 
 ## Engineering
 

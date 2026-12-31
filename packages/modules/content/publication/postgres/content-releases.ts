@@ -108,3 +108,17 @@ export function releaseUsesRevision(id: SQL): SQL {
     CROSS JOIN LATERAL jsonb_array_elements(r.entries) item
     WHERE r.status NOT IN ('completed','cancelled','archived') AND (item -> 'revisionIds') ? ${id})`
 }
+
+export function releaseUsesDocument(target: { model: string; id: string }): SQL {
+  return sql`EXISTS (SELECT 1 FROM public.cms_content_release r
+    WHERE r.status NOT IN ('completed','cancelled','archived')
+      AND r.entries @> ${JSON.stringify([{ model: target.model, documentId: target.id }])}::jsonb)`
+}
+
+export function releaseHasUnknownRevisionPins(models: readonly string[]): SQL {
+  return sql`EXISTS (SELECT 1 FROM public.cms_content_release r
+    CROSS JOIN LATERAL jsonb_array_elements(r.entries) item
+    WHERE r.status NOT IN ('completed','cancelled','archived')
+      AND item ? 'revisionIds'
+      AND NOT (${JSON.stringify(models)}::jsonb ? COALESCE(item->>'model', '')))`
+}
