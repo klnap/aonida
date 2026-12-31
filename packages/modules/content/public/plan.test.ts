@@ -74,7 +74,36 @@ describe('Content query relationship planning', () => {
     expect(createContentQueryPlan(schema, { model: 'articles', pagination: { mode: 'cursor', before: 'opaque' } }).queries[0]?.pagination)
       .toMatchObject({ mode: 'cursor', before: 'opaque', limit: 20 })
     expect(createContentQueryPlan(schema, { model: 'authors', pagination: false }).queries[0]?.pagination).toMatchObject({ mode: 'off' })
-    expect(createContentQueryPlan(schema, { model: 'articles', sort: 'title:nulls-first' }).queries[0]?.sort[0]).toMatchObject({ nulls: 'first' })
+  })
+
+  test('plans the shared ascending and descending null-order sort matrix', () => {
+    const cases: { sort: string; direction: 'asc' | 'desc'; nulls?: 'first' | 'last' }[] = [
+      { sort: 'title', direction: 'asc' },
+      { sort: '-title', direction: 'desc' },
+      { sort: 'title:nulls-first', direction: 'asc', nulls: 'first' },
+      { sort: 'title:nulls-last', direction: 'asc', nulls: 'last' },
+      { sort: '-title:nulls-first', direction: 'desc', nulls: 'first' },
+      { sort: '-title:nulls-last', direction: 'desc', nulls: 'last' },
+    ] as const
+
+    for (const { sort, direction, nulls } of cases) {
+      expect(createContentQueryPlan(schema, { model: 'articles', sort }).queries[0]?.sort[0]).toMatchObject({
+        path: ['title'], direction, ...(nulls ? { nulls } : {}),
+      })
+    }
+  })
+
+  test('rejects unknown or repeated null-order suffixes', () => {
+    for (const sort of [
+      'title:nulls-middle',
+      'title:nulls-first:nulls-last',
+      'title:nulls-last:nulls-first',
+      ['title:nulls-first', '-title:nulls-last'],
+    ]) {
+      expect(() => createContentQueryPlan(schema, { model: 'articles', sort })).toThrow(
+        expect.objectContaining({ code: 'INVALID_SORT' }),
+      )
+    }
   })
 
   test('rejects pagination bounds and unknown options', () => {

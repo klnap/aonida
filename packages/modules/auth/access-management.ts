@@ -42,6 +42,8 @@ export interface AccessManagementAPI {
   readonly permissions: PermissionRegistry
   readonly userFields: readonly CompiledField[]
   resolveUser(userId: string, reader?: Pick<AccessControlDatabaseOperations, 'getUserAuthorization'>): Promise<EffectiveUserAccess | null>
+  /** Resolve a historical human actor by its stable `user:<id>` reference, without profile-based matching. */
+  resolveHistoricalActor(requesterId: string, actorId: string): Promise<{ readonly id: string; readonly name: string } | null>
   operationContext(userId: string, correlationId: string): ReturnType<typeof activeUserOperationContext>
   canUser(userId: string, permission: string): Promise<boolean>
   listRoles(): Promise<readonly AccessRoleRecord[]>
@@ -153,6 +155,14 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
     permissions,
     userFields: options.userFields ?? [],
     resolveUser,
+    async resolveHistoricalActor(requesterId, actorId) {
+      await requireOwner(requesterId)
+      if (typeof actorId !== 'string' || !/^user:[A-Za-z0-9_-]{1,128}$/.test(actorId)) return null
+      const userId = actorId.slice('user:'.length)
+      const user = await requireStore().getUserProfile(userId)
+      if (!user || user.userId !== userId) return null
+      return { id: `user:${user.userId}`, name: user.name }
+    },
     operationContext: (userId, correlationId) => activeUserOperationContext({ resolveUser }, userId, correlationId),
     async canUser(userId, permission) {
       if (!permissions.has(permission)) return false
