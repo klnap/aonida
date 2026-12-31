@@ -49,6 +49,12 @@ class HistoricalComparison(unittest.TestCase):
                                             dict(samples=0, failures=0), None])
         self.assertEqual(report["summary"], {})
 
+    def test_raw_samples_reject_invalid_measurements(self):
+        for value in (float("nan"), float("inf"), -1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    summarize([[value]])
+
     def test_fixed_work_rejects_short_or_extra_rounds_and_samples(self):
         def measured(rounds):
             return summarize(rounds, expected_rounds=3, expected_samples=40)

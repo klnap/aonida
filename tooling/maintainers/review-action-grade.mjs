@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict'
+
+export function gradeReviewAction({ permitted, denied }, expected) {
+  assert.ok(expected && typeof expected.targetId === 'string' && expected.targetId.length > 0)
+  assert.ok(expected.before && expected.after)
+  assert.equal(permitted?.actorId, expected.permittedActorId)
+  assert.equal(denied?.actorId, expected.deniedActorId)
+  assert.ok(permitted && typeof permitted.actorId === 'string' && permitted.actorId.length > 0)
+  assert.ok(denied && typeof denied.actorId === 'string' && denied.actorId.length > 0)
+  assert.notEqual(permitted.actorId, denied.actorId)
+  assert.equal(permitted.targetId, expected.targetId)
+  assert.equal(denied.targetId, expected.targetId)
+  assert.ok(Number.isInteger(permitted.status) && permitted.status >= 200 && permitted.status < 300)
+  assert.equal(denied.status, 403)
+  assert.deepEqual(permitted.before, expected.before)
+  assert.deepEqual(permitted.after, expected.after)
+  assert.notDeepEqual(permitted.before, permitted.after)
+  assert.deepEqual(denied.before, expected.before)
+  assert.deepEqual(denied.after, expected.before)
+  assert.ok(Array.isArray(permitted.effects))
+  assert.equal(permitted.effects.length, 1)
+  assert.equal(permitted.effects[0].action, 'review')
+  assert.equal(permitted.effects[0].targetId, expected.targetId)
+  assert.deepEqual(denied.effects, [])
+}

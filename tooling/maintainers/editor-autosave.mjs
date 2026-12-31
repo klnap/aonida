@@ -2,6 +2,7 @@
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
+import { gradeQueuedSave } from './autosave-grade.mjs'
 
 const [tools, port, consent] = process.argv.slice(2)
 assert.equal(consent, '--disposable')
@@ -66,9 +67,8 @@ try {
   release.resolve()
   assert.equal((await saved).status(), 200)
   assert.equal(await editor.inputValue(), 'Later edit')
-  assert.equal(writes[1].expectedVersion, writes[0].expectedVersion + 1)
-  assert.equal(writes[1].mode, 'autosave')
   await text('Saved').waitFor()
+  gradeQueuedSave(writes, 'First edit', 'Later edit')
   await editor.fill('Keep this edit')
   await text('Try again').waitFor()
   assert.equal(await editor.inputValue(), 'Keep this edit')

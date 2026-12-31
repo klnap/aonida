@@ -48,6 +48,7 @@ export function saveObservations(now = () => performance.now()) {
   let attempt = 0
   let started = 0
   let baseline = 0
+  let inFlight = false
   let history: readonly SaveObservation[] = []
   const listeners = new Set<() => void>()
   return {
@@ -58,25 +59,26 @@ export function saveObservations(now = () => performance.now()) {
         listeners.delete(listener)
         if (!listeners.size) {
           history = []
-          attempt = 0
-          started = 0
-          baseline = 0
         }
       }
     },
     record(phase: SavePhase, version: number) {
-      if (!listeners.size) return
       const time = now()
       if (phase === 'sending') {
         attempt++
         baseline = version
         started = time
+        inFlight = true
       }
-      const active = phase !== 'debounce' && phase !== 'maxWait' && phase !== 'retry' && phase !== 'newer' && attempt > 0
-      history = [...history.slice(-31), {
-        phase, attempt, baseline: active ? baseline : version, elapsed: active ? Math.round(time - started) : 0,
-      }]
-      for (const listener of listeners) listener()
+      const active = phase !== 'debounce' && phase !== 'maxWait' && phase !== 'retry' && phase !== 'newer' && inFlight
+      if (listeners.size) {
+        history = [...history.slice(-31), {
+          phase, attempt, baseline: active ? baseline : version, elapsed: active ? Math.round(time - started) : 0,
+        }]
+        for (const listener of listeners) listener()
+      }
+      if (phase === 'acknowledged' || phase === 'failed' || phase === 'conflict' || phase === 'unknown' || phase === 'refreshFailed')
+        inFlight = false
     },
   }
 }

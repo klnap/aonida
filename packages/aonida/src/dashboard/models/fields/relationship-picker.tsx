@@ -28,6 +28,7 @@ import { ListMoveItems, moveListItem, moveListSelection, ReferenceGalleries, use
 import type { ReferenceGallery } from '../../components/list-item-actions.js'
 import { DataTable, createDataTableColumnHelper, useDataTable } from '../../components/data-table.js'
 import { Select } from '../../components/ui/select.js'
+import { canOpenRelatedPreview } from './relationship-picker-access.js'
 import type { DashboardModel } from 'aonida/contracts/dashboard'
 import { useDashboardClient } from '../../api/dashboard-queries.js'
 import { Link } from '@tanstack/react-router'
@@ -198,6 +199,8 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
     queryFn: ({ signal }) => client.hierarchy(model, { locale: targetLocale, stage }, signal),
   })
   const available = Boolean(target) && !isUnavailableResource(results.error)
+  const preview = useRef({ related, scopeKey, available })
+  preview.current = { related, scopeKey, available }
   const docs = available ? results.data?.results ?? [] : []
   const name = (record: DashboardDocument) => {
     const title = (target?.titleField ? record[target.titleField] : undefined) ?? record.title ?? record.name ?? record.label
@@ -410,7 +413,15 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
             <DropdownMenu.Content align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
               {canPeek && <DropdownMenu.Item onSelect={() => {
                 const opener = list.current?.querySelectorAll<HTMLElement>('[data-list-item-action]')[position]
-                if (opener) requestAnimationFrame(() => related?.open({ kind: 'peek', model, id: recordId, locale: targetLocale, opener }))
+                if (opener) requestAnimationFrame(() => {
+                  if (!opener.isConnected || !list.current?.contains(opener)) return
+                  const current = preview.current
+                  if (!canOpenRelatedPreview({
+                    recordId, openedScope: scopeKey, currentScope: current.scopeKey, available: current.available,
+                    selectedIds: currentIds(), canPeek: () => Boolean(current.related) && current.related?.canPeek?.(model, recordId) !== false,
+                  })) return
+                  current.related?.open({ kind: 'peek', model, id: recordId, locale: targetLocale, opener })
+                })
               }}><Icon icon={icons.action.preview} />{t('common.actions.peek')}</DropdownMenu.Item>}
               {!disabled && selected.length > 1 && <>
                 {canPeek && <DropdownMenu.Separator />}
