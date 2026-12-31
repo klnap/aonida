@@ -3069,6 +3069,7 @@ export const en = {
       commentMentionUnavailable: 'Remove or replace the unavailable mention.',
       commentContentUnsupported: 'Use text and available mentions in the comment.',
       commentFieldUnavailable: 'Save the field or new item before commenting on it.',
+      commentSelectionStale: 'The selected text changed. Refresh the selection before commenting.',
       imageExportBusy: 'Wait for the current export to finish.',
       imageExportSourceSize: 'Choose a nonempty image of 25 MB or less.',
       imageExportInvalidSource: 'The original image metadata is invalid or incomplete.',
