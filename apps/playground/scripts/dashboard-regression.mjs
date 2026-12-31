@@ -143,6 +143,39 @@ async function contrast(locator) {
   })
 }
 
+async function observeEdit(field, edit) {
+  await field.evaluate(element => {
+    const started = performance.now()
+    let changed
+    let cloneCalls = 0
+    let cloneMs = 0
+    const nativeClone = globalThis.structuredClone
+    const observer = new MutationObserver(() => { changed ??= performance.now() })
+    observer.observe(element, { attributes: true, childList: true, characterData: true, subtree: true })
+    globalThis.structuredClone = function (...args) {
+      const cloneStarted = performance.now()
+      try { return nativeClone.apply(this, args) }
+      finally { cloneCalls++; cloneMs += performance.now() - cloneStarted }
+    }
+    window.__dashboardEditObservation = {
+      read: () => ({ mutationMs: changed === undefined ? null : changed - started,
+        nextFrameMs: performance.now() - started, cloneCalls, cloneMs }),
+      stop: () => { observer.disconnect(); globalThis.structuredClone = nativeClone },
+    }
+  })
+  try {
+    await edit()
+    return await field.evaluate(() => new Promise(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.__dashboardEditObservation.read())))
+    }))
+  } finally {
+    await field.evaluate(() => {
+      window.__dashboardEditObservation.stop()
+      delete window.__dashboardEditObservation
+    })
+  }
+}
+
 async function sessionRace() {
   await open()
   await waitForTitle('Original Polish')
@@ -230,9 +263,9 @@ if (process.env.AONIDA_LOCALE_RACE_ONLY === '1') {
       if (request.method() === 'PATCH' && match(new URL(request.url()))) writes.push(request.postDataJSON())
     })
     const first = await holdUpdate()
-    await pl.fill('Submitted A')
+    const idleEdit = await observeEdit(pl, () => pl.fill('Submitted A'))
     assert.equal((await timed(first.arrived)).locale, 'pl')
-    await pl.fill('Pending B')
+    const inFlightEdit = await observeEdit(pl, () => pl.fill('Pending B'))
     await en.fill('Pending C')
     assert.equal(writes.length, 1)
     first.release()
@@ -245,6 +278,7 @@ if (process.env.AONIDA_LOCALE_RACE_ONLY === '1') {
     assert.equal((await read('en', 'published')).title, 'Original English')
     assert.deepEqual(writes.map(item => item.data.title).sort((a, b) => a.localeCompare(b)), ['Pending B', 'Pending C', 'Submitted A'])
     assert.deepEqual(errors, [])
+    console.log(`Article edit observations (ms; no thresholds): ${JSON.stringify({ idle: idleEdit, inFlight: inFlightEdit, writes: writes.length })}`)
     const tab = name => page.getByRole('tab', { name, exact: true }).click()
     await tab('Details')
     const shared = page.locator('[data-editorial-form-path="shared.externalId"]').getByRole('textbox')
