@@ -145,6 +145,47 @@ async function contrast(locator) {
 
 try {
   await open()
+  if (process.env.AONIDA_LEASE_LIFECYCLE_ONLY === '1') {
+    await waitForTitle('Original Polish')
+    const baseline = await read()
+    const clientId = crypto.randomUUID()
+    const path = `${endpoint}/coordination`
+    const coordinate = (action, extra = {}) => request(path, 'POST', { action, clientId, locale: 'pl', ...extra })
+    const paths = [['title']]
+    const writes = []
+    page.on('request', request => {
+      if (request.method() === 'PATCH' && match(new URL(request.url()))) writes.push(request.postDataJSON())
+    })
+    for (const [index, value] of ['First held edit', 'Second held edit'].entries()) {
+      const savedEdit = patchResponse(true)
+      await title.fill(value)
+      await savedEdit
+      await saved()
+      assert.equal((await read()).version, baseline.version + index + 1)
+      assert.equal((await read()).title, value)
+      const visible = await coordinate('sync')
+      assert.equal(visible.status, 200)
+      assert.deepEqual(visible.data.leases.map(({ path, mine, holder, fence }) => ({ path, mine, sameAccount: holder?.sameAccount, fence })),
+        [{ path: ['title'], mine: false, sameAccount: true, fence: undefined }])
+      assert.equal((await coordinate('acquire', { paths })).status, 409)
+    }
+    assert.equal(writes.length, 2)
+    assert.deepEqual(writes[1].edit, writes[0].edit)
+    assert.equal(writes[0].edit.releaseOnSave, undefined)
+    const release = page.waitForResponse(response => new URL(response.url()).pathname === path &&
+      response.request().postDataJSON()?.action === 'release' && response.ok())
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Articles', exact: true }).click()
+    await release
+    const acquired = await coordinate('acquire', { paths })
+    assert.equal(acquired.status, 200)
+    assert(acquired.data.leases[0].fence)
+    assert(!Object.values(writes[0].edit.fences).includes(acquired.data.leases[0].fence))
+    assert.equal((await read('pl', 'published')).title, 'Original Polish')
+    assert.deepEqual(errors, [])
+    console.log('Passed two compiled Dashboard autosaves with one retained field lease and release on route exit.')
+    await browser.close()
+    process.exit(0)
+  }
   await page.setViewportSize({ width: 390, height: 1000 })
   await page.goto(origin + '/dashboard/ui-playground')
   await page.getByRole('tab', { name: 'Patterns' }).click()

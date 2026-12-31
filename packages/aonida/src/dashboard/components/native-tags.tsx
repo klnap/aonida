@@ -282,7 +282,7 @@ function TagTree({expanded,onToggle}: Omit<NavigationProps,'children'>) {
   const cache = useQueryClient()
   const toast = useDashboardToast()
   const [selected,select] = useState<string>()
-  const rows = useRef(new Map<string, HTMLButtonElement>())
+  const rows = useRef(new Map<string, HTMLLIElement>())
   const returnTo = useRef<HTMLButtonElement | null>(null)
   const [panel,show] = useState<{tag?:Item; mode:string}>()
   const [search,find] = useState('')
@@ -343,7 +343,9 @@ function TagTree({expanded,onToggle}: Omit<NavigationProps,'children'>) {
       onToggle('tags:branch:'+parent,true)
       parent = catalog.data?.find(item => item.id === parent)?.parentId ?? null
     }
-    requestAnimationFrame(() => rows.current.get(moving.id)?.focus({ preventScroll: true }))
+    requestAnimationFrame(() => {
+      rows.current.get(moving.id)?.querySelector<HTMLButtonElement>('[data-drop-handle]')?.focus({ preventScroll: true })
+    })
   }
   function moveTarget(id: string, label: string): DropTarget {
     const parentId = id === 'root' ? null : id
@@ -360,12 +362,14 @@ function TagTree({expanded,onToggle}: Omit<NavigationProps,'children'>) {
     const open = !!expanded[key]
     const Chevron = open ? ChevronDownMini : ChevronRightMini
     const menu = actions.filter(([permission,mode]) => access.write(permission) && !(mode === 'target' && groups.has(tag.id)))
-    return <li key={tag.id}>
+    return <li key={tag.id} ref={node => {
+      if (node) rows.current.set(tag.id, node)
+      else rows.current.delete(tag.id)
+    }}>
       <DropZone target={moveTarget(tag.id,tag.path)}><div className="flex items-center rounded-md hover:bg-ui-bg-base-hover data-[active=true]:bg-ui-bg-base-pressed" data-active={selected === tag.id}>
         {branch ? <Button variant="ghost" size="sm" className="w-6 px-0" aria-label={t('nativeTags.toggle',{name:tag.name})}
           aria-expanded={open} onClick={() => onToggle(key,!open)}><Chevron /></Button> : !search && <span className="w-6 shrink-0" />}
         <Button variant="ghost" size="sm" className="min-w-0 flex-1 justify-start px-1 aria-pressed:font-semibold" aria-pressed={selected === tag.id}
-          ref={node => { if (node) rows.current.set(tag.id, node); else rows.current.delete(tag.id) }}
           onClick={event => {returnTo.current = event.currentTarget; select(tag.id); show({tag,mode:'browse'})}}>{preview(tag.color)}<span className="truncate" title={tag.path}>{search ? tag.path : tag.name}</span></Button>
         {access.write('move') && <DropHandle source={{ items:[{kind:'tag',id:tag.id}], intents:['reparent'], revision:tag.updatedAt, label:t('hierarchy.drag',{title:tag.path}), commit:commitMove }} />}
         {!!menu.length && <DropdownMenu>
