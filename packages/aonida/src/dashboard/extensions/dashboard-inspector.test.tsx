@@ -116,3 +116,44 @@ test('the same compiled field replacement explains model changes without exposin
   await act(async () => root.unmount())
   host.remove()
 })
+
+test('Inspector finds mounted field scopes and selects one of several matching hosts', async () => {
+  const { DashboardInspector, DashboardInspectorTarget } = await import('./dashboard-inspector.js')
+  const compiled: DashboardPlanMetadata = { zones: [], owners: [], entries: [], byTarget: new Map() }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const activate = vi.fn()
+
+  try {
+    await act(async () => root.render(<DashboardInspector plan={compiled}>
+      {['title', 'slug'].map(field => <DashboardInspectorTarget key={field} target="field.control" entries={[]}
+        context={{ model: 'article', field }}>
+        <button type="button" data-field={field} onClick={activate}>{field}</button>
+      </DashboardInspectorTarget>)}
+    </DashboardInspector>))
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[aria-label="Open Dashboard Inspector"]')!.click()
+      await vi.dynamicImportSettled()
+    })
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search targets"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'slug')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(search.value).toBe('slug')
+    expect(host.querySelector('[aria-label="page.aside"]')).toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="field.control"]')!.click())
+    const scoped = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find(button => button.textContent?.includes('article · slug'))!
+    expect(scoped).toBeTruthy()
+    await act(async () => scoped.click())
+    expect(scoped.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector<HTMLElement>('[data-field="slug"]')?.style.outline).toBeTruthy()
+    expect(host.querySelector<HTMLElement>('[data-field="title"]')?.style.outline).toBe('')
+    expect(activate).not.toHaveBeenCalled()
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+  }
+})

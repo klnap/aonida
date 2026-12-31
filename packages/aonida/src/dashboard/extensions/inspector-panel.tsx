@@ -63,8 +63,15 @@ export default function InspectorPanel({ plan, active, selected, select, close, 
     ...(extension.plan ?? []).map(entry => ({ target: entry.target, owner: extension.id, id: entry.id })),
   ])
   for (const entry of declarations) targets.add(entry.target)
+  const pointsByTarget = new Map<string, ActiveTarget[]>()
+  for (const point of active) {
+    const points = pointsByTarget.get(point.target)
+    if (points) points.push(point)
+    else pointsByTarget.set(point.target, [point])
+  }
   const current = selected?.target
-  const points = active.filter(point => point.target === current && (!selected?.key || point.key === selected.key))
+  const activePoints = pointsByTarget.get(current ?? '') ?? []
+  const points = activePoints.filter(point => !selected?.key || point.key === selected.key)
   const descriptor = current && dashboardPlanTarget(current)
   const disabled = declarations.filter(entry => entry.target === current).flatMap(entry => {
     const zoneOwner = entry.target.startsWith('module.') && entry.target.split('.')[1]
@@ -91,6 +98,14 @@ export default function InspectorPanel({ plan, active, selected, select, close, 
       } : {}))}>{t('extensionInspector.declaration')}</button>
       {disabled.map(item => <p key={item.identity}>{item.identity} · {t('extensionInspector.disabled', { owner: item.owner })}</p>)}
       {!points.length && <p>{t('extensionInspector.absent')}</p>}
+      {activePoints.length > 1 && <ul>
+        {activePoints.map(point => <li key={point.key}>
+          <button type="button" aria-pressed={selected?.key === point.key}
+            onClick={() => select({ target: point.target, key: point.key })}>
+            {[point.model, point.view, point.field].filter(Boolean).join(' · ') || point.target}
+          </button>
+        </li>)}
+      </ul>}
       {points.map(point => <div key={point.key}>
         <p>{[point.model, point.view, point.field].filter(Boolean).join(' · ')}</p>
         {!point.host && <p>{t('extensionInspector.composite')}</p>}
@@ -131,7 +146,8 @@ export default function InspectorPanel({ plan, active, selected, select, close, 
     <ul className="space-y-1">
       {[...targets].sort().map(target => {
         const entries = plan.byTarget.get(target) ?? []
-        const terms = [target, ...declarations.filter(item => item.target === target).map(item => item.owner + '.' + item.id), ...entries.flatMap(entry => [entry.identity, entry.operation, entry.models, entry.fields, entry.views])]
+        const scopes = pointsByTarget.get(target)?.flatMap(point => [point.model, point.view, point.field, point.schemaField]) ?? []
+        const terms = [target, ...scopes, ...declarations.filter(item => item.target === target).map(item => item.owner + '.' + item.id), ...entries.flatMap(entry => [entry.identity, entry.operation, entry.models, entry.fields, entry.views])]
         if (!terms.join(' ').toLowerCase().includes(query.trim().toLowerCase())) return null
         const owners = [...new Set(entries.map(entry => entry.owner))]
         return <li key={target} className="flex items-center gap-2 rounded px-2 py-1 hover:bg-ui-bg-subtle">
