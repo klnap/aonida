@@ -30,14 +30,12 @@ function replyReference(row: Row) {
 
 function thread(row: Row): StoredCommentThread {
   return { id: String(row.id), anchor: row.public_anchor as CommentAnchor,
-    ...(typeof row.mapped_version === 'number' ? { mappedVersion: row.mapped_version } : {}),
     ...(typeof row.detached_quote === 'string' ? { detachedQuote: row.detached_quote } : {}),
     root: entry(row.root as Row), replies: Number(row.replies),
     resolvedBy: row.resolved_by as CommentIdentity | null, resolvedAt: row.resolved_at ? time(row.resolved_at) : null, version: Number(row.version) }
 }
 
 const threadProjection = sql`t.*, (t.anchor - 'originalSelection' - 'selectionMapping') as public_anchor, to_jsonb(c) as root,
-  t.anchor #> '{selectionMapping,targetVersion}' as mapped_version,
   case when not (t.anchor ? 'selection') then t.anchor #>> '{originalSelection,quote}' end as detached_quote,
   (select count(*)::int from public.editorial_comments r where r.thread_id = t.id and not r.is_root) as replies`
 const threadJoin = sql`public.editorial_comment_threads t join public.editorial_comments c on c.thread_id = t.id and c.is_root`
@@ -220,8 +218,10 @@ export function postgresComments(db: Executor): CommentStorage {
         if (!page.length) return
         const changes = page.map(row => {
           const existing = row.selection as CommentSelection
-          const next = row.mapped_version === existing.sourceVersion ? mapped.get(String(row.id)) ?? null : null
-          return { id: String(row.id), key: String(row.anchor_key), selection: next ? { version: 1, sourceVersion: input.targetVersion, sourceUpdatedAt: input.targetUpdatedAt, ...next } : null }
+          const sourceVersion = row.mapped_version ?? existing.sourceVersion
+          const next = sourceVersion === existing.sourceVersion && sourceVersion === input.sourceVersion
+            ? (input.preserveOffsets ? existing : mapped.get(String(row.id)) ?? null) : null
+          return { id: String(row.id), key: String(row.anchor_key), selection: next ? { ...next, version: 1, sourceVersion: input.targetVersion, sourceUpdatedAt: input.targetUpdatedAt } : null }
         })
         await db.execute(sql`update public.editorial_comment_threads t
           set anchor = (t.anchor - 'selection') || jsonb_build_object(

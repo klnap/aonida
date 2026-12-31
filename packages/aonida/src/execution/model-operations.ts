@@ -1,4 +1,5 @@
-import { validateMappedCommentSelection } from '@aonida/modules/comments'
+import { commentSelectionFieldChange, validateMappedCommentSelection } from '@aonida/modules/comments'
+import type { CommentAnchor, CommentSelectionMapping } from '@aonida/modules/comments'
 import {
   applyLifecycleMetadata,
   assertExistingStructureIds,
@@ -950,36 +951,45 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (selectionMappingKeys.length || selectionMappings.length) {
       if (!connection.comments?.mapSelections || version === undefined || nextVersion === undefined)
         throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This database cannot atomically map inline discussion selections.')
-      const groups = new Map<string, NonNullable<UpdateInput['selectionMappings']>[number][]>()
-      const changedTopLevelFields = new Set(Object.keys(materialized))
-      const expectedScope = scope === 'shared' ? 'shared' : 'localized'
-      const validateMappingKey = (key: string) => {
+      type FieldAnchor = Exclude<CommentAnchor, { scope: 'document' }>
+      const nextData = contentData(model, document)
+      const groups = new Map<string, CommentSelectionMapping[]>()
+      const expectedScope = scope === 'shared' || !locale ? 'shared' : 'localized'
+      const parsedKeys = new Map<string, { anchor: FieldAnchor; moved: boolean } | undefined>()
+      const mappingAnchor = (key: string) => {
+        if (parsedKeys.has(key)) return parsedKeys.get(key)
         let parsed: unknown
         try { parsed = JSON.parse(key) } catch { throw new OperationError('INVALID_OPERATION', 'Invalid Rich Text discussion mapping.') }
         if (!Array.isArray(parsed) || parsed.length !== 3 || parsed[0] !== expectedScope ||
-          parsed[1] !== (expectedScope === 'localized' ? locale ?? null : null) || !Array.isArray(parsed[2]) ||
-          parsed[2].length === 0 || !parsed[2].every((part: unknown) => typeof part === 'string') ||
-          !parsed[2].some((part: string) => changedTopLevelFields.has(part)))
+          parsed[1] !== (expectedScope === 'localized' ? locale : null) || !Array.isArray(parsed[2]) ||
+          typeof parsed[2][0] !== 'string' || !parsed[2].every((part: unknown) => typeof part === 'string') ||
+          !Object.hasOwn(materialized, parsed[2][0]) || JSON.stringify(parsed) !== key)
           throw new OperationError('INVALID_OPERATION', 'Rich Text discussion mappings must target a changed field in the current edit scope.')
-        return parsed as [string, string | null, string[]]
+        const path = parsed[2] as string[]
+        const anchor: FieldAnchor = expectedScope === 'localized' && locale
+          ? { scope: 'localized', locale, path } : { scope: 'shared', path }
+        const change = commentSelectionFieldChange(model, anchor, currentData, nextData)
+        const target = change ? { anchor, moved: change === 'moved' } : undefined
+        parsedKeys.set(key, target)
+        return target
       }
       for (const key of selectionMappingKeys) {
-        validateMappingKey(key)
-        groups.set(key, [])
+        if (mappingAnchor(key)) groups.set(key, [])
       }
       for (const item of selectionMappings) {
-        const parsed = validateMappingKey(item.key)
+        const target = mappingAnchor(item.key)
+        if (!target) continue
         if (item.selection) {
-          const validatedSelection = { version: 1 as const, sourceVersion: nextVersion, sourceUpdatedAt: document.updatedAt, ...item.selection }
-          validateMappedCommentSelection(model, { scope: parsed[0] as 'shared' | 'localized', path: parsed[2] as string[],
-            ...(parsed[0] === 'localized' && typeof parsed[1] === 'string' ? { locale: parsed[1] } : {}), selection: validatedSelection }, contentData(model, document), nextVersion, document.updatedAt)
+          const selection = { ...item.selection, version: 1 as const, sourceVersion: nextVersion, sourceUpdatedAt: document.updatedAt }
+          validateMappedCommentSelection(model, { ...target.anchor, selection }, nextData, nextVersion, document.updatedAt)
         }
         const group = groups.get(item.key) ?? []
         group.push({ key: item.key, threadId: item.threadId, selection: item.selection })
         groups.set(item.key, group)
       }
       for (const [key, mapped] of groups) await connection.comments.mapSelections({ model: model.id, id: input.id, keys: [key],
-        sourceVersion: version, targetVersion: nextVersion, targetUpdatedAt: document.updatedAt, mapped })
+        sourceVersion: version, targetVersion: nextVersion, targetUpdatedAt: document.updatedAt, mapped,
+        preserveOffsets: parsedKeys.get(key)?.moved === true })
     }
     await runAfterHooks(after, connection, model.id, 'update', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
     return document

@@ -17,7 +17,6 @@ export interface CommentSelectionMapping {
 }
 
 export interface StoredCommentThread extends CommentThread {
-  readonly mappedVersion?: number
   readonly detachedQuote?: string
 }
 
@@ -52,6 +51,7 @@ export interface CommentStorage {
     readonly sourceVersion: number
     readonly targetVersion: number
     readonly targetUpdatedAt: string
+    readonly preserveOffsets?: boolean
     readonly mapped: readonly CommentSelectionMapping[]
   }): Promise<void>
   reattach?(input: { threadId: string; version: number; anchor: CommentAnchor }): Promise<boolean>

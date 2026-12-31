@@ -57,7 +57,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
   field: DashboardField; disabled: boolean; name: Path<Record<string, unknown>>; client: DashboardClient; locale?: string | undefined
   direction?: 'ltr' | 'rtl' | undefined
   discussionSelections?: readonly SavedEditorSelection[] | undefined
-  onDiscussionMappings?: (mappings: ReturnType<typeof mappedRichTextDiscussionSelections>) => void
+  onDiscussionMappings?: (mappings: ReturnType<typeof mappedRichTextDiscussionSelections>, value: JSONContent) => void
   focused: boolean; focusLabel: string; describedBy?: string | undefined; invalid?: boolean; onCloseFocus(): void; restoreFieldFocus(): void
 }) {
   const { control } = useFormContext()
@@ -157,7 +157,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
       if (transaction.getMeta('dashboardLanguage') || !hydrated.current || invalidRef.current) return
       const json = current.getJSON()
       lastEmittedValue.current = JSON.stringify(json)
-      discussionMappingsRef.current?.(mappedRichTextDiscussionSelections(current))
+      discussionMappingsRef.current?.(mappedRichTextDiscussionSelections(current), json)
       controlled.field.onChange(json)
     },
     editorProps: {

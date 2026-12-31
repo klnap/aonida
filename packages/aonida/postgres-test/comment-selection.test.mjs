@@ -553,3 +553,43 @@ test('Rich Text comment mapping commits with its source version and rolls back i
     actor: { id: actor.id, name: actor.name }, allows: () => true, mentionable: async () => [],
   }), undefined, { models: [selectionStory] })
 )
+
+test('maps a shared selection through the ordinary update of an unlocalized document', () => {
+  const model = 'sharedSelectionStory'
+  const story = Model({
+    name: model,
+    localization: 'none',
+    lifecycle: { drafts: true, revisions: true },
+    schema: { body: richText({ required: false }) },
+  })
+  return scenario(async ({ dashboard }) => {
+    const client = await dashboard()
+    const { document } = await client.createDocument(model, {
+      data: { body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Keep 1923.' }] }] } },
+    })
+    const paragraph = document.body.content[0]
+    const point = offset => ({ blockId: paragraph.attrs.id, offset })
+    const selection = { start: point(5), end: point(9), quote: '1923', before: 'Keep ', after: '.' }
+    const { threadId } = await client.changeComment(model, document.id, 'draft', {
+      action: 'create',
+      anchor: { scope: 'shared', path: ['body'], selection: {
+        ...selection, version: 1, sourceVersion: document.version, sourceUpdatedAt: document.updatedAt,
+      } },
+      content: [{ type: 'text', text: 'Keep this selection.' }],
+    })
+    const key = JSON.stringify(['shared', null, ['body']])
+    const { document: saved } = await client.updateDocument(model, document.id, {
+      expectedVersion: document.version,
+      data: { body: { type: 'doc', content: [{ ...paragraph, content: [{ type: 'text', text: 'Still keep 1923.' }] }] } },
+      selectionMappings: [{ key, threadId, selection: { ...selection, start: point(11), end: point(15), before: 'Still keep ' } }],
+    })
+    const { thread } = await client.commentThread(model, document.id, 'draft', threadId)
+    expect(thread.anchor.selection).toMatchObject({
+      start: point(11), end: point(15), quote: '1923', sourceVersion: saved.version,
+    })
+    expect(thread).not.toHaveProperty('mappedVersion')
+    expect(thread).not.toHaveProperty('detachedQuote')
+  }, [], undefined, (_request, actor) => ({
+    actor: { id: actor.id, name: actor.name }, allows: () => true, mentionable: async () => [],
+  }), undefined, { models: [story] })
+})

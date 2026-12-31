@@ -1,4 +1,5 @@
 import { isDocumentId } from 'aonida/models/identity'
+import { equalContent } from 'aonida/contracts/dashboard'
 import { OperationError } from "aonida/errors"
 import { resolveDashboardText } from 'aonida/models/i18n'
 import type { CompiledField, CompiledModel, CompiledSchema } from "aonida/models/schema"
@@ -114,26 +115,29 @@ function readSelection(value: unknown): CommentSelection {
     quote: item.quote, before: item.before, after: item.after }
 }
 
-function fieldValue(model: CompiledModel, anchor: CommentAnchor, data: unknown): { field: CompiledField | undefined; value: unknown } {
-  if (anchor.scope === 'document') return { field: undefined, value: undefined }
+function fieldValue(model: CompiledModel, anchor: CommentAnchor, data: unknown): { field: CompiledField | undefined; value: unknown; rowPositions: readonly number[] } {
+  const rowPositions: number[] = []
+  if (anchor.scope === 'document') return { field: undefined, value: undefined, rowPositions }
   let fields: readonly CompiledField[] = model.fields
   let values = record(data)
   let field: CompiledField | undefined
   for (let index = 0; index < anchor.path.length; index++) {
     field = fields.find(candidate => candidate.name === anchor.path[index])
-    if (!field) return { field: undefined, value: undefined }
+    if (!field) return { field: undefined, value: undefined, rowPositions }
     const value = values?.[field.name]
-    if (index === anchor.path.length - 1) return { field, value }
+    if (index === anchor.path.length - 1) return { field, value, rowPositions }
     if (field.type === 'group') { fields = field.fields ?? []; values = record(value); continue }
     const token = rowId.exec(anchor.path[++index] ?? '')
-    const row = Array.isArray(value) ? record(value.find(item => record(item)?.id === token?.[1])) : undefined
-    if (!token || !row) return { field: undefined, value: undefined }
+    const position = Array.isArray(value) && token ? value.findIndex(item => record(item)?.id === token[1]) : -1
+    const row = Array.isArray(value) && position >= 0 ? record(value[position]) : undefined
+    if (!token || !row) return { field: undefined, value: undefined, rowPositions }
     if (field.type === 'array' && token[1]?.startsWith('itm_') && !token[2]) fields = field.fields ?? []
     else if (field.type === 'blocks' && token[1]?.startsWith('blk_') && token[2]) fields = field.blocks?.find(block => block.id === token[2])?.fields ?? []
-    else return { field: undefined, value: undefined }
+    else return { field: undefined, value: undefined, rowPositions }
+    rowPositions.push(position)
     values = row
   }
-  return { field, value: undefined }
+  return { field, value: undefined, rowPositions }
 }
 
 function validateSelection(model: CompiledModel, anchor: CommentAnchor, data: unknown, version: number | undefined, updatedAt: string | undefined): void {
@@ -182,11 +186,18 @@ function validateSelection(model: CompiledModel, anchor: CommentAnchor, data: un
   }
 }
 
-export function validateMappedCommentSelection(model: CompiledModel, input: { readonly scope: 'shared' | 'localized'; readonly path: readonly string[]; readonly locale?: string; readonly selection: import('./types.js').CommentSelection }, data: unknown, version: number, updatedAt: string): void {
-  const anchor: CommentAnchor = input.scope === 'localized'
-    ? { scope: 'localized', path: input.path, locale: input.locale!, selection: input.selection }
-    : { scope: 'shared', path: input.path, selection: input.selection }
-  validateSelection(model, anchor, data, version, updatedAt)
+export function commentSelectionFieldChange(model: CompiledModel, anchor: Exclude<CommentAnchor, { scope: 'document' }>, before: unknown, after: unknown): 'edited' | 'moved' | undefined {
+  const previous = fieldValue(model, anchor, before)
+  const next = fieldValue(model, anchor, after)
+  const field = next.field ?? previous.field
+  if (field?.type !== 'richText' || Boolean(field.localized) !== (anchor.scope === 'localized'))
+    return invalid('Rich Text discussion mappings must target a Rich Text field in the current edit scope.')
+  if (!equalContent(previous.value, next.value)) return 'edited'
+  if (!equalContent(previous.rowPositions, next.rowPositions)) return 'moved'
+}
+
+export function validateMappedCommentSelection(model: CompiledModel, anchor: Exclude<CommentAnchor, { scope: 'document' }>, data: unknown, version: number, updatedAt: string): void {
+  validateSelection(model, { ...anchor, selection: readSelection(anchor.selection) }, data, version, updatedAt)
 }
 
 function fieldAnchor(anchor: CommentAnchor): CommentAnchor {
@@ -361,7 +372,7 @@ export function discussion(runtime: DiscussionServices, access: CommentAccess | 
     }
     const paged = <T>(offset: number, limit: number, items: readonly T[]) =>
       ({ items: items.slice(0, limit), next: items.length > limit ? offset + limit : null })
-    const threadView = async (item: StoredCommentThread) => {
+    const threadView = async ({ detachedQuote, ...item }: StoredCommentThread) => {
       const field = await fieldView(item.anchor)
       const writable = subject.stage === 'draft' && await allows('write', item.anchor)
       let valid = field.valid
@@ -373,7 +384,7 @@ export function discussion(runtime: DiscussionServices, access: CommentAccess | 
       const fieldOnly = fieldAnchor(item.anchor)
       const anchor = valid && fieldOnly.scope !== 'document' && item.anchor.scope !== 'document' && item.anchor.selection
         ? { ...fieldOnly, selection: item.anchor.selection } : fieldOnly
-      const originalQuote = item.detachedQuote ?? (!valid && item.anchor.scope !== 'document' ? item.anchor.selection?.quote : undefined)
+      const originalQuote = detachedQuote ?? (!valid && item.anchor.scope !== 'document' ? item.anchor.selection?.quote : undefined)
       const detached = item.anchor.scope !== 'document' && (!item.anchor.selection || !valid) && originalQuote !== undefined
       return { ...item, anchor, label: field.label, unavailable: !valid, writable,
         ...(detached ? { detached: true as const, originalQuote } : {}) }
