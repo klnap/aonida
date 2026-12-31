@@ -58,6 +58,7 @@ export interface StoredContentReleaseEntry {
   readonly revisionIds?: readonly string[]
 }
 export interface StoredContentRelease {
+  readonly campaignCount?: number
   readonly id: string
   readonly name: string
   readonly description?: string
@@ -82,12 +83,45 @@ export interface ContentReleaseExecutionRecord {
   readonly error?: { readonly code: string; readonly message: string }
 }
 export interface ContentReleaseDatabaseOperations {
+  readonly campaign?: CampaignStore
   create(input: Omit<StoredContentRelease, 'createdAt' | 'updatedAt' | 'version'>): Promise<StoredContentRelease>
   get(id: string): Promise<StoredContentRelease | null>
   list(input: ContentReleaseFilters & { readonly window: import('aonida/database/postgres/pagination').WindowRequest }): Promise<Paginated<StoredContentRelease, PaginationInput>>
   listScheduledRange(input: { readonly from: string; readonly to: string; readonly limit: number }): Promise<readonly StoredContentRelease[]>
   update(input: { readonly id: string; readonly expectedVersion: number; readonly name?: string; readonly description?: string | null; readonly entries?: readonly StoredContentReleaseEntry[]; readonly status?: ContentReleaseStatus; readonly scheduledAt?: string | null; readonly timeZone?: string | null; readonly executionId?: string | null; readonly history?: readonly ContentReleaseExecutionRecord[]; readonly failure?: { readonly code: string; readonly message: string } | null; readonly result?: JsonValue | null }): Promise<StoredContentRelease | null>
   claim(input: { readonly id: string; readonly expectedVersion: number; readonly executionId: string }): Promise<StoredContentRelease | null>
+}
+
+export interface CampaignMember {
+  readonly id: string
+  readonly releaseId: string
+  readonly model: string
+  readonly documentId: string
+  readonly scope: 'document' | 'shared' | 'locale'
+  readonly locale: string
+  readonly version: number
+  readonly author: string
+  readonly snapshot: {
+    readonly source: 'published' | 'draft' | 'revision' | 'checkpoint' | 'new'
+    readonly sourceVersion: number
+    readonly releaseOnly?: boolean
+    readonly sourceId?: string
+    readonly sourceReleaseId?: string
+    readonly schemaVersion: string
+    readonly base: string | null
+    readonly intent: 'publish' | 'withdraw'
+    readonly values: Readonly<Record<string, JsonValue>>
+    readonly references: readonly import('../references.js').ContentReference[]
+  }
+}
+
+export interface CampaignStore {
+  reservesIdentity(model: string, documentId: string): Promise<boolean>
+  hasDocument(releaseId: string, model: string, documentId: string): Promise<boolean>
+  read(releaseId: string, id: string, version?: number): Promise<CampaignMember | null>
+  history(releaseId: string, id: string, before?: number): Promise<readonly { version: number; author: string }[]>
+  /** Requires the enclosing Local API transaction. */
+  save(member: CampaignMember, action: 'add' | 'edit' | 'discard', expectedReleaseVersion?: number): Promise<number>
 }
 
 export interface ContentReleaseFilters { readonly status?: ContentReleaseStatus; readonly createdBy?: string; readonly scope?: readonly { model: string; operation: string; revisions: boolean }[] }

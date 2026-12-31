@@ -6,6 +6,12 @@ import type { SQL } from 'aonida/database/postgres/orm/sql'
 
 type Execute = (query: SQL) => PromiseLike<Record<string, unknown>[]>
 
+export function pendingPublicationUsesDocument(target: { model: string; id: string }): SQL {
+  return sql`EXISTS (SELECT 1 FROM public.cms_publication_schedule
+    WHERE model=${target.model} AND document_id=${target.id}
+      AND status NOT IN ('completed','conflict','cancelled','expired'))`
+}
+
 export function postgresPublicationSchedules(execute: Execute,
   read: <T>(run: (executor: Executor) => Promise<T>) => Promise<T> = run => run({ execute }),
 ): PublicationScheduleDatabaseOperations {

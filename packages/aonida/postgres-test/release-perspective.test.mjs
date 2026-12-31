@@ -102,7 +102,9 @@ test('historical locale uses the reviewed shared fields and optional fallback pa
     const id = original.id
     const selected = (await api.findRevisions({ model, id, locale: 'en' })).results[0]
     const edited = await api.update({ model, id, locale: 'en', expectedVersion: original.version, data: { title: 'Unselected', sku: 'B' } })
-    await expect(contentReleases.create({ name: 'Empty', entries: [] }, owner.id)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    const empty = await contentReleases.create({ name: 'Empty', entries: [] }, owner.id)
+    expect(empty).toMatchObject({ status: 'draft', entries: [] })
+    await expect(contentReleases.publish(empty.id, empty.version, owner.id)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
     const release = await contentReleases.create({ name: 'New collection', entries: [
       { ...member(edited, 'publish', model), includeShared: false, locales: ['EN'], revisionIds: [selected.id] },
     ] }, owner.id)

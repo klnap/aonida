@@ -99,6 +99,16 @@ test('Back from a document restores each nested asset’s usage page and authori
     mount()
     expect(host.querySelectorAll('a')).toHaveLength(1)
     expect(document.activeElement).toBe(document.body)
+
+    // The last occurrence on page two disappears while the inspector is open.
+    cache.setQueryData([...assetQuery, 2], { ready: true, total: 1, docs: [] })
+    cache.setQueryData([...assetQuery, 1], { ready: true, total: 1, docs: docs.slice(0, 1) })
+    await vi.waitFor(() => expect(host.querySelectorAll('a')).toHaveLength(0))
+    const previousPage = host.querySelector<HTMLButtonElement>('button:not(:disabled)')
+    expect(previousPage?.textContent).toContain('media.previous')
+    flushSync(() => previousPage!.click())
+    await vi.waitFor(() => expect(host.querySelector('a')?.getAttribute('aria-label')).toContain('body{a}'))
+    expect(document.activeElement).toBe(document.body)
   } finally {
     root.unmount()
     host.remove()

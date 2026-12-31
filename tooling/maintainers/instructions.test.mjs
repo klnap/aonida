@@ -279,6 +279,8 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   const quality = files.get('docs/quality-gates.md')
   expect(root).toContain('reply to the maintainer briefly in Polish')
   expect(root).toContain('Use GitHub Project #3 as the only MVP queue')
+  expect(root).toContain('Keep `apps/medusa-reference` frozen.')
+  expect(root).not.toContain('Freeze features')
   expect(root).toContain('Never dispatch or count epics or parents')
   expect(maintenance).toContain('is:issue -label:epic')
   expect(maintenance).toContain('sub_issues_summary.total')
@@ -290,12 +292,15 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   expect(root).toContain('<type>/<number>-<description>')
   expect(root).toContain('GitHub Actions')
   expect(root).toContain('### Continuous Integration & Merge Management')
-  for (const trigger of ['session start and end', 'immediately after each merge', 'subagent completion', 'CI result', 'before new batches', 'at least every two minutes'])
-    expect(root).toContain(trigger)
   expect(root).toContain('docs/maintenance.md#parallel-development')
   expect(maintenance).toContain('oldest eligible PR first')
-  expect(maintenance).toContain('verified on main per hour')
-  expect(root).toContain('integration coordinator')
+  expect(root).toContain('Maximize fully accepted issues verified on main')
+  expect(root).toContain('Never open a PR, including a draft')
+  expect(root).toContain('Partial work never qualifies for In Review or Done')
+  expect(root).toContain('Never return unfinished work to Ready because a PR merged')
+  for (const guidance of [root, quality, files.get('.agents/skills/aonida-verify/SKILL.md')])
+    expect(guidance).toContain('maintenance.md#complete-issue-checks')
+  expect(root + maintenance + quality).not.toMatch(/integration coordinator|implementation slots?|at most six implementation|count (?:a )?verified merges?|merged slices|PR updates per merge|at least every two minutes/i)
   expect(root).toContain('docker info')
   expect(root).toContain('[Testcontainers](docs/quality-gates.md#ownership-and-isolation)')
   expect(quality).toContain('node tooling/testing/run-services.mjs')
@@ -305,26 +310,27 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   expect(root).toContain('native auto-merge')
   expect(root).toContain('Merge Queue')
   expect(maintenance).toContain('../AGENTS.md#continuous-integration--merge-management')
-  expect(maintenance).toContain('In Progress and In Review')
   for (const rule of [
-    'at most six implementation tasks at once',
-    'Active PR fixes consume implementation slots',
-    'There is no fixed limit on In Review issues, open PRs or pending CI',
-    'Assign at most one integration coordinator',
-    'Opening a PR and moving its issue to In Review releases that implementation slot while CI runs',
-    'Track each PR internally as `pending`',
-    'not as Project columns',
-    'Merge eligible PRs first',
-    'Redirect workers to actionable PR failures before resuming unfinished implementations',
-    'Pending CI, epics and tracking issues consume no implementation slots',
+    '## Complete issue checks',
+    'suspend integration while implementation is incomplete',
+    'Measure delivery by the number of fully accepted issues verified on main',
+    'Count each issue once',
+    'Read the full original issue, acceptance criteria, dependencies and discussion',
+    'Verify every acceptance criterion against the actual implementation through its intended entry points',
+    'Run required local verification and obtain independent review',
+    'Only heavy verification delegated to CI may remain pending',
+    'Never submit partial or incremental PRs',
+    'must fulfill the entire original issue',
+    'Never reduce scope, rewrite acceptance criteria, split issues artificially or create follow-ups',
+    'Prioritize unfinished issues',
+    'Adapt concurrency and delegation',
+    'resume actionable requirements in In Progress',
     'Allowed branch prefixes are `feat`, `fix`, `refactor`, `test`, `docs`, `ci` and `chore`',
-    'never appoint a second coordinator',
   ])
     expect(maintenance).toContain(rule)
-  expect(root).toContain('enforce [global capacity limits](docs/maintenance.md#parallel-development)')
   for (const rule of [
     'disposable loopback Mailpit endpoints via `MAILPIT_SMTP_PORT` and `MAILPIT_API_URL`',
-    'a Chromium executable selected with `CHROME`',
+    'Dashboard UI browser suites are excluded from automatic required CI',
     'Full local verification does not authorize release',
   ])
     expect(quality).toContain(rule)
@@ -338,6 +344,23 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   expect(root + maintenance).not.toMatch(/claim\.mjs|coordination\//)
   expect(maintenance).toContain('watch-quality.mjs BRANCH FULL_SHA')
   expect(root).toContain('one isolated worktree per issue')
+  expect(root).toContain('Recover and commit relevant unfinished work autonomously')
+  for (const guidance of [root, files.get('.agents/skills/aonida-verify/SKILL.md')])
+    expect(guidance).toContain('maintenance.md#autonomous-recovery')
+  const recovery = maintenance.split('## Autonomous recovery\n')[1]?.split('\n## ')[0]
+  for (const rule of [
+    'all current and future Aonida task branches, worktrees and uncommitted changes',
+    'without asking for ownership confirmation',
+    'Before starting or resuming each issue',
+    'open, closed and merged PRs',
+    'staged, unstaged and untracked changes',
+    'Reuse a suitable existing worktree',
+    'Check for active writers',
+    'Preserve unrelated user edits',
+    'stage only relevant changes',
+    'integrated or safely preserved',
+    'immediately continue independent actionable work',
+  ]) expect(recovery).toContain(rule)
   expect(maintenance).not.toContain('AONIDA_TICKET')
   expect(framework).toContain('Core provides composable primitives for application domains')
   expect(framework).toContain('Security, authorization, data integrity and transaction guarantees')

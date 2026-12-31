@@ -56,12 +56,14 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
         const missing = await api.find({ model, locale: 'pl', sort: ['title'], pagination: { total: true } })
         expect(missing).toMatchObject({ results: [], pagination: { total: { items: 0 } } })
         expect(await api.count({ model, locale: 'en' })).toBe(1)
+        if (created.version === undefined) throw Error('Expected document version')
         let version = created.version
         if (drafts) {
           await api.publish({ ...key, expectedVersion: 1 })
           version = 2
         }
         const pl = await api.createLocale({ ...key, locale: 'pl', expectedVersion: version, data: { title: 'Polska' } })
+        if (pl.version === undefined) throw Error('Expected document version')
         version = pl.version
         let protectedId
         if (history) {
@@ -71,6 +73,7 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
         let bound: string | undefined
         for (let i = 0; i < 6; i++) {
           const saved = await api.update({ ...key, expectedVersion: version, ...(drafts ? { mode: 'autosave' as const } : {}), data: { title: 'Change ' + i } })
+          if (saved.version === undefined) throw Error('Expected document version')
           version = saved.version
           if (drafts && history && i === 0) {
             bound = (await api.findRevisions(key)).results[0]!.id
@@ -166,7 +169,7 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
           expect(await api.findById(key)).toMatchObject({ title: 'English', slug: 'shared' })
           const evidence = await sql`SELECT paths FROM public.edit_evidence WHERE document_id = ${key.id}`
           expect(evidence).toHaveLength(1)
-          expect(Object.values(evidence[0]!.paths)).toEqual(expect.arrayContaining([base + 1, base + 2, base + 3]))
+          expect(Object.values(evidence[0]!.paths ?? {})).toEqual(expect.arrayContaining([base + 1, base + 2, base + 3]))
           expect(shared.version).toBe(base + 3)
         }
       } finally { await app.close() }

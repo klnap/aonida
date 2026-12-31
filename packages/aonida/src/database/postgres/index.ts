@@ -16,7 +16,7 @@ import { postgresAccessControl, activeUser } from "../../../../modules/auth/post
 import { postgresSearch } from "../../../../modules/content/postgres/search.js"
 import { postgresJobs, terminalExecution, inactiveDelivery } from "../../../../modules/jobs/postgres/jobs.js"
 import { postgresPublicationSchedules } from "../../../../modules/content/publication/postgres/publication-schedules.js"
-import { postgresContentReleases, releaseUsesRevision } from "../../../../modules/content/publication/postgres/content-releases.js"
+import { activeReleasePins, postgresContentReleases, releaseUsesRevision } from "../../../../modules/content/publication/postgres/content-releases.js"
 import { postgresRedirects } from "../../../../modules/redirects/postgres/redirects.js"
 export { postgresPublicSearchMatches, postgresAdministrativeMatches } from "../../../../modules/content/postgres/search.js"
 export type { PublicSearchMatchesInput, AdministrativeSearchMatchesInput } from "../../../../modules/content/postgres/search.js"
@@ -54,6 +54,8 @@ export interface PostgresOptions {
   readonly migrations?: { readonly folder: string }
   readonly maxConnections?: number
   readonly connectTimeoutSeconds?: number
+  /** Stable private scope for tracked tag-assignment receipts. Required only for requestId/undo. */
+  readonly receiptScope?: string
   /** Optional query-count hook. Receives no SQL text or parameters. */
   readonly onQuery?: () => void
 }
@@ -62,6 +64,9 @@ export function postgresDatabase(options: PostgresOptions): DatabaseAdapterConfi
   if (!options.url.trim()) throw new OperationError('DATABASE_ADAPTER_ERROR', 'PostgreSQL connection URL cannot be empty.')
   if (options.maxConnections !== undefined && (!Number.isInteger(options.maxConnections) || options.maxConnections < 1)) throw new OperationError('DATABASE_ADAPTER_ERROR', 'maxConnections must be a positive integer.')
   if (options.connectTimeoutSeconds !== undefined && (!Number.isFinite(options.connectTimeoutSeconds) || options.connectTimeoutSeconds <= 0)) throw new OperationError('DATABASE_ADAPTER_ERROR', 'connectTimeoutSeconds must be a positive number.')
+  if (options.receiptScope !== undefined && (typeof options.receiptScope !== 'string' ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(options.receiptScope)))
+    throw new OperationError('DATABASE_ADAPTER_ERROR', 'receiptScope must be a non-empty stable identifier of at most 128 characters.')
   return {
     id: 'postgres',
     async initialize(schema, encryption) {
@@ -287,7 +292,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
               receipts: postgresReceipts(executor),
               workflows: postgresWorkflows(query => executor.execute(query), inactiveDelivery),
               accessControl: postgresAccessControl(tx),
-              tags: postgresTags(executor, models),
+              tags: postgresTags(executor, models, options.receiptScope),
               redirects: postgresRedirects(executor, redirectNamespace),
               ...(jobs ? { jobs: postgresJobs(query => executor.execute(query), callback => callback(query => executor.execute(query))) } : {}),
               importExportArtifacts: postgresImportExportArtifacts(executor, terminalExecution),
@@ -350,7 +355,7 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
   return {
     ...postgresDocuments(executor, models, atomic, localization, {
       localization: tx => postgresLocalization(tx, models),
-      media: (tx, readData) => postgresMedia(tx, models, readData, tagPredicate, tx === executor ? readWindow : operation => operation(tx)),
+      media: (tx, readData) => postgresMedia(tx, models, readData, tagPredicate, tx === executor ? readWindow : operation => operation(tx), activeReleasePins),
       lockAssignments, removeRankings, removeLocaleRanking, commentCounts, purgeComments, releaseUsesRevision,
       validateAssignments: validateAssignmentsAfterMove,
       validatePaths: validatePostgresPaths,

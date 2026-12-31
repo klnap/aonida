@@ -71,12 +71,15 @@ test('reconciles references into one pair and preserves filtered, ordered reads 
       await app.api.update({ atomic: true, model: post.name, id: saved.id, data: { reviewers: [first.id] } })
       expect(await reviewers()).toEqual(swapped.slice(0, 1))
       const created = await app.api.create({ model: post.name, data })
+      if (created.version === undefined) throw Error('Expected document version')
       const edited = await app.api.update({ model: post.name, id: created.id, expectedVersion: created.version, data: { writer: first.id, reviewers: [first.id] } })
       expect((await app.api.find({ model: post.name, where: { writer: { eq: first.id } } })).results).toMatchObject([{ id: created.id, reviewers: [first.id] }])
+      if (edited.version === undefined) throw Error('Expected document version')
       await app.api.delete({ model: post.name, id: created.id, expectedVersion: edited.version })
       expect(await sql`SELECT source_id FROM pair_post_pair_author WHERE source_id=${created.id}`).toHaveLength(5)
       const entry = (await app.api.listTrash({ model: post.name, query: created.id })).results[0]!
       const impact = await app.api.previewImpact({ model: post.name, id: created.id, operation: 'purge' })
+      if (entry.version === undefined) throw Error('Expected document version')
       await app.api.purgeTrash({ model: post.name, id: created.id, trashedAt: entry.trashedAt,
         expectedVersion: entry.version, impactToken: impact.token })
       expect(await sql`SELECT source_id FROM pair_post_pair_author WHERE source_id=${created.id}`).toEqual([])

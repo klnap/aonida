@@ -9,6 +9,7 @@ import { compareHistory, OwnerMigrationError } from './owner-migrations.js'
 import { hierarchySchemaStatements } from '../../../../modules/taxonomy/postgres/hierarchy-schema.js'
 import { orderableSchemaStatements } from '../../../../modules/ordering/postgres/orderable-schema.js'
 import { notificationDeliverySchemaStatements } from './notification-delivery-schema.js'
+import { campaignSchema, campaignTables } from './campaign-schema.js'
 
 // The last shared baseline. Earlier journal prefixes are still replayable in isolation.
 export const nativeBaseline = 'Migration20261212060000_managed_media'
@@ -209,6 +210,71 @@ nativeMigrations.push({
   },
 })
 
+const receiptMigration = 'Native0005_content'
+function receiptStatements(shared: boolean) {
+  const prefix = shared ? 'public.aonida_' : 'aonida_content.'
+  return [
+    `ALTER TABLE ${prefix}tag_assignments ADD COLUMN instance_id uuid NOT NULL DEFAULT gen_random_uuid()`,
+    `ALTER TABLE ${prefix}tags ADD COLUMN merge_version bigint NOT NULL DEFAULT 0`,
+    `CREATE TABLE ${prefix}tag_operations (
+      receipt uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      app text NOT NULL DEFAULT current_database(), actor text NOT NULL, request_id text NOT NULL,
+      payload jsonb NOT NULL, result jsonb NOT NULL, instances jsonb NOT NULL, merge_version bigint NOT NULL,
+      expires_at timestamptz NOT NULL DEFAULT clock_timestamp() + interval '5 minutes',
+      purge_at timestamptz NOT NULL DEFAULT clock_timestamp() + interval '15 minutes',
+      undone_at timestamptz, UNIQUE (app, actor, request_id)
+    )`,
+    `CREATE INDEX tag_operations_expiry ON ${prefix}tag_operations(purge_at)`,
+  ]
+}
+nativeMigrations.push({
+  name: receiptMigration,
+  class: class extends Migration {
+    async up() {
+      for (const statement of receiptStatements(false)) this.addSql(statement)
+    }
+  },
+})
+
+const taskMigration = 'Native0006_content'
+function taskStatements(schema: 'aonida_content' | 'public') {
+  return [
+    `CREATE TABLE ${schema}.editorial_tasks (
+      id uuid PRIMARY KEY,
+      title text NOT NULL CHECK (length(title) BETWEEN 1 AND 200),
+      description text,
+      created_by text NOT NULL,
+      assignee_id text NOT NULL,
+      priority smallint NOT NULL CHECK (priority BETWEEN 1 AND 5),
+      due_at timestamptz,
+      time_zone text,
+      status text NOT NULL CHECK (status IN ('open','in-progress','done','cancelled')),
+      target jsonb NOT NULL CHECK (jsonb_typeof(target) = 'object'),
+      version integer NOT NULL CHECK (version > 0),
+      created_at timestamptz NOT NULL,
+      updated_at timestamptz NOT NULL,
+      CHECK ((due_at IS NULL) = (time_zone IS NULL))
+    )`,
+    `CREATE INDEX editorial_tasks_assignee_status_updated ON ${schema}.editorial_tasks (assignee_id,status,updated_at DESC,id DESC)`,
+    `CREATE INDEX editorial_tasks_target ON ${schema}.editorial_tasks ((target->>'model'),(target->>'documentId'))`,
+    `CREATE TABLE ${schema}.editorial_task_history (
+      task_id uuid NOT NULL REFERENCES ${schema}.editorial_tasks(id) ON DELETE CASCADE,
+      version integer NOT NULL CHECK (version > 0),
+      action text NOT NULL CHECK (action IN ('create','edit','assign','reassign','start','complete','reopen','cancel')),
+      actor_id text NOT NULL,
+      changed_at timestamptz NOT NULL,
+      snapshot jsonb NOT NULL CHECK (jsonb_typeof(snapshot) = 'object'),
+      PRIMARY KEY (task_id,version)
+    )`,
+  ]
+}
+nativeMigrations.push({
+  name: taskMigration,
+  class: class extends Migration {
+    override up() { for (const statement of taskStatements('aonida_content')) this.addSql(statement) }
+  },
+})
+
 const routingMigration = 'Native0002_locale_routing'
 const routingColumns = 'ADD COLUMN language_group text NULL, ADD COLUMN fallback_locale text NULL'
 nativeMigrations.push({
@@ -224,6 +290,16 @@ nativeMigrations.push({
   name: jobsMigration,
   class: class extends Migration {
     override up() { this.addSql('ALTER TABLE aonida_jobs.cms_job_execution ' + jobColumns) }
+  },
+})
+
+const campaignMigration = 'Native0002_publication'
+nativeMigrations.push({
+  name: campaignMigration,
+  class: class extends Migration {
+    override up(): void {
+      for (const statement of campaignSchema('aonida_publication')) this.addSql(statement)
+    }
   },
 })
 
@@ -250,19 +326,32 @@ nativeMigrations.push({
   },
 })
 
+const archiveMigration = 'Native0003_media'
+const archiveStatements = (schema: 'public' | 'aonida_media') => [
+  `ALTER TABLE ${schema}.media ADD COLUMN archived boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE ${schema}.media_reference ADD COLUMN source_version text`,
+]
+nativeMigrations.push({
+  name: archiveMigration,
+  class: class extends Migration {
+    override up() { for (const statement of archiveStatements('aonida_media')) this.addSql(statement) }
+  },
+})
+
 function historyFor(id: string) {
-  if (id === 'media') return ['Native0001_media', sourceMigration]
+  if (id === 'media') return ['Native0001_media', sourceMigration, archiveMigration]
   if (id === 'notifications') return ['Native0001_notifications', notificationDeliveryMigration]
+  if (id === 'publication') return ['Native0001_publication', campaignMigration]
   if (id === 'jobs') return ['Native0001_jobs', jobsMigration]
   if (id === 'localization') return ['Native0001_localization', routingMigration]
   if (id === 'auth') return ['Native0001_auth', avatarMigration]
-  return ['Native0001_' + id, ...(id === 'content' ? [editMigration, leaseMigration, tagMigration] : [])]
+  return ['Native0001_' + id, ...(id === 'content' ? [editMigration, leaseMigration, tagMigration, receiptMigration, taskMigration] : [])]
 }
 
-const extras = ['edit_evidence', 'field_leases', 'tags', 'tag_assignments']
-const sharedName = (name: string) => ['tags', 'tag_assignments'].includes(name) ? 'aonida_' + name : name
+const extras = ['edit_evidence', 'field_leases', 'tags', 'tag_assignments', 'tag_operations', 'editorial_tasks', 'editorial_task_history']
+const sharedName = (name: string) => ['tags', 'tag_assignments', 'tag_operations'].includes(name) ? 'aonida_' + name : name
 function inventory(owner: NativeOwner) {
-  return [...Object.keys(owner.tables), ...(owner.id === 'media' ? ['media_source_versions'] : owner.id === 'content' ? extras : owner.id === 'auth' ? authTables : [])]
+  return [...Object.keys(owner.tables), ...(owner.id === 'publication' ? campaignTables : owner.id === 'media' ? ['media_source_versions'] : owner.id === 'content' ? extras : owner.id === 'auth' ? authTables : [])]
 }
 
 export async function sharedStorage(db: Database) {
@@ -294,7 +383,7 @@ export async function nativeStatuses(db: Database, hierarchy: boolean, upgrading
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE (n.nspname IN (${sql.join(['public', ...namespaces])}) OR n.nspname ~ '^aonida_owner_[a-f0-9]{48}$')
       AND c.relkind IN ('r','p','v','m','f') AND (c.relname IN (${sql.join([...mapping.keys(),...historiesByName.keys(),...names,'edit_evidence','field_leases','cms_notification_deliveries','mikro_orm_migrations'])})
-        OR n.nspname='aonida_content' AND c.relname IN ('tags','tag_assignments')
+        OR n.nspname='aonida_content' AND c.relname IN ('tags','tag_assignments','tag_operations')
         OR n.nspname='auth' AND c.relname IN (${sql.join(authTables)}))`)
   if (shared) {
     const foreign = await db.execute(sql`SELECT s.relname AS source, t.relname AS target
@@ -336,9 +425,18 @@ export async function nativeStatuses(db: Database, hierarchy: boolean, upgrading
           columns.some(column => !r.columns.includes(column)))
         : matches.length !== 0
     }
+    const invalidCampaign = id === 'publication' && (
+      invalidTable('cms_release_member', 2, ['id', 'release_id', 'model', 'document_id', 'scope', 'locale', 'version', 'discarded']) ||
+      invalidTable('cms_release_checkpoint', 2, ['member_id', 'version', 'author', 'snapshot', 'created_at']) ||
+      installed.some(r => r.relname === 'cms_content_release' && r.columns.includes('campaign_count') !== ((status.applied ?? 0) >= 2)))
     const invalidEvidence = id === 'content' && (
       invalidTable('tags', 4, ['id', 'parent_id', 'name', 'color', 'description', 'created_at', 'updated_at']) ||
       invalidTable('tag_assignments', 4, ['model', 'document_id', 'tag_id']) ||
+      rows.some(r => (r.relname === 'tag_assignments' && r.columns.includes('instance_id') !== ((status.applied ?? 0) >= 5)) ||
+        (r.relname === 'tags' && r.columns.includes('merge_version') !== ((status.applied ?? 0) >= 5))) ||
+      invalidTable('tag_operations', 5, ['receipt','app','actor','request_id','payload','result','instances','merge_version','expires_at','purge_at','undone_at']) ||
+      invalidTable('editorial_tasks', 6, ['id','title','created_by','assignee_id','priority','due_at','time_zone','status','target','version','created_at','updated_at']) ||
+      invalidTable('editorial_task_history', 6, ['task_id','version','action','actor_id','changed_at','snapshot']) ||
       invalidTable('edit_evidence', 2, ['model', 'document_id', 'base_version', 'version', 'paths']) ||
       invalidTable('field_leases', 3, ['model', 'document_id', 'path', 'user_id', 'session_id', 'client_id', 'fence', 'expires_at']))
     const invalidAvatar = id === 'auth' && installed.some(r => r.relname === 'cms_users' &&
@@ -352,14 +450,17 @@ export async function nativeStatuses(db: Database, hierarchy: boolean, upgrading
       ? deliveryRows.length !== 1 || deliveryRows.some(r => r.nspname !== (shared ? 'public' : schema) || r.relkind !== 'r' || r.foreign_edge ||
         ['delivery_id', 'channel', 'attempt_id', 'state', 'attempts', 'updated_at'].some(column => !r.columns.includes(column)))
       : deliveryRows.length !== 0)
-    const invalidSources = id === 'media' && invalidTable('media_source_versions', 2,
-      ['model', 'asset_id', 'source_version', 'storage', 'object_key', 'retired_at'])
+    const invalidSources = id === 'media' && (
+      installed.some(r => r.relname === 'media_reference' && r.columns.includes('source_version') !== ((status.applied ?? 0) >= 3)) ||
+      installed.some(r => r.relname === 'media' && r.columns.includes('archived') !== ((status.applied ?? 0) >= 3)) ||
+      invalidTable('media_source_versions', 2,
+      ['model', 'asset_id', 'source_version', 'storage', 'object_key', 'retired_at']))
     const conflict = invalidSources || invalidJobs || invalidRouting || invalidNotificationDeliveries || (shared && !status.applied && !canCreate) || invalidAvatar || invalidEvidence || (id === 'workflows' || id === 'operations') && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
       tables[r.relname]!.split(' ').some(column => !r.columns.includes(column)) || status.applied && r.foreign_edge)
       || id === 'auth' && authTables.some(name => !rows.some(r => r.nspname === 'auth' && r.relname === name &&
         r.relkind === 'r' && (!status.applied || !r.foreign_edge)))
     result.push({ owner: 'native:' + id, schema: shared && status.applied ? 'public' : schema, ...status,
-      ...(!shared && !upgrading && { state: 'pending' as const }), ...(conflict && { state: 'incompatible' as const }) })
+      ...(!shared && !upgrading && { state: 'pending' as const }), ...((conflict || invalidCampaign) && { state: 'incompatible' as const }) })
   }
   return result
 }
@@ -377,10 +478,16 @@ export async function migrateNative(em: EntityManager, migrator: Migrator, hiera
     const migrations = historyFor(owner.slice('native:'.length)).slice(count)
     // After consolidation the original namespace no longer exists. Apply this exact
     // successor and append its receipt to the relocated owner ledger in the same transaction.
-    if (shared && owner === 'native:media' && count === 1 && migrations.length === 1 && migrations[0] === sourceMigration) {
-      await db.execute(sql.raw(sourceTable('public')))
-      await db.execute(sql`INSERT INTO public.${sql.identifier(nativeHistory('media'))} (name) VALUES (${sourceMigration})`)
-      owners.push({ owner, schema, applied: [sourceMigration] })
+    if (shared && owner === 'native:media' && count !== undefined && count >= 1) {
+      for (const migration of migrations) {
+        if (migration === sourceMigration) await db.execute(sql.raw(sourceTable('public')))
+        else if (migration === archiveMigration) {
+          for (const statement of archiveStatements('public')) await db.execute(sql.raw(statement))
+        }
+        else throw new OwnerMigrationError('Unsupported consolidated media migration')
+        await db.execute(sql`INSERT INTO public.${sql.identifier(nativeHistory('media'))} (name) VALUES (${migration})`)
+      }
+      owners.push({ owner, schema, applied: migrations })
       continue
     }
     if (shared && owner === 'native:jobs' && count === 1 && migrations.length === 1 && migrations[0] === jobsMigration) {
@@ -395,10 +502,31 @@ export async function migrateNative(em: EntityManager, migrator: Migrator, hiera
       owners.push({ owner, schema, applied: [routingMigration] })
       continue
     }
+    if (shared && owner === 'native:publication' && count === 1 && migrations.length === 1 && migrations[0] === campaignMigration) {
+      for (const statement of campaignSchema('public')) await db.execute(sql.raw(statement))
+      await db.execute(sql`INSERT INTO public.${sql.identifier(nativeHistory('publication'))} (name) VALUES (${campaignMigration})`)
+      owners.push({ owner, schema, applied: [campaignMigration] })
+      continue
+    }
     if (shared && owner === 'native:notifications' && count === 1 && migrations.length === 1 && migrations[0] === notificationDeliveryMigration) {
       for (const statement of notificationDeliverySchemaStatements('public')) await db.execute(sql.raw(statement))
       await db.execute(sql`INSERT INTO public.${sql.identifier(nativeHistory('notifications'))} (name) VALUES (${notificationDeliveryMigration})`)
       owners.push({ owner, schema, applied: [notificationDeliveryMigration] })
+      continue
+    }
+    if (shared && owner === 'native:content' && count === 4 && migrations.length === 2 &&
+      migrations[0] === receiptMigration && migrations[1] === taskMigration) {
+      for (const statement of receiptStatements(true)) await db.execute(sql.raw(statement))
+      for (const statement of taskStatements('public')) await db.execute(sql.raw(statement))
+      await db.execute(sql`INSERT INTO public.${sql.identifier(nativeHistory('content'))} (name)
+        VALUES (${receiptMigration}), (${taskMigration})`)
+      owners.push({ owner, schema, applied: [receiptMigration, taskMigration] })
+      continue
+    }
+    if (shared && owner === 'native:content' && count === 5 && migrations.length === 1 && migrations[0] === taskMigration) {
+      for (const statement of taskStatements('public')) await db.execute(sql.raw(statement))
+      await db.execute(sql`INSERT INTO public.${sql.identifier(nativeHistory('content'))} (name) VALUES (${taskMigration})`)
+      owners.push({ owner, schema, applied: [taskMigration] })
       continue
     }
     if (shared && count) throw new OwnerMigrationError('Incomplete shared history for ' + owner)

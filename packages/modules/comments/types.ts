@@ -15,8 +15,20 @@ export interface EditorPresence {
 
 export type CommentAnchor =
   | { readonly scope: 'document' }
-  | { readonly scope: 'shared'; readonly path: readonly string[] }
-  | { readonly scope: 'localized'; readonly path: readonly string[]; readonly locale: string }
+  | { readonly scope: 'shared'; readonly path: readonly string[]; readonly selection?: CommentSelection }
+  | { readonly scope: 'localized'; readonly path: readonly string[]; readonly locale: string; readonly selection?: CommentSelection }
+
+/** A bounded text range tied to a saved source and stable Rich Text block. */
+export interface CommentSelection {
+  readonly version: 1
+  readonly sourceVersion: number
+  readonly sourceUpdatedAt: string
+  readonly start: { readonly blockId: string; readonly offset: number }
+  readonly end: { readonly blockId: string; readonly offset: number }
+  readonly quote: string
+  readonly before: string
+  readonly after: string
+}
 
 export type CommentPart = { readonly type: 'text'; readonly text: string }
   | { readonly type: 'mention'; readonly id: string; readonly label: string }

@@ -24,13 +24,23 @@ export type TagCommand =
   | { action: 'delete'; id: string; mode?: 'branch' | 'promote' }
   | { action: 'merge'; ids: readonly string[]; targetId: string }
   | ({ action: 'assigned' } & Resources)
-  | ({ action: 'assign' | 'remove'; ids: readonly string[] } & Resources)
+  | ({ action: 'assign'; ids: readonly string[]; requestId?: string } & Resources)
+  | ({ action: 'remove'; ids: readonly string[] } & Resources)
+  | { action: 'undo'; receipt: string }
   | { action: 'replace'; model: string; documentId: string; ids: readonly string[]; expectedIds: readonly string[]; locale?: string }
 export interface TagResult {
   tags: Tag[]
   total: number
   assignments: Record<string, string[]>
   changed: number
+  /** Assignment responses advertise request tracking without exposing the application scope. */
+  tracksAssignments?: boolean
+  /** Single-tag assign only. A no-op reports zero added and no Undo. */
+  added?: number
+  unchanged?: number
+  undo?: { receipt: string; expiresAt: string }
+  /** Includes a previously completed Undo when reconciling a lost response. */
+  undone?: number
 }
 
 export type TagResponse<C extends TagCommand> = C extends { action: 'list' }

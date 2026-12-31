@@ -34,7 +34,7 @@ function safeResource(resource: NotificationResource | undefined): NotificationR
       anchor.path.length > 0 && anchor.path.length <= 32 && anchor.path.every(part => typeof part === 'string' && part.length > 0 && part.length <= 160) &&
       (anchor.scope === 'shared' ? !('locale' in anchor) : 'locale' in anchor && typeof anchor.locale === 'string' && /^[A-Za-z0-9-]{2,64}$/.test(anchor.locale)))
   if (keys.some(key => !allowed.includes(key)) || !/^[a-z][a-zA-Z0-9.-]{0,80}$/.test(resource.kind) ||
-      (resource.model !== undefined && !/^[a-z][a-z0-9-]{0,62}$/.test(resource.model)) ||
+      (resource.model !== undefined && (resource.model.length > 63 || !/^(?:[a-z][a-zA-Z0-9]*|[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)+)$/.test(resource.model))) ||
       (resource.id !== undefined && !/^[A-Za-z0-9_-]{1,100}$/.test(resource.id)) ||
       (resource.locale !== undefined && !/^[A-Za-z0-9-]{2,64}$/.test(resource.locale)) ||
       (resource.stage !== undefined && resource.stage !== 'draft' && resource.stage !== 'published') ||
