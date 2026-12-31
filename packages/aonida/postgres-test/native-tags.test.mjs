@@ -23,6 +23,9 @@ test('single-tag assignment reports only new rows in a deduplicated selection', 
     const command = { action:'assign', model, locale, ids:[tag.id,tag.id], documentIds:[...documents,documents[0]] }
     await client.tags({ ...command, documentIds:documents.slice(0,8) })
     expect(await persisted()).toEqual(documents.slice(0,8).sort())
+    const capabilities = await client.tags({ action:'assigned', model, locale, documentIds:documents })
+    expect(capabilities.tracksAssignments).toBe(true)
+    expect(JSON.stringify(capabilities)).not.toContain('native-tags-test')
     const tracked = { ...command, requestId:requestId() }
     const result = await client.tags(tracked)
     expect(result).toMatchObject({ changed:12, added:12, unchanged:8 })
@@ -250,7 +253,11 @@ test('tags follow resource identity through publication, Trash and purge without
     const { tags:[tag] } = await client.tags({ action:'create',name:'Shared',color:'#abcdef' })
     const assign = (model,id) => client.tags({ action:'assign',model,documentIds:[id],ids:[tag.id] })
     const singleton = await api.update({ model:'settings',data:{ title:'Settings' } })
-    await assign('settings',singleton.id)
+    const selection = { model:'settings', documentIds:[singleton.id] }
+    expect((await client.tags({ action:'assigned', ...selection })).tracksAssignments).toBeUndefined()
+    const untracked = await assign('settings',singleton.id)
+    expect(untracked).toMatchObject({ added:1, unchanged:0 })
+    expect(untracked.undo).toBeUndefined()
     expect(await api.get({ model:'settings' })).toMatchObject({ version:singleton.version })
     const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
     const { document } = await media.upload({ model:'asset',body:new Blob([bytes]).stream(),filename:'source.png',data:{ title:'Image' } })
