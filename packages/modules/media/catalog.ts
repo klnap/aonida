@@ -54,6 +54,8 @@ export type MediaCatalogPage = Paginated<MediaCatalogEntry, PaginationInput>
 export interface MediaReferenceEntry {
   /** Stable identity of this reference occurrence within the owning revision. */
   readonly occurrenceId: string
+  readonly sourceVersion?: string
+  readonly pinned?: boolean
   readonly model: string
   readonly id: string
   readonly recordId: string
@@ -75,6 +77,8 @@ export interface MediaUsagePage {
   readonly working: number
   readonly published: number
   readonly historical: number
+  /** Historical occurrences selected by an active release owned by this editor. */
+  readonly pinned?: number
   readonly posters: number
   readonly docs: readonly MediaReferenceEntry[]
 }

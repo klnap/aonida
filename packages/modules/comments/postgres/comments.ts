@@ -73,8 +73,9 @@ export function postgresComments(db: Executor): CommentStorage {
       return result.length
     },
     async anchors(input) {
-      return (await rows(db, sql`select t.anchor, (count(*) filter (where t.resolved_at is null))::int as open
-        from public.editorial_comment_threads t where ${identity(input)} group by t.anchor`))
+      return (await rows(db, sql`select (t.anchor - 'selection') as anchor,
+          (count(*) filter (where t.resolved_at is null))::int as open
+        from public.editorial_comment_threads t where ${identity(input)} group by t.anchor_key, (t.anchor - 'selection')`))
         .map(row => ({ anchor: row.anchor as CommentAnchor, open: Number(row.open) }))
     },
     async list(input) {

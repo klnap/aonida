@@ -78,6 +78,7 @@ async function benchmarkCurrentApp() {
       const source = await app.api.create({ model: 'benchmark_sources', locale: 'en', data: {
         title: `Source ${index}`, author: targets[index]!, related: [targets[(index + 7) % size]!, targets[(index + 31) % size]!],
       } })
+      if (source.version === undefined) throw Error('Expected document version')
       await app.api.createLocale({ model: 'benchmark_sources', id: source.id, locale: 'pl', expectedVersion: source.version, data: { title: `Źródło ${index}` } })
       if (index % 5 === 0) {
         const [lifecycle] = await app.api.getLifecycleMetadata({ model: 'benchmark_sources', ids: [source.id] })
@@ -107,7 +108,7 @@ async function benchmarkCurrentApp() {
       await app.api.update({ model: 'benchmark_sources', id: sources[index]!, locale: 'en', expectedVersion: lifecycle!.version, data: { author: targets[(index + 1) % size]! } })
       updates.push(performance.now() - updateStart)
       const filterStart = performance.now()
-      await app.api.find({ model: 'benchmark_sources', locale: 'en', stage: 'draft', where: { author: { eq: targets[index]! } }, sort: ['title'], page: 1, limit: 30 })
+      await app.api.find({ model: 'benchmark_sources', locale: 'en', stage: 'draft', where: { author: { eq: targets[index]! } }, sort: ['title'], pagination: { page: 1, limit: 30 } })
       filterSortPage.push(performance.now() - filterStart)
     }
     return { documents: size, locales: ['en', 'pl'], publishedProjection: 'one fifth of source documents published in en', implementation: 'createAppServices + LocalAPI + PostgreSQL', incomingDraftIntegrityScan: samples(incomingDraft), incomingPublishedIntegrityScan: samples(incomingPublished), outgoingReferenceRead: samples(outgoing), singleCreate: samples(inserts), referenceUpdate: samples(updates), referenceFilterSortPage: samples(filterSortPage) }

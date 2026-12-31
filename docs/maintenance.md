@@ -4,7 +4,7 @@ For framework work run `bun tooling/maintainers/route.mjs "review a Dashboard ac
 From a nested directory use the relative path to that script and targets relative to your launch directory.
 Leading `../` segments may reach sibling packages within the same checkout.
 Use `--expand=dashboard` to locate a single heading. Inspect shadowed instructions and resolve conflicting
-requirements with the owner. The route leaves editor precedence unchanged. Use `aonida docs route` for application work.
+requirements using instruction precedence. Escalate only unresolved conflicts outside existing authority. The route leaves editor precedence unchanged. Use `aonida docs route` for application work.
 
 ## Continuous improvement
 
@@ -35,6 +35,15 @@ Measure verified product and engineering outcomes. PR counts, commit counts and 
 - Assign one owner per build or test service. Reuse Nx affected results and valid cache entries for matching inputs. Share isolated test infrastructure only when fixtures cannot interfere. Avoid duplicate Nx runs, builds and services.
 - When work finishes, stop owned services and remove disposable files after their last consumer exits. Follow the [integration cleanup checks](#private-integration) before removing completed worktrees.
 
+## Autonomous recovery
+
+Standing authorization covers all current and future Aonida task branches, worktrees and uncommitted changes from previous agents, interrupted sessions and abandoned implementations. Inspect, adopt, modify, complete, verify and commit relevant work without asking for ownership confirmation. Uncertain authorship, an interrupted session or a dirty worktree alone never blocks recovery.
+
+1. Before starting or resuming each issue, read its full requirements, dependencies and discussion. Fetch current main. Search worktrees, local and remote branches, commits and open, closed and merged PRs by issue number and feature. Inspect staged, unstaged and untracked changes in related checkouts. Compare each candidate with current main and the original acceptance criteria, including partially merged work.
+2. Reuse a suitable existing worktree. Check for active writers and coordinate overlapping work before editing. Resume the strongest implementation and combine useful changes from other attempts. Resolve conflicts, stale assumptions and missing integrations independently. Preserve unrelated user edits, including edits in the same file. Review individual hunks and stage only relevant changes. Never commit a whole worktree blindly or discard unknown changes.
+3. Apply the [complete issue checks](#complete-issue-checks) to the combined result. If one issue is genuinely blocked, record the obstacle and immediately continue independent actionable work.
+4. At handoff and integration, reconcile duplicate and obsolete worktrees. Recover valuable edits first. Verify each unique change is integrated or safely preserved on a retained branch or checkout. Keep uncertain work intact and remove obsolete clean worktrees only after the [integration cleanup checks](#private-integration). Never force removal.
+
 ## Complete issue checks
 
 Before opening any PR, including a draft, complete all of the following.
@@ -47,7 +56,7 @@ Never submit partial or incremental PRs, scaffolding alone, isolated helpers, di
 
 ## Private integration
 
-Keep PRs and Project #3 synchronized. Resolve failures, review findings, conflicts and integration problems autonomously. If a gap emerges, resume implementation in In Progress or record a concrete blocker. Reapply the complete issue checks before returning to In Review.
+Keep PRs and Project #3 synchronized. Resolve failures, review findings, conflicts and integration problems autonomously. If a gap emerges after a PR opens, resume implementation in In Progress or record a concrete blocker. Keep the issue branch and suspend integration while implementation is incomplete. Reapply the complete issue checks before returning the issue to In Review or resuming integration.
 
 1. Run `gh pr list --state open --limit 1000`. Match every open PR and In Review item to its issue. Inspect `gh pr view NUMBER`, unresolved threads, checks, assignments and blockers. Resume partial work. Resolve feedback before integration.
 2. Respect dependencies and Project #3 priorities, then take the oldest eligible PR first. With strict freshness, refresh only the next merge candidate. Reassess the rest immediately after each merge. Never refresh the entire queue just because main advanced.
@@ -86,7 +95,7 @@ Keep public terminology consistent. A module owns domain behavior, a provider im
 
 ## Integration throughput
 
-Count a verified merge once its squash tree matches the reviewed head and the matching main run passes. Count accepted issues separately from merged slices. For a fixed UTC window, divide each count by elapsed hours. Use Project #3 transitions and closed issues with acceptance evidence for the second count. Record PR updates per merge, cancelled superseded runs, time waiting for a runner after prerequisites finish, and job execution seconds separately. Compare similar changes on the same runner class. A red job that passes on retry at the same SHA is a flake candidate. Retain both run attempts, isolate the failed assertion and distinguish service startup or runner failures before changing tests.
+Measure delivery by the number of fully accepted issues verified on main in a given period. Use Project #3 Done transitions and closed issues with acceptance evidence. Count each issue once. Use cancelled superseded runs, runner wait and job execution time to diagnose CI bottlenecks. Compare similar changes on the same runner class. A red job that passes on retry at the same SHA is a flake candidate. Retain both run attempts, isolate the failed assertion and distinguish service startup or runner failures before changing tests.
 
 This public repository is owned by a personal account. [GitHub merge queues](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue) require organization ownership. Keep strict freshness and the required quality check. Check overlapping paths with `git merge-tree --write-tree` before updating the next branch. Prioritize a verified shared fix when it removes repeated work. PR concurrency cancels obsolete revisions only. Main and merge group runs retain separate identities. A merge group must check its own base, including the trusted dependency policy.
 

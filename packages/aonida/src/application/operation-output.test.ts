@@ -38,7 +38,7 @@ describe('operation output contracts', () => {
   })
 
   test('snapshots operation access rules so callers cannot mutate authorization after definition', () => {
-    const additionalPermissions = ['media:read']
+    const additionalPermissions: Array<`${string}:${string}`> = ['media:read']
     const access = { permission: 'documents:read' as const, additionalPermissions }
     const operation = Operation.mutation({
       name: 'catalog.lookup',
