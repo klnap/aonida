@@ -173,7 +173,7 @@ const schemas: Record<string, Schema> = {
   MediaUpdateResponse: envelope({ model: str, id: str, updatedAt: str }),
   TagResponse: { oneOf: [envelope(paginated(ref('Tag'))), envelope({ tags: list(ref('Tag')), total: { type: 'integer' },
     assignments: { type: 'object', additionalProperties: list(str) }, changed: { type: 'integer' },
-    added: { type:'integer' }, unchanged: { type:'integer' }, undone: { type:'integer' },
+    tracksAssignments: bool, added: { type:'integer' }, unchanged: { type:'integer' }, undone: { type:'integer' },
     undo: obj({ receipt: { type:'string', format:'uuid' }, expiresAt: { type:'string', format:'date-time' } }),
   }, ['contractVersion','tags','total','assignments','changed'])] },
   Tag: obj({ id: str, name: str, color: str, parentId: { type: ['string','null'] },

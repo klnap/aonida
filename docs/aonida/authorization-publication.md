@@ -224,7 +224,11 @@ up to 50 tags. To replace the entire set, send `replace` with `model`,
 A deleted tag requires a catalog refresh.
 
 Single-tag `assign` reports `added` and `unchanged` over distinct document IDs.
-Existing callers can omit `requestId`. To enable reconciliation, create one
+An authorized `assigned` response advertises `tracksAssignments: true` when the
+database supports request tracking. The Dashboard only requests tracking in
+that case. When the flag is absent, use ordinary assignment without Undo.
+The flag grants no permissions. Never retry an uncertain tracked write as an
+untracked assignment. To enable reconciliation, create one
 `requestId` with `` `${Date.now()}:${crypto.randomUUID()}` `` per selection.
 Send it in the POST body. New requests accept timestamps up to two minutes old
 or 30 seconds ahead of database time. Retry a lost response with the same ID,

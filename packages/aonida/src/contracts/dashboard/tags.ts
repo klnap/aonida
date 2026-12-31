@@ -33,7 +33,9 @@ export interface TagResult {
   total: number
   assignments: Record<string, string[]>
   changed: number
-  /** Single-tag assign only. A no-op reports zero added and an empty list. */
+  /** Assignment responses advertise request tracking without exposing the application scope. */
+  tracksAssignments?: boolean
+  /** Single-tag assign only. A no-op reports zero added and no Undo. */
   added?: number
   unchanged?: number
   undo?: { receipt: string; expiresAt: string }

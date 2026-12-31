@@ -122,6 +122,7 @@ export function postgresTags(db: Executor, models: ReadonlyMap<string, PostgresM
       const model = command.model
       const scope = sql`model=${model} AND document_id IN (${sql.join(documents)})`
       const response = result()
+      if (receiptScope) response.tracksAssignments = true
       let instances: Record<string, string> = {}
       if (command.action !== 'assigned') {
         const ids = [...new Set(command.ids)].sort()
