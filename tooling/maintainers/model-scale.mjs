@@ -1,3 +1,4 @@
+import { acceptedCompilerSample } from './model-scale-result.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -56,8 +57,11 @@ if (legacySize) {
             kind,
             size,
             run,
+            sample: run,
+            processIdentity: { pid: child.pid ?? null, state: 'cold' },
             export: mode,
             schemaHash: 'unavailable',
+            fixtureHash: 'unavailable',
             inputHash: 'unavailable',
             toolchain: { node: process.version, typescript: ts.version },
             sampleCount: 0,
@@ -65,7 +69,7 @@ if (legacySize) {
             moduleImportMs: null,
             modelConstructionMs: null,
             phasesMs: {},
-            memory: null,
+            memory: { rssBytes: null, heapUsedBytes: null, peakRssBytes: null },
             artifactBytes: null,
             compressedArtifactBytes: null,
             compilerStatus: 'failed',
@@ -77,11 +81,7 @@ if (legacySize) {
           }
           process.stdout.write(JSON.stringify(result) + '\n')
           if (child.error || child.status !== 0 || !row) matrixFailed = true
-          if (mode === 'bounded' && result.compilerStatus !== 'passed') matrixFailed = true
-          if (mode === 'inferred' && result.compilerStatus === 'failed') {
-            const codes = result.failedSamples.flatMap(sample => sample.diagnostics ?? []).map(diagnostic => diagnostic.code)
-            if (!codes.length || codes.some(code => code !== 7056)) matrixFailed = true
-          }
+          if (!acceptedCompilerSample(mode, result)) matrixFailed = true
         }
       }
     }
@@ -97,7 +97,11 @@ if (legacySize) {
           try { return JSON.parse(line) } catch { return undefined }
         }).findLast(value => value && value.status)
         const result = row ?? {
-          revision, profile: 'api-host', kind, size, run, status: 'failed', failedPhase: 'child-process',
+          revision, profile: 'api-host', kind, size, run, sample: run, sampleCount: 0,
+          processIdentity: { pid: child.pid ?? null, state: 'cold' },
+          fixtureHash: 'unavailable', inputHash: 'unavailable',
+          memory: { rssBytes: null, heapUsedBytes: null, peakRssBytes: null },
+          status: 'failed', failedPhase: 'child-process',
           error: child.error ? `spawn-error-${child.error.code ?? 'unknown'}` : `exit-${child.status ?? child.signal ?? 'unknown'}`,
         }
         result.profile = 'api-host'
@@ -245,6 +249,7 @@ if (legacySize) {
   const failedSamples = []
   let publicDiagnostics = []
   let schemaHash = 'unavailable'
+  let fixtureHash = 'unavailable'
   const phasesMs = {}
   let artifactBytes = null
   let compressedArtifactBytes = null
@@ -312,6 +317,9 @@ row.notADeclaredField
       .update(JSON.stringify(options))
       .update(ts.version)
       .digest('hex')
+    fixtureHash = createHash('sha256')
+      .update(JSON.stringify({ kind, size, names: shapes.map(shape => shape.name), schema }))
+      .digest('hex')
     service = ts.createLanguageService({
       ...ts.sys,
       getCompilationSettings: () => options,
@@ -346,10 +354,17 @@ row.notADeclaredField
     artifactBytes = emit.outputFiles.reduce((sum, output) => sum + Buffer.byteLength(output.text), 0)
     compressedArtifactBytes = emit.outputFiles.reduce((sum, output) => sum + gzipSync(output.text).byteLength, 0)
     if (emit.emitSkipped) {
+      const program = service.getProgram()
+      const declarationDiagnostics = program.getDeclarationDiagnostics(program.getSourceFile(file)).map(error => ({
+        code: error.code,
+        message: ts.flattenDiagnosticMessageText(error.messageText, '\n'),
+      }))
       failedSamples.push({
         phase: 'declaration-emit',
         status: 'failed',
-        diagnostics: publicDiagnostics.length ? publicDiagnostics : [{ code: null, message: 'TypeScript skipped declaration output without a diagnostic.' }],
+        diagnostics: declarationDiagnostics.length
+          ? declarationDiagnostics
+          : [{ code: null, message: 'TypeScript skipped declaration output without a diagnostic.' }],
       })
     }
     let fieldMs = null
@@ -378,8 +393,11 @@ row.notADeclaredField
       kind,
       size,
       run,
+      sample: run,
+      processIdentity: { pid: process.pid, state: 'cold' },
       export: exportMode,
       schemaHash,
+      fixtureHash,
       inputHash: schemaHash,
       toolchain: { node: process.version, typescript: ts.version },
       sampleCount: 1,
@@ -401,7 +419,7 @@ row.notADeclaredField
       failedSamples,
     }
     assert.equal(config.models.length, size)
-    if (failedSamples.length && (!inferred || !publicDiagnostics.length || publicDiagnostics.some(d => d.code !== 7056))) process.exitCode = 1
+    if (failedSamples.length && !acceptedCompilerSample(exportMode, { compilerStatus: 'failed', failedSamples })) process.exitCode = 1
     process.stdout.write(JSON.stringify(result) + '\n')
   } catch (error) {
     process.exitCode = 1
@@ -415,8 +433,11 @@ row.notADeclaredField
       kind,
       size,
       run,
+      sample: run,
+      processIdentity: { pid: process.pid, state: 'cold' },
       export: exportMode,
       schemaHash,
+      fixtureHash,
       inputHash: schemaHash,
       toolchain: { node: process.version, typescript: ts.version },
       sampleCount: 1,
