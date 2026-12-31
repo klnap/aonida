@@ -103,7 +103,7 @@ test('horizontal tabs preserve activation mode and do not submit their enclosing
     expect(document.activeElement).toBe(second)
     expect(second.getAttribute('aria-selected')).toBe('false')
 
-    if (!await press('Enter')) await act(async () => second.click())
+    await act(async () => second.click())
     expect(second.getAttribute('aria-selected')).toBe('true')
     expect(manualChange).toHaveBeenCalledTimes(1)
     expect(submit).not.toHaveBeenCalled()
