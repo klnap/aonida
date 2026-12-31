@@ -16,7 +16,7 @@ import { postgresAccessControl, activeUser } from "../../../../modules/auth/post
 import { postgresSearch } from "../../../../modules/content/postgres/search.js"
 import { postgresJobs, terminalExecution, inactiveDelivery } from "../../../../modules/jobs/postgres/jobs.js"
 import { postgresPublicationSchedules } from "../../../../modules/content/publication/postgres/publication-schedules.js"
-import { postgresContentReleases, releaseUsesRevision } from "../../../../modules/content/publication/postgres/content-releases.js"
+import { activeReleasePins, postgresContentReleases, releaseUsesRevision } from "../../../../modules/content/publication/postgres/content-releases.js"
 import { postgresRedirects } from "../../../../modules/redirects/postgres/redirects.js"
 export { postgresPublicSearchMatches, postgresAdministrativeMatches } from "../../../../modules/content/postgres/search.js"
 export type { PublicSearchMatchesInput, AdministrativeSearchMatchesInput } from "../../../../modules/content/postgres/search.js"
@@ -355,7 +355,7 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
   return {
     ...postgresDocuments(executor, models, atomic, localization, {
       localization: tx => postgresLocalization(tx, models),
-      media: (tx, readData) => postgresMedia(tx, models, readData, tagPredicate, tx === executor ? readWindow : operation => operation(tx)),
+      media: (tx, readData) => postgresMedia(tx, models, readData, tagPredicate, tx === executor ? readWindow : operation => operation(tx), activeReleasePins),
       lockAssignments, removeRankings, removeLocaleRanking, commentCounts, purgeComments, releaseUsesRevision,
       validateAssignments: validateAssignmentsAfterMove,
       validatePaths: validatePostgresPaths,

@@ -9,6 +9,7 @@ export interface MediaObjectRecord extends DocumentReference {
   readonly objectKey: string
   readonly storage: string
   readonly state: 'staged' | 'ready' | 'pending'
+  readonly archived?: boolean
   readonly kind?: 'image' | 'video' | 'audio' | 'file'
   readonly file?: StoredMediaFileDetails | null
   readonly uploadIntent?: MediaUploadIntentRecord | null
@@ -59,7 +60,8 @@ export interface DatabaseMediaOperations {
   retainedSources(input?: DocumentReference): Promise<readonly (DocumentReference & { storage: string; objectKey: string; version: string })[]>
   removeSources(input: DocumentReference): Promise<void>
   listCatalog(input: MediaCatalogQuery & { readonly searchFields: ReadonlyMap<string, readonly string[]>; readonly models: readonly string[]; readonly plan: NormalizedPagination; readonly cursorSecret?: string; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate }[] }): Promise<MediaCatalogPage>
-  listUsage(input: DocumentReference & { readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[]; readonly visibility?: readonly import('./catalog.js').MediaUsageVisibility[] }): Promise<MediaUsagePage>
+  listUsage(input: DocumentReference & { readonly releaseOwner?: string; readonly locales?: readonly string[]
+    readonly hideWorking?: boolean; readonly hideHistory?: boolean; readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[]; readonly visibility?: readonly import('./catalog.js').MediaUsageVisibility[] }): Promise<MediaUsagePage>
   invalidateIndex(): Promise<void>
   /** Only source document edits may share the index lock. Maintenance and deletion require exclusivity. */
   lockIndex(mode?: 'edit'): Promise<void>
@@ -70,6 +72,7 @@ export interface DatabaseMediaOperations {
   updateUploadIntent(input: DocumentReference & { readonly intent: MediaUploadIntentRecord }): Promise<void>
   findObject(input: DocumentReference): Promise<MediaObjectRecord | null>
   findObjects?(model: string, ids: readonly string[]): Promise<readonly MediaObjectRecord[]>
+  setArchived(input: DocumentReference, archived: boolean): Promise<void>
   lockObject(input: DocumentReference, skipLocked?: boolean): Promise<MediaObjectRecord | null>
   removeObject(input: DocumentReference): Promise<void>
   listObjects(): Promise<readonly MediaObjectRecord[]>

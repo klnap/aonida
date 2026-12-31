@@ -2533,6 +2533,9 @@ export const en = {
     working: 'Working',
     published: 'Published',
     historical: 'Historical',
+    pinnedRevisions: 'In my active releases',
+    savedCrop: '({{x}}, {{y}}) · {{width}} × {{height}}',
+    readOnlyRevision: 'Read-only version {{version}} · {{date}} · {{path}}',
     posters: 'Posters',
     scopes: {
       working: 'Draft',

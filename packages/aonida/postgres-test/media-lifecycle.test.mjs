@@ -197,15 +197,16 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
     const schema = compilePostgresSchema(compileAppSchema({ models, providers }))
     const plan = await diffSchema({ url, schema })
     await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
-    const host = await createAppHost(
+    const openHost = (storageProvider = adapter) => createAppHost(
       {
         models,
         ...(contentAPI ? { contentAPI } : {}),
         database: { url, migrations: playgroundMigrations },
-        providers,
+        providers: { ...providers, storage: { ...providers.storage, default:storageProvider } },
       },
       { production: false },
     )
+    const host = await openHost()
     try {
       const credentials = { email: 'owner@example.test', password: crypto.randomUUID() }
       await host.authentication.provisionSuperAdmin({ name: 'Owner', ...credentials })
@@ -216,7 +217,7 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
         return { model: 'asset', id: document.id }
       }
       await run({
-        host,
+        host, openHost: () => openHost({ ...adapter, close:async () => {} }),
         credentials,
         sql,
         options,
@@ -1244,6 +1245,9 @@ test('a sole hidden reference blocks retirement without disclosing the owner or 
     expect(await restricted.usage(asset)).toMatchObject({
       ready: true, total: 0, documents: 0, working: 0, docs: [],
     })
+    await expect(host.services.api.delete({ ...asset, expectedVersion: 1 })).rejects.toMatchObject({
+      message: '[RELATIONSHIP_CONFLICT] Asset is still referenced.', errorReason: 'mediaDeleteReferences',
+    })
     const result = await restricted.deleteMany([asset])
     expect(result).toEqual([{
       ...asset, status: 'blocked', reason: 'assetReferenced',
@@ -1350,6 +1354,29 @@ test('hand-authored usage ledger reconciles nested occurrences, locale totals an
     expect(restricted.docs.filter(ref => ref.model === 'ledgerStory')).toHaveLength(6)
     expect(JSON.stringify(restricted.docs)).not.toContain('ledgerPrivateStory')
 
+    for (const [view, read] of [
+      [usage, query => media.usage(query, options)],
+      [restricted, query => host.services.media.usage(query)],
+    ]) {
+      const occurrences = []
+      for (let page = 1; page <= view.total; page++) {
+        const slice = await read({ ...asset, page, limit:1 })
+        expect(slice).toMatchObject({ total:view.total, documents:view.documents })
+        expect(slice.docs).toHaveLength(1)
+        occurrences.push(slice.docs[0].occurrenceId)
+      }
+      expect(occurrences).toEqual(view.docs.map(row => row.occurrenceId))
+      expect(new Set(occurrences).size).toBe(view.total)
+    }
+
+    const scopedUsage = (locales, permissions) => host.services.media.usage({ ...asset, page:1, limit:1, context:{
+      actor:{ type:'integration', id:'usage-fixture' },
+      authorization:{ roles:[], superAdmin:false, permissions, locales },
+    } })
+    const polish = await scopedUsage(['pl'], ['content:draft'])
+    expect(polish).toMatchObject({ total:3, documents:1, docs:[{ locale:'pl' }] })
+    expect(await scopedUsage([], ['content:draft'])).toMatchObject({ total:0, docs:[] })
+    expect(await scopedUsage(['pl'], [])).toMatchObject({ total:0, docs:[] })
     const storyKey = { model: 'ledgerStory', id: english.id, locale: 'en' }
     const current = await host.services.api.findById(storyKey)
     const reordered = await host.services.api.update({
@@ -1645,7 +1672,7 @@ test('withdrawal retains rich content and media identifiers independently of new
     lifecycle: { drafts: true, revisions: true },
     schema: { cover: mediaField({ required: false, localized: false }), body: richText({ required: false, localized: true }) },
   })
-  return library(async ({ host, upload, media, options }) => {
+  return library(async ({ host, upload, media, options, sql }) => {
     const api = host.services.api
     const original = await upload('original.png', 'Original')
     const replacement = await upload('replacement.png', 'Replacement')
@@ -1668,6 +1695,29 @@ test('withdrawal retains rich content and media identifiers independently of new
     const retained = await media.usage(original, options)
     expect(retained).toMatchObject({ historical: 3, total: 3, documents: 1 })
     expect(retained.docs).toHaveLength(3)
+    const v1 = (await media.inspect(original, options)).sourceVersion
+    expect(retained.docs.map(row => row.sourceVersion)).toEqual([v1,v1,v1])
+    const selected = revisions.find(row => row.operation === 'publish')
+    const entries = [{ model:key.model, documentId:key.id, operation:'publish', locales:['en'],
+      includeShared:true, revisionIds:[selected.id], expectedVersion:4 }]
+    const release = async owner => sql`INSERT INTO public.cms_content_release (id, name, created_by, status, entries)
+      VALUES (gen_random_uuid(), 'Review', ${owner}, 'draft', ${JSON.stringify(entries)}::jsonb)`
+    await release('another-editor')
+    expect((await media.usage(original, options)).pinned).toBe(0)
+    await release(options.actor.id)
+    await release(options.actor.id)
+    const pinned = await media.usage(original, options)
+    expect(pinned).toMatchObject({ pinned:1, total:3, historical:3 })
+    expect(pinned.docs.filter(row => row.pinned).map(row => row.recordId)).toEqual([selected.id])
+    await sql`UPDATE public.cms_content_release SET status='cancelled' WHERE created_by=${options.actor.id}`
+    expect((await media.usage(original, options)).pinned).toBe(0)
+    await media.replace({ ...original, expectedSourceVersion:v1,
+      file:new File([Buffer.concat([bytes, Buffer.from('new source')])], 'next.png', { type:'image/png' }) }, options)
+    await media.reconcile({}, options)
+    const after = await media.usage(original, options)
+    expect(after.docs.map(row => row.sourceVersion)).toEqual([v1,v1,v1])
+    const prior = await media.get({ ...original, sourceVersion:after.docs[0].sourceVersion }, options)
+    expect(Buffer.from(await new Response(prior.body).arrayBuffer())).toEqual(bytes)
     for (const operation of ['create', 'publish', 'unpublish']) {
       const revision = revisions.find(row => row.operation === operation)
       expect(retained.docs).toContainEqual(expect.objectContaining({
@@ -1940,6 +1990,36 @@ test('asset replacement retains prior bytes, hides stale renditions, and protect
     expect(Buffer.from(await new Response((await media.get(other, options)).body).arrayBuffer())).toEqual(bytes)
 
   }), 60000)
+
+test('archive survives reopening without breaking existing uses or allowing new attachments', () => {
+  const story = Model({ name:'archiveStory', localization:'none',
+    schema:{ title:text({ required:true }), photo:mediaField({ required:false }) } })
+  return library(async ({ host, openHost, credentials, media, upload, options }) => {
+    const asset = await upload('saved.png', 'Saved')
+    const photo = { model:asset.model, assetId:asset.id }
+    const model = 'archiveStory'
+    const create = () => host.services.api.create({ model, data:{ title:'Story', photo } })
+    const existing = await create()
+    const original = await media.inspect(asset, options)
+    await media.setArchived({ ...asset, archived:true }, options)
+    expect((await media.list({ model:['asset'] }, options)).results).toEqual([])
+    expect((await media.listVisual({ model:'asset' }, options)).results).toEqual([])
+    expect((await media.inspect(asset, options)).sourceVersion).toBe(original.sourceVersion)
+    await expect(create()).rejects.toMatchObject({ code:'RELATIONSHIP_CONFLICT' })
+    await host.services.api.update({ model, id:existing.id, expectedVersion:existing.version, data:{ title:'Edited' } })
+    expect(await media.usage(asset, options)).toMatchObject({ documents:1, working:1 })
+    const reopened = await openHost()
+    try {
+      const session = { actor:await login(reopened, credentials.email, credentials.password) }
+      expect((await reopened.app.media.list({ model:['asset'] }, session)).results).toEqual([])
+      await expect(reopened.app.media.setArchived({ ...asset, archived:false })).rejects.toThrow()
+      await reopened.app.media.setArchived({ ...asset, archived:false }, session)
+    } finally { await reopened.close() }
+    expect((await media.listVisual({ model:'asset' }, options)).results[0].document.id).toBe(asset.id)
+    await create()
+    expect(await media.usage(asset, options)).toMatchObject({ documents:2, working:2 })
+  }, undefined, [story])
+}, 60000)
 
 test('asset replacement uses source-version compare-and-swap and rejects invalid or unauthorized writes', () =>
   library(async ({ media, options, upload, storage }) => {
