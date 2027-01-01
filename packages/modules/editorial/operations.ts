@@ -237,13 +237,19 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
           resolvePool(api.accessControl as Parameters<typeof resolvePool>[0], selector, 'editorial:participate')))))
         const canRead = run.authors.includes(api.actor.id) || actorIds(users.flat()).includes(api.actor.id)
         if (!canRead || !await canReadCandidate(ctx, api.models, run.candidate)) return null
-        let candidateCurrent = false
-        try { candidateCurrent = sameEditorialCandidate(run.candidate, await resolveCandidate(ctx, api.models, run.candidate)) }
+        let candidateStatus: EditorialReviewRunView['candidateStatus'] = 'unavailable'
+        try {
+          const current = await resolveCandidate(ctx, api.models, run.candidate)
+          candidateStatus = Object.values(current.mediaVersions ?? {}).includes(null) ? 'unavailable'
+            : sameEditorialCandidate(run.candidate, current) ? 'current' : 'stale'
+        }
         catch (error) {
           if (!(error instanceof OperationError) || !['RECORD_ACCESS_DENIED', 'UNSUPPORTED_DATABASE_CAPABILITY'].includes(error.code)) throw error
         }
+        const candidateCurrent = candidateStatus === 'current'
         const step = run.definition.steps[run.stepIndex]
-        const eligible = await api.eligible(run)
+        const eligible = new Set([...await api.eligible(run)].filter(userId => step?.authorMayApprove || !run.authors.includes(userId)))
+        const stepUnstaffed = run.status === 'in-review' && Boolean(step && eligible.size < step.approvalThreshold)
         const author = run.authors.includes(api.actor.id)
         const voted = run.votes.some(vote => vote.round === run.round && vote.stepId === step?.id && vote.userId === api.actor.id)
         const actions: EditorialReviewRunView['permittedActions'][number][] = []
@@ -252,7 +258,7 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
         if (author && (run.status === 'changes-requested' || !candidateCurrent && run.status === 'in-review' || !candidateCurrent && run.status === 'ready'))
           actions.push('resubmit')
         if (run.status !== 'ready' && run.status !== 'cancelled' && (author || eligible.has(api.actor.id))) actions.push('cancel')
-        return { ...run, candidateCurrent, permittedActions: actions }
+        return { ...run, candidateCurrent, candidateStatus, stepUnstaffed, permittedActions: actions }
       } }),
     startRun: Operation.mutation({ access: { permission: 'editorial:participate', humanOnly: true },
       input: z.strictObject({ id: z.string().min(1).max(120), model: z.string().min(1).max(120), documentId: z.string().min(1).max(160),
@@ -261,13 +267,15 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
           z.strictObject({ kind: z.literal('draft') }), z.strictObject({ kind: z.literal('revision'), id: z.string().min(1).max(160) }),
         ]) }), async run({ ctx, input }) {
         const api = runService(ctx, 'startRun')
+        if (input.definitionVersion !== undefined && !input.definitionId)
+          throw new OperationError('INVALID_OPERATION', 'A review definition version requires its definition ID.')
         let definition: EditorialDefinitionDraft | undefined
         if (input.definitionId) {
           const record = await api.store.read(input.definitionId)
           if (record && !record.archived) {
-            const change = input.definitionVersion ? await api.store.version(input.definitionId, input.definitionVersion)
-              : record.active ?? record.current
-            if (change && change.draft.modelIds.length === 0) definition = change.draft
+            const active = record.active
+            if (active && (input.definitionVersion === undefined || input.definitionVersion === active.draft.expectedVersion) &&
+              (active.draft.modelIds.length === 0 || active.draft.modelIds.includes(input.model))) definition = active.draft
           }
         } else {
           const bound = await api.store.forModel(input.model)

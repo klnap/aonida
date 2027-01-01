@@ -31,6 +31,8 @@ export interface EditorialReviewRun {
 export type EditorialReviewAction = 'approve' | 'request-changes' | 'resubmit' | 'reassign' | 'cancel'
 export interface EditorialReviewRunView extends EditorialReviewRun {
   readonly candidateCurrent: boolean
+  readonly candidateStatus: 'current' | 'stale' | 'unavailable'
+  readonly stepUnstaffed: boolean
   readonly permittedActions: readonly EditorialReviewAction[]
 }
 export type EditorialRunCommand =

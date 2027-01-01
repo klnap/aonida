@@ -74,6 +74,18 @@ test('author approval still requires membership in the configured reviewer pool'
   expect(listedAuthor).toMatchObject({ ok: true, run: { status: 'in-review', votes: [{ userId: 'author' }] } })
 })
 
+test('reassignment changes only the assignee and never transfers a vote', () => {
+  const submitted = transitionEditorialRun(run, command('submit', 1), context('author'))
+  if (!submitted.ok) throw new Error('Expected submission.')
+  const reassigned = transitionEditorialRun(submitted.run,
+    command('reassign', 2, { targetUserId: 'reviewer-2' }), context('reviewer-1'))
+  expect(reassigned).toMatchObject({ ok: true, run: { version: 3, assigneeId: 'reviewer-2', votes: [],
+    events: [{ action: 'submit' }, { action: 'reassign', actorId: 'reviewer-1', targetUserId: 'reviewer-2' }] } })
+  if (!reassigned.ok) return
+  const firstVote = transitionEditorialRun(reassigned.run, command('approve', 3), context('reviewer-1'))
+  expect(firstVote).toMatchObject({ ok: true, run: { assigneeId: 'reviewer-2', votes: [{ userId: 'reviewer-1' }] } })
+})
+
 test('a material edit after Ready starts a fresh review round and keeps the prior timeline', () => {
   const submitted = transitionEditorialRun(run, command('submit', 1), context('author'))
   if (!submitted.ok) throw new Error('Expected submission.')

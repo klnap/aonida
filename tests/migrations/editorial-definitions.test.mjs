@@ -331,9 +331,15 @@ test('review runs keep their original definition version while an unbound defini
       } }, { actor })
       const definition = version => ({ id: 'run-contract', name: 'Run contract', expectedVersion: version, modelIds: [],
         languageReview: 'joint',
-        steps: [{ id: version === 1 ? 'verify-v1' : 'verify-v2', name: 'Verify', reviewers: [{ type: 'user', id: reviewer.id }],
-          approvalThreshold: 1, editPolicy: 'no-edit', authorMayApprove: true, returnTo: 'draft', rejectionReason: 'required',
-          tasks: { enabled: false, notifications: false } }] })
+        steps: [
+          { id: version === 1 ? 'verify-v1' : 'verify-v2', name: 'Verify', reviewers: [{ type: 'user', id: reviewer.id }],
+            approvalThreshold: 1, editPolicy: 'no-edit', authorMayApprove: true, returnTo: 'draft', rejectionReason: 'required',
+            tasks: { enabled: false, notifications: false } },
+          { id: version === 1 ? 'ready-v1' : 'ready-v2', name: 'Ready', reviewers: [{ type: 'user', id: reviewer.id }],
+            approvalThreshold: 1, editPolicy: 'no-edit', authorMayApprove: false,
+            returnTo: version === 1 ? 'verify-v1' : 'verify-v2', rejectionReason: 'required',
+            tasks: { enabled: false, notifications: false } },
+        ] })
       await store.write({ action: 'create', draft: definition(1) }, actor.id)
       await store.write({ action: 'activate', id: 'run-contract', expectedVersion: 1 }, actor.id)
       const start = input => host.app.api.execute('reviews.startRun', input, { actor })
@@ -341,38 +347,71 @@ test('review runs keep their original definition version while an unbound defini
         locale: null, locales: ['en', 'pl'], source: { kind: 'draft' } })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       const first = await start({ id: 'review-v1', definitionId: 'run-contract', model: 'categories', documentId: created.id,
         locale: null, locales: ['en'], source: { kind: 'draft' } })
-      expect(first).toMatchObject({ definitionVersion: 2, status: 'in-review', definition: { steps: [{ id: 'verify-v1' }] } })
+      expect(first).toMatchObject({ definitionVersion: 2, status: 'in-review', definition: { steps: [{ id: 'verify-v1' }, { id: 'ready-v1' }] } })
       expect(await host.app.api.execute('reviews.getRun', { id: first.id }, { actor }))
-        .toMatchObject({ candidateCurrent: true, permittedActions: ['cancel'] })
+        .toMatchObject({ candidateCurrent: true, candidateStatus: 'current', stepUnstaffed: false, permittedActions: ['cancel'] })
 
       await store.write({ action: 'save', draft: definition(2) }, actor.id)
       await store.write({ action: 'activate', id: 'run-contract', expectedVersion: 3 }, actor.id)
       const second = await start({ id: 'review-v2', definitionId: 'run-contract', model: 'categories', documentId: created.id,
         locale: null, locales: ['en'], source: { kind: 'draft' } })
-      expect(second).toMatchObject({ definitionVersion: 4, definition: { steps: [{ id: 'verify-v2' }] } })
+      expect(second).toMatchObject({ definitionVersion: 4, definition: { steps: [{ id: 'verify-v2' }, { id: 'ready-v2' }] } })
+      await expect(start({ id: 'review-old-definition', definitionId: 'run-contract', definitionVersion: 2,
+        model: 'categories', documentId: created.id, locale: null, locales: ['en'], source: { kind: 'draft' } }))
+        .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      await expect(start({ id: 'review-version-without-definition', definitionVersion: 4,
+        model: 'categories', documentId: created.id, locale: null, locales: ['en'], source: { kind: 'draft' } }))
+        .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      await store.write({ action: 'create', draft: { ...definition(1), id: 'unactivated-review' } }, actor.id)
+      await expect(start({ id: 'review-unactivated-definition', definitionId: 'unactivated-review',
+        model: 'categories', documentId: created.id, locale: null, locales: ['en'], source: { kind: 'draft' } }))
+        .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      await store.write({ action: 'create', draft: { ...definition(1), id: 'other-model-review', modelIds: ['articles'] } }, actor.id)
+      await store.write({ action: 'activate', id: 'other-model-review', expectedVersion: 1 }, actor.id)
+      await expect(start({ id: 'review-unbound-model', definitionId: 'other-model-review',
+        model: 'categories', documentId: created.id, locale: null, locales: ['en'], source: { kind: 'draft' } }))
+        .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
 
       const polish = await host.app.api.createLocale({ model: 'categories', id: created.id, locale: 'pl',
         expectedVersion: created.version, data: { name: 'Polish review item' } }, { actor })
+      const independentDefinition = { ...definition(1), id: 'independent-review', name: 'Independent review', languageReview: 'independent' }
+      await store.write({ action: 'create', draft: independentDefinition }, actor.id)
+      await store.write({ action: 'activate', id: independentDefinition.id, expectedVersion: 1 }, actor.id)
+      const polishRun = await start({ id: 'review-polish', definitionId: independentDefinition.id, model: 'categories',
+        documentId: created.id, locale: 'pl', source: { kind: 'draft' } })
+      const englishRun = await start({ id: 'review-english', definitionId: independentDefinition.id, model: 'categories',
+        documentId: created.id, locale: 'en', source: { kind: 'draft' } })
+      const reviewPolish = input => host.app.api.execute('reviews.actOnRun', input, { actor: reviewer })
+      await reviewPolish({ action: 'approve', id: polishRun.id, expectedVersion: 1 })
+      const approvedPolish = await reviewPolish({ action: 'approve', id: polishRun.id, expectedVersion: 2 })
+      expect(approvedPolish).toMatchObject({ status: 'ready', candidate: { locale: 'pl' } })
       const joint = await start({ id: 'review-both-languages', definitionId: 'run-contract', model: 'categories',
         documentId: created.id, locale: null, locales: ['en', 'pl'], source: { kind: 'draft' } })
-      await host.app.api.update({ model: 'categories', id: created.id, locale: 'pl',
-        expectedVersion: polish.version, data: { name: 'Changed Polish review item' } }, { actor })
+      await host.app.api.update({ model: 'categories', id: created.id, locale: 'en',
+        expectedVersion: polish.version, data: { name: 'Changed English review item' } }, { actor })
       await expect(host.app.api.execute('reviews.getRun', { id: first.id }, { actor }))
-        .resolves.toMatchObject({ candidateCurrent: true })
+        .resolves.toMatchObject({ candidateCurrent: false })
+      await expect(host.app.api.execute('reviews.getRun', { id: polishRun.id }, { actor }))
+        .resolves.toMatchObject({ candidateCurrent: true, status: 'ready' })
+      await expect(host.app.api.execute('reviews.getRun', { id: englishRun.id }, { actor }))
+        .resolves.toMatchObject({ candidateCurrent: false })
       await expect(host.app.api.execute('reviews.getRun', { id: joint.id }, { actor }))
         .resolves.toMatchObject({ candidateCurrent: false })
 
+      await access.assignRoles({ actorId: owner.id, userId: reviewerId, roleIds: [] })
+      await expect(host.app.api.execute('reviews.getRun', { id: first.id }, { actor }))
+        .resolves.toMatchObject({ stepUnstaffed: true })
       await access.assignRoles({ actorId: owner.id, userId: reviewerId, roleIds: [restricted.id] })
       const limitedReviewer = await login(host, email, password)
       await expect(host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'draft' }, { actor: limitedReviewer }))
-        .resolves.toMatchObject({ name: 'Review item' })
+        .resolves.toMatchObject({ name: 'Changed English review item' })
       await expect(host.app.api.execute('reviews.getRun', { id: first.id }, { actor: limitedReviewer })).resolves.toBeNull()
       await expect(host.app.api.execute('reviews.actOnRun', { action: 'approve', id: first.id, expectedVersion: 1 }, { actor: limitedReviewer }))
         .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await access.assignRoles({ actorId: owner.id, userId: reviewerId, roleIds: [role.id] })
 
       await expect(host.app.api.execute('reviews.getRun', { id: first.id }, { actor: reviewer }))
-        .resolves.toMatchObject({ candidateCurrent: true, permittedActions: expect.arrayContaining(['approve']) })
+        .resolves.toMatchObject({ candidateCurrent: false, candidateStatus: 'stale', stepUnstaffed: false, permittedActions: ['cancel'] })
       const decide = input => host.app.api.execute('reviews.actOnRun', input, { actor: reviewer })
       let releaseEdit
       let editLocked
@@ -410,14 +449,30 @@ test('review runs keep their original definition version while an unbound defini
       const submissions = await Promise.allSettled([decide(vote), decide(vote)])
       expect(submissions.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected'])
       expect(await store.readRun(first.id)).toMatchObject({
-        version: 3, status: 'ready', votes: [{ userId: reviewer.id, round: 2, stepId: 'verify-v1' }],
+        version: 3, status: 'in-review', stepIndex: 1, votes: [{ userId: reviewer.id, round: 2, stepId: 'verify-v1' }],
       })
+      const requested = await decide({ action: 'request-changes', id: first.id, expectedVersion: 3, reason: 'Correct the title.' })
+      expect(requested).toMatchObject({ version: 4, status: 'changes-requested', stepIndex: 0,
+        events: [{ action: 'submit' }, { action: 'resubmit' }, { action: 'approve', stepId: 'verify-v1' },
+          { action: 'request-changes', stepId: 'ready-v1', reason: 'Correct the title.' }] })
+      const needsCorrection = await host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'draft' }, { actor })
+      await host.app.api.update({ model: 'categories', id: created.id, locale: 'en', expectedVersion: needsCorrection.version,
+        data: { name: 'Corrected review item' } }, { actor })
+      const corrected = await host.app.api.execute('reviews.actOnRun', { action: 'resubmit', id: first.id, expectedVersion: 4 }, { actor })
+      expect(corrected).toMatchObject({ version: 5, round: 3, status: 'in-review', stepIndex: 0,
+        definitionVersion: 2, definition: { steps: [{ id: 'verify-v1' }, { id: 'ready-v1' }] }, votes: [] })
+      const verified = await decide({ action: 'approve', id: first.id, expectedVersion: 5 })
+      expect(verified).toMatchObject({ version: 6, status: 'in-review', stepIndex: 1 })
+      const ready = await decide({ action: 'approve', id: first.id, expectedVersion: 6 })
+      expect(ready).toMatchObject({ version: 7, status: 'ready', stepIndex: 2 })
       expect(await store.readRun(second.id)).toMatchObject({ version: 1, definitionVersion: 4, votes: [] })
       const current = await host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'draft' }, { actor })
       await host.app.api.update({ model: 'categories', id: created.id, locale: 'en',
         expectedVersion: current.version, data: { identifier: 'changed-shared-identifier' } }, { actor })
       await expect(host.app.api.execute('reviews.getRun', { id: first.id }, { actor }))
         .resolves.toMatchObject({ candidateCurrent: false, permittedActions: ['resubmit'] })
+      await expect(host.app.api.execute('reviews.getRun', { id: polishRun.id }, { actor }))
+        .resolves.toMatchObject({ candidateCurrent: false, status: 'ready' })
       expect(await host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'published' }, { actor })).toBeNull()
     } finally { await client.end(); await database.close(); await host.close() }
   }), 30000)
