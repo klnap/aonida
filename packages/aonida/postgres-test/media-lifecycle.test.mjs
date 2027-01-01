@@ -1873,6 +1873,14 @@ test('withdrawal retains rich content and media identifiers independently of new
     const v1 = (await media.inspect(original, options)).sourceVersion
     expect(retained.docs.map(row => row.sourceVersion)).toEqual([v1,v1,v1])
     const selected = revisions.find(row => row.operation === 'publish')
+    await sql`UPDATE public.media_reference SET owner_model='disabledOwner'
+      WHERE asset_id=${original.id} AND record_id=${selected.id}`
+    const disabled = await media.usage(original, options)
+    expect(disabled).toMatchObject({ retirement: 'incomplete', historical: 2, total: 2 })
+    expect(JSON.stringify(disabled)).not.toContain('disabledOwner')
+    expect((await media.previewRetirement(original, options)).status).toBe('incomplete')
+    await sql`UPDATE public.media_reference SET owner_model='story'
+      WHERE asset_id=${original.id} AND record_id=${selected.id}`
     const entries = [{ model:key.model, documentId:key.id, operation:'publish', locales:['en'],
       includeShared:true, revisionIds:[selected.id], expectedVersion:4 }]
     const release = async owner => sql`INSERT INTO public.cms_content_release (id, name, created_by, status, entries)

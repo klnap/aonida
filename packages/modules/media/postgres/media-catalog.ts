@@ -109,7 +109,10 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
       const assetPoster = uploadModels.length
         ? sql`(path = 'poster' AND owner_model IN (${sql.join(uploadModels, sql`, `)}))`
         : sql`false`
-      const ownerAccess: SQL[] = []
+      // Disabled owners still protect their files, but no current schema can
+      // authorize their locations or establish that a revision is passive.
+      const knownOwner = sql`owner_model IN (SELECT jsonb_array_elements_text(${JSON.stringify([...models.keys()])}::jsonb))`
+      const ownerAccess: SQL[] = [knownOwner]
       if (input.locales) ownerAccess.push(sql`(locale = '' OR locale IN (
         SELECT jsonb_array_elements_text(${JSON.stringify(input.locales)}::jsonb)))`)
       if (input.hideWorking) ownerAccess.push(sql`scope <> 'working'`)
@@ -177,6 +180,7 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
         SELECT EXISTS (SELECT 1 FROM public.media_index_state WHERE id = 'references' AND schema = ${fingerprint}) AS ready,
           CASE
             WHEN NOT EXISTS (SELECT 1 FROM public.media_index_state WHERE id = 'references' AND schema = ${fingerprint}) THEN 'incomplete'
+            WHEN EXISTS (SELECT 1 FROM global_refs WHERE NOT (${knownOwner})) THEN 'incomplete'
             WHEN EXISTS (SELECT 1 FROM global_refs WHERE scope <> 'revision'
               OR record_id IN (SELECT revision_id FROM all_pins)) THEN
               CASE WHEN EXISTS (SELECT 1 FROM refs WHERE scope <> 'revision' OR pinned) THEN 'blocked' ELSE 'incomplete' END
