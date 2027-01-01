@@ -52,28 +52,43 @@ export function releaseSite(services: AppServices, auth: BrowserAuth, origin: st
       if (preview && (!selection || selection.actor !== actor?.id)) return denied()
       const path = preview ? '/campaign/preview' : '/campaign'
       const id = url.searchParams.get('id')
+      const locale = url.searchParams.get('locale') ?? undefined
+      const language = locale ? '&amp;locale=' + encodeURIComponent(locale) : ''
       const categoryId = url.searchParams.get('category')
       const scope = selection && actor
         ? { perspective: { layers: selection.layers, depth: 2 }, context: actorOperationContext(actor, 'studio') }
         : { stage: 'published' as const }
-      const body = await services.readDocuments(async api => {
-        const query = { ...scope, model: 'product' }
+      const body = await services.readDocuments(async (api, db) => {
+        const query = { ...scope, model: 'product', ...(locale && { locale }) }
         const list = await api.find({ ...query, sort: 'title', pagination: { mode: 'page', limit: 20, total: true } })
         const current = categoryId ? await api.findById({ ...scope, model: 'category', id: categoryId }) : id ? await api.findById({ ...query, id }) : list.results[0]
-        const nav = list.results.map(row => `<a href="${path}?id=${encodeURIComponent(row.id)}">${escape(row.title)}</a>`).join(' ')
+        const nav = list.results.map(row => `<a href="${path}?id=${encodeURIComponent(row.id)}${language}">${escape(row.title)}</a>`).join(' ')
         const category = current?.category
         const relatedId = typeof category === 'string' ? category
           : category && typeof category === 'object' && 'id' in category && typeof category.id === 'string' ? category.id : undefined
         const related = relatedId && await api.findById({ ...scope, model: 'category', id: relatedId })
-        const link = related ? `<a href="${path}?category=${encodeURIComponent(related.id)}">${escape(related.title)}</a>` : ''
-        const stack = selection?.layers.map(layer => `<a href="/dashboard/releases?releaseId=${encodeURIComponent(layer.release)}&amp;model=${categoryId ? 'category' : 'product'}&amp;documentId=${encodeURIComponent(current?.id ?? '')}">${escape(layer.release)} v${layer.version}</a>`).join(' → ')
+        const link = related ? `<a href="${path}?category=${encodeURIComponent(related.id)}${language}">${escape(related.title)}</a>` : ''
+        const links: string[] = []
+        for (const layer of selection?.layers ?? []) {
+          const release = await db.previewManifest?.(layer.release)
+          if (!release || release.version !== layer.version) throw new Error('Release unavailable.')
+          const label = escape(layer.release) + ' v' + layer.version
+          const model = categoryId ? 'category' : 'product'
+          const member = current && release.entries.find(entry => entry.model === model && entry.documentId === current.id &&
+            (!entry.locales.length || typeof current.locale === 'string' && entry.locales.includes(current.locale)))
+          if (!member) { links.push(label); continue }
+          const target = new URLSearchParams({ releaseId: layer.release, model, documentId: member.documentId,
+            locale: typeof current.locale === 'string' ? current.locale : '' })
+          links.push(`<a href="/dashboard/releases?${escape(target.toString())}">${label}</a>`)
+        }
+        const stack = links.join(' → ')
         return `<!doctype html><title>Campaign</title><header>${stack ? 'Hypothetical preview ' + stack + '<form method="post" action="/campaign/preview?exit"><button>Exit preview</button></form>' : 'Live'}</header>
           <nav>${nav}</nav><main><h1>${escape(current?.title)}</h1><p>${link}</p><p>Products: ${await api.count(query)}</p></main>`
       })
       if (session && selection && (now() >= selection.expires || !post && selections.get(session) !== selection)) return denied()
       if (post && session && selection) {
         selections.set(session, selection)
-        return respond('', 303, path)
+        return respond('', 303, locale ? path + '?locale=' + encodeURIComponent(locale) : path)
       }
       return respond(body)
     } catch { return denied() }

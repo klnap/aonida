@@ -233,7 +233,9 @@ test('stack precedence is independent for a pinned shared source and each transl
 }, 60000)
 
 test('campaign site rechecks the signed-in session and never returns a preview to live visitors', () =>
-  customScenario([products, categories], async ({ services, authentication, owner, password }) => {
+  customScenario([Model({ name: model, lifecycle, localization: 'field', schema: {
+    title: text({ required: false, localized: true }), category: reference('category', { required: false }),
+  } }), categories], async ({ services, authentication, owner, password }) => {
     const { releaseSite } = await import('../../../apps/playground/examples/release-site.js')
     const { api, contentReleases } = services
     const origin = 'http://127.0.0.1:4178'
@@ -256,17 +258,17 @@ test('campaign site rechecks the signed-in session and never returns a preview t
     }
     const base = await api.create({ model: 'category', data: { title: 'Linked collection' } })
     await api.publish({ model: 'category', id: base.id, expectedVersion: base.version, includeShared: true })
-    const item = await api.create({ model, data: { title: 'Private <item>', category: base.id } })
-    const pin = (await api.findRevisions({ model, id: item.id })).results[0]
-    const release = await contentReleases.create({ name: 'Site', entries: [{ ...member(item), revisionIds: [pin.id] }] }, owner.id)
-    const enter = '/preview?layer=' + release.id + '@' + release.version
+    const item = await api.create({ model, locale: 'pl', data: { title: 'Private <item>', category: base.id } })
+    const pin = (await api.findRevisions({ model, id: item.id, locale: 'pl' })).results[0]
+    const release = await contentReleases.create({ name: 'Site', entries: [{ ...member(item), locales: ['pl'], revisionIds: [pin.id] }] }, owner.id)
+    const enter = '/preview?locale=pl&layer=' + release.id + '@' + release.version
     if (process.env.AONIDA_RELEASE_BROWSER === '1') {
       const { visitCampaign } = await import('../../../apps/playground/scripts/release-browser.mjs')
-      await visitCampaign({ services, authentication, cookie, enter, releaseSite, release, item })
+      await visitCampaign({ services, authentication, cookie, enter, release, item })
     }
     await read(enter, 403, 'POST', cookie, 'https://other.example')
     await read(enter, 303, 'POST')
-    expect(await read('/preview', 200)).toContain('Private &lt;item&gt;')
+    expect(await read('/preview?locale=pl', 200)).toContain('Private &lt;item&gt;')
     await read('/preview', 403, 'GET', await login())
     await read('/preview', 403, 'GET', '')
     expect(await read('', 200, 'GET', '')).not.toContain('Private')

@@ -41,7 +41,11 @@ export function ContentReleasesSettings() {
     const id = new URLSearchParams(window.location.search).get('releaseId')
     if (!id) return
     const controller = new AbortController()
-    void client.getContentRelease(id, controller.signal).then(setSelected, () => undefined)
+    void client.getContentRelease(id, controller.signal).then(release => {
+      if (controller.signal.aborted) return
+      setSelected(release)
+      if (['draft', 'scheduled'].includes(release.status) && linkedMember(release) >= 0) setPreview(true)
+    }, () => undefined)
     return () => controller.abort()
   }, [client])
   const [editingId, setEditingId] = useState<string>()
@@ -201,8 +205,8 @@ export function ContentReleasesSettings() {
       </div>}
     </Section.Body></Section>
     <Drawer.Root open={!!selected} onOpenChange={open => { if (!open) { setSelected(undefined); setPreview(false) } }}><Drawer.Content><Drawer.Header><div><Drawer.Title>{selected?.name ?? t('settings.contentReleases.details')}</Drawer.Title><Drawer.Description>{selected?.id}</Drawer.Description></div></Drawer.Header><Drawer.Body>
-      {selected && preview && <ReleasePreview release={selected} exit={() => setPreview(false)} />}
-      {selected && !preview && <div className="grid gap-5">
+      {selected && preview && available(selected) && <ReleasePreview release={selected} exit={() => setPreview(false)} />}
+      {selected && (!preview || !available(selected)) && <div className="grid gap-5">
         {available(selected) && ['draft', 'scheduled'].includes(selected.status) &&
           <Button type="button" disabled={!!busy} variant="secondary" onClick={() => setPreview(true)}>{t('settings.contentReleases.preview')}</Button>}
         <dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.status')}</dt><dd>{t(`settings.contentReleases.statuses.${selected.status}`)}</dd></div><div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.items')}</dt><dd>{selected.entries.length}</dd></div>{selected.scheduledAt && <div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.scheduledAt')}</dt><dd>{new Date(selected.scheduledAt).toLocaleString()} ({selected.timeZone})</dd></div>}</dl>
@@ -234,13 +238,21 @@ function releaseTimeZones(current: string): string[] {
   return [...new Set([current, ...(supportedValuesOf?.('timeZone') ?? ['UTC'])])].sort((a, b) => a === current ? -1 : b === current ? 1 : a.localeCompare(b))
 }
 
+function linkedMember(release: DashboardContentRelease) {
+  const params = new URLSearchParams(window.location.search)
+  if (params.get('releaseId') !== release.id || !params.has('locale')) return -1
+  return release.entries.flatMap(entry => (entry.locales.length ? entry.locales : ['']).map(locale => ({ entry, locale })))
+    .findIndex(({ entry, locale }) => entry.model === params.get('model') &&
+      entry.documentId === params.get('documentId') && locale === params.get('locale'))
+}
+
 function ReleasePreview({ release, exit }: { release: DashboardContentRelease; exit(): void }) {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const bootstrap = useBootstrap().data
   const instance = useId()
   const members = release.entries.flatMap(entry => (entry.locales.length ? entry.locales : [undefined]).map(locale => ({ entry, locale })))
-  const [index, setIndex] = useState(0)
+  const [index, setIndex] = useState(() => Math.max(0, linkedMember(release)))
   const { entry, locale } = members[index]!
   const model = bootstrap?.models.find(candidate => candidate.id === entry.model)
   const preview = useQuery({

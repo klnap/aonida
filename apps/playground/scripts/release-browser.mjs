@@ -1,20 +1,12 @@
-import { createServer } from 'node:http'
+import { serveCampaign } from '../examples/campaign-server.js'
 import assert from 'node:assert/strict'
 
-export async function visitCampaign({ services, authentication, cookie, enter, releaseSite, release, item }) {
+export async function visitCampaign({ services, authentication, cookie, enter, release, item }) {
   const { chromium } = await import(process.env.AONIDA_DASHBOARD_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: process.env.AONIDA_DASHBOARD_CHROMIUM })
-  let site, origin
-  const server = createServer(async (req, res) => {
-    const response = await site(new Request(origin + req.url, { method: req.method, headers: req.headers }))
-    res.writeHead(response.status, Object.fromEntries(response.headers))
-    res.end(await response.text())
-  })
+  let now = Date.now()
+  const { server, origin } = await serveCampaign(services, authentication, () => now)
   try {
-    await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
-    origin = 'http://127.0.0.1:' + server.address().port
-    let now = Date.now()
-    site = releaseSite(services, authentication, origin, () => now)
     const page = await browser.newPage()
     const anonymous = await browser.newPage()
     await page.context().addCookies(cookie.split('; ').map(pair => ({
@@ -37,6 +29,8 @@ export async function visitCampaign({ services, authentication, cookie, enter, r
     const edit = new URL(await page.locator('header a').first().getAttribute('href'), origin)
     assert.equal(edit.searchParams.get('releaseId'), release.id)
     assert.equal(edit.searchParams.get('documentId'), item.id)
+    assert.equal(edit.searchParams.get('model'), 'product')
+    assert.equal(edit.searchParams.get('locale'), 'pl')
     await page.getByRole('link', { name: 'Linked collection' }).click()
     assert.equal(await page.locator('h1').innerText(), 'Linked collection')
     await anonymous.reload()
@@ -46,7 +40,7 @@ export async function visitCampaign({ services, authentication, cookie, enter, r
     assert.equal((await page.goBack())?.status(), 403)
     await page.goto(live)
     await enterStack()
-    await page.waitForURL(live + '/preview')
+    await page.waitForURL(live + '/preview?locale=pl')
     now += 300_000
     assert.equal((await page.reload()).status(), 403)
   } finally {
