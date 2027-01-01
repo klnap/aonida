@@ -74,10 +74,12 @@ export function releaseSite(services: AppServices, auth: BrowserAuth, origin: st
           if (!release || release.version !== layer.version) throw new Error('Release unavailable.')
           const label = escape(layer.release) + ' v' + layer.version
           const model = categoryId ? 'category' : 'product'
-          const member = current && release.entries.find(entry => entry.model === model && entry.documentId === current.id &&
-            (!entry.locales.length || typeof current.locale === 'string' && entry.locales.includes(current.locale)))
+          const checkpoints = release.campaignCount ? await db.previewCampaign?.(release.id) : undefined
+          const member = current && (checkpoints?.find(entry => entry.model === model && entry.documentId === current.id &&
+            (!entry.locale || entry.locale === current.locale)) ?? release.entries.find(entry => entry.model === model && entry.documentId === current.id &&
+            (!entry.locales.length || typeof current.locale === 'string' && entry.locales.includes(current.locale))))
           if (!member) { links.push(label); continue }
-          const target = new URLSearchParams({ releaseId: layer.release, model, documentId: member.documentId,
+          const target = new URLSearchParams({ releaseId: layer.release, version: String(layer.version), model, documentId: member.documentId,
             locale: typeof current.locale === 'string' ? current.locale : '' })
           links.push(`<a href="/dashboard/releases?${escape(target.toString())}">${label}</a>`)
         }

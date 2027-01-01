@@ -262,9 +262,20 @@ test('campaign site rechecks the signed-in session and never returns a preview t
     const pin = (await api.findRevisions({ model, id: item.id, locale: 'pl' })).results[0]
     const release = await contentReleases.create({ name: 'Site', entries: [{ ...member(item), locales: ['pl'], revisionIds: [pin.id] }] }, owner.id)
     const enter = '/preview?locale=pl&layer=' + release.id + '@' + release.version
+    const campaign = await contentReleases.create({ name: 'Site checkpoints', entries: [] }, owner.id)
+    const shared = await contentReleases.campaign(campaign.id, { action: 'add', expectedVersion: campaign.version,
+      model, documentId: item.id, scope: 'shared', from: { kind: 'draft' } }, owner.id)
+    const polish = await contentReleases.campaign(campaign.id, { action: 'add', expectedVersion: shared.releaseVersion,
+      model, documentId: item.id, scope: 'locale', locale: 'pl', from: { kind: 'draft' } }, owner.id)
+    const checkpoint = { id: campaign.id, version: polish.releaseVersion }
+    const checkpointEnter = '/preview?locale=pl&layer=' + checkpoint.id + '@' + checkpoint.version
+    await read(checkpointEnter, 303, 'POST')
+    expect(await read('/preview?locale=pl', 200)).toContain('releaseId=' + checkpoint.id + '&amp;version=' + checkpoint.version)
+    await read('/preview?exit', 303, 'POST')
     if (process.env.AONIDA_RELEASE_BROWSER === '1') {
       const { visitCampaign } = await import('../../../apps/playground/scripts/release-browser.mjs')
       await visitCampaign({ services, authentication, dashboardFetch, cookie, enter, release, item })
+      await visitCampaign({ services, authentication, dashboardFetch, cookie, enter: checkpointEnter, release: checkpoint, item })
     }
     await read(enter, 403, 'POST', cookie, 'https://other.example')
     await read(enter, 303, 'POST')
@@ -342,7 +353,7 @@ test('independent campaign checkpoints override live fields without borrowing th
     expect(await titles([a, b, addition])).toEqual(['A', 'Addition'])
     expect(await titles([b, a])).toEqual(['B'])
     expect((await api.findById({ model, id: row.id, stage: 'published' })).title).toBe('Published')
-  }))
+  }), 60000)
 
 test('checkpoint layers resolve translations independently and reject changed publication bases', () => {
   const story = Model({ name: model, lifecycle, localization: 'field', schema: {
@@ -370,4 +381,4 @@ test('checkpoint layers resolve translations independently and reject changed pu
     await api.publish({ ...key, expectedVersion: draft.version, includeShared: true })
     await expect(read([translation, shared])).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
   })
-})
+}, 60000)

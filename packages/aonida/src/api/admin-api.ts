@@ -4074,7 +4074,13 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const locale = await resolveLocale(model, params.get('locale') ?? undefined, runtime)
       const perspective = { release: requireJobId(params.get('release') ?? ''), version: parseInteger(params.get('version'), 0, 'version') }
       const target = { model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), context: dashboardContext }
-      const result = await runtime.readDocuments(async api => {
+      const result = await runtime.readDocuments(async (api, db) => {
+        const manifest = await db.previewManifest?.(perspective.release)
+        if (manifest?.campaignCount) {
+          const members = await db.previewCampaign?.(manifest.id)
+          if (!members?.some(member => member.model === target.model && member.documentId === target.id &&
+              (!member.locale || member.locale === locale))) throw new OperationError('RECORD_ACCESS_DENIED', 'Campaign member unavailable.')
+        }
         const projected = await api.findById({ ...target, perspective })
         const current = await api.findById({ ...target, stage: 'published' })
         const before = current && safeHistorySnapshot(compiled.fields, current)

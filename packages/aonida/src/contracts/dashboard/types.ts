@@ -95,6 +95,7 @@ export interface DashboardContentReleaseEntry {
   readonly revisionIds?: readonly string[]
 }
 export interface DashboardContentRelease {
+  readonly campaignCount?: number
   readonly id: string
   readonly name: string
   readonly description?: string
