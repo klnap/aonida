@@ -9,7 +9,7 @@ import { login } from '../../packages/aonida/postgres-test/testing/workflows.js'
 import { editorialStore } from '../../packages/modules/editorial/postgres/definitions.js'
 import { validateEditorialDraft } from '../../packages/modules/editorial/validation.js'
 import { config as playground } from '../../apps/playground/config.js'
-import { authorizeModuleAccess, editorialModule, reviewsModule, PermissionRegistry, Workflow } from '../../packages/aonida/src/index.js'
+import { authorizeModuleAccess, editorialModule, editorialWorkflowsModule, reviewsModule, PermissionRegistry, Workflow } from '../../packages/aonida/src/index.js'
 import { migrateRegisteredOwners, moduleOwner } from '../../packages/aonida/src/database/postgres/registered-owners.js'
 import { compilePostgresSchema } from '../../packages/aonida/src/database/postgres/schema.js'
 import { migrate, postgres } from '../../packages/aonida/src/database/postgres/index.js'
@@ -27,7 +27,7 @@ const draft = {
 }
 const connect = (url, modules = [reviewsModule]) => postgres({ url }).initialize(compileAppSchema({ models: [], modules }))
 
-test('omitting Reviews registers no migration owner or review permissions', () => {
+test('omitting editorial-workflows registers no migration owner or review permissions', () => {
   const schema = compileAppSchema({ models: [] })
   expect(schema.owners).toBeUndefined()
   expect(schema.retainedOwners).toBeUndefined()
@@ -38,8 +38,10 @@ test('omitting Reviews registers no migration owner or review permissions', () =
   }
 })
 
-test('Reviews keeps one migration history and both issued permission identifiers', () => {
-  expect(reviewsModule.name).toBe('reviews')
+test('editorial-workflows keeps one migration history and both issued permission identifiers', () => {
+  expect(editorialWorkflowsModule).toBe(reviewsModule)
+  expect(editorialWorkflowsModule.name).toBe('reviews')
+  expect(editorialWorkflowsModule.title).toBe('editorial-workflows')
   expect(editorialModule).toBe(reviewsModule)
   const schema = compileAppSchema({ models: [], modules: [reviewsModule] })
   expect(schema.owners?.map(entry => entry.owner)).toEqual(['module:editorial'])
@@ -83,7 +85,7 @@ test('Reviews keeps one migration history and both issued permission identifiers
   expect(new PermissionRegistry([{ ...custom, migrations: directory }]).has('editorial:administer')).toBe(false)
 })
 
-test('Reviews reopens the editorial ledger without rewriting grants, bindings or history', () =>
+test('editorial-workflows reopens the editorial ledger without rewriting grants, bindings or history', () =>
   withDatabase(async (url, sql) => {
     await migrate({ url, folder })
     const legacy = {
@@ -593,7 +595,7 @@ test('review runs keep their original definition version while an unbound defini
     } finally { await client.end(); await database.close(); await host.close() }
   }), 30000)
 
-test('registering Reviews preserves published content and leaves an unbound model publishable', () =>
+test('registering editorial-workflows preserves published content and leaves an unbound model publishable', () =>
   withDatabase(async url => {
     await migrate({ url, folder })
     const config = { models: [Categories], database: postgres({ url, migrations: { folder } }) }

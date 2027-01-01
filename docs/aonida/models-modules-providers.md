@@ -191,13 +191,15 @@ For separate files, use ordinary imports such as `import inventory from './modul
 
 Use a unique camelCase name. Metadata strings other than the name are optional. A license can be proprietary. Keep secrets in server options. The framework reserves `enabled`, rejects unknown options and validates active registrations with a synchronous Zod object. Supply plain data, including any environment values, and use Zod defaults or transforms for the factory's parsed options. The input type controls configuration calls. With defaults, `inventory`, `inventory()` and `inventory({ enabled: true })` are equivalent. A required key must be supplied for an active registration. Disabling skips operational option parsing, so it needs no live credentials.
 
-### Reviews
+### editorial-workflows
 
-Import `reviewsModule` from `aonida` and register it once in `modules`. Omit it to leave Reviews inactive. Registration alone does not enforce approval before publication.
+Import `editorialWorkflowsModule` from `aonida` and register it once in `modules`. The module is optional. Registration alone does not enforce approval before publication.
 
-When upgrading, replace the deprecated `editorialModule` import with `reviewsModule` and change module dependencies from `editorial` to `reviews`. The exports refer to the same module. If your application declares its own `reviews` or `editorial` module, resolve that naming conflict before adding Reviews. Do not rename stored grants or replay migrations. The owner remains `module:editorial`, and `editorial:administer` and `editorial:participate` remain separate permissions.
+The deprecated `editorialModule` and `reviewsModule` exports refer to the same registration. Keep `reviews` as the runtime dependency and operation namespace for compatibility. If your application declares its own `reviews` or `editorial` module, resolve that naming conflict before adding editorial-workflows. Do not rename stored grants or replay migrations. The owner remains `module:editorial`, and `editorial:administer` and `editorial:participate` remain separate permissions.
 
-Use `reviewsModule({ allowedModelIds: ['articles', 'products'] })` to restrict the eligible models. Each model must already support drafts, publishing, and the create, update and publish actions. Reviews does not enable lifecycle features. Choose `independent` or `joint` language review when any selected model uses localization.
+Use `editorialWorkflowsModule({ allowedModelIds: ['articles', 'products'] })` to restrict the eligible models. Each model must already support drafts, publishing, and the create, update and publish actions. The module leaves lifecycle settings unchanged. Choose `independent` or `joint` language review when any selected model uses localization.
+
+Editors use the approval icons next to Publish in the document toolbar. Expand **Review history** to see the authorized decisions, steps, reasons and rounds. For an unbound definition, start a run with `reviews.startRun` and its explicit definition ID. Use `reviews.getRun` for current permissions and `reviews.actOnRun` with the returned version for a decision. A change to the selected content requires resubmission. An approval alone has no public effect.
 
 An authenticated human with `editorial:administer` can use `reviews.list`, `reviews.read` and `reviews.validate`. Use `reviews.create` with `expectedVersion: 1` to seed a draft. Use `reviews.saveDraft` and `reviews.setBindings` with the current draft version. Omitting `languageReview` from `setBindings` keeps the current choice. Pass `null` to clear it explicitly. On conflict, read the latest version and reconcile local edits before retrying. Reviewer selectors resolve against active users with `editorial:participate`. Validation counts distinct eligible users across teams, roles and direct selections.
 
