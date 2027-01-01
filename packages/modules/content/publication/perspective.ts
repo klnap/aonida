@@ -81,9 +81,15 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
       const occupied = effective.get(id) ?? new Set<string>()
       for (const row of rows) {
         const key = JSON.stringify([row.id, row.locale])
-        if (occupied.has(key)) continue
+        const sharedKey = JSON.stringify([row.id])
+        const shared = row.shared && !occupied.has(sharedKey)
+        if (shared) occupied.add(sharedKey)
+        if (occupied.has(key)) {
+          if (shared && row.locale !== null) current.push({ ...row, sharedOnly: true })
+          continue
+        }
         occupied.add(key)
-        current.push(row)
+        current.push({ ...row, shared })
       }
       byModel.set(id, current)
       effective.set(id, occupied)
@@ -106,9 +112,7 @@ async function readPerspectiveLayer(db: DatabaseOperations, models: readonly Com
   for (const entry of release.entries) {
     const target = models.find(item => item.id === entry.model)
     if ('source' in entry || !target?.publishing || !['publish','unpublish'].includes(entry.operation)) unavailable()
-    // Independent localized scopes and campaign-only rows require the native
-    // campaign projection. Never fall back to working values in a layered read.
-    if (layered && (target.localization !== 'none' || entry.operation === 'publish' && !entry.revisionIds)) unavailable()
+    if (layered && entry.operation === 'publish' && !entry.revisionIds) unavailable()
     previewAccess(target, models, input.context)
     if (!auth.superAdmin && (!auth.permissions.includes('publication:' + entry.operation) ||
       !auth.permissions.includes('model.' + permissionSegment(target.id) + ':' + entry.operation) ||
@@ -130,7 +134,7 @@ async function readPerspectiveLayer(db: DatabaseOperations, models: readonly Com
         entry.revisionIds && !entry.revisionIds[index]) unavailable()
       visited.add(key + '/' + locale)
       if (shared) parents.add(key)
-      rows.push({ id: entry.documentId, locale, publish: entry.operation === 'publish', shared, revision: entry.revisionIds?.[index] ?? null })
+      rows.push({ id: entry.documentId, locale, pinnedLayer: layered, publish: entry.operation === 'publish', shared, revision: entry.revisionIds?.[index] ?? null })
     }
     byModel.set(target.id, rows)
   }

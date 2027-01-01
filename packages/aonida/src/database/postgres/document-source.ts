@@ -20,6 +20,9 @@ export interface ReleaseRow {
   revision: string | null
   publish: boolean
   shared: boolean
+  /** In an ordered stack shared fields may come from a shadowed translation. */
+  sharedOnly?: boolean
+  pinnedLayer?: boolean
 }
 
 // Join the bounded release manifest to native rows. Unaffected records read
@@ -83,11 +86,10 @@ function source(model: PostgresModelSchema, table: PhysicalTable, locale: string
   if (preview) {
     // Shared values come from the first selected language only. A locale-only
     // withdrawal must never remove other published translations.
-    const manifest = localized || !model.localized ? preview : preview.filter((row, index) => row.publish &&
+    const manifest = localized ? preview.filter(row => !row.sharedOnly) : !model.localized ? preview : preview.filter((row, index) => row.publish &&
       (row.shared || !preview.some(other => other.id === row.id && other.shared) && preview.findIndex(other => other.id === row.id && other.publish) === index))
-      // Release restoration of a localized revision restores only its locale.
-      // Shared publication uses the reviewed working document.
-      .map(row => ({ ...row, revision: null }))
+      // Legacy previews use the working shared document. Stacks must never read a draft.
+      .map(row => row.pinnedLayer ? row : { ...row, revision: null })
     const match = localized ? sql`m.id = r.parent_id AND m.locale = r.locale` : sql`m.id = r.id`
     const revision = localized ? sql`d.document_id = r.parent_id AND d.locale = r.locale` : sql`d.document_id = r.id AND d.locale IS NOT DISTINCT FROM m.locale`
     return sql`(SELECT ${sql.join(columns, sql`, `)}${links} FROM ${name} r

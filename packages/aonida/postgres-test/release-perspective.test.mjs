@@ -195,3 +195,39 @@ test('concurrent release cancellation cannot mix snapshots or carry into a new r
     await expect(api.find(query)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     expect(await api.count({ model, stage: 'published' })).toBe(0)
   }), 30000)
+
+test('stack precedence is independent for a pinned shared source and each translation', () => {
+  const model = 'story'
+  const story = Model({ name: model, localization: 'field', lifecycle, schema: {
+    title: text({ required: false, localized: true }), sku: text({ required: false }),
+  } })
+  return customScenario([story], async ({ services: { api, contentReleases }, owner }) => {
+    const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }
+    const original = await api.create({ model, locale: 'en', data: { title: 'Live', sku: 'Public' } })
+    const key = { model, id: original.id }
+    const live = await api.publish({ ...key, locale: 'en', expectedVersion: original.version, includeShared: true })
+    const update = (row, locale, data) => api.update({ ...key, locale, expectedVersion: row.version, data })
+    const pin = async locale => (await api.findRevisions({ ...key, locale })).results[0].id
+    const en = await update(live, 'en', { title: 'English A' })
+    const enA = await pin('en')
+    const pl = await api.createLocale({ ...key, locale: 'pl', expectedVersion: en.version, data: { title: 'Polish A' } })
+    const a = await update(pl, 'pl', { title: 'Polish A', sku: 'Shared A' })
+    const plA = await pin('pl')
+    const b = await update(a, 'pl', { title: 'Polish B' })
+    const plB = await pin('pl')
+    const draft = await update(b, 'pl', { title: 'Secret', sku: 'Hidden' })
+    const layer = async (name, locales, revisionIds, includeShared) => {
+      const row = await contentReleases.create({ name, entries: [{
+        ...member(draft, 'publish', model), locales, revisionIds, includeShared,
+      }] }, owner.id)
+      return { release: row.id, version: row.version }
+    }
+    const first = await layer('A', ['pl', 'en'], [plA, enA], true)
+    const second = await layer('B', ['pl'], [plB], false)
+    const read = (layers, locale) => api.findById({ ...key, locale, context, perspective: { layers } })
+    expect(await read([second, first], 'pl')).toMatchObject({ title: 'Polish B', sku: 'Shared A' })
+    expect(await read([first, second], 'pl')).toMatchObject({ title: 'Polish A', sku: 'Shared A' })
+    expect(await read([second, first], 'en')).toMatchObject({ title: 'English A', sku: 'Shared A' })
+    expect(await read([second], 'en')).toMatchObject({ title: 'Live', sku: 'Public' })
+  })
+}, 60000)
