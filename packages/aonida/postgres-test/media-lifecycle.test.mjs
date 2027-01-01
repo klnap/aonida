@@ -1840,6 +1840,23 @@ test('withdrawal retains rich content and media identifiers independently of new
     await api.update({ ...key, expectedVersion: 2, data: { cover: cover(replacement) } })
     expect((await api.findById({ ...key, stage: 'published' })).cover).toMatchObject(cover(original))
     expect(await referenceState(original)).toBe('active')
+    const publishRevision = (await api.findRevisions(key)).results.find(row => row.operation === 'publish')
+    const campaignEntry = [{ model: key.model, documentId: key.id, operation: 'publish', locales: ['en'],
+      includeShared: true, revisionIds: [publishRevision.id], expectedVersion: 3 }]
+    const campaigns = await sql`INSERT INTO public.cms_content_release (id, name, created_by, status, scheduled_at, time_zone, entries)
+      SELECT gen_random_uuid(), label, ${options.actor.id}, 'scheduled', now() + interval '1 day', 'UTC', ${JSON.stringify(campaignEntry)}::jsonb
+      FROM (VALUES ('A'), ('B')) AS campaign(label) RETURNING id, name`
+    const checkLive = async pinned => {
+      const usage = await media.usage(original, options)
+      expect(usage).toMatchObject({ working: 0, published: 1, pinned, retirement: 'blocked' })
+      expect((await media.previewRetirement(original, options)).status).toBe('blocked')
+    }
+    await checkLive(1)
+    for (const name of ['A', 'B']) {
+      const campaign = campaigns.find(item => item.name === name)
+      await sql`UPDATE public.cms_content_release SET status='completed' WHERE id=${campaign.id}`
+      await checkLive(name === 'A' ? 1 : 0)
+    }
     await api.unpublish({ ...key, expectedVersion: 3 })
     expect((await api.findById({ ...key, stage: 'draft' })).cover).toMatchObject(cover(replacement))
     const revisions = (await api.findRevisions(key)).results
@@ -1874,6 +1891,12 @@ test('withdrawal retains rich content and media identifiers independently of new
     expect((await media.usage(original, options)).pinned).toBe(0)
     expect((await media.usage(original, options)).retirement).toBe('incomplete')
     expect((await media.previewRetirement(original, options)).status).toBe('incomplete')
+    for (const status of ['failed', 'conflict', 'executing', 'scheduled', 'completed']) {
+      await sql`UPDATE public.cms_content_release SET status=${status}, scheduled_at=now() + interval '1 day', time_zone='UTC' WHERE created_by='another-editor'`
+      const impact = await media.previewRetirement(original, options)
+      expect(impact.status).toBe(status === 'completed' ? 'history-only' : 'incomplete')
+      expect((await media.usage(original, options)).pinned).toBe(0)
+    }
     await media.replace({ ...original, expectedSourceVersion:v1,
       file:new File([Buffer.concat([bytes, Buffer.from('new source')])], 'next.png', { type:'image/png' }) }, options)
     await media.reconcile({}, options)
