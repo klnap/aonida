@@ -1083,13 +1083,15 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       ? (await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale: existingLocale, stage: 'published' }))?.document
       : undefined)
     if (localesBefore.length && !previousShared) throw new OperationError('DATABASE_OPERATION_ERROR', 'Published shared state is unavailable for an existing publication.')
-    const sharedOnly = batch?.targets.size === 0
-    const checkpoint = validatedScope(input.context, connection, {
+    const reviewed = validatedScope(input.context, connection, {
       model: model.id, id: input.id, locale: locale ?? null, operation: 'publish',
-    })?.checkpoint
+    })
+    const checkpoint = reviewed?.checkpoint
+    const sharedOnly = batch?.targets.size === 0 || checkpoint?.scope === 'shared'
     if (checkpoint) {
-      if (locale) localized = cloneData(checkpoint.snapshot.values)
-      else workingShared = cloneData(checkpoint.snapshot.values)
+      if (reviewed.sharedCheckpoint) workingShared = cloneData(reviewed.sharedCheckpoint.snapshot.values)
+      if (locale && !sharedOnly) localized = cloneData(checkpoint.snapshot.values)
+      else if (!locale) workingShared = cloneData(checkpoint.snapshot.values)
     } else if (previous && (!locale || previous.localeDocument)) {
       const active = await connection.publicationDraft({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
       if (active) {

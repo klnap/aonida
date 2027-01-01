@@ -360,6 +360,27 @@ describe('PostgreSQL content releases', () => {
           expect((await fresh.contentReleases.review(plA.id, plAEdit.releaseVersion, ownerId)).ready).toBe(false)
         } finally { await fresh.close() }
 
+        for (const withLocale of [false, true]) {
+          const sharedRelease = await runtime.contentReleases.create({ name: 'Shared campaign', entries: [] }, ownerId)
+          const shared = await runtime.contentReleases.campaign(sharedRelease.id, { action: 'add', expectedVersion: sharedRelease.version,
+            model: 'categories', documentId: first.id, scope: 'shared' }, ownerId)
+          const identifier = 'shared-campaign-' + withLocale
+          let selection = await runtime.contentReleases.campaign(sharedRelease.id, { action: 'patch', memberId: shared.member!.id,
+            expectedMemberVersion: 1, patch: { identifier } }, ownerId)
+          if (withLocale) {
+            const en = await runtime.contentReleases.campaign(sharedRelease.id, { action: 'add', expectedVersion: selection.releaseVersion,
+              model: 'categories', documentId: first.id, scope: 'locale', locale: 'en' }, ownerId)
+            selection = await runtime.contentReleases.campaign(sharedRelease.id, { action: 'patch', memberId: en.member!.id,
+              expectedMemberVersion: 1, patch: { name: 'Campaign EN' } }, ownerId)
+          }
+          await runtime.contentReleases.publish(sharedRelease.id, selection.releaseVersion, ownerId)
+          const key = { model: 'categories', id: first.id }
+          expect(await runtime.api.findById({ ...key, locale: 'en', stage: 'published' }))
+            .toMatchObject({ name: withLocale ? 'Campaign EN' : 'Ordinary draft edit', identifier })
+          expect(await runtime.api.findById({ ...key, locale: 'pl', stage: 'published' })).toMatchObject({ name: 'Promoted PL', identifier })
+          expect(await runtime.api.findById({ ...key, locale: 'pl' })).toMatchObject({ name: 'Pending PL' })
+        }
+
         const revisionBound = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Selected historical title', identifier: 'revision-bound' } })
         const historical = (await runtime.api.findRevisions({ model: 'categories', id: revisionBound.id, locale: 'en', includeSummaries: true })).results.find(item => item.operation === 'create')!
         const changed = await runtime.api.update({ model: 'categories', id: revisionBound.id, locale: 'en', expectedVersion: revisionBound.version!, data: { name: 'Newer working title' } })

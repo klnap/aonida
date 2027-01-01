@@ -7,6 +7,7 @@ import { splitAndValidateDocument } from '../validation.js'
 
 export interface CampaignEntry extends StoredContentReleaseEntry {
   readonly checkpoint: CampaignMember
+  readonly sharedCheckpoint?: CampaignMember
 }
 
 function conflict(): never {
@@ -18,17 +19,23 @@ export async function campaignPlan(database: DatabaseTransaction, release: Store
   modelFor: (model: string) => CompiledModel, lock: boolean): Promise<CampaignEntry[]> {
   const members = await database.contentReleases?.campaign?.readHeads?.(release.id, release.version)
   if (!members?.length || members.length !== release.campaignCount || members.length > 100) conflict()
+  if (lock) {
+    if (!database.lockDocument) conflict()
+    const parents = new Map(members.map(item => [`${item.model}\0${item.documentId}`, item]))
+    for (const key of [...parents.keys()].sort()) {
+      const parent = parents.get(key)!
+      await database.lockDocument({ model: parent.model, id: parent.documentId })
+    }
+  }
   const entries: CampaignEntry[] = []
-  for (const checkpoint of members) {
+  // Compose shared values only after every explicit translation has been checked.
+  const ordered = [...members].sort((a, b) => Number(a.scope === 'shared') - Number(b.scope === 'shared'))
+  for (const checkpoint of ordered) {
     const { model, documentId, locale, scope, snapshot } = checkpoint
     const definition = modelFor(model)
     if (snapshot.schemaVersion !== campaignDigest(definition.fields) || snapshot.releaseOnly || snapshot.source === 'new' ||
-      scope === 'shared' || (definition.localization === 'none') !== (scope === 'document') ||
+      scope === 'shared' && snapshot.intent !== 'publish' || (definition.localization === 'none') !== (scope === 'document') ||
       (scope === 'locale') !== Boolean(locale) || checkpoint.releaseId !== release.id) conflict()
-    if (lock) {
-      if (!database.lockDocument) conflict()
-      await database.lockDocument({ model, id: documentId })
-    }
     const [doc] = await database.getLifecycleSnapshots({ model, ids: [documentId], includeTrash: true })
     if (!doc?.working || doc.trashed) conflict()
     const variant = locale ? doc.locales.find(item => item.locale === locale) : undefined
@@ -46,6 +53,21 @@ export async function campaignPlan(database: DatabaseTransaction, release: Store
       if (!revision || !revision.snapshot || revision.operation === 'unpublish') conflict()
     }
     if (!doc.working.version) conflict()
+    if (scope === 'shared') {
+      const siblings = members.filter(item => item.model === model && item.documentId === documentId && item.scope === 'locale')
+      const primary = siblings.find(item => item.snapshot.intent === 'publish')
+      if (primary) {
+        const index = entries.findIndex(item => item.checkpoint.id === primary.id)
+        if (index < 0) conflict()
+        entries[index] = { ...entries[index]!, includeShared: true, sharedCheckpoint: checkpoint }
+      } else {
+        const retained = doc.locales.find(item => item.published && !siblings.some(other => other.locale === item.locale))
+        if (!retained?.working) conflict()
+        entries.push({ model, documentId, checkpoint, sharedCheckpoint: checkpoint, expectedVersion: doc.working.version,
+          locales: [retained.locale], includeShared: true, operation: 'publish' })
+      }
+      continue
+    }
     entries.push({ model, documentId, checkpoint, expectedVersion: doc.working.version, locales: locale ? [locale] : [],
       includeShared: !locale, operation: snapshot.intent === 'withdraw' ? 'unpublish' : 'publish' })
   }

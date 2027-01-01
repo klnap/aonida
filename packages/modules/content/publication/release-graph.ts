@@ -6,6 +6,7 @@ import type { ContentReference } from '../references.js'
 export const validatedReleaseGraph = Symbol('aonida.validatedReleaseGraph')
 
 export interface ValidatedReleaseScope {
+  readonly sharedCheckpoint?: import('./persistence.js').CampaignMember
   readonly checkpoint?: import('./persistence.js').CampaignMember
   readonly model: string
   readonly id: string
