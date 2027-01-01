@@ -1846,6 +1846,32 @@ test('withdrawal retains rich content and media identifiers independently of new
     const campaigns = await sql`INSERT INTO public.cms_content_release (id, name, created_by, status, scheduled_at, time_zone, entries)
       SELECT gen_random_uuid(), label, ${options.actor.id}, 'scheduled', now() + interval '1 day', 'UTC', ${JSON.stringify(campaignEntry)}::jsonb
       FROM (VALUES ('A'), ('B')) AS campaign(label) RETURNING id, name`
+    // Independently seed each representation around the real published story
+    // and its retained revisions. Only the fixture changes the reference index.
+    const extraUses = [
+      ['published', 'pl', 'cover'],
+      ['working', 'en', 'illustration'],
+      ['working', '', 'blocks[shared].image'],
+      ['working', 'pl', 'clip.poster'],
+    ]
+    for (const [scope, locale, path] of extraUses) {
+      await sql`INSERT INTO public.media_reference (asset_model, asset_id, owner_model, owner_id, scope, record_id, locale, path)
+        VALUES (${original.model}, ${original.id}, 'story', ${created.id}, ${scope}, ${created.id}, ${locale}, ${path})`
+    }
+    const ledger = [...extraUses]
+    while (ledger.length) {
+      const current = await media.usage(original, options)
+      expect(current).toMatchObject({
+        published: 1 + ledger.filter(([scope]) => scope === 'published').length,
+        working: ledger.filter(([scope]) => scope === 'working').length,
+        posters: ledger.filter(([, , path]) => path.endsWith('.poster')).length,
+        pinned: 1, retirement: 'blocked',
+      })
+      expect((await media.previewRetirement(original, options)).status).toBe('blocked')
+      const [scope, locale, path] = ledger.shift()
+      await sql`DELETE FROM public.media_reference WHERE asset_id=${original.id} AND owner_id=${created.id}
+        AND scope=${scope} AND locale=${locale} AND path=${path}`
+    }
     const checkLive = async pinned => {
       const usage = await media.usage(original, options)
       expect(usage).toMatchObject({ working: 0, published: 1, pinned, retirement: 'blocked' })
