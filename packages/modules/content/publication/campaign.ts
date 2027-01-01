@@ -184,10 +184,24 @@ export function campaignVersions(options: {
       checkRecord('read', values)
       checkRecord(fresh ? 'create' : 'update', values, values)
       if (Buffer.byteLength(JSON.stringify(values)) > 262144) throw new OperationError('INVALID_OPERATION', 'Campaign content exceeds 256 KiB.')
-      const analysis = inspectReferences(model, values, new Set(), new Set())
+      const uploads = new Set(options.models.filter(item => item.upload).map(item => item.id))
+      const analysis = inspectReferences(model, values, uploads, new Set())
       if (analysis.invalid.length || analysis.unsupported.length) denied()
       await options.lockNewPins(db, analysis.references.filter(reference => reference.kind !== 'media')
         .map(reference => ({ model: reference.model, documentId: reference.id })))
+      const assets = new Map(analysis.references.filter(ref => ref.kind === 'media').map(ref => [ref.model + '\0' + ref.id, ref]))
+      if (assets.size > 100) denied()
+      const mediaSources = []
+      for (const key of [...assets.keys()].sort()) {
+        const { model, id } = assets.get(key)!
+        await tx.assertRecordAccess({ operation: 'read', model, id, context })
+        const object = await db.media?.findObject({ model, id })
+        const sourceVersion = object?.file?.inspection?.sourceVersion
+        if (!sourceVersion || object?.state !== 'ready' || object.archived) denied()
+        const previous = origin?.mediaSources?.find(asset => asset.model === model && asset.id === id)
+        if (previous && previous.sourceVersion !== sourceVersion) denied()
+        mediaSources.push({ model, id, sourceVersion })
+      }
       const member: CampaignMember = {
         id: current?.id ?? randomUUID(), releaseId, model: model.id, documentId, scope: target.scope, locale: target.locale,
         author: actorId, version: (current?.version ?? 0) + 1,
@@ -197,7 +211,7 @@ export function campaignVersions(options: {
             ...(fresh ? { releaseOnly: true } : {}),
             ...(copy ? { sourceId: copy.id, ...(from?.kind === 'checkpoint' ? { sourceReleaseId: from.releaseId } : {}) } : from?.kind === 'revision' ? { sourceId: from.revisionId } : {}) }),
           intent: command.action === 'patch' ? command.intent ?? current!.snapshot.intent : 'publish',
-          values, references: analysis.references,
+          values, references: analysis.references, mediaSources,
         },
       }
       const releaseVersion = await store.save(member, command.action === 'add' ? 'add' : 'edit',

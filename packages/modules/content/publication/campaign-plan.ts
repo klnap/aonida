@@ -16,7 +16,8 @@ function conflict(): never {
 
 /** Resolve immutable heads and their publication bases independently of ordinary draft versions. */
 export async function campaignPlan(database: DatabaseTransaction, release: StoredContentRelease,
-  modelFor: (model: string) => CompiledModel, lock: boolean): Promise<CampaignEntry[]> {
+  modelFor: (model: string) => CompiledModel, lock: boolean,
+  checkMediaAccess: (model: string, id: string) => Promise<unknown>): Promise<CampaignEntry[]> {
   const members = await database.contentReleases?.campaign?.readHeads?.(release.id, release.version)
   if (!members?.length || members.length !== release.campaignCount || members.length > 100) conflict()
   if (lock) {
@@ -26,6 +27,25 @@ export async function campaignPlan(database: DatabaseTransaction, release: Store
       const parent = parents.get(key)!
       await database.lockDocument({ model: parent.model, id: parent.documentId })
     }
+  }
+  const assets = new Map<string, { model: string; id: string; sourceVersion: string }>()
+  for (const { snapshot } of members) {
+    for (const reference of snapshot.references) {
+      if (reference.kind !== 'media' && !modelFor(reference.model).upload) continue
+      const asset = snapshot.mediaSources?.find(item => item.model === reference.model && item.id === reference.id)
+      if (!asset) conflict()
+      const key = asset.model + '\0' + asset.id
+      if (assets.has(key) && assets.get(key)!.sourceVersion !== asset.sourceVersion) conflict()
+      assets.set(key, asset)
+      if (assets.size > 500) conflict()
+    }
+  }
+  if (lock && assets.size) await database.media?.lockIndex()
+  for (const key of [...assets.keys()].sort()) {
+    const asset = assets.get(key)!
+    await checkMediaAccess(asset.model, asset.id)
+    const object = lock ? await database.media?.lockObject(asset) : await database.media?.findObject(asset)
+    if (object?.state !== 'ready' || object.archived || object.file?.inspection?.sourceVersion !== asset.sourceVersion) conflict()
   }
   const entries: CampaignEntry[] = []
   // Compose shared values only after every explicit translation has been checked.

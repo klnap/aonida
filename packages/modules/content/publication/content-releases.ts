@@ -383,8 +383,10 @@ export function createContentReleases(options: {
   const review = async (record: StoredContentRelease, actor: string) => {
     if (record.campaignCount) {
       try {
-        return await options.api.transaction(async (_tx, database) => {
-          const entries = await campaignPlan(database, record, modelFor, false)
+        const context = await options.accessManagement.operationContext(actor, `content-release:${record.id}`)
+        return await options.api.transaction(async (tx, database) => {
+          const entries = await campaignPlan(database, record, modelFor, false,
+            (model, id) => tx.assertRecordAccess({ operation: 'read', model, id, context }))
           for (const entry of entries) {
             requireEntry(entry)
             await authorize(actor, entry)
@@ -532,7 +534,9 @@ export function createContentReleases(options: {
         const operationContext = await options.accessManagement.operationContext(actorId, `content-release:${id}`)
       const completed = await options.api.transaction(async (tx, database) => {
         const entries = claimed.campaignCount
-          ? await campaignPlan(database, claimed, modelFor, true) : resolveEntries(claimed.entries)
+          ? await campaignPlan(database, claimed, modelFor, true,
+            (model, id) => tx.assertRecordAccess({ operation: 'read', model, id, context: operationContext }))
+          : resolveEntries(claimed.entries)
         const versions = new Map<string, number>()
         // Keep editor order in storage. Apply the shared source before dependent translations.
         entries.sort((a, b) => Number(b.includeShared) - Number(a.includeShared))
