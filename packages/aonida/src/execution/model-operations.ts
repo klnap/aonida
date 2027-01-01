@@ -154,7 +154,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
   const hooks = modules.flatMap(module => (module.hooks ?? []).map(hook => ({ ...hook, owner: module.name })))
   const validateCustomField = (field: import("aonida/models/schema").CompiledField, value: JsonValue, path: string) =>
     fieldTypes.validateValue(field.type, value, { field, path })
-  for (const registration of hooks) if (!modelMap.has(registration.model)) {
+  for (const registration of hooks) if (registration.model !== '*' && !modelMap.has(registration.model)) {
     throw new OperationError('INVALID_CONFIG', `Module hook references unknown model "${registration.model}".`)
   }
 
@@ -528,7 +528,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
   const runHooks = async (after: AfterCommit[], model: string, operation: OperationName, phase: 'before', context: Omit<OperationHookContext, 'email'>, transaction: DatabaseTransaction): Promise<Record<string, JsonValue>> => {
     let data: Record<string, JsonValue> = { ...context.data }
     for (const registration of hooks) {
-      if (registration.model !== model) continue
+      if (registration.model !== model && registration.model !== '*') continue
       const hook = registration[`${phase}${capitalize(operation)}` as keyof typeof registration] as OperationHook | undefined
       if (!hook) continue
       const transactionalJobs = services?.hookJobs(transaction.jobs, after)
@@ -540,7 +540,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
 
   const runAfterHooks = async (after: AfterCommit[], transaction: DatabaseTransaction, model: string, operation: OperationName, context: Omit<OperationHookContext, 'email' | 'transaction' | 'jobs'>): Promise<void> => {
     for (const registration of hooks) {
-      if (registration.model !== model) continue
+      if (registration.model !== model && registration.model !== '*') continue
       const hook = registration[`after${capitalize(operation)}` as keyof typeof registration] as OperationHook | undefined
       if (hook) {
         const transactionalJobs = services?.hookJobs(transaction.jobs, after)
@@ -887,7 +887,8 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       if (!model.upload) throw new OperationError('INVALID_OPERATION', 'The updated-at precondition is only supported for upload collections.')
       if (current.document.updatedAt !== input.expectedUpdatedAt) throw new OperationError('CONCURRENCY_CONFLICT', 'This asset changed after it was opened. Reload it before saving.', { errorReason: 'documentChanged' })
     }
-    const hooked = normalizePatch(model.fields, await runHooks(after, model.id, 'update', 'before', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection))
+    const hookActor = execution?.()?.actor
+    const hooked = normalizePatch(model.fields, await runHooks(after, model.id, 'update', 'before', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), ...(hookActor ? { actor: hookActor } : {}), data: input.data }, connection))
     if (model.upload && typeof hooked.poster === 'string') {
       const currentAsset = await connection.media?.findObject({ model: model.id, id: input.id })
       if (currentAsset?.kind !== 'video') throw new OperationError('RELATIONSHIP_CONFLICT', 'Only a video asset can have a poster.', { errorReason: 'mediaPosterRequiresVideo' })
@@ -1349,8 +1350,9 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     preserveRevisionFields(model.fields, resolved, currentRecord)
     splitAndValidateDocument(model.fields, resolved, { ...validation, complete: false })
     const recorded = localizedOnly ? projectFieldScope(model.fields, resolved, 'localized') : resolved
+    const hookActor = execution?.()?.actor
     const selected = !after ? recorded : await runHooks(after, model.id, 'update', 'before', {
-      operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), data: recorded,
+      operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(hookActor ? { actor: hookActor } : {}), data: recorded,
     }, connection)
     if (localizedOnly) assertInputScope(model.fields, selected, 'localized')
     assertReadonlyFields(model.fields, selected, currentRecord)
@@ -1491,7 +1493,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     // Confirm the reviewed input under lock before running any transforming hooks.
     // The resulting hook output still goes through every write-time check.
     const { impactToken, ...unconfirmed } = input
-    const transforming = impactToken !== undefined && hooks.some(hook => hook.model === input.model && hook.beforeUpdate)
+    const transforming = impactToken !== undefined && hooks.some(hook => (hook.model === input.model || hook.model === '*') && hook.beforeUpdate)
     const reviewed = transforming ? await prepareRestore(connection, input, undefined, true) : undefined
     const prepared = await prepareRestore(connection, transforming ? unconfirmed : input, after)
     const { model, locale, current, version, restoredSplit, restoredCandidate } = prepared

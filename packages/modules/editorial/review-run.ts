@@ -66,6 +66,18 @@ function eligible(step: EditorialStepDefinition, run: EditorialReviewRun, users:
   return new Set([...users].filter(id => id && (step.authorMayApprove || !run.authors.includes(id))))
 }
 
+/** Apply the active step edit policy to a current human and reviewer pool. */
+export function canEditEditorialCandidate(run: EditorialReviewRun, actorId: string,
+  eligibleUserIds: ReadonlySet<string>): boolean {
+  if (!actorId) return false
+  if (run.status === 'changes-requested') return run.authors.includes(actorId)
+  if (run.status !== 'in-review') return true
+  const step = run.definition.steps[run.stepIndex]
+  if (!step || step.editPolicy === 'no-edit') return false
+  const pool = eligible(step, run, eligibleUserIds)
+  return pool.has(actorId) && (step.editPolicy !== 'assigned-reviewer' || run.assigneeId === actorId)
+}
+
 /** Pure state transition. The caller must lock and persist the run, event and vote atomically. */
 export function transitionEditorialRun(run: EditorialReviewRun, command: EditorialRunCommand,
   context: EditorialRunContext): EditorialRunResult {

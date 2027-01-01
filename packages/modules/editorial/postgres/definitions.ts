@@ -59,9 +59,17 @@ function postgresEditorial(db: Database): EditorialStore {
     async latestDraftRun(model, documentId, locale) {
       const [row] = await db.execute(sql`SELECT id FROM public.editorial_review_run
         WHERE model_id=${model} AND document_id=${documentId} AND candidate->'source'->>'kind'='draft'
-          AND (locale IS NOT DISTINCT FROM ${locale}::text OR candidate->'locales' ? ${locale}::text)
-        ORDER BY updated_at DESC,id DESC LIMIT 1`)
+          AND (${locale}::text IS NULL OR locale IS NOT DISTINCT FROM ${locale}::text OR candidate->'locales' ? ${locale}::text)
+        ORDER BY (status='in-review') DESC, updated_at DESC,id DESC LIMIT 1`)
       return row ? String(row.id) : null
+    },
+    async draftRunIds(model, documentId, locale) {
+      const rows = await db.execute(sql`SELECT id FROM public.editorial_review_run
+        WHERE model_id=${model} AND document_id=${documentId} AND candidate->'source'->>'kind'='draft'
+          AND status IN ('in-review','changes-requested')
+          AND (${locale}::text IS NULL OR locale IS NOT DISTINCT FROM ${locale}::text OR candidate->'locales' ? ${locale}::text)
+        ORDER BY updated_at DESC,id DESC`)
+      return rows.map(row => String(row.id))
     },
     async readRun(id) {
       const [row] = await db.execute(sql`SELECT snapshot FROM public.editorial_review_run WHERE id=${id}`)

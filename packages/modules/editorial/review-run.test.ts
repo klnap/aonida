@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test'
 import type { EditorialDefinitionDraft } from './definitions.js'
-import { transitionEditorialRun, type EditorialReviewRun } from './review-run.js'
+import { canEditEditorialCandidate, transitionEditorialRun, type EditorialReviewRun } from './review-run.js'
 
 const definition: EditorialDefinitionDraft = {
   id: 'news', name: 'News', expectedVersion: 2, modelIds: ['articles'],
@@ -163,4 +163,25 @@ test('uses expected versions to reject concurrent commands and retains audit aft
   const cancelled = transitionEditorialRun(submitted.run, command('cancel', 2, { reason: 'Withdrawn.' }), context('reviewer-1'))
   expect(cancelled).toMatchObject({ ok: true, run: { status: 'cancelled', events: [{ action: 'submit' }, { action: 'cancel', reason: 'Withdrawn.' }] } })
   expect(transitionEditorialRun(submitted.run, command('approve', 1), context('reviewer-2'))).toEqual({ ok: false, error: 'stale' })
+})
+
+
+test('enforces no-edit, assigned-reviewer and any-reviewer policies by active step', () => {
+  const noEdit = { ...run, status: 'in-review' as const, round: 1 }
+  expect(canEditEditorialCandidate(noEdit, 'author', new Set(['reviewer-1']))).toBe(false)
+  expect(canEditEditorialCandidate(noEdit, 'reviewer-1', new Set(['reviewer-1']))).toBe(false)
+
+  const assignedDefinition = { ...definition, steps: [{ ...definition.steps[0]!, editPolicy: 'assigned-reviewer' as const }] }
+  const assigned = { ...run, definition: assignedDefinition, status: 'in-review' as const, round: 1, assigneeId: 'reviewer-1' }
+  expect(canEditEditorialCandidate(assigned, 'reviewer-1', new Set(['reviewer-1', 'reviewer-2']))).toBe(true)
+  expect(canEditEditorialCandidate(assigned, 'reviewer-2', new Set(['reviewer-1', 'reviewer-2']))).toBe(false)
+  expect(canEditEditorialCandidate(assigned, 'reviewer-1', new Set(['reviewer-2']))).toBe(false)
+
+  const anyDefinition = { ...definition, steps: [{ ...definition.steps[0]!, editPolicy: 'any-reviewer' as const }] }
+  const any = { ...run, definition: anyDefinition, status: 'in-review' as const, round: 1 }
+  expect(canEditEditorialCandidate(any, 'reviewer-2', new Set(['reviewer-1', 'reviewer-2']))).toBe(true)
+  expect(canEditEditorialCandidate(any, 'author', new Set(['reviewer-1', 'reviewer-2']))).toBe(false)
+  const changesRequested = { ...any, status: 'changes-requested' as const }
+  expect(canEditEditorialCandidate(changesRequested, 'author', new Set())).toBe(true)
+  expect(canEditEditorialCandidate(changesRequested, 'reviewer-2', new Set(['reviewer-2']))).toBe(false)
 })

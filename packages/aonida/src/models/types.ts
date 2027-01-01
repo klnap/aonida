@@ -789,6 +789,8 @@ export interface OperationHookContext {
   readonly model: string
   readonly id?: string
   readonly locale?: string
+  /** Current server execution identity. Never provided by a client payload. */
+  readonly actor?: Readonly<{ type: 'user' | 'integration' | 'system' | 'unknown'; id?: string | null }> | undefined
   readonly data: Readonly<Record<string, JsonValue>>
   readonly metadata?: Readonly<Record<string, JsonValue>>
   /** Present on before and after hooks while the operation's database transaction is active. */

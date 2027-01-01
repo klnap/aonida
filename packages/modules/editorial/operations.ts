@@ -9,7 +9,7 @@ import { isRoleSupportedField, permissionSegment, roleCanReadRelationshipTargets
 import type { EditorialDefinitionDraft, EditorialValidationIssue } from './definitions.js'
 import { cloneDraft, type EditorialStore, type EditorialWrite } from './persistence.js'
 import type { reviewValidator } from './review-validation.js'
-import { transitionEditorialRun, type EditorialReviewRun, type EditorialReviewRunView, type EditorialRunCommand } from './review-run.js'
+import { canEditEditorialCandidate, transitionEditorialRun, type EditorialReviewRun, type EditorialReviewRunView, type EditorialRunCommand } from './review-run.js'
 import { reviewMediaVersion } from './review-media.js'
 import { sameEditorialCandidate, type EditorialReviewCandidate } from './review-state.js'
 
@@ -214,6 +214,30 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
   })
   const toolbarAccess = { permission: 'editorial:participate', humanOnly: true } as const
   return {
+    authorizeEdit: Operation.query({ access: { permission: 'documents:write', humanOnly: true },
+      input: z.strictObject({ model: z.string().min(1).max(120), documentId: z.string().min(1).max(160), locale: z.string().min(1).max(80).nullable() }),
+      output: z.boolean(), async run({ ctx, input }) {
+        const { database } = execution(ctx, 'reviews', 'reviews.authorizeEdit')
+        const actor = ctx.actor
+        if (actor.type !== 'user' || !actor.id) return false
+        const store = lookup(database)
+        if (!store) throw new OperationError('INVALID_OPERATION', 'Review storage is unavailable.')
+        for (const runId of await store.draftRunIds(input.model, input.documentId, input.locale)) {
+          const run = await store.readRun(runId)
+          if (!run) return false
+          if (run.status !== 'in-review') {
+            if (!canEditEditorialCandidate(run, actor.id, new Set())) return false
+            continue
+          }
+          const step = run.definition.steps[run.stepIndex]
+          if (!step || step.editPolicy === 'no-edit') return false
+          if (!database.accessControl?.listUsers) return false
+          const pools = await Promise.all(step.reviewers.map(selector => resolvePool(
+            database.accessControl as Parameters<typeof resolvePool>[0], selector, 'editorial:participate')))
+          if (!canEditEditorialCandidate(run, actor.id, new Set(actorIds(pools)))) return false
+        }
+        return true
+      } }),
     toolbar: Operation.query({ access: toolbarAccess, management: true, input: toolbarScope,
       output: z.strictObject({
         submit: z.boolean(), joint: z.boolean(), run: z.strictObject({
