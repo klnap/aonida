@@ -72,6 +72,8 @@ export interface MediaUsageVisibility {
 }
 export interface MediaUsagePage {
   readonly ready: boolean
+  /** Conservative actor-safe result from complete reference and active release-pin coverage. */
+  readonly retirement?: 'blocked' | 'incomplete' | 'history-only' | 'unused'
   readonly total: number
   readonly documents: number
   readonly working: number
@@ -81,6 +83,40 @@ export interface MediaUsagePage {
   readonly pinned?: number
   readonly posters: number
   readonly docs: readonly MediaReferenceEntry[]
+}
+export type MediaRetirementStatus = NonNullable<MediaUsagePage['retirement']>
+export interface MediaRetirementReview extends MediaIdentity {
+  readonly actor: { readonly type: 'user' | 'system' | 'integration'; readonly id: string }
+  readonly scope: 'media.permanent-delete'
+  readonly expectedVersion: number
+  readonly expectedSourceVersion?: string
+  readonly status: MediaRetirementStatus
+  readonly evidence: {
+    readonly referenceIndex: 'complete' | 'incomplete'
+    readonly assetVersion: 'verified' | 'incomplete'
+    readonly currentSource: 'verified' | 'incomplete'
+    readonly retainedSources: 'none' | 'verified' | 'incomplete'
+  }
+  /** Opaque change detector only; a write must recompute under its own boundary. */
+  readonly impactToken: string
+}
+export interface MediaRetirementRevalidation {
+  readonly unchanged: boolean
+  readonly current: MediaRetirementReview
+}
+export interface MediaRetirementRevalidationInput extends MediaIdentity {
+  readonly scope: MediaRetirementReview['scope']
+  readonly expectedVersion: number
+  readonly expectedSourceVersion?: string
+  readonly impactToken: string
+}
+export interface MediaRetirementConfirmationInput extends MediaRetirementRevalidationInput {
+  readonly confirm: true
+}
+export interface MediaRetirementConfirmation {
+  readonly confirmed: boolean
+  readonly current: MediaRetirementReview
+  readonly reason?: 'changed' | 'blocked' | 'incomplete'
 }
 export interface MediaDeleteResult extends MediaIdentity {
   readonly status: 'deleted' | 'pending' | 'blocked' | 'failed'

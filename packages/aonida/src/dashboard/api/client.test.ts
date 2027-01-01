@@ -159,6 +159,31 @@ it('serializes one bounded model parameter for Dashboard and Media searches', as
   }
 })
 
+it('revalidates media retirement with the scoped expected asset and source versions', async () => {
+  const requests: { url: string; method: string; body?: Record<string, unknown> }[] = []
+  const review = {
+    model: 'asset', id: 'asset-id', actor: { type: 'user', id: 'editor' }, scope: 'media.permanent-delete',
+    expectedVersion: 4, expectedSourceVersion: 'a'.repeat(64), status: 'history-only',
+    evidence: { referenceIndex: 'complete', assetVersion: 'verified', currentSource: 'verified', retainedSources: 'verified' },
+    impactToken: 'b'.repeat(64),
+  } as const
+  const client = new DashboardClient('/api/admin', async (url, init) => {
+    requests.push({ url, method: init.method ?? 'GET', ...(init.body ? { body: JSON.parse(String(init.body)) as Record<string, unknown> } : {}) })
+    if (url.endsWith('/retirement/confirm')) return Response.json({ contractVersion: 1, result: { confirmed: true, current: review } })
+    return Response.json(requests.at(-1)?.method === 'POST' ? { contractVersion: 1, result: { unchanged: true, current: review } }
+      : { contractVersion: 1, review })
+  })
+  expect(await client.mediaRetirement({ model: review.model, id: review.id })).toEqual(review)
+  expect(await client.revalidateMediaRetirement({ model: review.model, id: review.id, scope: review.scope,
+    expectedVersion: review.expectedVersion, expectedSourceVersion: review.expectedSourceVersion, impactToken: review.impactToken })).toEqual({ unchanged: true, current: review })
+  expect(requests[0]?.url).toContain('/management/v1/media/asset/asset-id/retirement')
+  expect(requests[1]?.url).toContain('/management/v1/media/asset/asset-id/retirement/revalidate')
+  expect(requests[1]?.body).toEqual({ scope: review.scope, expectedVersion: 4, expectedSourceVersion: 'a'.repeat(64), impactToken: 'b'.repeat(64) })
+  expect(requests[1]?.body).not.toHaveProperty('actor')
+  expect(await client.confirmMediaRetirement({ ...review, confirm: true })).toEqual({ confirmed: true, current: review })
+  expect(requests[2]?.body).toEqual({ ...requests[1]?.body, confirm: true })
+})
+
 it('accepts bounded overflow and rejects invalid operation change metadata without refetching', async () => {
   const models = Array.from({ length: 64 }, (_, i) => 'type' + i)
   const observed: unknown[] = []

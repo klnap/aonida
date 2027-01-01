@@ -57,7 +57,7 @@ export interface DatabaseMediaOperations {
   sharedKey(input: DocumentReference & { storage: string; objectKey: string }, owner: "object" | "history" | { renditionId: string }): Promise<boolean>
   bindStagedSource(input: MediaObjectRecord, key: string): Promise<void>
   archiveSource(input: DocumentReference & { readonly storage: string; readonly objectKey: string; readonly version: string }): Promise<void>
-  retainedSources(input?: DocumentReference): Promise<readonly (DocumentReference & { storage: string; objectKey: string; version: string })[]>
+  retainedSources(input?: DocumentReference, limit?: number): Promise<readonly (DocumentReference & { storage: string; objectKey: string; version: string })[]>
   removeSources(input: DocumentReference): Promise<void>
   listCatalog(input: MediaCatalogQuery & { readonly searchFields: ReadonlyMap<string, readonly string[]>; readonly models: readonly string[]; readonly plan: NormalizedPagination; readonly cursorSecret?: string; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate }[] }): Promise<MediaCatalogPage>
   listUsage(input: DocumentReference & { readonly releaseOwner?: string; readonly locales?: readonly string[]
@@ -67,6 +67,10 @@ export interface DatabaseMediaOperations {
   lockIndex(mode?: 'edit'): Promise<void>
   syncDocument(input: DocumentReference): Promise<void>
   rebuildIndex(): Promise<number>
+  /** Private reference-index evidence. Readiness does not cover storage ownership or retained release pins. */
+  referenceState?(input: DocumentReference): Promise<'unavailable' | 'active' | 'historical' | 'unused'>
+  /** Opaque digest over complete references and active release pins for read-only impact revalidation. */
+  retirementFingerprint?(input: DocumentReference): Promise<string | null>
   checkDeletion(input: DocumentReference): Promise<void>
   putObject(input: MediaObjectRecord): Promise<void>
   updateUploadIntent(input: DocumentReference & { readonly intent: MediaUploadIntentRecord }): Promise<void>

@@ -8,11 +8,11 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { MediaCatalogEntry } from '@aonida/modules/browser'
+import type { MediaCatalogEntry, MediaRetirementReview } from '@aonida/modules/browser'
 import type { AssetUsage } from '@aonida/modules/browser'
 import type { DashboardClient } from 'aonida/dashboard/api/client.js'
 import type { DashboardBootstrap, DashboardDocument, DashboardMediaMetadata } from 'aonida/contracts/dashboard'
-import { mediaQueryKey, mediaUsageKey, posterTarget } from 'aonida/dashboard/api/media-state.js'
+import { mediaQueryKey, mediaRetirementKey, mediaUsageKey, posterTarget } from 'aonida/dashboard/api/media-state.js'
 import { assessMediaRetirement } from './retirement-impact.js'
 import { formatDuration, formatFileSize } from 'aonida/dashboard/components/dashboard-format.js'
 import { assetMetadataOptions, AssetUsagePreview, MediaThumbnail, asUsage } from './media-preview.js'
@@ -283,6 +283,50 @@ function RevisionOccurrence({ client, model, documentId, revisionId, path, local
   </div>
 }
 
+function RetirementOptions({ client, review, onNotice }: {
+  client: DashboardClient
+  review: MediaRetirementReview
+  onNotice: (notice: 'failed' | 'changed' | undefined) => void
+}) {
+  const { t } = useTranslation('dashboard')
+  const cache = useQueryClient()
+  const [state, setState] = useState<'idle' | 'checking' | 'unchanged'>('idle')
+  const check = async () => {
+    const { model, id, scope, expectedVersion, expectedSourceVersion, impactToken } = review
+    onNotice(undefined)
+    setState('checking')
+    try {
+      const result = await client.confirmMediaRetirement({ confirm: true,
+        model, id, scope, expectedVersion, impactToken,
+        ...(expectedSourceVersion === undefined ? {} : { expectedSourceVersion }),
+      })
+      if (result.confirmed && result.current.model === model && result.current.id === id && result.current.impactToken === impactToken) {
+        setState('unchanged')
+        return
+      }
+      onNotice('changed')
+    } catch {
+      onNotice('failed')
+    }
+    setState('idle')
+    void cache.invalidateQueries({ queryKey: [...mediaUsageKey, model, id] })
+    void cache.invalidateQueries({ queryKey: [...mediaRetirementKey, model, id] })
+  }
+  return <div className="grid gap-1">
+    <details><summary>{t('media.retirementArchive')}</summary><p>{t('media.retirementArchiveHelp')}</p></details>
+    <details><summary>{t('media.retirementReplace')}</summary><p>{t('media.retirementReplaceHelp')}</p></details>
+    <details>
+      <summary>{t('media.retirementPermanent')}</summary>
+      <p>{t('media.retirementPermanentHelp')}</p>
+      {(review.status === 'history-only' || review.status === 'unused') &&
+      <Button type="button" size="sm" variant="secondary" disabled={state === 'checking'} onClick={() => void check()}>
+        {t('media.retirementRecheck')}
+      </Button>}
+      {state === 'unchanged' && <p role="status">{t('media.retirementUnchanged')}</p>}
+    </details>
+  </div>
+}
+
 // Keep authorized occurrence paths out of persistent browser history.
 const maxUsageReturns = 32
 const usageReturns = new Map<string, { entry: string; model: string; assetId: string; page: number; occurrence: string }>()
@@ -300,8 +344,13 @@ export function MediaReferences({ client, asset, bootstrap, suspended = false }:
   const [active, setActive] = useState('')
   const query = useQuery({ queryKey: [...mediaUsageKey, asset.model, asset.id, page],
     queryFn: ({ signal }) => client.mediaUsage(asset, page, signal), enabled: !suspended })
+  const [notice, setNotice] = useState<{ model: string; id: string; reason: 'failed' | 'changed' }>()
+  const retirementQuery = useQuery({ queryKey: [...mediaRetirementKey, asset.model, asset.id],
+    queryFn: ({ signal }) => client.mediaRetirement(asset, signal), enabled: !suspended })
   const data = query.isError || suspended ? undefined : query.data
-  const assessment = data?.ready ? assessMediaRetirement(data) : undefined
+  const review = retirementQuery.isError ? undefined : retirementQuery.data
+  const assessment = data?.ready && review
+    ? assessMediaRetirement({ ...data, retirement: review.status }) : undefined
   useEffect(() => {
     if (!returnTo || usageReturns.get(returnTo.entry) !== returnTo || suspended || query.isFetching || query.isPending) return
     usageReturns.delete(returnTo.entry)
@@ -316,7 +365,13 @@ export function MediaReferences({ client, asset, bootstrap, suspended = false }:
     </div>}
     {data && <>
       {!data.ready ? <p role="status">{t('media.usageBlocked')}</p> : <>
-      {assessment && <p role={assessment.status === 'blocked' ? 'alert' : 'status'}>{t(assessment.message)}</p>}
+      {retirementQuery.isError ? <p role="status">{t('media.retirementReviewUnavailable')}</p> : assessment && <p role={assessment.status === 'blocked' ? 'alert' : 'status'}>
+        {t(assessment.message)} {retirementQuery.data && <small>{t('media.retirementReviewedVersion', { version: retirementQuery.data.expectedVersion })}</small>}
+      </p>}
+      {notice?.model === asset.model && notice.id === asset.id && !retirementQuery.isError &&
+        <p role="alert">{notice.reason === 'changed' ? t('media.retirementChanged') : t('media.retirementReviewUnavailable')}</p>}
+      {review && !retirementQuery.isFetching && <RetirementOptions key={review.impactToken} client={client} review={review}
+        onNotice={reason => setNotice(reason && { model: asset.model, id: asset.id, reason })} />}
       <div className="flex flex-wrap gap-x-3 gap-y-1"><span>{t('media.documentCount', { count: data.documents })}</span><span>{t('media.referenceCount', { count: data.total })}</span></div>
       <dl className="grid grid-cols-[1fr_1.5fr] gap-x-2.5 gap-y-1 text-sm [&_dt]:text-ui-fg-subtle [&_dd]:wrap-anywhere">
         <dt>{t('media.working')}</dt><dd>{data.working}</dd>

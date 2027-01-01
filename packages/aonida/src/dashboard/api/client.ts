@@ -16,7 +16,8 @@ import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeT
 import type { Dependency } from '@aonida/modules/browser'
 import { collectionOutcomes } from 'aonida/contracts/dashboard'
 import type { CollectionChange, CollectionChangePreview } from 'aonida/contracts/dashboard'
-import type { MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaUsagePage } from '@aonida/modules/browser'
+import type { MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaRetirementReview,
+  MediaRetirementRevalidation, MediaRetirementRevalidationInput, MediaRetirementConfirmationInput, MediaRetirementConfirmation, MediaUsagePage } from '@aonida/modules/browser'
 import type { MediaRendition } from '@aonida/modules/media'
 import type { MediaRecipe } from '@aonida/modules/media'
 import type { UploadTransfer } from '@aonida/modules/browser'
@@ -1166,6 +1167,24 @@ export class DashboardClient {
     return this.#request(`/media/${encodeURIComponent(asset.model)}/${encodeURIComponent(asset.id)}/usage?page=${page}`, signal, isMediaUsage)
   }
 
+  mediaRetirement(asset: MediaIdentity, signal?: AbortSignal): Promise<MediaRetirementReview> {
+    return this.#request(`/management/v1/media/${encodeURIComponent(asset.model)}/${encodeURIComponent(asset.id)}/retirement`, signal,
+      isManagementMediaRetirementResponse).then(response => response.review)
+  }
+
+  confirmMediaRetirement(input: MediaRetirementConfirmationInput): Promise<MediaRetirementConfirmation> {
+    const { model, id, scope, expectedVersion, expectedSourceVersion, impactToken, confirm } = input
+    return this.#mutation(`/management/v1/media/${encodeURIComponent(model)}/${encodeURIComponent(id)}/retirement/confirm`, 'POST',
+      { scope, expectedVersion, expectedSourceVersion, impactToken, confirm }, isManagementMediaRetirementConfirmationResponse)
+      .then(response => response.result)
+  }
+
+  revalidateMediaRetirement(input: MediaRetirementRevalidationInput): Promise<MediaRetirementRevalidation> {
+    const { model, id, ...review } = input
+    return this.#mutation(`/management/v1/media/${encodeURIComponent(model)}/${encodeURIComponent(id)}/retirement/revalidate`, 'POST', review,
+      isManagementMediaRetirementRevalidationResponse).then(response => response.result)
+  }
+
   async deleteAssets(assets: readonly MediaIdentity[]): Promise<readonly MediaDeleteResult[]> {
     const result = await this.#mutation('/media/delete', 'POST', { assets }, isMediaDeletion)
     return result.results
@@ -1852,12 +1871,42 @@ function isMediaCatalog(value: unknown): value is MediaCatalogPage {
 }
 function isMediaUsage(value: unknown): value is MediaUsagePage {
   return isRecord(value) && typeof value.ready === 'boolean' &&
+    (value.retirement === undefined || value.retirement === 'blocked' || value.retirement === 'incomplete' ||
+      value.retirement === 'history-only' || value.retirement === 'unused') &&
     (value.pinned === undefined || isNumber(value.pinned) && Number.isSafeInteger(value.pinned) && value.pinned >= 0) &&
     ['total', 'documents', 'working', 'published', 'historical', 'posters'].every(key => isNumber(value[key])) &&
     Array.isArray(value.docs) && value.docs.every(row => isRecord(row) && isString(row.occurrenceId) && isString(row.model) && isString(row.id) &&
       (row.pinned === undefined || typeof row.pinned === 'boolean') &&
       (row.sourceVersion === undefined || isString(row.sourceVersion) && /^[a-f0-9]{64}$/.test(row.sourceVersion)) &&
       isString(row.recordId) && isString(row.path) && ['working', 'published', 'revision'].includes(String(row.scope)))
+}
+function isMediaRetirementReview(value: unknown): value is MediaRetirementReview {
+  return isRecord(value) && isString(value.model) && isString(value.id) && isRecord(value.actor) &&
+    (value.actor.type === 'user' || value.actor.type === 'system' || value.actor.type === 'integration') && isString(value.actor.id) &&
+    value.scope === 'media.permanent-delete' && isNumber(value.expectedVersion) && Number.isSafeInteger(value.expectedVersion) && value.expectedVersion >= 0 &&
+    (value.expectedSourceVersion === undefined || isString(value.expectedSourceVersion) && /^[a-f0-9]{64}$/.test(value.expectedSourceVersion)) &&
+    (value.status === 'blocked' || value.status === 'incomplete' || value.status === 'history-only' || value.status === 'unused') && isRecord(value.evidence) &&
+    (value.evidence.referenceIndex === 'complete' || value.evidence.referenceIndex === 'incomplete') &&
+    (value.evidence.assetVersion === 'verified' || value.evidence.assetVersion === 'incomplete') &&
+    (value.evidence.currentSource === 'verified' || value.evidence.currentSource === 'incomplete') &&
+    (value.evidence.retainedSources === 'none' || value.evidence.retainedSources === 'verified' || value.evidence.retainedSources === 'incomplete') &&
+    isString(value.impactToken) && /^[a-f0-9]{64}$/.test(value.impactToken)
+}
+function isManagementMediaRetirementConfirmationResponse(value: unknown): value is { contractVersion: 1; result: MediaRetirementConfirmation } {
+  if (!isRecord(value) || value.contractVersion !== 1 || !isRecord(value.result)) return false
+  const { current, confirmed, reason } = value.result
+  if (!isMediaRetirementReview(current)) return false
+  return confirmed === true ? reason === undefined && (current.status === 'history-only' || current.status === 'unused')
+    : confirmed === false && (reason === 'changed' || reason === 'blocked' || reason === 'incomplete')
+}
+function isMediaRetirementRevalidation(value: unknown): value is MediaRetirementRevalidation {
+  return isRecord(value) && typeof value.unchanged === 'boolean' && isMediaRetirementReview(value.current)
+}
+function isManagementMediaRetirementResponse(value: unknown): value is { contractVersion: 1; review: MediaRetirementReview } {
+  return isRecord(value) && value.contractVersion === 1 && isMediaRetirementReview(value.review)
+}
+function isManagementMediaRetirementRevalidationResponse(value: unknown): value is { contractVersion: 1; result: MediaRetirementRevalidation } {
+  return isRecord(value) && value.contractVersion === 1 && isMediaRetirementRevalidation(value.result)
 }
 function isMediaDeletion(value: unknown): value is { results: readonly MediaDeleteResult[] } {
   return isRecord(value) && Array.isArray(value.results) && value.results.every(row => isRecord(row) && isString(row.model) &&
