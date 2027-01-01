@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs'
 import { Client } from 'pg'
 import { expect, test, vi } from 'vite-plus/test'
 import { Model, text, reference } from '../src/models/declarations.js'
-import { customScenario } from './testing/management.mjs'
+import { customScenario, scenario } from './testing/management.mjs'
 
 const model = 'product'
 const lifecycle = { drafts: true, revisions: true }
@@ -276,3 +276,45 @@ test('campaign site rechecks the signed-in session and never returns a preview t
     now += 300_000
     await read('/preview', 403)
   }), 60000)
+
+test('stack pages, relationships and totals match two reviewed publications and reject reordered cursors', () =>
+  scenario(async ({ services: { api, contentReleases, readDocuments }, owner }) => {
+    const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }
+    const publish = row => api.publish({ model, id: row.id, expectedVersion: row.version, includeShared: true })
+    const create = title => api.create({ model, data: { title } })
+    const old = await publish(await create('Remove'))
+    await publish(await create('Middle'))
+    await create('Hidden')
+    const category = await api.create({ model: 'category', data: { title: 'Season' } })
+    const added = await api.create({ model, data: { title: 'First', category: category.id } })
+    const pinned = async (row, name) => ({
+      ...member(row, 'publish', name),
+      revisionIds: [(await api.findRevisions({ model: name, id: row.id })).results[0].id],
+    })
+    const a = await contentReleases.create({ name: 'Targets', entries: [await pinned(category, 'category')] }, owner.id)
+    const b = await contentReleases.create({ name: 'Cards', entries: [await pinned(added, model), member(old, 'unpublish')] }, owner.id)
+    const layers = [b, a].map(({ id, version }) => ({ release: id, version }))
+    const page = (api, scope, after) => api.find({ model, sort: 'title', ...scope,
+      pagination: { mode: 'cursor', limit: 1, total: true, ...(after && { after }) } })
+    const shape = async (api, scope) => {
+      const first = await page(api, scope)
+      const next = first.pagination.nav.cursors.next
+      expect(next).toBeTruthy()
+      const second = await page(api, scope, next)
+      const card = first.results[0]
+      const target = typeof card.category === 'string'
+        ? await api.findById({ model: 'category', id: card.category, ...scope }) : card.category
+      return { pages: [first, second].map(result => result.results.map(({ id, title }) => ({ id, title }))),
+        count: await api.count({ model, ...scope }), total: first.pagination.total.items, target: target.title }
+    }
+    const scope = { context, perspective: { layers, depth: 2 } }
+    const preview = await measured('stack', () => readDocuments(reader => shape(reader, scope)))
+    expect(preview).toMatchObject({ pages: [[{ title: 'First' }], [{ title: 'Middle' }]], count: 2, total: 2, target: 'Season' })
+    const after = (await page(api, scope)).pagination.nav.cursors.next
+    await expect(page(api, { context, perspective: { layers: [layers[1], layers[0]], depth: 2 } }, after)).rejects.toThrow()
+    for (const release of [a, b]) {
+      expect(await contentReleases.review(release.id, release.version, owner.id)).toMatchObject({ ready: true })
+      await contentReleases.publish(release.id, release.version, owner.id)
+    }
+    expect(await shape(api, { stage: 'published' })).toEqual(preview)
+  }, [], undefined, undefined, undefined, { models: [products, categories], contentAPI: { cursorSecret: crypto.randomUUID() } }), 60000)
