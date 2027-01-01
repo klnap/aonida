@@ -209,6 +209,11 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       if (session === 'expired') return Response.json({ error: { code: 'UNAUTHENTICATED', message: 'Expired' } }, { status: 401 })
       return (session === 'second' && second ? second : app).fetch(request)
     }
+    const publicArticle = () => runtime.content.query({
+      operation: 'findById', model: 'articles', id: draft.id, locale: 'pl', select: { title: true },
+    })
+    const publishedBefore = second ? await publicArticle() : undefined
+    if (second) assert.deepEqual(publishedBefore, { title: 'Original Polish' })
     const server = Bun.serve({ fetch, hostname: '127.0.0.1', port: 0 })
     if (workerEnvironment) workerEnvironment.CMS_BASE_URL = server.url.origin
     try {
@@ -217,6 +222,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
         env: { ...process.env, ...(process.env.AONIDA_TAG_DROP_ONLY === '1' ? { AONIDA_TAG_FIXTURE_DATABASE: url } : {}), AONIDA_DASHBOARD_FIXTURE_ORIGIN: server.url.origin, AONIDA_DASHBOARD_FIXTURE_IDS: JSON.stringify({ draft: draft.id, story: story.id, other: other.id, category: category.id, keyboardPublish: keyboardPublish.id, media: fixtureMedia.document.id }) },
       })
       assert.equal(await job.exited, 0, 'Dashboard browser regression scenarios failed.')
+      if (second) assert.deepEqual(await publicArticle(), publishedBefore)
     } finally { server.stop(true) }
   } finally { globalThis.fetch = originalFetch; workerServer?.stop(true); await cms?.close() }
 })
