@@ -613,6 +613,68 @@ export default Config({ models: unrelated, modules: [Module({ name: 'blog' })] }
     )
     assert.equal(info.providers.email, 'non-delivering')
     await run(cli, ['types:generate', 'content.generated.ts'], options)
+    if (manager === 'bun') {
+      const originalConfig = await readFile(config)
+      try {
+        await writeFile(config, "import { Config } from 'aonida'\nexport default Config({})\n")
+        const applyReviewed = async args => {
+          const preview = JSON.parse((await run(cli, [...args, '--json'], options)).stdout)
+          assert.equal(preview.status, 'new', args.join(' '))
+          assert.ok(preview.revision)
+          await run(cli, [...args, '--apply', preview.revision, '--json'], options)
+          const repeated = JSON.parse((await run(cli, [...args, '--json'], options)).stdout)
+          assert.equal(repeated.status, 'unchanged', args.join(' '))
+          return preview
+        }
+        await applyReviewed(['module:create', 'orders'])
+        const operations = [
+          ['operation:create', 'approveOrder', '--module', 'orders', '--permission', 'orders:approveOrder'],
+          ['job:create', 'refreshIndex', '--module', 'orders'],
+          ['workflow:create', 'fulfillOrder', '--module', 'orders', '--permission', 'orders:fulfillOrder'],
+          ['field:create', 'barcodeLabel', '--module', 'orders'],
+          ['email:create', 'orderConfirmation', '--module', 'orders'],
+          ['test:create', 'orders'],
+          ['page:create', 'inventory', '--module', 'orders'],
+          ['widget:create', 'salesSummary', '--module', 'orders'],
+          ['provider:create', 'email', 'mailbox'],
+          ['provider:create', 'storage', 'media'],
+        ]
+        for (const command of operations) await applyReviewed(command)
+        const generatedFiles = [
+          'modules/orders/index.ts',
+          'modules/orders/operations/approveOrder.ts',
+          'modules/orders/operations/approveOrder.test.ts',
+          'modules/orders/jobs/refreshIndex.ts',
+          'modules/orders/workflows/fulfillOrder.ts',
+          'modules/orders/fields/barcodeLabel.ts',
+          'modules/orders/notifications/orderConfirmation.ts',
+          'modules/orders/index.test.ts',
+          'modules/orders/dashboard/index.tsx',
+          'modules/orders/dashboard/pages/inventory.tsx',
+          'modules/orders/dashboard/widgets/salesSummary.tsx',
+          'providers/mailbox.ts',
+          'providers/media.ts',
+        ]
+        for (const file of generatedFiles) assert.ok((await readFile(join(cwd, file), 'utf8')).length > 0, file)
+        const updatedConfig = await readFile(config, 'utf8')
+        assert.match(updatedConfig, /email: MailboxProvider/)
+        assert.match(updatedConfig, /media: MediaProvider/)
+        await run(cli, ['config:validate', '--json'], options)
+        const operationTest = await run('bun', ['test', 'modules/orders/operations/approveOrder.test.ts'], options)
+        assert.match(operationTest.stdout + operationTest.stderr, /1 pass/)
+        const moduleTest = await run('bun', ['test', 'modules/orders/index.test.ts'], options)
+        assert.match(moduleTest.stdout + moduleTest.stderr, /1 pass/)
+        await run(resolve('node_modules/.bin/tsc'), [
+          '--strict', '--noEmit', '--skipLibCheck', '--target', 'ES2022',
+          '--moduleResolution', 'NodeNext', '--module', 'NodeNext', '--jsx', 'react-jsx', '--types', 'node',
+          ...generatedFiles.filter(file => /\.(?:ts|tsx)$/.test(file)), 'app.config.ts',
+        ], options)
+        const generatedInfo = JSON.parse((await run(cli, ['app:info', '--json'], options)).stdout)
+        assert.deepEqual(generatedInfo.modules, ['orders'])
+      } finally {
+        await writeFile(config, originalConfig)
+      }
+    }
     // Compile the installed testing and query examples. Never run a documentation snippet.
     const framework = await readFile(join(docs, 'model-engine.md'), 'utf8')
     const examples = [...framework.matchAll(/```ts\r?\n([^]*?)\r?\n```/g)]
