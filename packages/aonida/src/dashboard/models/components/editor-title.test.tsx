@@ -5,7 +5,7 @@ import { FormProvider, useForm, type FieldValues, type UseFormReturn } from 'rea
 import { expect, test } from 'vite-plus/test'
 import type { DashboardModel } from 'aonida/contracts/dashboard'
 import type { LocalizationWorkspace } from '@aonida/modules/browser'
-import { EditorTitle } from './editor-title.js'
+import { EditorTitle, EditorTitleScope, useEditorTitle } from './editor-title.js'
 
 test('the header follows only the authorized title in the current editor scope', async () => {
   const element = document.createElement('div')
@@ -18,6 +18,9 @@ test('the header follows only the authorized title in the current editor scope',
   }
   let store!: UseFormReturn
   let renders = 0
+  function Aside() {
+    return <aside>{useEditorTitle()}</aside>
+  }
   function Editor({ locale, shared, denied, flat }: {
     locale?: string; shared?: boolean; denied?: boolean; flat?: boolean
   }) {
@@ -28,6 +31,9 @@ test('the header follows only the authorized title in the current editor scope',
     const model: DashboardModel = { id: 'articles', publishing: true, singleton: false, localization: 'field', label: 'Article', titleField: 'title',
       fields: denied ? [] : [{ name: 'title', path: 'title', type: 'text', dataType: 'string', required: false, localized: !shared }] }
     return <FormProvider {...store}>
+      <EditorTitleScope model={model} locale={locale} workspace={flat ? undefined : workspace}>
+        <Aside />
+      </EditorTitleScope>
       <Profiler id="heading" onRender={() => { renders++ }}>
         <EditorTitle model={model} locale={locale} workspace={flat ? undefined : workspace} />
       </Profiler>
@@ -35,25 +41,34 @@ test('the header follows only the authorized title in the current editor scope',
   }
   try {
     await act(async () => root.render(<Editor flat />))
-    expect(element.textContent).toBe('Initial')
+    expect(element.querySelector('aside')?.textContent).toBe('Initial')
+    expect(element.lastChild?.textContent).toBe('Initial')
     const before = renders
     await act(async () => store.setValue('body', 'Unrelated'))
     expect(renders).toBe(before)
     await act(async () => store.setValue('title', 'Typing'))
-    expect(element.textContent).toBe('Typing')
+    expect(element.querySelector('aside')?.textContent).toBe('Typing')
+    expect(element.lastChild?.textContent).toBe('Typing')
     await act(async () => store.setValue('title', '  '))
-    expect(element.textContent).toBe('Article')
+    expect(element.querySelector('aside')?.textContent).toBe('Article')
+    expect(element.lastChild?.textContent).toBe('Article')
     await act(async () => root.render(<Editor locale="en" />))
-    expect(element.textContent).toBe('English')
+    expect(element.querySelector('aside')?.textContent).toBe('English')
+    expect(element.lastChild?.textContent).toBe('English')
     await act(async () => store.setValue('translations.l0.title', 'Nowy'))
-    expect(element.textContent).toBe('English')
+    expect(element.querySelector('aside')?.textContent).toBe('English')
+    expect(element.lastChild?.textContent).toBe('English')
     await act(async () => root.render(<Editor />))
-    expect(element.textContent).toBe('Nowy')
+    expect(element.querySelector('aside')?.textContent).toBe('Nowy')
+    expect(element.lastChild?.textContent).toBe('Nowy')
     await act(async () => root.render(<Editor locale="missing" />))
-    expect(element.textContent).toBe('Article')
+    expect(element.querySelector('aside')?.textContent).toBe('Article')
+    expect(element.lastChild?.textContent).toBe('Article')
     await act(async () => root.render(<Editor shared />))
-    expect(element.textContent).toBe('Shared')
+    expect(element.querySelector('aside')?.textContent).toBe('Shared')
+    expect(element.lastChild?.textContent).toBe('Shared')
     await act(async () => root.render(<Editor denied />))
-    expect(element.textContent).toBe('Article')
+    expect(element.querySelector('aside')?.textContent).toBe('Article')
+    expect(element.lastChild?.textContent).toBe('Article')
   } finally { await act(async () => root.unmount()) }
 })

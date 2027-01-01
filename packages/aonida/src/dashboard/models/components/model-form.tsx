@@ -1,5 +1,5 @@
 import { SlugControl } from './slug-control.js'
-import { EditorTitle } from './editor-title.js'
+import { EditorTitle, EditorTitleScope } from './editor-title.js'
 import { ViewRegion } from '../view-regions.js'
 import { Composer, FieldContent } from "../composer.js"
 import { EditorState as FormScope, FieldState } from "../view-state.js"
@@ -1570,6 +1570,7 @@ export function DocumentEditor(props: {
 
   const zoneContext = { model: props.model.id, documentId: props.document.id, locale: props.locale, stage: commentStage, revision: props.document.version ?? 1, canWrite: !editingDisabled, view: props.singleton ? 'singleton' : 'document' }
   return <EditorRuleTrace.Provider value={ruleTrace}><EditorProvider store={editorStore}>
+  <EditorTitleScope model={props.model} workspace={props.workspace} locale={props.locale}>
   <ExtensionScope {...zoneContext}>
   <TargetRendererContext.Provider value={target => {
     if (target === 'editor.publish') return reviewOpen ? null : publishAction
@@ -1886,7 +1887,7 @@ export function DocumentEditor(props: {
   </FieldFailures.Provider></ReferenceGalleries.Provider></GalleryFields.Provider></FormScope.Provider></FormProvider>
   </TargetRendererContext.Provider>
   </ExtensionScope>
-  </EditorProvider></EditorRuleTrace.Provider>
+  </EditorTitleScope></EditorProvider></EditorRuleTrace.Provider>
 }
 
 function historyExcluded(field: DashboardField): boolean {
