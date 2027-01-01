@@ -114,3 +114,32 @@ Ordered links retain equal targets at equal positions. Remove moved positions be
 The runtime uses Kysely on the current MikroORM EntityManager. Explicit reads do not populate a managed identity map. Use the existing transaction context for nested operations. The default pool has zero minimum connections, a maximum of five and a ten-second connection timeout. Size aggregate pools across replicas and jobs against the server or managed pooler's available connections. Reserve capacity for maintenance and migrations. Validate transaction affinity with the actual pooler before rollout. Close the app during shutdown and never retry an uncertain commit blindly.
 
 Inspect `pg_stat_activity`, `pg_locks`, statement timings, temporary blocks, relation sizes including TOAST and the age of open transactions under representative load. Check autovacuum progress, dead tuple trends and index usage across complete traffic cycles before tuning. Dead tuple estimates alone cannot establish bloat. Avoid blanket snapshot indexes or global work memory increases. Repeat the [profiling matrix](quality-gates.md#database-profiling) after schema, data distribution or pool changes.
+
+### Ordered release preview
+
+The Playground [campaign site](../apps/playground/examples/release-site.ts) renders the product and category models in the [release perspective fixture](../packages/aonida/postgres-test/release-perspective.test.mjs). Mount its Request handler at `/campaign` and `/campaign/preview` on the configured Dashboard origin. The trusted host supplies its services and browser authentication. Use a same-origin form to POST to `/campaign/preview?layer=B@2&layer=A@1`, substituting release UUIDs and the reviewed versions. No session credential belongs in that URL. Each request resolves the current browser identity and permissions. The example stores selections in process memory for five minutes and supports one active selection per session. Exit removes that selection. Route these requests directly to the host without static rendering, shared caching or prefetching.
+
+Use the same perspective and authenticated server context for every read in one snapshot.
+
+```ts
+const perspective = {
+  layers: [campaignB, campaignA].map(({ id, version }) => ({ release: id, version })),
+  depth: 2,
+  fallback: true,
+}
+const result = await services.readDocuments(async api => {
+  const query = { model: 'product', perspective, context }
+  const page = await api.find({ ...query, sort: 'title', pagination: { limit: 20 } })
+  return { page, count: await api.count(query) }
+})
+```
+
+The first match wins independently for shared fields and each translation. Withdrawal hides a lower entry in that scope. Missing scopes inherit from the next layer and then published content. Locale fallback runs after composition. A stack is a hypothetical view. A separate request takes a fresh snapshot and can fail after cancellation, permission loss or a member change. Discard old cursors when changing the stack. The single-release form remains available.
+
+Use one to four distinct versioned layers with retained revision pins for publication. The resolver limits the stack to 500 document and locale pairs, expansion to three levels and 300 relationship edges per root query. Search, policy-dependent models, polymorphic relationships, computed, generated, sensitive and encrypted fields are unsupported. Preview errors return a private response without draft content.
+
+For the opt-in Chromium journey, set the existing Dashboard Playwright module and Chromium executable paths, then run the following from the repository root with Docker available.
+
+```sh
+AONIDA_RELEASE_BROWSER=1 AONIDA_TEST_SERVICES=cache node_modules/.bin/vp test --config coverage.config.ts --maxWorkers=1 packages/aonida/postgres-test/release-perspective.test.mjs -t 'campaign site'
+```

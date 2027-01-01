@@ -231,3 +231,48 @@ test('stack precedence is independent for a pinned shared source and each transl
     expect(await read([second], 'en')).toMatchObject({ title: 'Live', sku: 'Public' })
   })
 }, 60000)
+
+test('campaign site rechecks the signed-in session and never returns a preview to live visitors', () =>
+  customScenario([products, categories], async ({ services, authentication, owner, password }) => {
+    const { releaseSite } = await import('../../../apps/playground/examples/release-site.js')
+    const { api, contentReleases } = services
+    const origin = 'http://127.0.0.1:4178'
+    let now = Date.now()
+    const site = releaseSite(services, authentication, origin, () => now)
+    const login = async () => {
+      const result = await authentication.handle(new Request(origin + '/api/auth/sign-in/email', {
+        method: 'POST', headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'owner@example.test', password }),
+      }), '127.0.0.1')
+      expect(result.status).toBe(200)
+      return result.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
+    }
+    const cookie = await login()
+    const read = async (path, status, method = 'GET', session = cookie, source = origin) => {
+      const response = await site(new Request(origin + '/campaign' + path, { method, headers: { cookie: session, origin: source } }))
+      expect(response.headers.get('cache-control')).toBe('private, no-store')
+      expect(response.status).toBe(status)
+      return response.text()
+    }
+    const base = await api.create({ model: 'category', data: { title: 'Linked collection' } })
+    await api.publish({ model: 'category', id: base.id, expectedVersion: base.version, includeShared: true })
+    const item = await api.create({ model, data: { title: 'Private <item>', category: base.id } })
+    const pin = (await api.findRevisions({ model, id: item.id })).results[0]
+    const release = await contentReleases.create({ name: 'Site', entries: [{ ...member(item), revisionIds: [pin.id] }] }, owner.id)
+    const enter = '/preview?layer=' + release.id + '@' + release.version
+    if (process.env.AONIDA_RELEASE_BROWSER === '1') {
+      const { visitCampaign } = await import('../../../apps/playground/scripts/release-browser.mjs')
+      await visitCampaign({ services, authentication, cookie, enter, releaseSite, release, item })
+    }
+    await read(enter, 403, 'POST', cookie, 'https://other.example')
+    await read(enter, 303, 'POST')
+    expect(await read('/preview', 200)).toContain('Private &lt;item&gt;')
+    await read('/preview', 403, 'GET', await login())
+    await read('/preview', 403, 'GET', '')
+    expect(await read('', 200, 'GET', '')).not.toContain('Private')
+    await read('/preview?exit', 303, 'POST')
+    await read('/preview', 403)
+    await read(enter, 303, 'POST')
+    now += 300_000
+    await read('/preview', 403)
+  }), 60000)
