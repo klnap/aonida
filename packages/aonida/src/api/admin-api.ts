@@ -34,7 +34,7 @@ import type { HumanActor } from 'aonida/internal'
 import { effectiveModelLocales, modelLocalePolicy, publicQuerySchema } from 'aonida/internal'
 import { matchManagementOperation } from 'aonida/contracts/management'
 import { managementOpenApi } from './management-openapi.js'
-import type { ManagementAccessAssignableTeamRolesResponse, ManagementAccessBulkChangeResponse, ManagementAccessRoleTeamsResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementCollectionChangeResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentLocalizationResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentQualityResponse, ManagementDocumentResponse, ManagementDocumentTrashResponse, ManagementDocumentUpdateInput, ManagementInputName, ManagementJobResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleVariantDeleteResponse, ManagementLocalesResponse, ManagementMediaDeleteResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementPublicationScheduleResponse, ManagementPublicationSchedulesResponse, ManagementPublishAllResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
+import type { ManagementAccessAssignableTeamRolesResponse, ManagementAccessBulkChangeResponse, ManagementAccessRoleTeamsResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementCollectionChangeResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentLocalizationResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentQualityResponse, ManagementDocumentResponse, ManagementDocumentTrashResponse, ManagementDocumentUpdateInput, ManagementInputName, ManagementJobResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleVariantDeleteResponse, ManagementLocalesResponse, ManagementMediaDeleteResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementMediaRetirementResponse, ManagementMediaRetirementRevalidationResponse, ManagementMediaRetirementConfirmationResponse, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementPublicationScheduleResponse, ManagementPublicationSchedulesResponse, ManagementPublishAllResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
 import { managementLocale, routingMediaType, managementLocalesResponse, managementModelSchema, managementModelSummaries, managementProjectResponse, validateManagementInput } from './management.js'
 import { mediaKinds, mediaSorts } from '@aonida/modules/media'
 import type { MediaCatalogQuery, MediaKind, MediaSort } from '@aonida/modules/media'
@@ -129,6 +129,21 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   }
   const authentication = options.authentication
   const currentActor = () => runtime.execution.current()?.actor
+  async function commentAccess(request: Request, model: string, stage: 'draft' | 'published') {
+    const actor = currentActor()
+    const compiled = runtime.schema.models.find(candidate => candidate.id === model)
+    return actor?.type === 'user' && compiled
+      ? authorizeDiscussion(actor, compiled, stage, await options.comments?.(request, actor)) : undefined
+  }
+
+  async function authorizeCommentMapping(request: Request, model: string, id: string) {
+    const access = await commentAccess(request, model, 'draft')
+    const subject = { model, id, stage: 'draft' } as const
+    const canRead = await access?.allows(subject, 'read', { scope: 'document' })
+    return (anchor: Parameters<NonNullable<typeof access>['allows']>[2]) =>
+      canRead ? access?.allows(subject, 'read', anchor) ?? false : false
+  }
+
   function partialReader(id: string) {
     const actor = currentActor()
     if (actor?.type !== 'user' || actor.superAdmin) return
@@ -1673,6 +1688,35 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
 
+  app.get('/api/admin/management/v1/media/:model/:id/retirement', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const review = await runtime.media.previewRetirement({ model: context.req.param('model'), id: context.req.param('id'), context: dashboardContext })
+      const response: ManagementMediaRetirementResponse = { contractVersion: 1, review }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/media/:model/:id/retirement/revalidate', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const body = await managementBody(context.req.raw, 'mediaRetirementRevalidate')
+      const result = await runtime.media.revalidateRetirement({ model: context.req.param('model'), id: context.req.param('id'), ...body, context: dashboardContext })
+      const response: ManagementMediaRetirementRevalidationResponse = { contractVersion: 1, result }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/media/:model/:id/retirement/confirm', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const body = await managementBody(context.req.raw, 'mediaRetirementConfirm')
+      const result = await runtime.media.confirmRetirement({ model: context.req.param('model'), id: context.req.param('id'), ...body, context: dashboardContext })
+      const response: ManagementMediaRetirementConfirmationResponse = { contractVersion: 1, result }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.get('/api/admin/management/v1/media/:model/:id/renditions', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
@@ -2163,8 +2207,14 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       }
       const expectedVersion = requiredVersion(revision, model.publishing)
       const input: ManagementDocumentUpdateInput = { ...(locale ? { locale } : {}), ...(scope ? { scope } : {}),
-        data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion === undefined ? {} : { expectedVersion }) }
-      const document = await runtime.api.update({ model: model.id, id: context.req.param('id'), ...input, context: dashboardContext })
+        data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion === undefined ? {} : { expectedVersion }),
+        ...(Array.isArray(body.selectionMappingKeys) ? { selectionMappingKeys: body.selectionMappingKeys as string[] } : {}),
+        ...(Array.isArray(body.selectionMappings) ? { selectionMappings: body.selectionMappings as NonNullable<ManagementDocumentUpdateInput['selectionMappings']> } : {}) }
+      const id = context.req.param('id')
+      const authorizeSelectionMapping = input.selectionMappings?.length
+        ? await authorizeCommentMapping(context.req.raw, model.id, id) : undefined
+      const document = await runtime.api.update({ model: model.id, id, ...input, context: dashboardContext,
+        ...(authorizeSelectionMapping ? { authorizeSelectionMapping } : {}) })
       const response: ManagementDocumentMutationResponse = { contractVersion: 1, result: managementMutationResult(model.id, document) }
       return context.json(response)
     } catch (error) {
@@ -2669,10 +2719,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       const stage = resolveStage(model, context.req.query('stage'))
-      const actor = currentActor()
-      const compiled = runtime.schema.models.find(candidate => candidate.id === model.id)
-      const scoped = actor?.type === 'user' && compiled
-        ? authorizeDiscussion(actor, compiled, stage, await options.comments?.(context.req.raw, actor)) : undefined
+      const scoped = await commentAccess(context.req.raw, model.id, stage)
       if (!scoped) return errorResponse(context, 403, 'FORBIDDEN', 'You do not have access to these comments.')
       const body = context.req.method === 'POST' ? await readObjectBody(context.req.raw) : undefined
       return context.json(await discussion(discussionServices, scoped, { model: model.id, id: context.req.param('id'), stage },
@@ -3835,14 +3882,24 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['locale', 'data', 'expectedVersion', 'expectedUpdatedAt', 'mode', 'scope', 'edit'])
+      assertKeys(body, ['locale', 'data', 'expectedVersion', 'expectedUpdatedAt', 'mode', 'scope', 'edit', 'selectionMappingKeys', 'selectionMappings'])
       const scope = body.scope as 'shared' | 'localized' | undefined
       if (scope !== undefined && scope !== 'shared' && scope !== 'localized') throw new OperationError('INVALID_OPERATION', 'Unknown edit scope.')
       if (scope === 'shared' && body.locale !== undefined) throw new OperationError('INVALID_OPERATION', 'Shared edits must omit locale.')
       const locale = scope === 'shared' ? undefined : await requestedLocale(model, scope === 'localized' ? requiredString(body.locale, 'locale') : optionalString(body.locale, 'locale'), runtime)
       const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
       const expectedUpdatedAt = optionalString(body.expectedUpdatedAt, 'expectedUpdatedAt')
-      const update = { model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), ...(scope ? { scope } : {}), context: dashboardContext, data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion !== undefined ? { expectedVersion } : {}), ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}), ...(body.mode === 'autosave' ? { mode: 'autosave' as const } : {}) } as const
+      const selectionMappingInput = validateManagementInput('documentUpdate', { data: body.data, ...(body.locale === undefined ? {} : { locale: body.locale }),
+        ...(body.scope === undefined ? {} : { scope: body.scope }), ...(body.expectedVersion === undefined ? {} : { expectedVersion: body.expectedVersion }),
+        ...(body.selectionMappingKeys === undefined ? {} : { selectionMappingKeys: body.selectionMappingKeys }),
+        ...(body.selectionMappings === undefined ? {} : { selectionMappings: body.selectionMappings }) })
+      const id = context.req.param('id')
+      const authorizeSelectionMapping = selectionMappingInput.selectionMappings?.length
+        ? await authorizeCommentMapping(context.req.raw, model.id, id) : undefined
+      const update = { model: model.id, id, ...(locale ? { locale } : {}), ...(scope ? { scope } : {}), context: dashboardContext, data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion !== undefined ? { expectedVersion } : {}), ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}), ...(body.mode === 'autosave' ? { mode: 'autosave' as const } : {}),
+        ...(selectionMappingInput.selectionMappingKeys ? { selectionMappingKeys: selectionMappingInput.selectionMappingKeys } : {}),
+        ...(selectionMappingInput.selectionMappings ? { selectionMappings: selectionMappingInput.selectionMappings } : {}),
+        ...(authorizeSelectionMapping ? { authorizeSelectionMapping } : {}) } as const
       const editor = body.edit === undefined ? undefined : editorIdentity(body.edit)
       const document = editor ? await runtime.api.transaction(async (api, db) => {
         await lockEditorAccess(db, editor)

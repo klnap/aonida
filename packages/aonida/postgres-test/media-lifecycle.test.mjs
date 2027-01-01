@@ -1245,6 +1245,14 @@ test('a sole hidden reference blocks retirement without disclosing the owner or 
     expect(await restricted.usage(asset)).toMatchObject({
       ready: true, total: 0, documents: 0, working: 0, docs: [],
     })
+    const retirement = await restricted.previewRetirement({ ...asset, context: {
+      actor: { type: 'integration', id: 'retirement-review-fixture' },
+      authorization: { roles: [], superAdmin: false, permissions: ['media:delete'], models: ['asset'], locales: '*' },
+    } })
+    expect(retirement).toMatchObject({ status: 'incomplete', evidence: { referenceIndex: 'complete' } })
+    expect(retirement.evidence.retainedSources).toBe('incomplete')
+    expect(JSON.stringify(retirement)).not.toContain(owner.id)
+    expect(JSON.stringify(retirement)).not.toContain('privateCover')
     await expect(host.services.api.delete({ ...asset, expectedVersion: 1 })).rejects.toMatchObject({
       message: '[RELATIONSHIP_CONFLICT] Asset is still referenced.', errorReason: 'mediaDeleteReferences',
     })
@@ -1317,6 +1325,8 @@ test('hand-authored usage ledger reconciles nested occurrences, locale totals an
   const url = 'https://images.example.test/ledger.png'
   return library(async ({ host, media, options, upload, sql }) => {
     const asset = await upload('ledger.png', 'Ledger asset')
+    await media.reconcile({}, options)
+    expect((await media.usage(asset, options)).retirement).toBe('unused')
     const use = { model: asset.model, assetId: asset.id, framing: { focalPoint: { x: 0.25, y: 0.75 } } }
     const inline = { ...use, framing: { focalPoint: { x: 0.75, y: 0.25 } } }
     const body = {
@@ -1354,7 +1364,7 @@ test('hand-authored usage ledger reconciles nested occurrences, locale totals an
     )
 
     const usage = await media.usage(asset, options)
-    expect(usage).toMatchObject({ total: 7, documents: 2, working: 7, published: 0, historical: 0 })
+    expect(usage).toMatchObject({ total: 7, documents: 2, working: 7, published: 0, historical: 0, retirement: 'blocked' })
     expect(usage.docs.filter(ref => ref.model === 'ledgerStory')).toHaveLength(6)
     expect(usage.docs.filter(ref => ref.model === 'ledgerPrivateStory')).toHaveLength(1)
     expect(new Set(usage.docs.filter(ref => ref.model === 'ledgerStory').map(ref => ref.occurrenceId)).size).toBe(6)
@@ -1362,9 +1372,17 @@ test('hand-authored usage ledger reconciles nested occurrences, locale totals an
       .toEqual(['en:body{hero-image}', 'en:body{inline-image}', 'en:cover',
         'pl:body{hero-image}', 'pl:body{inline-image}', 'pl:cover'])
     const restricted = await host.services.media.usage(asset)
-    expect(restricted).toMatchObject({ total: 6, documents: 1, working: 6, published: 0, historical: 0 })
+    expect(restricted).toMatchObject({ total: 6, documents: 1, working: 6, published: 0, historical: 0, retirement: 'blocked' })
     expect(restricted.docs.filter(ref => ref.model === 'ledgerStory')).toHaveLength(6)
     expect(JSON.stringify(restricted.docs)).not.toContain('ledgerPrivateStory')
+
+    const hiddenOnly = await upload('hidden-only.png', 'Hidden only')
+    await host.services.api.create({ model: 'ledgerPrivateStory', data: { title: 'Hidden', cover: {
+      model: hiddenOnly.model, assetId: hiddenOnly.id,
+    } } })
+    const noVisibleUses = await host.services.media.usage(hiddenOnly)
+    expect(noVisibleUses).toMatchObject({ total: 0, working: 0, docs: [], retirement: 'incomplete' })
+    expect(JSON.stringify(noVisibleUses)).not.toContain('ledgerPrivateStory')
 
     for (const [view, read] of [
       [usage, query => media.usage(query, options)],
@@ -1531,7 +1549,7 @@ test('Management pages media and redacted references consistently with the authe
     schema: { title: text({ required: false }), photo: mediaField({ required: false }), internal: mediaField({ required: false, trackChanges: false }) },
   })
   return library(
-    async ({ host, credentials, upload }) => {
+    async ({ host, credentials, upload, media, options, storage, sql }) => {
       const { origin, fetch } = await session(host, credentials)
       const client = new DashboardClient(origin + '/api/admin', fetch)
       const base = origin + '/api/admin/management/v1/media'
@@ -1566,6 +1584,99 @@ test('Management pages media and redacted references consistently with the authe
       })
       expect(JSON.stringify(result)).not.toContain('internal')
       expect((await read(usage + '?limit=1&page=2')).usage.docs).toEqual([])
+
+      const readState = () => sql`SELECT
+        (SELECT count(*) FROM public.media_reference WHERE asset_model='asset' AND asset_id=${first.id}) AS references,
+        (SELECT count(*) FROM public.content_outbox_event) AS outbox,
+        (SELECT count(*) FROM public.media_index_state WHERE id='references') AS media_index`
+      const beforeInitialReview = await readState()
+      const writesBeforeInitialReview = storage.calls.all.filter(call => call.method === 'put' || call.method === 'delete').length
+      const incompleteReview = await client.mediaRetirement(first)
+      expect(incompleteReview).toMatchObject({ status: 'incomplete', evidence: { referenceIndex: 'incomplete' } })
+      expect(await readState()).toEqual(beforeInitialReview)
+      expect(storage.calls.all.filter(call => call.method === 'put' || call.method === 'delete')).toHaveLength(writesBeforeInitialReview)
+      await media.reconcile({}, options)
+      const review = await client.mediaRetirement(first)
+      expect(review).toMatchObject({ model: 'asset', id: first.id, scope: 'media.permanent-delete',
+        evidence: { assetVersion: 'verified', currentSource: 'verified', referenceIndex: 'complete' }, impactToken: expect.stringMatching(/^[a-f0-9]{64}$/) })
+      expect(review.status).toBe('blocked')
+      const beforeRevalidation = await readState()
+      const writesBefore = storage.calls.all.filter(call => call.method === 'put' || call.method === 'delete').length
+      const staleIndexReview = await client.revalidateMediaRetirement({ model: incompleteReview.model, id: incompleteReview.id,
+        scope: incompleteReview.scope, expectedVersion: incompleteReview.expectedVersion,
+        ...(incompleteReview.expectedSourceVersion ? { expectedSourceVersion: incompleteReview.expectedSourceVersion } : {}),
+        impactToken: incompleteReview.impactToken })
+      expect(staleIndexReview).toMatchObject({ unchanged: false, current: { status: 'blocked' } })
+      expect(await readState()).toEqual(beforeRevalidation)
+      expect(storage.calls.all.filter(call => call.method === 'put' || call.method === 'delete')).toHaveLength(writesBefore)
+      const revalidated = await client.revalidateMediaRetirement({ model: review.model, id: review.id, scope: review.scope,
+        expectedVersion: review.expectedVersion, ...(review.expectedSourceVersion ? { expectedSourceVersion: review.expectedSourceVersion } : {}), impactToken: review.impactToken })
+      expect(revalidated).toMatchObject({ unchanged: true, current: { impactToken: review.impactToken } })
+      const blockedConfirmation = await client.confirmMediaRetirement({ model: review.model, id: review.id, scope: review.scope,
+        expectedVersion: review.expectedVersion, ...(review.expectedSourceVersion ? { expectedSourceVersion: review.expectedSourceVersion } : {}),
+        impactToken: review.impactToken, confirm: true })
+      expect(blockedConfirmation).toMatchObject({ confirmed: false, reason: 'blocked', current: { status: 'blocked' } })
+      expect(await readState()).toEqual(beforeRevalidation)
+      expect(storage.calls.all.filter(call => call.method === 'put' || call.method === 'delete')).toHaveLength(writesBefore)
+      const permissions = { roles: ['media-reviewer'], permissions: ['media:delete'], superAdmin: false, models: ['asset'], locales: '*' }
+      const permissionReview = await host.services.media.previewRetirement({ ...first,
+        context: { actor: options.actor, authorization: permissions } })
+      const changedPermissions = await host.services.media.revalidateRetirement({ model: first.model, id: first.id,
+        scope: permissionReview.scope, expectedVersion: permissionReview.expectedVersion,
+        ...(permissionReview.expectedSourceVersion ? { expectedSourceVersion: permissionReview.expectedSourceVersion } : {}),
+        impactToken: permissionReview.impactToken,
+        context: { actor: options.actor, authorization: { ...permissions, permissions: ['media:read'] } } })
+      expect(changedPermissions.unchanged).toBe(false)
+      await host.services.api.create({ model: 'gallery', data: { title: 'Second owner', photo } })
+      const beforeChangedRevalidation = await readState()
+      const changed = await client.revalidateMediaRetirement({ model: review.model, id: review.id, scope: review.scope,
+        expectedVersion: review.expectedVersion, ...(review.expectedSourceVersion ? { expectedSourceVersion: review.expectedSourceVersion } : {}), impactToken: review.impactToken })
+      expect(changed.unchanged).toBe(false)
+      expect(await readState()).toEqual(beforeChangedRevalidation)
+      expect(storage.calls.all.filter(call => call.method === 'put' || call.method === 'delete')).toHaveLength(writesBefore)
+      await sql`INSERT INTO public.media_reference (asset_model, asset_id, owner_model, owner_id, scope, record_id, locale, path)
+        SELECT 'asset', ${first.id}, 'gallery', ${owner.id}, 'working', ${owner.id}, '', 'photo[' || idx || ']'
+        FROM generate_series(1,1001) idx`
+      const beforeBoundedReview = await readState()
+      const bounded = await client.mediaRetirement(first)
+      expect(bounded).toMatchObject({ status: 'blocked', evidence: { referenceIndex: 'incomplete' } })
+      expect(await readState()).toEqual(beforeBoundedReview)
+      await sql`DELETE FROM public.media_reference WHERE asset_model='asset' AND asset_id=${first.id} AND path LIKE 'photo[%'`
+      const sourceReplacement = await media.replace({ ...first, expectedSourceVersion: review.expectedSourceVersion,
+        file: new File([Buffer.concat([bytes, Buffer.from('new reviewed source')])], 'a-next.png', { type: 'image/png' }) }, options)
+      expect(sourceReplacement.sourceVersion).not.toBe(review.expectedSourceVersion)
+      const staleSourceReview = await client.revalidateMediaRetirement({ model: review.model, id: review.id, scope: review.scope,
+        expectedVersion: review.expectedVersion, ...(review.expectedSourceVersion ? { expectedSourceVersion: review.expectedSourceVersion } : {}), impactToken: review.impactToken })
+      expect(staleSourceReview.unchanged).toBe(false)
+      expect(staleSourceReview.current.expectedSourceVersion).toBe(sourceReplacement.sourceVersion)
+      const unreferencedReview = await client.mediaRetirement(second)
+      expect(unreferencedReview.status).toBe('unused')
+      const unusedConfirmation = await client.confirmMediaRetirement({ model: unreferencedReview.model, id: unreferencedReview.id,
+        scope: unreferencedReview.scope, expectedVersion: unreferencedReview.expectedVersion,
+        ...(unreferencedReview.expectedSourceVersion ? { expectedSourceVersion: unreferencedReview.expectedSourceVersion } : {}),
+        impactToken: unreferencedReview.impactToken, confirm: true })
+      expect(unusedConfirmation).toMatchObject({ confirmed: true, current: { status: 'unused' } })
+      await sql`UPDATE public.media SET storage='missing-provider' WHERE model='asset' AND id=${second.id}`
+      const unknownProviderReview = await client.mediaRetirement(second)
+      expect(unknownProviderReview).toMatchObject({ status: 'incomplete', evidence: { currentSource: 'incomplete' } })
+      const incompleteConfirmation = await client.confirmMediaRetirement({ model: unknownProviderReview.model, id: unknownProviderReview.id,
+        scope: unknownProviderReview.scope, expectedVersion: unknownProviderReview.expectedVersion,
+        ...(unknownProviderReview.expectedSourceVersion ? { expectedSourceVersion: unknownProviderReview.expectedSourceVersion } : {}),
+        impactToken: unknownProviderReview.impactToken, confirm: true })
+      expect(incompleteConfirmation).toMatchObject({ confirmed: false, reason: 'incomplete' })
+      const missingKey = storage.calls.all.find(call => call.method === 'put' && call.filename === 'b.png')?.key
+      expect(missingKey).toBeTruthy()
+      await sql`UPDATE public.media SET storage=${storage.adapter.id} WHERE model='asset' AND id=${second.id}`
+      await storage.adapter.delete(missingKey)
+      const writesAfterMissingSource = storage.calls.all.filter(call => call.method === 'put' || call.method === 'delete').length
+      const missingSourceReview = await client.mediaRetirement(second)
+      expect(missingSourceReview).toMatchObject({ status: 'incomplete', evidence: { currentSource: 'incomplete' } })
+      const missingSourceRevalidation = await client.revalidateMediaRetirement({ model: unreferencedReview.model, id: unreferencedReview.id,
+        scope: unreferencedReview.scope, expectedVersion: unreferencedReview.expectedVersion,
+        ...(unreferencedReview.expectedSourceVersion ? { expectedSourceVersion: unreferencedReview.expectedSourceVersion } : {}),
+        impactToken: unreferencedReview.impactToken })
+      expect(missingSourceRevalidation.unchanged).toBe(false)
+      expect(storage.calls.all.filter(call => call.method === 'put' || call.method === 'delete')).toHaveLength(writesAfterMissingSource)
       for (const url of [
         usage + '?page=1&page=2',
         usage + '?limit=51',
@@ -1715,6 +1826,10 @@ test('withdrawal retains rich content and media identifiers independently of new
     const api = host.services.api
     const original = await upload('original.png', 'Original')
     const replacement = await upload('replacement.png', 'Replacement')
+    const referenceState = asset => api.transaction((_tx, db) => db.media.referenceState(asset))
+    expect(await referenceState(original)).toBe('unavailable')
+    await media.reconcile({}, options)
+    expect(await referenceState(original)).toBe('unused')
     const cover = asset => ({ model: asset.model, assetId: asset.id })
     const body = { type: 'doc', content: [
       { type: 'paragraph', content: [{ type: 'text', text: 'Story', marks: [{ type: 'bold' }] }] },
@@ -1724,6 +1839,50 @@ test('withdrawal retains rich content and media identifiers independently of new
     await api.publish({ ...key, expectedVersion: 1 })
     await api.update({ ...key, expectedVersion: 2, data: { cover: cover(replacement) } })
     expect((await api.findById({ ...key, stage: 'published' })).cover).toMatchObject(cover(original))
+    expect(await referenceState(original)).toBe('active')
+    const publishRevision = (await api.findRevisions(key)).results.find(row => row.operation === 'publish')
+    const campaignEntry = [{ model: key.model, documentId: key.id, operation: 'publish', locales: ['en'],
+      includeShared: true, revisionIds: [publishRevision.id], expectedVersion: 3 }]
+    const campaigns = await sql`INSERT INTO public.cms_content_release (id, name, created_by, status, scheduled_at, time_zone, entries)
+      SELECT gen_random_uuid(), label, ${options.actor.id}, 'scheduled', now() + interval '1 day', 'UTC', ${JSON.stringify(campaignEntry)}::jsonb
+      FROM (VALUES ('A'), ('B')) AS campaign(label) RETURNING id, name`
+    // Independently seed each representation around the real published story
+    // and its retained revisions. Only the fixture changes the reference index.
+    const extraUses = [
+      ['published', 'pl', 'cover'],
+      ['working', 'en', 'illustration'],
+      ['working', '', 'blocks[shared].image'],
+      ['working', 'pl', 'clip.poster'],
+    ]
+    for (const [scope, locale, path] of extraUses) {
+      await sql`INSERT INTO public.media_reference (asset_model, asset_id, owner_model, owner_id, scope, record_id, locale, path)
+        VALUES (${original.model}, ${original.id}, 'story', ${created.id}, ${scope}, ${created.id}, ${locale}, ${path})`
+    }
+    const ledger = [...extraUses]
+    while (ledger.length) {
+      const current = await media.usage(original, options)
+      expect(current).toMatchObject({
+        published: 1 + ledger.filter(([scope]) => scope === 'published').length,
+        working: ledger.filter(([scope]) => scope === 'working').length,
+        posters: ledger.filter(([, , path]) => path.endsWith('.poster')).length,
+        pinned: 1, retirement: 'blocked',
+      })
+      expect((await media.previewRetirement(original, options)).status).toBe('blocked')
+      const [scope, locale, path] = ledger.shift()
+      await sql`DELETE FROM public.media_reference WHERE asset_id=${original.id} AND owner_id=${created.id}
+        AND scope=${scope} AND locale=${locale} AND path=${path}`
+    }
+    const checkLive = async pinned => {
+      const usage = await media.usage(original, options)
+      expect(usage).toMatchObject({ working: 0, published: 1, pinned, retirement: 'blocked' })
+      expect((await media.previewRetirement(original, options)).status).toBe('blocked')
+    }
+    await checkLive(1)
+    for (const name of ['A', 'B']) {
+      const campaign = campaigns.find(item => item.name === name)
+      await sql`UPDATE public.cms_content_release SET status='completed' WHERE id=${campaign.id}`
+      await checkLive(name === 'A' ? 1 : 0)
+    }
     await api.unpublish({ ...key, expectedVersion: 3 })
     expect((await api.findById({ ...key, stage: 'draft' })).cover).toMatchObject(cover(replacement))
     const revisions = (await api.findRevisions(key)).results
@@ -1732,29 +1891,57 @@ test('withdrawal retains rich content and media identifiers independently of new
     expect(detail.snapshot).toMatchObject({ cover: cover(original), body: created.body })
     expect(detail.snapshot.cover).not.toHaveProperty('title')
     const retained = await media.usage(original, options)
-    expect(retained).toMatchObject({ historical: 3, total: 3, documents: 1 })
+    expect(await referenceState(original)).toBe('historical')
+    expect(await referenceState(replacement)).toBe('active')
+    expect(retained).toMatchObject({ historical: 3, total: 3, documents: 1, retirement: 'history-only' })
+    expect((await media.previewRetirement(original, options)).status).toBe('history-only')
     expect(retained.docs).toHaveLength(3)
     const v1 = (await media.inspect(original, options)).sourceVersion
     expect(retained.docs.map(row => row.sourceVersion)).toEqual([v1,v1,v1])
     const selected = revisions.find(row => row.operation === 'publish')
+    await sql`UPDATE public.media_reference SET owner_model='disabledOwner'
+      WHERE asset_id=${original.id} AND record_id=${selected.id}`
+    const disabled = await media.usage(original, options)
+    expect(disabled).toMatchObject({ retirement: 'incomplete', historical: 2, total: 2 })
+    expect(JSON.stringify(disabled)).not.toContain('disabledOwner')
+    expect((await media.previewRetirement(original, options)).status).toBe('incomplete')
+    await sql`UPDATE public.media_reference SET owner_model='story'
+      WHERE asset_id=${original.id} AND record_id=${selected.id}`
     const entries = [{ model:key.model, documentId:key.id, operation:'publish', locales:['en'],
       includeShared:true, revisionIds:[selected.id], expectedVersion:4 }]
     const release = async owner => sql`INSERT INTO public.cms_content_release (id, name, created_by, status, entries)
       VALUES (gen_random_uuid(), 'Review', ${owner}, 'draft', ${JSON.stringify(entries)}::jsonb)`
     await release('another-editor')
     expect((await media.usage(original, options)).pinned).toBe(0)
+    expect((await media.usage(original, options)).retirement).toBe('incomplete')
+    expect(await referenceState(original)).toBe('active')
     await release(options.actor.id)
     await release(options.actor.id)
     const pinned = await media.usage(original, options)
-    expect(pinned).toMatchObject({ pinned:1, total:3, historical:3 })
+    expect(pinned).toMatchObject({ pinned:1, total:3, historical:3, retirement:'blocked' })
+    expect((await media.previewRetirement(original, options)).status).toBe('blocked')
     expect(pinned.docs.filter(row => row.pinned).map(row => row.recordId)).toEqual([selected.id])
     await sql`UPDATE public.cms_content_release SET status='cancelled' WHERE created_by=${options.actor.id}`
     expect((await media.usage(original, options)).pinned).toBe(0)
+    expect((await media.usage(original, options)).retirement).toBe('incomplete')
+    expect((await media.previewRetirement(original, options)).status).toBe('incomplete')
+    for (const status of ['failed', 'conflict', 'executing', 'scheduled', 'completed']) {
+      await sql`UPDATE public.cms_content_release SET status=${status}, scheduled_at=now() + interval '1 day', time_zone='UTC' WHERE created_by='another-editor'`
+      const impact = await media.previewRetirement(original, options)
+      expect(impact.status).toBe(status === 'completed' ? 'history-only' : 'incomplete')
+      expect((await media.usage(original, options)).pinned).toBe(0)
+    }
     await media.replace({ ...original, expectedSourceVersion:v1,
       file:new File([Buffer.concat([bytes, Buffer.from('new source')])], 'next.png', { type:'image/png' }) }, options)
     await media.reconcile({}, options)
     const after = await media.usage(original, options)
     expect(after.docs.map(row => row.sourceVersion)).toEqual([v1,v1,v1])
+    expect((await media.previewRetirement(original, options)).status).toBe('history-only')
+    await sql`UPDATE public.media_reference SET source_version=${'f'.repeat(64)}
+      WHERE asset_id=${original.id} AND record_id=${selected.id}`
+    expect((await media.previewRetirement(original, options)).status).toBe('incomplete')
+    await sql`UPDATE public.media_reference SET source_version=${v1}
+      WHERE asset_id=${original.id} AND record_id=${selected.id}`
     const prior = await media.get({ ...original, sourceVersion:after.docs[0].sourceVersion }, options)
     expect(Buffer.from(await new Response(prior.body).arrayBuffer())).toEqual(bytes)
     for (const operation of ['create', 'publish', 'unpublish']) {
@@ -1912,6 +2099,7 @@ test('incomplete media usage projection still protects an active strong referenc
     await sql`DELETE FROM public.media_index_state WHERE id='references'`
     const usage = await media.usage(asset, options)
     expect(usage).toMatchObject({ ready: false, total: 1, documents: 1 })
+    expect((await media.previewRetirement(asset, options)).status).toBe('incomplete')
     expect(usage.docs).toMatchObject([{ model: 'story', id: owner.id, path: 'cover', scope: 'working' }])
     expect(await media.deleteMany([asset], options)).toMatchObject([
       { status: 'blocked', reason: 'assetReferenced', errorReason: 'mediaReferenceIndexUnavailable' },
@@ -2034,6 +2222,7 @@ test('asset replacement retains prior bytes, hides stale renditions, and protect
     expect(await sql`SELECT rendition_id FROM public.media_renditions WHERE rendition_id=${oldRendition.renditionId}`).toEqual([])
     const other = await upload('other.png', 'Other')
     await sql`UPDATE public.media SET storage=${archived.storage}, object_key=${archived.object_key} WHERE model=${other.model} AND id=${other.id}`
+    expect((await media.previewRetirement(asset, options)).evidence.retainedSources).toBe('incomplete')
     expect(await media.delete(asset, options)).toBe(true)
     expect(await storage.adapter.stat(archived.object_key)).not.toBeNull()
     expect(Buffer.from(await new Response((await media.get(other, options)).body).arrayBuffer())).toEqual(bytes)
