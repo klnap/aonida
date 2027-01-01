@@ -73,3 +73,7 @@ export { Toolbar } from './components/toolbar.js'
 export { AuthLayout as AuthenticationLayout } from './layouts/auth-layout.js'
 export { redirectsDashboardExtension } from '@aonida/modules/redirects/dashboard/redirects/redirects-route.js'
 export { DataTable, DataList, DataGrid } from './components/data-presentation.js'
+
+export { DropHandle, DropZone } from './components/drop-surface.js'
+export type { DropSource, DropTarget, DropIntent, DropIdentity, DropRequest } from './components/drop-operation.js'
+export { ReorderableList, type ReorderableListProps, type ReorderDetails } from './components/reorderable.js'

@@ -1054,3 +1054,72 @@ The `files` list reports the declaration and configuration separately. For examp
 The move reuses the generated model file and replaces its root registration with a module that inherits model defaults. A computed configuration or unfamiliar import requires manual registration. Review the suggested import and array change before editing. A conflict leaves the existing file intact. The preview lists exact edits to `app.config.ts` in application order, with zero-based UTF-16 offsets and exclusive ends. After an interrupted write, preview again. A `resume` plan registers an identical declaration without rewriting it. Review and apply the new revision.
 
 Generation runs offline. Review schema changes separately with the migration commands.
+
+## Preview an operation declaration
+
+Operation generation requires an existing static module declaration. Preview the operation, its input-validation test and module registration, including the explicit permission. Apply only the revision from the preview you reviewed.
+
+```sh
+bun run aonida operation:create requestReview --module editorial --permission editorial:requestReview --json
+bun run aonida operation:create requestReview --module editorial --permission editorial:requestReview --apply <revision>
+```
+
+A manual or conflict plan writes nothing. The generated permission is declared by the module. Assign it to an authorized role separately before callers can execute the operation.
+
+## Preview jobs, workflows and field types
+
+Create a typed module declaration and register it in the module's static definition. Workflows require an explicit permission. Granting a permission to a module declares it, but does not assign it to any role.
+
+```sh
+bun run aonida job:create refreshIndex --module search --json
+bun run aonida workflow:create publishArticle --module editorial --permission editorial:publishArticle --json
+bun run aonida field:create barcodeLabel --module inventory --json
+```
+
+Apply only the revision from the preview you reviewed with `--apply <revision>`. A computed registration or conflicting file returns a manual or conflict plan without writes.
+
+## Preview a standalone module test
+
+Create a focused test next to an existing module declaration. The preview checks the module's current bytes and will not replace an existing `index.test.ts`.
+
+```sh
+bun run aonida test:create orders --json
+bun run aonida test:create orders --apply <revision>
+```
+
+The generated test verifies the public module owner identity. It does not add registrations or start workers, migrations or delivery.
+
+## Preview Dashboard pages and widgets
+
+Generate a browser component and register it in an owner's Dashboard extension. The starter component returns `null` until you add its UI.
+
+```sh
+bun run aonida page:create inventory --module orders --json
+bun run aonida widget:create salesSummary --module orders --json
+bun run aonida page:create inventory --module orders --apply <revision>
+```
+
+Pages receive a module-scoped route. Widgets start in the `home.main` zone. Review the generated component and registration before applying. Browser extensions remain gated by the matching server module.
+
+## Preview a notification email
+
+Create an email-capable notification with a typed payload validator and register it in the module's notification collection.
+
+```sh
+bun run aonida email:create orderConfirmation --module orders --json
+bun run aonida email:create orderConfirmation --module orders --apply <revision>
+```
+
+The generated declaration describes the notification and its email presentation. It does not enqueue a notification or send a message. Configure an email adapter and delivery integration separately.
+
+## Preview provider adapters
+
+Generate a typed email or storage adapter. An email starter explicitly does not deliver. A storage starter throws until its required methods are implemented. For a static `Config` call, the preview includes the exact `app.config.ts` registration edit. Unrecognized configuration requires manual wiring.
+
+```sh
+bun run aonida provider:create email --json
+bun run aonida provider:create storage media --json
+bun run aonida provider:create email --apply <revision>
+```
+
+The provider target is `providers/<name>.ts`. Applying a reviewed static registration uses the non-delivering or fail-closed starter. No worker starts and no email is sent during generation.

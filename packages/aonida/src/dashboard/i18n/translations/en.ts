@@ -2367,6 +2367,19 @@ export const en = {
   },
 
   // Media library, uploads, metadata, framing, and playback.
+  drop: {
+    selected: 'Selected records',
+    folder: 'Read later',
+    record: 'Record {{id}}',
+    add: 'Add selection',
+    pickup: 'Picked up {{count, number}}. Use the arrow keys to select a destination, Enter to confirm or Escape to cancel.',
+    position: '{{label}}, destination {{position, number}} of {{total, number}}.',
+    cancelled: 'Move cancelled.',
+    denied: 'This destination is unavailable.',
+    pending: 'Applying changes…',
+    done: 'Changes applied.',
+    failed: 'The change failed. Check your selection and try again.',
+  },
   media: {
     imageMap: {
       canvas: "Image map editor", undo: "Undo vertex", finish: "Finish polygon",

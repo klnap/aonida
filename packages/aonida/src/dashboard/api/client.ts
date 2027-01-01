@@ -34,7 +34,7 @@ import { DashboardRequestError } from 'aonida/contracts/dashboard'
 import type { PublishAllResult } from '@aonida/modules/browser'
 import { fieldValidationReasons, operationErrorReasons } from 'aonida/errors'
 
-import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView, EditorPresence } from '@aonida/modules/browser'
+import type { CommentAnchor, CommentEntry, CommentHighlight, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView, EditorPresence } from '@aonida/modules/browser'
 import type { NotificationPage, NotificationPreference, NotificationRecord, NotificationTypeInfo } from '@aonida/modules/browser'
 import type { Pagination } from '@aonida/sdk/contracts'
 
@@ -66,6 +66,7 @@ export type CommentMutation = { action: 'create'; anchor: CommentAnchor; content
   | { action: 'edit'; threadId: string; commentId: string; version: number; content: readonly CommentPart[] }
   | { action: 'delete'; threadId: string; commentId: string; version: number }
   | { action: 'resolve' | 'reopen'; threadId: string; version: number }
+  | { action: 'reattach'; threadId: string; version: number; anchor: CommentAnchor }
 
 export interface DashboardRedirectRule {
   id: string; scopeId: string; scopeKey: string; scopeName: string; sourcePath: string; destinationPath: string; statusCode: 301 | 302; enabled: boolean
@@ -159,6 +160,13 @@ export class DashboardClient {
     return this.#request(commentPath(model, id, { stage, view: 'counts', ...(locale ? { locale } : {}) }), signal, (value): value is CommentCounts =>
       isRecord(value) && isNumber(value.total) && isRecord(value.fields) && Object.values(value.fields).every(isNumber) &&
       typeof value.writable === 'boolean' && isString(value.actorId))
+  }
+
+  commentHighlights(model: string, id: string, stage: string, signal?: AbortSignal, locale?: string): Promise<readonly CommentHighlight[]> {
+    return this.#request(commentPath(model, id, { stage, view: 'selections', ...(locale ? { locale } : {}) }), signal,
+      (value): value is { readonly items: readonly CommentHighlight[] } =>
+        isRecord(value) && Array.isArray(value.items) && value.items.every(isCommentHighlight))
+      .then(result => result.items)
   }
 
   commentThreads(model: string, id: string, options: { stage: string; locale?: string; scope: CommentScope; status: CommentStatus; anchor?: CommentAnchor | undefined; offset: number }, signal?: AbortSignal): Promise<CommentThreadPage> {
@@ -1222,7 +1230,7 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/singleton`, 'POST', input, documentFor(undefined, input.locale))
   }
 
-  updateDocument(model: string, id: string, input: { locale?: string; data: Readonly<Record<string, unknown>>; expectedVersion?: number; expectedUpdatedAt?: string; mode?: 'autosave'; scope?: 'shared' | 'localized'; edit?: DocumentEditProof }): Promise<DashboardDocumentResult> {
+  updateDocument(model: string, id: string, input: { locale?: string; data: Readonly<Record<string, unknown>>; expectedVersion?: number; expectedUpdatedAt?: string; mode?: 'autosave'; scope?: 'shared' | 'localized'; edit?: DocumentEditProof; selectionMappingKeys?: readonly string[]; selectionMappings?: readonly { readonly key: string; readonly threadId: string; readonly selection: { readonly start: { readonly blockId: string; readonly offset: number }; readonly end: { readonly blockId: string; readonly offset: number }; readonly quote: string; readonly before: string; readonly after: string } | null }[] }): Promise<DashboardDocumentResult> {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}`, 'PATCH', input, documentFor(id, input.locale))
   }
 
@@ -1973,6 +1981,14 @@ function isCommentAnchor(value: unknown): value is CommentAnchor {
   if (value.scope === 'document') return true
   return Array.isArray(value.path) && value.path.length > 0 && value.path.every(isString) &&
     (value.scope === 'shared' || value.scope === 'localized' && isString(value.locale))
+}
+
+function isCommentHighlight(value: unknown): value is CommentHighlight {
+  if (!isRecord(value) || !isString(value.threadId) || !isCommentAnchor(value.anchor) ||
+    value.anchor.scope === 'document' || !isRecord(value.range)) return false
+  const { sourceVersion, sourceUpdatedAt, start, end, quote } = value.range
+  const point = (entry: unknown) => isRecord(entry) && isString(entry.blockId) && isNumber(entry.offset)
+  return isNumber(sourceVersion) && isString(sourceUpdatedAt) && isString(quote) && point(start) && point(end)
 }
 
 function isJobResponse(value: unknown): value is { readonly job: JobExecution } {

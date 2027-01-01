@@ -7,7 +7,7 @@
     "jsx": "react-jsx",
     "skipLibCheck": true,
     "outDir": "dist",
-    "types": ["react"]
+    "types": []
   },
   "include": ["*.ts", "*.tsx"]
 }

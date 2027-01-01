@@ -2,7 +2,7 @@
 export { permissions } from "./auth/authorization.js"
 export type { Permission, PublishableFieldGrant, PublishableModelGrant, PublishableOperation, SecretFieldGrant } from "./auth/authorization.js"
 export { commentAnchorKey } from "./comments/types.js"
-export type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView, EditorPresence } from "./comments/types.js"
+export type { CommentAnchor, CommentEntry, CommentHighlight, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView, EditorPresence } from "./comments/types.js"
 export type { Preset, PresetGroup, PresetLibrary, PublicQueryField, PublicQuerySchema, QueryPlaygroundData } from "./content/public/query-presets.js"
 export { CONTENT_QUERY_LIMITS, CONTENT_QUERY_PATH } from "./content/public/types.js"
 export type { ContentLocale, ModelLocalePolicy, ProjectLocalizationState } from "aonida/database"

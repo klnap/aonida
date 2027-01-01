@@ -24,7 +24,7 @@ import { declaredStorageChecks, storageInventory, inspectStorage } from './execu
 import { randomBytes, randomUUID } from 'node:crypto'
 import { agentRulesCurrent, InvalidAgentMarkers, UnsafeAgentFile, updateAgentRules } from './application/agent-rules.js'
 import * as p from '@clack/prompts'
-import { collectDiagnostics, diagnosticCheck, diagnosticFromError, moduleDependencyChecks } from './execution/health.js'
+import { bounded, collectDiagnostics, diagnosticCheck, diagnosticFromError, moduleDependencyChecks } from './execution/health.js'
 
 const commands = frameworkCommands
 
@@ -196,6 +196,77 @@ async function run(): Promise<number> {
       .catch(() => { throw commandFailure('Cannot generate safely. Check the name, paths and current configuration, then preview again.') })
     present(plan, 'Declaration plan')
     return plan.status === 'conflict' || plan.status === 'manual' ? 1 : 0
+  }
+  if (command === 'operation:create') {
+    if (!argument || argument.startsWith('-')) throw commandFailure('Specify an operation name and its module and permission flags.')
+    const flags = new Map<string, string>()
+    for (let index = 0; index < extra.length; index += 2) {
+      const flag = extra[index]
+      const value = extra[index + 1]
+      if (!['--module', '--permission', '--apply'].includes(flag ?? '') || !value || value.startsWith('-') || flags.has(flag!))
+        throw commandFailure('Use operation:create <name> --module <owner> --permission <owner:action> [--apply revision].')
+      flags.set(flag!, value)
+    }
+    const owner = flags.get('--module')
+    const permission = flags.get('--permission')
+    const apply = flags.get('--apply')
+    if (!owner || !permission) throw commandFailure('Specify both --module and --permission for the operation.')
+    const { generateOperation } = await import('./application/operation-generator.js')
+    const plan = await generateOperation(root, owner, argument, permission, apply)
+      .catch(() => { throw commandFailure('Cannot generate safely. Check the name, paths and current configuration, then preview again.') })
+    present(plan, 'Operation plan')
+    return plan.status === 'conflict' || plan.status === 'manual' ? 1 : 0
+  }
+  if (command === 'job:create' || command === 'workflow:create' || command === 'field:create' ||
+    command === 'email:create' || command === 'page:create' || command === 'widget:create') {
+    if (!argument || argument.startsWith('-')) throw commandFailure('Specify a declaration name and module.')
+    const flags = new Map<string, string>()
+    for (let index = 0; index < extra.length; index += 2) {
+      const flag = extra[index]
+      const value = extra[index + 1]
+      if (!['--module', '--permission', '--apply'].includes(flag ?? '') || !value || value.startsWith('-') || flags.has(flag!))
+        throw commandFailure(`Check ${command} options with aonida --help.`)
+      flags.set(flag!, value)
+    }
+    const owner = flags.get('--module')
+    const permission = flags.get('--permission')
+    const apply = flags.get('--apply')
+    if (!owner || (command === 'workflow:create') !== Boolean(permission))
+      throw commandFailure(`Specify the required module and access options for ${command}.`)
+    const { generateDashboardMember, generateModuleMember } = await import('./application/extension-generator.js')
+    const isDashboard = command === 'page:create' || command === 'widget:create'
+    const kind = command === 'job:create' ? 'job' : command === 'workflow:create' ? 'workflow' :
+      command === 'field:create' ? 'field' : command === 'email:create' ? 'email' : command === 'page:create' ? 'page' : 'widget'
+    const plan = isDashboard
+      ? await generateDashboardMember(root, kind as 'page' | 'widget', owner, argument, apply)
+      : await generateModuleMember(root, kind as 'job' | 'workflow' | 'field' | 'email', owner, argument, permission, apply)
+      .catch(() => { throw commandFailure('Cannot generate safely. Check the name, paths and module declaration, then preview again.') })
+    present(plan, 'Declaration plan')
+    return plan.status === 'conflict' || plan.status === 'manual' ? 1 : 0
+  }
+  if (command === 'test:create') {
+    if (!argument || argument.startsWith('-') || extra.length > 2 || (extra.length > 0 && extra[0] !== '--apply'))
+      throw commandFailure('Use test:create <module> [--apply revision].')
+    const { generateModuleTest } = await import('./application/extension-generator.js')
+    const plan = await generateModuleTest(root, argument, extra[1])
+      .catch(() => { throw commandFailure('Cannot generate safely. Check the module name, test path and current module declaration, then preview again.') })
+    present(plan, 'Declaration test plan')
+    return plan.status === 'conflict' ? 1 : 0
+  }
+  if (command === 'provider:create') {
+    if (argument !== 'email' && argument !== 'storage') throw commandFailure('Choose provider:create email or provider:create storage.')
+    let name = argument
+    let apply: string | undefined
+    if (extra[0] === '--apply' && extra.length === 2) apply = extra[1]
+    else if (extra.length === 1 || extra.length === 3 && extra[1] === '--apply') {
+      name = extra[0]!
+      if (extra.length === 3) apply = extra[2]
+    } else if (extra.length) throw commandFailure('Use provider:create <email|storage> [name] [--apply revision].')
+    const { generateProvider } = await import('./application/extension-generator.js')
+    const plan = await generateProvider(root, argument, name, apply)
+      .catch(() => { throw commandFailure('Cannot generate safely. Check the provider name and target, then preview again.') })
+    present(plan, 'Provider plan')
+    return plan.status === 'conflict' ? 1 : 0
   }
   if (command === 'agents:update') {
     if (extra.length || (argument !== undefined && argument !== '--check')) throw commandFailure('Use agents:update [--check] from the consumer project root.')
@@ -586,8 +657,9 @@ async function run(): Promise<number> {
     const { referenceIndexProbe, searchRequested } = await import('./application/app-services.js')
     const schema = compileAppSchema(config)
     const migration = migrationOptions(config, root)
-    const database = await postgres({ url: migration.url, maintenance: true, migrations: { folder: migration.folder },
-      ...(config.delivery?.outbox ? { outbox: { ...config.delivery.outbox, logger: () => undefined } } : {}) }).initialize(schema, config.encryption && protection(config.encryption)).catch(async error => {
+    const initialization = postgres({ url: migration.url, maintenance: true, migrations: { folder: migration.folder },
+      ...(config.delivery?.outbox ? { outbox: { ...config.delivery.outbox, logger: () => undefined } } : {}) }).initialize(schema, config.encryption && protection(config.encryption))
+    const database = await bounded(initialization, () => Object.assign(new Error('Database initialization timed out.'), { code: 'ETIMEDOUT' })).catch(async error => {
         const failure = diagnostic(error)
         if (failure.status !== 'unavailable') throw error
         const checks = [...authChecks, ...moduleDependencyChecks(diagnosticModules),
@@ -1137,8 +1209,8 @@ try {
     jsonOutput && ['config:validate', 'app:info', 'app:contract', 'migration:status', 'migration:adopt', 'migration:review'].includes(command ?? '') ||
     jsonOutput && command === 'query:check' && argv.length === 2 && argv[1] === '--json'
   const exitCode = isolated && !resultFile ? await isolatedInspection() : await run()
-  // Bun's watch loop remains active after the application has closed its resources.
-  if (watchWorker) process.exit(exitCode)
+  // Bun's watch loop and a stalled database driver can retain handles after the result is written.
+  if (watchWorker || (resultFile && command === 'doctor')) process.exit(exitCode)
   process.exitCode = exitCode
 } catch (error) {
   const result = diagnostic(error)
