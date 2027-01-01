@@ -235,9 +235,11 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
         const author = run.authors.includes(api.actor.id)
         const voted = run.votes.some(vote => vote.round === run.round && vote.stepId === step?.id && vote.userId === api.actor.id)
         const actions: EditorialReviewRunView['permittedActions'][number][] = []
-        if (run.status === 'in-review' && candidateCurrent && eligible.has(api.actor.id) && !voted)
-          actions.push('approve', 'request-changes', 'reassign')
-        if (author && (run.status === 'changes-requested' || !candidateCurrent && run.status === 'in-review' || !candidateCurrent && run.status === 'ready'))
+        if (run.status === 'in-review' && candidateCurrent && !stepUnstaffed && eligible.has(api.actor.id)) {
+          if (!voted) actions.push('approve', 'request-changes')
+          if (eligible.size > 1) actions.push('reassign')
+        }
+        if (author && candidateStatus === 'stale' && ['changes-requested', 'in-review', 'ready'].includes(run.status))
           actions.push('resubmit')
         if (run.status !== 'ready' && run.status !== 'cancelled' && (author || eligible.has(api.actor.id))) actions.push('cancel')
         return { ...run, candidateCurrent, candidateStatus, stepUnstaffed, permittedActions: actions }

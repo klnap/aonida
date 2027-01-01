@@ -1,3 +1,6 @@
+import { Model, text, media as mediaField } from '../../packages/aonida/src/models/declarations.js'
+import { fakeStorage } from '../../packages/aonida/src/testing/fakes.js'
+import { diffSchema } from '../../packages/aonida/src/database/postgres/migrations.js'
 import { expect, test } from 'vite-plus/test'
 import { normalizePagination } from 'aonida/internal'
 import { Client } from 'pg'
@@ -572,3 +575,69 @@ test('registering Reviews preserves published content and leaves an unbound mode
       expect(await app.api.findById({ ...key, stage: 'published' })).toMatchObject({ name: 'News' })
     } finally { await app.close() }
   }), 30000)
+
+test('reviewing the current asset follows replacement while a retained revision stays pinned', () =>
+  withDatabase(async (url, sql) => {
+    await migrate({ url, folder })
+    const storage = fakeStorage()
+    let unavailable = false
+    const adapter = { ...storage.adapter, get: input => unavailable ? Promise.resolve(null) : storage.adapter.get(input) }
+    const models = [
+      Model({ name: 'asset', localization: 'none', upload: { mimeTypes: ['image/png'] }, schema: { title: text() } }),
+      Model({ name: 'story', localization: 'none', lifecycle: { drafts: true, revisions: true },
+        schema: { cover: mediaField({ required: false, to: 'asset' }) } }),
+    ]
+    const config = { models, modules: [reviewsModule], database: { url, migrations: folder },
+      providers: { storage: { default: adapter } } }
+    const schema = compileAppSchema(config)
+    const plan = await diffSchema({ url, schema: compilePostgresSchema(schema) })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await migrateRegisteredOwners(schema, { url, folder })
+    const host = await createAppHost(config, { production: false })
+    const database = await connect(url)
+    try {
+      const credentials = { name: 'Owner', email: 'pin@example.test', password: crypto.randomUUID() }
+      await host.authentication.provisionSuperAdmin(credentials)
+      const actor = await login(host, credentials.email, credentials.password)
+      const options = { actor }
+      const store = editorialStore(database)
+      const definition = { ...draft, id: 'media-review', modelIds: [], languageReview: 'independent',
+        steps: [{ ...draft.steps[0], reviewers: [{ type: 'user', id: actor.id }], authorMayApprove: true }] }
+      await store.write({ action: 'create', draft: definition }, actor.id)
+      await store.write({ action: 'activate', id: definition.id, expectedVersion: 1 }, actor.id)
+      const { media, api } = host.app
+      const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+      const file = suffix => new File([bytes, suffix], 'cover.png', { type: 'image/png' })
+      const { document } = await media.upload({ file: file(''), data: { title: 'Cover' } }, options)
+      const asset = { model: 'asset', id: document.id }
+      const expectedSourceVersion = (await media.inspect(asset, options)).sourceVersion
+      const story = await api.create({ model: 'story', data: { cover: { model: 'asset', assetId: asset.id } } }, options)
+      const key = { model: 'story', id: story.id }
+      const revision = (await host.services.api.findRevisions(key)).results[0]
+      await media.reconcile({}, options)
+      const submit = (id, source) => api.execute('reviews.startRun', { id, source, model: key.model,
+        documentId: key.id, locale: null, definitionId: definition.id }, options)
+      const view = id => api.execute('reviews.getRun', { id }, options)
+      const current = await submit('working-cover', { kind: 'draft' })
+      const retained = await submit('retained-cover', { kind: 'revision', id: revision.id })
+      for (const run of [current, retained]) {
+        expect(Object.values(run.candidate.mediaVersions)).toEqual([expectedSourceVersion])
+        await api.execute('reviews.actOnRun', { id: run.id, action: 'approve', expectedVersion: 1 }, options)
+        expect(await view(run.id)).toMatchObject({ status: 'ready', candidateStatus: 'current' })
+      }
+      await api.update({ ...asset, expectedVersion: document.version, data: { title: 'Adjusted metadata' } }, options)
+      const thumbnail = () => media.createRendition({ ...asset, recipe: { kind: 'image', output: { format: 'image/png' } },
+        body: file('').stream(), filename: 'thumbnail.png' }, options)
+      await thumbnail()
+      await thumbnail()
+      expect(await view(current.id)).toMatchObject({ candidateStatus: 'current' })
+      expect(await view(retained.id)).toMatchObject({ candidateStatus: 'current' })
+      await media.replace({ ...asset, expectedSourceVersion, file: file('different') }, options)
+      expect(await view(current.id)).toMatchObject({ candidateStatus: 'stale', permittedActions: ['resubmit'] })
+      expect(await view(retained.id)).toMatchObject({ candidateStatus: 'current', permittedActions: [] })
+      unavailable = true
+      expect(await view(retained.id)).toMatchObject({ candidateStatus: 'unavailable', status: 'ready', permittedActions: [] })
+      unavailable = false
+      expect(await view(retained.id)).toMatchObject({ candidateStatus: 'current', status: 'ready' })
+    } finally { await database.close(); await host.close() }
+  }), 60000)
