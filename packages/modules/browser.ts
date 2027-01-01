@@ -17,7 +17,9 @@ export type { DocumentId } from 'aonida/models/identity'
 export { canonicalLocaleCode, defaultLocaleLabel, inferDirection } from "./localization/localization.js"
 export type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult } from "./localization/localization.js"
 export { mediaKinds, mediaSorts } from "./media/catalog.js"
-export type { MediaCatalogEntry, MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaSort, MediaUsagePage } from "./media/catalog.js"
+export type { MediaCatalogEntry, MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaRetirementReview,
+  MediaRetirementRevalidation, MediaRetirementRevalidationInput, MediaRetirementConfirmationInput, MediaRetirementConfirmation,
+  MediaRetirementStatus, MediaSort, MediaUsagePage } from "./media/catalog.js"
 export type { UploadTransfer } from "./media/upload-transport.js"
 export { extractMediaFrame } from "./media/extract-frame.js"
 export { extractMediaFilmstrip, extractMediaWaveform } from "./media/previews.js"

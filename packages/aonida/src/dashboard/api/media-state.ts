@@ -7,6 +7,7 @@ import type { MediaIdentity, MediaKind, MediaSort } from '@aonida/modules/browse
 
 export const mediaQueryKey = ['dashboard', 'media'] as const
 export const mediaUsageKey = ['dashboard', 'media-usage'] as const
+export const mediaRetirementKey = ['dashboard', 'media-retirement'] as const
 
 export function parseTagFilter(raw: unknown): import('aonida/contracts/dashboard').TagFilter | undefined {
   if (!raw || typeof raw !== 'object') return

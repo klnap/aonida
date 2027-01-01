@@ -34,7 +34,7 @@ import type { HumanActor } from 'aonida/internal'
 import { effectiveModelLocales, modelLocalePolicy, publicQuerySchema } from 'aonida/internal'
 import { matchManagementOperation } from 'aonida/contracts/management'
 import { managementOpenApi } from './management-openapi.js'
-import type { ManagementAccessAssignableTeamRolesResponse, ManagementAccessBulkChangeResponse, ManagementAccessRoleTeamsResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementCollectionChangeResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentLocalizationResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentQualityResponse, ManagementDocumentResponse, ManagementDocumentTrashResponse, ManagementDocumentUpdateInput, ManagementInputName, ManagementJobResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleVariantDeleteResponse, ManagementLocalesResponse, ManagementMediaDeleteResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementPublicationScheduleResponse, ManagementPublicationSchedulesResponse, ManagementPublishAllResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
+import type { ManagementAccessAssignableTeamRolesResponse, ManagementAccessBulkChangeResponse, ManagementAccessRoleTeamsResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementCollectionChangeResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentLocalizationResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentQualityResponse, ManagementDocumentResponse, ManagementDocumentTrashResponse, ManagementDocumentUpdateInput, ManagementInputName, ManagementJobResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleVariantDeleteResponse, ManagementLocalesResponse, ManagementMediaDeleteResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementMediaRetirementResponse, ManagementMediaRetirementRevalidationResponse, ManagementMediaRetirementConfirmationResponse, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementPublicationScheduleResponse, ManagementPublicationSchedulesResponse, ManagementPublishAllResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
 import { managementLocale, routingMediaType, managementLocalesResponse, managementModelSchema, managementModelSummaries, managementProjectResponse, validateManagementInput } from './management.js'
 import { mediaKinds, mediaSorts } from '@aonida/modules/media'
 import type { MediaCatalogQuery, MediaKind, MediaSort } from '@aonida/modules/media'
@@ -1684,6 +1684,35 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const usage = await runtime.media.usage({ model: context.req.param('model'), id: context.req.param('id'),
         ...(page === undefined ? {} : { page }), ...(limit === undefined ? {} : { limit }), context: dashboardContext })
       const response: ManagementMediaUsageResponse = { contractVersion: 1, usage }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/media/:model/:id/retirement', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const review = await runtime.media.previewRetirement({ model: context.req.param('model'), id: context.req.param('id'), context: dashboardContext })
+      const response: ManagementMediaRetirementResponse = { contractVersion: 1, review }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/media/:model/:id/retirement/revalidate', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const body = await managementBody(context.req.raw, 'mediaRetirementRevalidate')
+      const result = await runtime.media.revalidateRetirement({ model: context.req.param('model'), id: context.req.param('id'), ...body, context: dashboardContext })
+      const response: ManagementMediaRetirementRevalidationResponse = { contractVersion: 1, result }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/media/:model/:id/retirement/confirm', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const body = await managementBody(context.req.raw, 'mediaRetirementConfirm')
+      const result = await runtime.media.confirmRetirement({ model: context.req.param('model'), id: context.req.param('id'), ...body, context: dashboardContext })
+      const response: ManagementMediaRetirementConfirmationResponse = { contractVersion: 1, result }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
   })

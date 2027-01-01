@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test, vi } from 'vite-plus/test'
-import { mediaUsageKey } from 'aonida/dashboard/api/media-state.js'
+import { mediaRetirementKey, mediaUsageKey } from 'aonida/dashboard/api/media-state.js'
 import { MediaReferences } from './media-inspector.js'
 
 vi.mock('react-i18next', () => ({
@@ -121,6 +121,11 @@ test('a denied usage refresh hides cached occurrence details and totals', async 
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } })
   const asset = { model: 'image', id: 'hero' }
   const queryKey = [...mediaUsageKey, asset.model, asset.id, 1]
+  cache.setQueryData([...mediaRetirementKey, asset.model, asset.id], {
+    model: asset.model, id: asset.id, actor: { type: 'user', id: 'editor' }, scope: 'media.permanent-delete',
+    expectedVersion: 1, expectedSourceVersion: 'a'.repeat(64), status: 'blocked',
+    evidence: { referenceIndex: 'complete', assetVersion: 'verified', currentSource: 'verified', retainedSources: 'none' }, impactToken: 'b'.repeat(64),
+  })
   const usage = {
     ready: true, total: 1, documents: 1, working: 1, historical: 0, published: 0, posters: 0,
     docs: [{ occurrenceId: 'ref', model: 'article', id: 'item', title: 'Private draft', path: 'cover', scope: 'working' }],
@@ -142,4 +147,62 @@ test('a denied usage refresh hides cached occurrence details and totals', async 
     expect(html).not.toContain('media.documentCount')
     expect(html).not.toContain('cover')
   } finally { cache.clear() }
+})
+
+test('active release impact is announced accessibly without starting a mutation', () => {
+  const cache = new QueryClient()
+  const asset = { model: 'image', id: 'hero' }
+  cache.setQueryData([...mediaUsageKey, asset.model, asset.id, 1], {
+    ready: true, retirement: 'blocked', total: 1, documents: 1, working: 0, published: 0, historical: 1, pinned: 1, posters: 0, docs: [],
+  })
+  cache.setQueryData([...mediaRetirementKey, asset.model, asset.id], {
+    model: asset.model, id: asset.id, actor: { type: 'user', id: 'editor' }, scope: 'media.permanent-delete',
+    expectedVersion: 1, expectedSourceVersion: 'a'.repeat(64), status: 'blocked',
+    evidence: { referenceIndex: 'complete', assetVersion: 'verified', currentSource: 'verified', retainedSources: 'none' }, impactToken: 'b'.repeat(64),
+  })
+  const mediaUsage = vi.fn()
+  const deleteMedia = vi.fn()
+  try {
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={cache}>
+        <MediaReferences asset={asset as never} client={{ mediaUsage, deleteMedia, mediaRetirement: vi.fn() } as never}
+          bootstrap={{ models: [] } as never} suspended={false} />
+      </QueryClientProvider>,
+    )
+    expect(html).toContain('role="alert"')
+    expect(html).toContain('media.retirementActiveRelease')
+    expect(mediaUsage).not.toHaveBeenCalled()
+    expect(deleteMedia).not.toHaveBeenCalled()
+  } finally { cache.clear() }
+})
+
+test('history review rechecks the exact scope and source without executing deletion', async () => {
+  const cache = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+  const asset = { model: 'image', id: 'hero' }
+  const input = { ...asset, scope: 'media.permanent-delete', expectedVersion: 7,
+    expectedSourceVersion: 'a'.repeat(64), impactToken: 'b'.repeat(64) } as const
+  const review = { ...input, actor: { type: 'user', id: 'editor' }, status: 'history-only',
+    evidence: { referenceIndex: 'complete', assetVersion: 'verified', currentSource: 'verified', retainedSources: 'none' },
+  } satisfies import('@aonida/modules/browser').MediaRetirementReview
+  cache.setQueryData([...mediaUsageKey, asset.model, asset.id, 1], {
+    ready: true, total: 1, documents: 1, working: 0, published: 0, historical: 1, pinned: 0, posters: 0, docs: [],
+  })
+  cache.setQueryData([...mediaRetirementKey, asset.model, asset.id], review)
+  const client = { confirmMediaRetirement: vi.fn(async () => ({ confirmed: true, current: review })), deleteAssets: vi.fn() }
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    flushSync(() => root.render(<QueryClientProvider client={cache}>
+      <MediaReferences asset={asset as never} client={client as never} bootstrap={{ models: [] } as never} />
+    </QueryClientProvider>))
+    expect(host.textContent).toContain('media.retirementHistoricalUse')
+    expect([...host.querySelectorAll('summary')].map(item => item.textContent)).toEqual([
+      'media.retirementArchive', 'media.retirementReplace', 'media.retirementPermanent',
+    ])
+    expect(client.confirmMediaRetirement).not.toHaveBeenCalled()
+    host.querySelector('details:last-of-type button')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await vi.waitFor(() => expect(host.textContent).toContain('media.retirementUnchanged'))
+    expect(client.confirmMediaRetirement).toHaveBeenCalledExactlyOnceWith({ ...input, confirm: true })
+    expect(client.deleteAssets).not.toHaveBeenCalled()
+  } finally { root.unmount(); cache.clear() }
 })

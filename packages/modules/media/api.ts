@@ -5,9 +5,10 @@ import { validateTagFilter } from '../content/tags.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { parseMediaFilterExpression } from './catalog.js'
 import { hiddenMediaUsagePaths } from './usage-paths.js'
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { mediaKinds, mediaSorts } from './catalog.js'
-import type { MediaDeleteResult, MediaFileDetails, MediaIdentity } from './catalog.js'
+import type { MediaDeleteResult, MediaFileDetails, MediaIdentity, MediaRetirementReview, MediaRetirementRevalidation,
+  MediaRetirementRevalidationInput, MediaRetirementConfirmationInput, MediaRetirementConfirmation } from './catalog.js'
 import { validateMediaRecipe } from './recipe.js'
 import type { MediaRecipe } from './recipe.js'
 import type { MediaRendition, MediaRenditionInput } from './rendition.js'
@@ -22,6 +23,7 @@ import type { CompiledModel, CompiledSchema } from "aonida/models/schema"
 import type { JsonValue } from 'aonida/models'
 import type { ContentAPIOptions } from '../content/public/types.js'
 import type { DatabaseAdapter, DatabaseTransaction } from "aonida/database"
+import type { DocumentReference } from '../content/persistence.js'
 import type { MediaObjectRecord } from './persistence.js'
 import type { LocalAPI, LocalDocument, OperationContext, Where } from '../content/types.js'
 import { compileWhere } from '../content/query.js'
@@ -99,6 +101,9 @@ export interface MediaAPI {
   replace(input: MediaIdentity & { readonly expectedSourceVersion: string; readonly file: File; readonly context?: OperationContext }): Promise<{ readonly file: MediaMetadata; readonly sourceVersion: string }>
   list(input?: import('./catalog.js').MediaCatalogQuery): Promise<import('./catalog.js').MediaCatalogPage>
   usage(input: import('./catalog.js').MediaIdentity & { readonly page?: number; readonly limit?: number; readonly context?: import('../content/types.js').OperationContext }): Promise<import('./catalog.js').MediaUsagePage>
+  previewRetirement(input: MediaIdentity & { readonly context?: OperationContext }): Promise<MediaRetirementReview>
+  revalidateRetirement(input: MediaRetirementRevalidationInput & { readonly context?: OperationContext }): Promise<MediaRetirementRevalidation>
+  confirmRetirement(input: MediaRetirementConfirmationInput & { readonly context?: OperationContext }): Promise<MediaRetirementConfirmation>
   deleteMany(input: readonly import('./catalog.js').MediaIdentity[], context?: import('../content/types.js').OperationContext): Promise<readonly import('./catalog.js').MediaDeleteResult[]>
   listVisual(input: { readonly model: string; readonly pagination?: import('@aonida/sdk/contracts').PaginationInput; readonly search?: string; readonly kind?: 'image' | 'video'; readonly context?: import('../content/types.js').OperationContext }): Promise<{
     readonly results: readonly { readonly document: import('../content/types.js').LocalDocument; readonly metadata: MediaMetadata }[]
@@ -136,6 +141,8 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
   database?: DatabaseAdapter, contentOptions?: ContentAPIOptions, serverProcessor?: import('./processor.js').ServerMediaProcessor,
   uploadTransport?: UploadTransport) {
   const models = new Map(schema.models.map(model => [model.id, model]))
+  const retirementSecret = contentOptions?.cursorSecret ?? randomBytes(32)
+  const retirementInventoryLimit = 50
   function metadataFields(id: string, context?: import('../content/types.js').OperationContext) {
     const model = models.get(id)!
     const allowed = administrativeFields(model, schema.models, context)
@@ -454,6 +461,100 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     modelFor(model)
     if (!isDocumentId(id) || !/_[0-7][^_]{25}$/.test(id)) {
       throw new OperationError('INVALID_DOCUMENT_ID', 'Invalid asset identity.', { errorReason: 'mediaAssetUnavailable' })
+    }
+  }
+  const buildRetirementReview = async (input: MediaIdentity & { readonly context?: OperationContext }): Promise<MediaRetirementReview> => {
+    checkIdentity(input)
+    const { model } = modelFor(input.model)
+    requireLifecycleAction(model, 'delete')
+    const actor = input.context?.actor
+    if (!actor?.id || actor.type === 'unknown') throw new OperationError('RECORD_ACCESS_DENIED', 'An authenticated actor is required to review permanent deletion.')
+    const document = await assertDocument(model.id, input.id, input.context)
+    if (!document) throw new OperationError('OPERATION_NOT_FOUND', 'Asset no longer exists.', { errorReason: 'mediaAssetUnavailable' })
+    const usage = await media.usage({ model: model.id, id: input.id, ...(input.context ? { context: input.context } : {}), limit: 1 })
+
+    let referenceFingerprint: string | null = null
+    try { referenceFingerprint = await transaction((_tx, db) => dbMedia(db).retirementFingerprint?.({ model: model.id, id: input.id }) ?? Promise.resolve(null)) }
+    catch { referenceFingerprint = null }
+
+    const object = await queryMedia().findObject({ model: model.id, id: input.id }).catch(() => null)
+    let sourceVersion: string | undefined
+    let currentSourceVerified = false
+    let sharedObject = false
+    let currentSourceBinding: unknown
+    if (object?.state === 'ready') {
+      const adapter = storageFor(object.storage)
+      let metadata: StorageObjectMetadata | null = null
+      try { metadata = await adapter?.stat(object.objectKey) ?? null } catch { metadata = null }
+      sourceVersion = metadata ? mediaSourceVersion(metadata) : undefined
+      const recordedVersion = mediaInspection(object.file)?.sourceVersion
+      currentSourceVerified = !!metadata && metadata.key === object.objectKey && recordedVersion === sourceVersion
+      if (metadata && adapter) {
+        try {
+          sharedObject = await transaction((_tx, db) => dbMedia(db).sharedKey(
+            { model: model.id, id: input.id, storage: object.storage, objectKey: object.objectKey }, 'object'))
+        } catch { currentSourceVerified = false }
+      }
+      if (sharedObject) currentSourceVerified = false
+      currentSourceBinding = [object.storage, object.objectKey, object.state, recordedVersion ?? null, sourceVersion ?? null, !!adapter, sharedObject]
+    } else currentSourceBinding = [object?.storage ?? null, object?.objectKey ?? null, object?.state ?? 'missing']
+
+    let retainedSources: readonly (DocumentReference & {
+      readonly storage: string; readonly objectKey: string; readonly version: string
+    })[] = []
+    let retainedSourcesVerified = true
+    try {
+      retainedSources = await queryMedia().retainedSources({ model: model.id, id: input.id }, retirementInventoryLimit + 1)
+      if (retainedSources.length > retirementInventoryLimit) retainedSourcesVerified = false
+    } catch { retainedSourcesVerified = false }
+    const retainedSourceBinding: unknown[] = []
+    for (const retained of retainedSources.slice(0, retirementInventoryLimit)) {
+      const adapter = storageFor(retained.storage)
+      let metadata: StorageObjectMetadata | null = null
+      try { metadata = await adapter?.stat(retained.objectKey) ?? null } catch { metadata = null }
+      const currentVersion = metadata ? mediaSourceVersion(metadata) : undefined
+      let shared = false
+      if (adapter && metadata) {
+        try { shared = await transaction((_tx, db) => dbMedia(db).sharedKey(retained, 'history')) }
+        catch { retainedSourcesVerified = false }
+      }
+      if (!adapter || metadata?.key !== retained.objectKey || currentVersion !== retained.version || shared) retainedSourcesVerified = false
+      retainedSourceBinding.push([retained.storage, retained.objectKey, retained.version, currentVersion ?? null, !!adapter, shared])
+    }
+    retainedSourceBinding.sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)))
+
+    const referenceIndex = usage.ready && referenceFingerprint ? 'complete' : 'incomplete'
+    const assetVersion = Number.isSafeInteger(document.version) && document.version! > 0 ? 'verified' : 'incomplete'
+    const currentSource = currentSourceVerified ? 'verified' : 'incomplete'
+    const retainedEvidence = retainedSources.length === 0 ? (retainedSourcesVerified ? 'none' : 'incomplete')
+      : retainedSourcesVerified ? 'verified' : 'incomplete'
+    const status = usage.retirement === 'blocked' ? 'blocked'
+      : referenceIndex !== 'complete' || assetVersion !== 'verified' || currentSource !== 'verified' || retainedEvidence === 'incomplete' ? 'incomplete'
+        : usage.retirement ?? 'incomplete'
+    const expectedVersion = document.version
+    const authorization = input.context?.authorization
+    const authorizationCanReadHistory = !authorization || authorization.superAdmin || authorization.permissions.includes('revisions:read')
+    const evidence = {
+      referenceIndex,
+      assetVersion,
+      currentSource,
+      retainedSources: !authorizationCanReadHistory ? 'incomplete' : retainedEvidence,
+    } as const
+    const binding = [
+      'media-retirement-review/v1', model.id, input.id, actor.type, actor.id, 'media.permanent-delete',
+      expectedVersion ?? null, sourceVersion ?? null, status, evidence, referenceFingerprint,
+      [usage.total, usage.documents, usage.working, usage.published, usage.historical, usage.pinned ?? null, usage.posters],
+      currentSourceBinding, retainedSourceBinding,
+      authorization ? [[...authorization.roles].sort(), [...authorization.permissions].sort(), authorization.superAdmin,
+        authorization.models === '*' ? '*' : authorization.models ? [...authorization.models].sort() : null,
+        authorization.locales === '*' ? '*' : authorization.locales ? [...authorization.locales].sort() : null,
+        authorization.unrestrictedSecretFields === true] : null,
+    ]
+    const impactToken = createHmac('sha256', retirementSecret).update(JSON.stringify(binding)).digest('hex')
+    return {
+      model: model.id, id: input.id, actor: { type: actor.type as 'user' | 'system' | 'integration', id: actor.id },
+      scope: 'media.permanent-delete', expectedVersion: expectedVersion ?? 0, ...(sourceVersion ? { expectedSourceVersion: sourceVersion } : {}),
+      status, evidence, impactToken,
     }
   }
   const createUploadTransfer: MediaAPI['createUploadTransfer'] = async input => {
@@ -1089,6 +1190,27 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
         ...(actor?.type === 'user' && actor.id && { releaseOwner:actor.id }),
       })
       return result
+    },
+    previewRetirement: buildRetirementReview,
+    async revalidateRetirement(input) {
+      if (input.scope !== 'media.permanent-delete' || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1 ||
+        !/^[a-f0-9]{64}$/.test(input.impactToken) || input.expectedSourceVersion !== undefined && !/^[a-f0-9]{64}$/.test(input.expectedSourceVersion)) {
+        throw new OperationError('INVALID_OPERATION', 'Review the current media retirement impact before revalidation.')
+      }
+      const current = await buildRetirementReview(input)
+      return { unchanged: timingSafeEqual(Buffer.from(current.impactToken, 'hex'), Buffer.from(input.impactToken, 'hex')) &&
+        current.expectedVersion === input.expectedVersion &&
+        current.expectedSourceVersion === input.expectedSourceVersion, current }
+    },
+    async confirmRetirement(input) {
+      if (input.confirm !== true) throw new OperationError('INVALID_OPERATION', 'Explicit confirmation is required.')
+      if (input.context?.actor?.type === 'system') throw new OperationError('RECORD_ACCESS_DENIED', 'An interactive actor is required to confirm permanent deletion.')
+      const { confirm: _confirm, ...reviewInput } = input
+      const result = await this.revalidateRetirement(reviewInput)
+      if (!result.unchanged) return { confirmed: false, current: result.current, reason: 'changed' }
+      if (result.current.status === 'blocked') return { confirmed: false, current: result.current, reason: 'blocked' }
+      if (result.current.status === 'incomplete') return { confirmed: false, current: result.current, reason: 'incomplete' }
+      return { confirmed: true, current: result.current }
     },
     async renditions(input): Promise<readonly MediaRendition[]> {
       checkIdentity(input)
