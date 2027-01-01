@@ -1,3 +1,5 @@
+import { campaignDigest } from './campaign.js'
+import { splitAndValidateDocument } from '../validation.js'
 import { predicateFields } from 'aonida/models/predicate-input'
 import { OperationError } from 'aonida/errors'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
@@ -70,9 +72,11 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
   let fallback: Awaited<ReturnType<NonNullable<DatabaseOperations['localization']>['read']>> | undefined
   for (const layer of layers) {
     const release = await db.previewManifest?.(layer.release)
-    if (!release || !['draft','scheduled'].includes(release.status) || !release.entries.length || release.entries.length > 100 ||
+    if (!release || !['draft','scheduled'].includes(release.status) ||
+      (release.campaignCount ? layer.version === undefined || release.entries.length || release.campaignCount > 100 : !release.entries.length || release.entries.length > 100) ||
       layer.version !== undefined && layer.version !== release.version) unavailable()
-    const plan = await readPerspectiveLayer(db, models, input, auth, release, layered, 500 - scopes)
+    const plan = release.campaignCount ? await readCampaignLayer(db, models, input, auth, release, 500 - scopes)
+      : await readPerspectiveLayer(db, models, input, auth, release, layered, 500 - scopes)
     scopes += plan.scopes
     versions.push(release.version)
     fallback ??= plan.state
@@ -101,6 +105,54 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
     const allowed = effectiveModelLocales(target, fallback)
     return (chains.get(code) ?? []).filter(item => allowed.includes(item))
   } }
+}
+
+async function readCampaignLayer(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput,
+  auth: ReturnType<typeof previewAccess>, release: import('./persistence.js').StoredContentRelease, remaining: number) {
+  if (!release.campaignCount || release.campaignCount > remaining) unavailable()
+  const members = await db.previewCampaign?.(release.id)
+  if (!members || members.length !== release.campaignCount) unavailable()
+  const state = await db.localization?.read()
+  const byModel = new Map<string, ReleaseRow[]>()
+  for (const id of new Set(members.map(member => member.model))) {
+    const model = models.find(candidate => candidate.id === id)
+    if (!model?.publishing || model.system || model.upload || model.hierarchy || model.validate) unavailable()
+    previewAccess(model, models, input.context)
+    const group = members.filter(member => member.model === id)
+    const ids = [...new Set(group.map(member => member.documentId))]
+    const documents = await db.getLifecycleSnapshots({ model: id, ids, includeTrash: true })
+    const rows: ReleaseRow[] = []
+    for (const member of group) {
+      const { snapshot, documentId, scope, locale } = member
+      const fresh = snapshot.releaseOnly || snapshot.source === 'new'
+      const operation = snapshot.intent === 'publish' ? 'publish' : 'unpublish'
+      requireLifecycleAction(model, operation)
+      const prefix = 'model.' + permissionSegment(id) + ':'
+      if (!auth.superAdmin && (!auth.permissions.includes('publication:' + operation) ||
+          !auth.permissions.includes(prefix + operation) || !auth.permissions.includes(prefix + (fresh ? 'create' : 'update')) ||
+          snapshot.source === 'revision' && !auth.permissions.includes('revisions:read'))) unavailable()
+      if (snapshot.schemaVersion !== campaignDigest(model.fields) || (model.localization === 'none') !== (scope === 'document') ||
+          (scope === 'locale') !== Boolean(locale) || locale && (!state || !effectiveModelLocales(model, state).includes(locale)) ||
+          snapshot.references.some(reference => reference.kind === 'media')) unavailable()
+      const doc = documents.find(item => item.id === documentId)
+      if (doc?.trashed || (fresh ? doc?.working : !doc?.working)) unavailable()
+      const base = locale ? doc?.locales.find(item => item.locale === locale)?.published : doc?.published
+      const fields = base && Object.fromEntries(model.fields.filter(field => Object.hasOwn(base.data, field.name))
+        .map(field => [field.name, base.data[field.name]]))
+      const split = fields && splitAndValidateDocument(model.fields, fields, { complete: false, defaults: false, allowGenerated: true })
+      const digest = base && split ? campaignDigest([base.publishedAt, snapshot.baseVersion ?? base.version, locale ? split.locale : split.document]) : null
+      if (digest !== snapshot.base || operation === 'unpublish' && (!base || scope === 'shared')) unavailable()
+      if (snapshot.source === 'revision') {
+        const revision = snapshot.sourceId && await db.getRevision({ model: id, id: documentId, revisionId: snapshot.sourceId })
+        if (!revision || !revision.snapshot || revision.operation === 'unpublish') unavailable()
+      }
+      rows.push({ id: documentId, locale: locale || null, shared: scope !== 'locale', sharedOnly: scope === 'shared',
+        pinnedLayer: true, publish: operation === 'publish', revision: member.id,
+        checkpoint: { values: snapshot.values, version: member.version, timestamp: release.updatedAt, member: member.id } })
+    }
+    byModel.set(id, rows)
+  }
+  return { byModel, scopes: members.length, state }
 }
 
 async function readPerspectiveLayer(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput,

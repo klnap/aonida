@@ -320,3 +320,54 @@ test('stack pages, relationships and totals match two reviewed publications and 
     }
     expect(await shape(api, { stage: 'published' })).toEqual(preview)
   }, [], undefined, undefined, undefined, { models: [products, categories], contentAPI: { cursorSecret: crypto.randomUUID() } }), 60000)
+
+test('independent campaign checkpoints override live fields without borrowing the ordinary draft', () =>
+  customScenario([products, categories], async ({ services: { api, contentReleases }, owner }) => {
+    const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }
+    const row = await api.create({ model, data: { title: 'Published' } })
+    const live = await api.publish({ model, id: row.id, expectedVersion: row.version, includeShared: true })
+    const campaign = async (name, documentId) => {
+      const release = await contentReleases.create({ name, entries: [] }, owner.id)
+      const added = await contentReleases.campaign(release.id, { action: 'add', expectedVersion: release.version,
+        model, scope: 'document', ...(documentId ? { documentId } : { from: { kind: 'new' } }) }, owner.id)
+      const result = await contentReleases.campaign(release.id, { action: 'patch', memberId: added.member.id,
+        expectedMemberVersion: added.member.version, patch: { title: name } }, owner.id)
+      return { release: release.id, version: result.releaseVersion }
+    }
+    const a = await campaign('A', row.id)
+    const b = await campaign('B', row.id)
+    const addition = await campaign('Addition')
+    await api.update({ model, id: row.id, expectedVersion: live.version, data: { title: 'Ordinary' } })
+    const titles = async layers => (await api.find({ model, context, sort: 'title', perspective: { layers } })).results.map(item => item.title)
+    expect(await titles([a, b, addition])).toEqual(['A', 'Addition'])
+    expect(await titles([b, a])).toEqual(['B'])
+    expect((await api.findById({ model, id: row.id, stage: 'published' })).title).toBe('Published')
+  }))
+
+test('checkpoint layers resolve translations independently and reject changed publication bases', () => {
+  const story = Model({ name: model, lifecycle, localization: 'field', schema: {
+    title: text({ required: false, localized: true }), sku: text({ required: false }),
+  } })
+  return customScenario([story], async ({ services: { api, contentReleases }, owner }) => {
+    const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }
+    const original = await api.create({ model, locale: 'pl', data: { title: 'Live', sku: 'Public' } })
+    const key = { model, id: original.id, locale: 'pl' }
+    const live = await api.publish({ ...key, expectedVersion: original.version, includeShared: true })
+    const layer = async (name, scope, patch) => {
+      const row = await contentReleases.create({ name, entries: [] }, owner.id)
+      const add = await contentReleases.campaign(row.id, { action: 'add', expectedVersion: row.version, model,
+        documentId: original.id, scope, ...(scope === 'locale' && { locale: 'pl' }) }, owner.id)
+      const result = await contentReleases.campaign(row.id, { action: 'patch', memberId: add.member.id,
+        expectedMemberVersion: add.member.version, patch }, owner.id)
+      return { release: row.id, version: result.releaseVersion }
+    }
+    const shared = await layer('Shared', 'shared', { sku: 'SKU' })
+    const translation = await layer('Translation', 'locale', { title: 'Polski' })
+    const draft = await api.update({ ...key, expectedVersion: live.version, data: { title: 'Draft', sku: 'Hidden' } })
+    const read = layers => api.findById({ ...key, context, perspective: { layers } })
+    expect(await read([shared, translation])).toMatchObject({ title: 'Polski', sku: 'SKU' })
+    expect(await read([translation])).toMatchObject({ title: 'Polski', sku: 'Public' })
+    await api.publish({ ...key, expectedVersion: draft.version, includeShared: true })
+    await expect(read([translation, shared])).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+  })
+})
