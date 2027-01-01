@@ -382,3 +382,29 @@ test('checkpoint layers resolve translations independently and reject changed pu
     await expect(read([translation, shared])).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
   })
 }, 60000)
+
+test('four layers accept 500 language pairs and reject the next pair before projection', () =>
+  customScenario([Model({ name: model, lifecycle, localization: 'field', schema: {
+    title: text({ required: false, localized: true }),
+  } })], async ({ services: { api, contentReleases }, owner }) => {
+    const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }
+    const entries = []
+    for (let index = 0; index < 100; index++) {
+      const row = await api.create({ model, locale: 'en', data: { title: 'Card ' + index } })
+      const key = { model, id: row.id }
+      const both = await api.createLocale({ ...key, locale: 'pl', expectedVersion: row.version, data: { title: 'Karta ' + index } })
+      const locales = ['en', 'pl']
+      const revisionIds = await Promise.all(locales.map(async locale => (await api.findRevisions({ ...key, locale })).results[0].id))
+      entries.push({ ...member(both), locales, revisionIds })
+    }
+    const layer = async (name, pairs) => {
+      const row = await contentReleases.create({ name, entries: entries.map((entry, index) => index < pairs ? entry
+        : { ...entry, locales: ['en'], revisionIds: [entry.revisionIds[0]] }) }, owner.id)
+      return { release: row.id, version: row.version }
+    }
+    const lower = [await layer('A', 100), await layer('B', 0), await layer('C', 0)]
+    const read = top => api.count({ model, locale: 'pl', context, perspective: { layers: [top, ...lower] } })
+    const last = await layer('D', 0)
+    expect(await measured('four-layers-500-pairs', () => read(last))).toBe(100)
+    await expect(read(await layer('Overflow', 1))).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+  }), 120000)
