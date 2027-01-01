@@ -1,4 +1,5 @@
 import { expect, test } from 'vite-plus/test'
+import { normalizePagination } from 'aonida/internal'
 import { Client } from 'pg'
 import { createAppHost } from '../../packages/aonida/src/application/instance.js'
 import { login } from '../../packages/aonida/postgres-test/testing/workflows.js'
@@ -407,6 +408,26 @@ test('review runs keep their original definition version while an unbound defini
       expect(winner.version).toBe(3)
       expect(winner.status).toBe(outcomes[0].status === 'fulfilled' ? 'ready' : 'changes-requested')
       expect(winner.events).toHaveLength(3)
+
+      const reopened = await connect(url)
+      try {
+        expect(await editorialStore(reopened).readRun(disputed.id)).toEqual(winner)
+      } finally { await reopened.close() }
+
+      const restrictedVote = await submit('human-review-only')
+      await expect(act({ ...peer, type: 'integration' }, restrictedVote.id, 1))
+        .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      const directory = await access.listUsers({ query: peerEmail, window: {
+        plan: normalizePagination({ limit: 10 }), binding: {}, secret: undefined,
+      } })
+      const account = directory.results.find(user => user.userId === peerId)
+      const inactive = await access.setUserStatus({ actorId: owner.id, userId: peerId,
+        expectedVersion: account.version, status: 'inactive' })
+      await expect(act(peer, restrictedVote.id, 1)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      expect(await store.readRun(restrictedVote.id)).toMatchObject({ version: 1, votes: [] })
+      await expect(host.app.api.execute('reviews.getRun', { id: restrictedVote.id }, { actor }))
+        .resolves.toMatchObject({ stepUnstaffed: true })
+      await access.setUserStatus({ actorId: owner.id, userId: peerId, expectedVersion: inactive.version, status: 'active' })
 
       const polish = await host.app.api.createLocale({ model: 'categories', id: created.id, locale: 'pl',
         expectedVersion: created.version, data: { name: 'Polish review item' } }, { actor })
