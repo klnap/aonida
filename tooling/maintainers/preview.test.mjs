@@ -64,24 +64,28 @@ test('host execution requires an explicit trusted-host choice', () => {
   expect(() => previewExecutionMode(['--runner', '--runner'])).toThrow('Usage:')
 })
 
-test('Docker cleanup removes only resources with the session label and expected name prefix', async () => {
+test('Docker cleanup removes only resources with the session label and exact resource name', async () => {
   const instance = '01234567-89ab-cdef-0123-456789abcdef'
   const prefix = 'aonida-preview-0123456789abcdef0123456789abcdef'
   const calls = []
   const run = args => {
     calls.push(args)
-    if (args[0] === 'ps') return 'aaaaaaaaaaaa\nbbbbbbbbbbbb'
+    if (args[0] === 'ps') return 'aaaaaaaaaaaa\nbbbbbbbbbbbb\ndddddddddddd'
     if (args[0] === 'network' && args[1] === 'ls') return 'cccccccccccc'
     if (args[0] === 'inspect' || (args[0] === 'network' && args[1] === 'inspect')) {
       const id = args.at(-1)
       return id === 'aaaaaaaaaaaa' ? `${instance} /${prefix}-runner`
-        : id === 'bbbbbbbbbbbb' ? `${instance} /unrelated-container`
+        : id === 'bbbbbbbbbbbb' ? `${instance} /${prefix}-postgres-copy`
+          : id === 'dddddddddddd' ? `${instance} /${prefix}-postgres`
           : `${instance} ${prefix}-network`
     }
     return ''
   }
   await cleanupPreviewDockerResources(instance, run)
-  expect(calls.filter(args => args[0] === 'rm')).toEqual([['rm', '-f', 'aaaaaaaaaaaa']])
+  expect(calls.filter(args => args[0] === 'rm')).toEqual([
+    ['rm', '-f', '--volumes', 'aaaaaaaaaaaa'],
+    ['rm', '-f', '--volumes', 'dddddddddddd'],
+  ])
   expect(calls.filter(args => args[0] === 'network' && args[1] === 'rm')).toEqual([
     ['network', 'rm', 'cccccccccccc'],
   ])

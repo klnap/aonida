@@ -217,7 +217,7 @@ export async function cleanupPreviewDockerResources(instance, run = dockerSync) 
   const containers = listDockerIds(['ps', '-aq', '--filter', filter], run)
   for (const id of containers) {
     if (!await dockerResourceMatches('container', id, instance, run)) continue
-    run(['rm', '-f', id])
+    run(['rm', '-f', '--volumes', id])
   }
   const networks = listDockerIds(['network', 'ls', '-q', '--filter', filter], run)
   for (const id of networks) {
@@ -246,7 +246,10 @@ async function dockerResourceMatches(kind, id, instance, run) {
   const command = kind === 'container' ? ['inspect'] : ['network', 'inspect']
   const [observed, rawName] = run([...command, '--format', `${label} {{.Name}}`, id]).split(/\s+/)
   const prefix = `aonida-preview-${instance.replaceAll('-', '')}`
-  return observed === instance && rawName?.replace(/^\//, '').startsWith(prefix)
+  const name = rawName?.replace(/^\//, '')
+  return observed === instance && (kind === 'container'
+    ? name === prefix + '-runner' || name === prefix + '-postgres'
+    : name === prefix + '-network')
 }
 
 function dockerSync(args, options = {}) {
