@@ -428,6 +428,23 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
             AND v.operation <> 'unpublish' AND v.snapshot IS NOT NULL))`))
       return result?.valid === rows.length
     },
+    async previewCampaign(id) {
+      const rows = rowsOf(await executor.execute(sql`
+        SELECT m.id, m.model, m.document_id, m.scope, m.locale, m.version, c.author, c.snapshot
+        FROM public.cms_release_member m JOIN public.cms_release_checkpoint c
+          ON c.member_id = m.id AND c.version = m.version
+        WHERE m.release_id = ${id}::uuid AND NOT m.discarded
+          AND (c.snapshot->>'source' <> 'checkpoint' OR EXISTS (
+            SELECT 1 FROM public.cms_release_member parent JOIN public.cms_release_checkpoint source
+              ON source.member_id = parent.id AND source.version = (c.snapshot->>'sourceVersion')::integer
+            WHERE parent.id = (c.snapshot->>'sourceId')::uuid AND parent.release_id = (c.snapshot->>'sourceReleaseId')::uuid
+              AND parent.model = m.model AND parent.document_id = m.document_id AND parent.scope = m.scope AND parent.locale = m.locale))
+        ORDER BY m.id LIMIT 101`))
+      return rows.map(row => ({ id: String(row.id), releaseId: id, model: String(row.model),
+        documentId: String(row.document_id), scope: row.scope as import('../publication/persistence.js').CampaignMember['scope'],
+        locale: String(row.locale), version: Number(row.version), author: String(row.author),
+        snapshot: row.snapshot as import('../publication/persistence.js').CampaignMember['snapshot'] }))
+    },
     async previewManifest(id) {
       return postgresContentReleases(query => executor.execute(query)).get(id)
     },
