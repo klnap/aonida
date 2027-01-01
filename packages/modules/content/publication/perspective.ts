@@ -13,7 +13,7 @@ function unavailable(): never {
 }
 
 function unsafe(fields: readonly CompiledField[]): boolean {
-  return fields.some(field => field.encrypted || field.sensitive || field.type === 'computed' || field.type === 'generated' ||
+  return fields.some(field => field.encrypted || field.sensitive || field.type === 'polymorphicRelationship' || field.type === 'computed' || field.type === 'generated' ||
     unsafe(field.fields ?? []) || field.blocks?.some(block => unsafe(block.fields)))
 }
 
@@ -152,6 +152,7 @@ type Json = import('aonida/models').JsonValue
 // Replace IDs only on a fresh projection. Each model is fetched in batches at
 // each level, under the caller's original snapshot and manifest.
 export async function expandPreview(model: CompiledModel, documents: readonly Document[], depth: number,
+  budget: { remaining: number },
   read: (model: string, ids: string[], depth: number) => Promise<readonly Document[]>) {
   const links = new Map<string, Map<string, ((value: Json) => void)[]>>()
   const visit = (fields: readonly CompiledField[], value: Json) => {
@@ -165,6 +166,9 @@ export async function expandPreview(model: CompiledModel, documents: readonly Do
       if (field.type !== 'relationship' || !field.relationTo) continue
       const group = links.get(field.relationTo) ?? new Map<string, ((value: Json) => void)[]>()
       const many = Array.isArray(current)
+      // Count edges before allocating callbacks. Repeated IDs still expand in the response.
+      budget.remaining -= many ? current.length : 1
+      if (budget.remaining < 0) throw new OperationError('QUERY_VALIDATION_ERROR', 'Release expansion exceeds the relationship budget.')
       const list = many ? [...current] : [current]
       if (many) object[field.name] = list
       for (const [index, id] of list.entries()) {
