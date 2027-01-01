@@ -1910,6 +1910,12 @@ test('withdrawal retains rich content and media identifiers independently of new
     await media.reconcile({}, options)
     const after = await media.usage(original, options)
     expect(after.docs.map(row => row.sourceVersion)).toEqual([v1,v1,v1])
+    expect((await media.previewRetirement(original, options)).status).toBe('history-only')
+    await sql`UPDATE public.media_reference SET source_version=${'f'.repeat(64)}
+      WHERE asset_id=${original.id} AND record_id=${selected.id}`
+    expect((await media.previewRetirement(original, options)).status).toBe('incomplete')
+    await sql`UPDATE public.media_reference SET source_version=${v1}
+      WHERE asset_id=${original.id} AND record_id=${selected.id}`
     const prior = await media.get({ ...original, sourceVersion:after.docs[0].sourceVersion }, options)
     expect(Buffer.from(await new Response(prior.body).arrayBuffer())).toEqual(bytes)
     for (const operation of ['create', 'publish', 'unpublish']) {

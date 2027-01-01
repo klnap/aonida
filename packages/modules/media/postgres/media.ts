@@ -167,6 +167,17 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
           LIMIT 1001
         )
         SELECT CASE WHEN (SELECT count(*) FROM refs) > 1000 OR (SELECT count(*) FROM releases) > 1000 THEN NULL
+          WHEN EXISTS (
+            SELECT 1 FROM refs r WHERE r.scope='revision' AND (
+              r.source_version IS NULL OR NOT EXISTS (
+                SELECT 1 FROM public.media m WHERE m.model=${input.model} AND m.id=${input.id}
+                  AND m.file->'inspection'->>'sourceVersion'=r.source_version
+                UNION ALL
+                SELECT 1 FROM public.media_source_versions v WHERE v.model=${input.model} AND v.asset_id=${input.id}
+                  AND v.source_version=r.source_version
+              )
+            )
+          ) THEN NULL
           ELSE md5(
             COALESCE((SELECT string_agg(jsonb_build_array(owner_model, owner_id, scope, record_id, locale, path, source_version)::text, ','
               ORDER BY owner_model, owner_id, scope, record_id, locale, path, source_version) FROM refs), '') || E'\\n' ||
