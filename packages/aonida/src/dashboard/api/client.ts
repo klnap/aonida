@@ -1946,7 +1946,8 @@ function isReleaseFinding(item: unknown): item is ReleaseFinding {
 }
 
 function isContentRelease(value: unknown): value is DashboardContentRelease {
-  return isRecord(value) && isString(value.id) && isString(value.name) &&
+  return isRecord(value) && (value.campaignCount === undefined || isNumber(value.campaignCount) &&
+    Number.isInteger(value.campaignCount) && value.campaignCount >= 0 && value.campaignCount <= 100) && isString(value.id) && isString(value.name) &&
     ['draft','scheduled','executing','completed','failed','conflict','cancelled','archived'].includes(String(value.status)) &&
     Array.isArray(value.entries) && value.entries.every(entry => isRecord(entry) && isString(entry.model) && isString(entry.documentId) &&
       ['publish','unpublish'].includes(String(entry.operation)) && Array.isArray(entry.locales) && entry.locales.every(isString) &&

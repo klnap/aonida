@@ -33,7 +33,7 @@ export function ContentReleasesSettings() {
 
   const models = (bootstrap.data?.models ?? []).filter(model => model.publishing && !model.upload && (dashboardActions(model).publish || dashboardActions(model).unpublish))
   const initialOperation = (id?: string): Selection['operation'] => models.some(model => model.id === id && dashboardActions(model).publish) ? 'publish' : 'unpublish'
-  const available = (release: DashboardContentRelease) => release.entries.every(entry => models.some(model =>
+  const available = (release: DashboardContentRelease) => (!release.campaignCount || !!campaignTarget(release)) && release.entries.every(entry => models.some(model =>
     model.id === entry.model && dashboardActions(model)[entry.operation] && (!entry.revisionIds?.length || dashboardActions(model).restore)))
   const [preview, setPreview] = useState(false)
   const [selected, setSelected] = useState<DashboardContentRelease>()
@@ -41,7 +41,13 @@ export function ContentReleasesSettings() {
     const id = new URLSearchParams(window.location.search).get('releaseId')
     if (!id) return
     const controller = new AbortController()
-    void client.getContentRelease(id, controller.signal).then(setSelected, () => undefined)
+    void client.getContentRelease(id, controller.signal).then(release => {
+      if (controller.signal.aborted) return
+      const version = new URLSearchParams(window.location.search).get('version')
+      if (version && version !== String(release.version)) return
+      setSelected(release)
+      if (['draft', 'scheduled'].includes(release.status) && (campaignTarget(release) || linkedMember(release) >= 0)) setPreview(true)
+    }, () => undefined)
     return () => controller.abort()
   }, [client])
   const [editingId, setEditingId] = useState<string>()
@@ -201,12 +207,12 @@ export function ContentReleasesSettings() {
       </div>}
     </Section.Body></Section>
     <Drawer.Root open={!!selected} onOpenChange={open => { if (!open) { setSelected(undefined); setPreview(false) } }}><Drawer.Content><Drawer.Header><div><Drawer.Title>{selected?.name ?? t('settings.contentReleases.details')}</Drawer.Title><Drawer.Description>{selected?.id}</Drawer.Description></div></Drawer.Header><Drawer.Body>
-      {selected && preview && <ReleasePreview release={selected} exit={() => setPreview(false)} />}
-      {selected && !preview && <div className="grid gap-5">
+      {selected && preview && available(selected) && <ReleasePreview release={selected} exit={() => setPreview(false)} />}
+      {selected && (!preview || !available(selected)) && <div className="grid gap-5">
         {available(selected) && ['draft', 'scheduled'].includes(selected.status) &&
           <Button type="button" disabled={!!busy} variant="secondary" onClick={() => setPreview(true)}>{t('settings.contentReleases.preview')}</Button>}
         <dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.status')}</dt><dd>{t(`settings.contentReleases.statuses.${selected.status}`)}</dd></div><div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.items')}</dt><dd>{selected.entries.length}</dd></div>{selected.scheduledAt && <div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.scheduledAt')}</dt><dd>{new Date(selected.scheduledAt).toLocaleString()} ({selected.timeZone})</dd></div>}</dl>
-        {['draft','failed','conflict'].includes(selected.status) && <Button type="button" variant="secondary" onClick={() => {
+        {!selected.campaignCount && ['draft','failed','conflict'].includes(selected.status) && <Button type="button" variant="secondary" onClick={() => {
           const grouped = new Map<string, Selection>()
           for (const entry of selected.entries) { const key = `${entry.model}\0${entry.operation}\0${[...entry.locales].sort().join(',')}\0${entry.includeShared}`; const row = grouped.get(key) ?? { model: entry.model, operation: entry.operation, ids: [] }; grouped.set(key, { ...row, ids: [...row.ids, entry.documentId] }) }
           const locales = [...new Set(selected.entries.flatMap(entry => entry.locales))]
@@ -234,13 +240,32 @@ function releaseTimeZones(current: string): string[] {
   return [...new Set([current, ...(supportedValuesOf?.('timeZone') ?? ['UTC'])])].sort((a, b) => a === current ? -1 : b === current ? 1 : a.localeCompare(b))
 }
 
+function campaignTarget(release: DashboardContentRelease) {
+  if (!release.campaignCount) return
+  const params = new URLSearchParams(window.location.search)
+  const model = params.get('model')
+  const documentId = params.get('documentId')
+  if (params.get('releaseId') !== release.id || params.get('version') !== String(release.version) ||
+      !model || !documentId || !params.has('locale')) return
+  return { entry: { model, documentId }, locale: params.get('locale') || undefined }
+}
+
+function linkedMember(release: DashboardContentRelease) {
+  const params = new URLSearchParams(window.location.search)
+  if (params.get('releaseId') !== release.id || !params.has('locale')) return -1
+  return release.entries.flatMap(entry => (entry.locales.length ? entry.locales : ['']).map(locale => ({ entry, locale })))
+    .findIndex(({ entry, locale }) => entry.model === params.get('model') &&
+      entry.documentId === params.get('documentId') && locale === params.get('locale'))
+}
+
 function ReleasePreview({ release, exit }: { release: DashboardContentRelease; exit(): void }) {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const bootstrap = useBootstrap().data
   const instance = useId()
-  const members = release.entries.flatMap(entry => (entry.locales.length ? entry.locales : [undefined]).map(locale => ({ entry, locale })))
-  const [index, setIndex] = useState(0)
+  const checkpoint = campaignTarget(release)
+  const members = checkpoint ? [checkpoint] : release.entries.flatMap(entry => (entry.locales.length ? entry.locales : [undefined]).map(locale => ({ entry, locale })))
+  const [index, setIndex] = useState(() => Math.max(0, linkedMember(release)))
   const { entry, locale } = members[index]!
   const model = bootstrap?.models.find(candidate => candidate.id === entry.model)
   const preview = useQuery({
@@ -268,9 +293,9 @@ function ReleasePreview({ release, exit }: { release: DashboardContentRelease; e
           changes.length ? 'settings.contentReleases.changed' : 'settings.contentReleases.unchanged')}</strong>
         <RevisionChangeList changes={revisionChanges(model, data.before ?? {}, data.after ?? {}, scopes, false, true)}
           metadata={bootstrap?.localeMetadata} before={t('editor.fields.publishedValue')} after={t('settings.contentReleases.projected')} />
-        {model.singleton
+        {!checkpoint && (model.singleton
           ? <Link to={dashboardRoutes.model} params={{ model: model.id }} search={{ locale, stage: 'draft' }} onClick={exit}>{t('common.actions.openDocument')}</Link>
-          : <Link to={dashboardRoutes.document} params={{ model: model.id, id: entry.documentId }} search={{ locale, stage: 'draft' }} onClick={exit}>{t('common.actions.openDocument')}</Link>}
+          : <Link to={dashboardRoutes.document} params={{ model: model.id, id: entry.documentId }} search={{ locale, stage: 'draft' }} onClick={exit}>{t('common.actions.openDocument')}</Link>)}
       </>}
   </section>
 }

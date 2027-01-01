@@ -1,4 +1,4 @@
-import { Dashboard, DashboardExtension, Editor, Field, FormController, useEditor } from 'aonida/dashboard'
+import { Dashboard, DashboardExtension, Editor, Field, FormController, useEditor, useEditorTitle } from 'aonida/dashboard'
 import { Button, Card, CardContent, CardHeader, CardTitle } from 'aonida/ui'
 import type { DashboardInjectionContext, DashboardPlanEntry } from 'aonida/dashboard'
 import { useTranslation } from 'react-i18next'
@@ -23,10 +23,11 @@ function ArticleEditorLayout({ children }: { readonly children?: ReactNode }) {
 }
 
 function SeoAside() {
+  const title = useEditorTitle()
   const { t } = useTranslation('dashboard')
   return <Card data-playground-seo-panel="">
     <CardHeader><CardTitle>{t('developer.dashboardExamples.seoPreview')}</CardTitle></CardHeader>
-    <CardContent><p className="text-sm text-ui-fg-subtle">{t('developer.dashboardExamples.seoGuidance')}</p></CardContent>
+    <CardContent><strong>{title}</strong><p className="text-sm text-ui-fg-subtle">{t('developer.dashboardExamples.seoGuidance')}</p></CardContent>
   </Card>
 }
 
@@ -50,9 +51,9 @@ function ArticleTitle({ children }: { readonly children?: ReactNode }) {
 }
 
 function ArticlePageAction() {
-  const editor = useEditor()
+  const title = useEditorTitle()
   const { t } = useTranslation('dashboard')
-  return <Button type="button" variant="secondary" onClick={() => navigator.clipboard.writeText(String(editor.form.store.getValues('title') ?? ''))}>
+  return <Button type="button" variant="secondary" onClick={() => navigator.clipboard.writeText(title)}>
     {t('developer.dashboardExamples.copyTitle')}
   </Button>
 }

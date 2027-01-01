@@ -31,13 +31,17 @@ For Christmas 2027, create a release for the new homepage, two promotional landi
 
 Open **Content Releases**, choose the campaign and select **Preview release**. Switch between members and locales in the read-only drawer. Compare the published and projected columns, including additions and removals. **Exit preview** returns to release management. Open the editor to change a record, then update the release and review it again. Run **Review changes** for dependency and execution checks. The preview does not guarantee that lifecycle validation will succeed. In particular, a new related target can still require prior publication.
 
-A trusted server can query the same future state with an authenticated user. Pass the selected version to reject a changed release.
+A trusted server can query the same future state with an authenticated user. Pass the selected version to reject a changed release. To preview multiple releases, order them from highest priority to lowest. Resolve each translation and the shared fields separately. The first matching layer wins. A withdrawal masks lower layers. Otherwise, missing scopes inherit published values. For a single release, use `{ release: releaseId, version: reviewedVersion }`.
 
 ```ts
 const identity = await app.run(({ auth }) => auth.authenticate(request))
 if (identity.status !== 'ok') throw new Error('Authentication required')
 const { actor } = identity
-const perspective = { release: releaseId, version: reviewedVersion }
+const perspective = {
+  layers: [campaignB, campaignA].map(({ id, version }) => ({ release: id, version })),
+  depth: 2,
+  fallback: true,
+}
 const products = await app.api.find({
   model: 'product',
   locale: 'en',
@@ -52,16 +56,16 @@ const landing = await app.api.findById({
   model: 'landingPage',
   id: pageId,
   locale: 'en-GB',
-  perspective: { ...perspective, depth: 2, fallback: true },
+  perspective,
 }, { actor })
 ```
 
 ### Scope and consistency
 
-Each read validates a single draft or scheduled release and its members in the content read snapshot. Unaffected content uses published rows. Publishing uses the selected revision or the working version guarded by the release. A localized historical selection restores localized values. Shared publication follows the reviewed working version and the first publication includes shared values. A withdrawal removes the selected document or locale. Missing members, inaccessible models, changed versions, missing revisions, duplicate intents and inactive releases invalidate the preview. Schedule time is informational. Separate calls take independent snapshots.
+Each read validates every draft or scheduled release and its members in the content read snapshot. Unaffected content uses published rows. A single-release preview accepts the selected revision or the guarded working version and uses the reviewed working version for shared publication. An explicit stack requires a pinned revision or campaign checkpoint for each publish operation, including shared values. A working-version entry invalidates the entire stack even when a higher layer masks it. A withdrawal removes the selected document or locale. Missing members, inaccessible models, changed versions, missing revisions, duplicate intents and inactive releases invalidate the preview. Schedule time is informational. Separate calls take independent snapshots. Bind every page, relationship, count and cursor request to the same ordered layers, release versions and locale. If a release changes between requests, discard earlier cursors and restart the view.
 
 SQL evaluates effective values before filtering, sorting, counts and pagination. Use ordinary field predicates, selection and `app.api.count`. Local API locale reads are exact by default. Opt into the configured whole-translation chain with `fallback: true`. The returned locale identifies the actual translation. Dashboard comparisons use exact member locales. Standard single-target relationship fields can expand through groups and arrays up to three levels, including cycles, with a combined budget of 300 target IDs. Removed targets become null when expanded. Unexpanded relationships, rich text and polymorphic links keep their native representation.
 
-Preview is limited to 100 operations and 500 selected document-language pairs. Use a single shared publication intent per document. Search, translation and publication status filters, all-language queries and draft-stage combinations are rejected. Models with custom access rules, sensitive, encrypted, generated or computed fields are outside this preview. No hooks or publication validators run in preview. Execution-generated identifiers, timestamps, workflow effects and audit metadata are not predicted.
+Preview accepts up to four distinct releases, each with up to 100 operations. The combined limit is 500 document-language pairs. Use a single shared publication intent per document. Search, translation and publication status filters, all-language queries and draft-stage combinations are rejected. Models with custom access rules, sensitive, encrypted, generated or computed fields are outside this preview. No hooks or publication validators run in preview. Execution-generated identifiers, timestamps, workflow effects and audit metadata are not predicted.
 
 Use authenticated human release managers with full content access and relevant publication permissions. Historical selections require revision access. Restricted credentials and anonymous clients cannot open a perspective. The Dashboard response is private and non-cacheable. Its query key includes the preview instance, release, version, member and language. This feature does not extend anonymous Content API access or change published-content validators. Keep any application endpoint serving previews private and send `Cache-Control: private, no-store`.

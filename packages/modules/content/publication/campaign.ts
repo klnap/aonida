@@ -37,7 +37,7 @@ function supported(field: CompiledField): boolean {
     (!field.fields || field.fields.every(supported))
 }
 
-function digest(value: unknown) {
+export function campaignDigest(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
 }
 
@@ -88,7 +88,7 @@ export function campaignVersions(options: {
       const target = command.action === 'add' ? { model: command.model, scope: command.scope,
         locale: command.locale === undefined ? '' : options.canonicalLocaleCode(command.locale) } : current!
       const model = await authorize(target, fresh)
-      const schemaVersion = digest(model.fields)
+      const schemaVersion = campaignDigest(model.fields)
       if (copy && (copy.model !== target.model || copy.scope !== target.scope || copy.locale !== target.locale ||
           copy.snapshot.schemaVersion !== schemaVersion)) denied()
       const documentId = command.action === 'add' ? command.documentId ?? copy?.documentId ??
@@ -123,7 +123,9 @@ export function campaignVersions(options: {
         ? lifecycle?.locales.find(item => item.locale === target.locale)?.published
         : lifecycle?.published
       if (published && !projection) denied()
-      const base = published ? digest([projection?.publishedAt, projection?.version, published.values]) : null
+      // Ordinary drafts advance the parent version without changing the published scope.
+      const baseVersion = current?.snapshot.baseVersion ?? projection?.version
+      const base = published ? campaignDigest([projection?.publishedAt, baseVersion, published.values]) : null
       if (fresh ? published || await load('draft') : !published && !await load('draft')) denied()
       function checkRecord(operation: 'read' | 'create' | 'update', document: Values, data?: Values) {
         if (!options.allowsRecord({
@@ -186,7 +188,7 @@ export function campaignVersions(options: {
         id: current?.id ?? randomUUID(), releaseId, model: model.id, documentId, scope: target.scope, locale: target.locale,
         author: actorId, version: (current?.version ?? 0) + 1,
         snapshot: {
-          ...(current?.snapshot ?? { source: from!.kind, sourceVersion, base, schemaVersion,
+          ...(current?.snapshot ?? { source: from!.kind, sourceVersion, base, schemaVersion, ...(baseVersion !== undefined ? { baseVersion } : {}),
             ...(fresh ? { releaseOnly: true } : {}),
             ...(copy ? { sourceId: copy.id, ...(from?.kind === 'checkpoint' ? { sourceReleaseId: from.releaseId } : {}) } : from?.kind === 'revision' ? { sourceId: from.revisionId } : {}) }),
           intent: command.action === 'patch' ? command.intent ?? current!.snapshot.intent : 'publish',

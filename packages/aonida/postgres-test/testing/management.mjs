@@ -158,6 +158,7 @@ export async function scenario(
       await exercise({
         url,
         sql,
+        dashboardFetch: request => api.fetch(request),
         request: await login(email),
         dashboard: () => login(email, true),
         async replicaDashboard() {
