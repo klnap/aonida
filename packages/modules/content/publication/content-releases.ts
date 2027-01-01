@@ -16,6 +16,7 @@ import type { LocalAPI } from '../types.js'
 import { OperationError } from "aonida/errors"
 import type { JsonValue } from 'aonida/models'
 import { campaignPlan, type CampaignEntry } from './campaign-plan.js'
+import { publishedScopes } from './release-evidence.js'
 import { campaignVersions } from './campaign.js'
 import { overlayFields } from '../localization.js'
 import { releaseReferenceBlocker, withValidatedReleaseGraph } from './release-graph.js'
@@ -550,6 +551,7 @@ export function createContentReleases(options: {
         const graph = await validateFinalGraph(database, entries, true)
         if (graph) throw new JobError(graph === 'missing-target' ? 'The final published release has an unavailable required reference.' : 'The final published reference graph could not be verified.',
           { code: graph === 'missing-target' ? 'RELEASE_REFERENCE_UNAVAILABLE' : 'RELEASE_REFERENCE_UNSUPPORTED', retryable: false })
+        const before = await publishedScopes(database, entries)
         const context = withValidatedReleaseGraph(operationContext, database, validationScopes(entries))
         for (const entry of entries) {
           signal?.throwIfAborted()
@@ -578,7 +580,9 @@ export function createContentReleases(options: {
           { code: 'RELEASE_REFERENCE_UNAVAILABLE', retryable: false })
         if (!database.contentReleases) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter cannot coordinate content release state with publication transactions.')
         const completedAt = new Date().toISOString()
-        const completedHistory = (claimed.history ?? history).map(item => item.id === activeExecutionId ? { ...item, status: 'succeeded' as const, completedAt } : item)
+        const after = await publishedScopes(database, entries)
+        const scopes = [...before].map(([key, { identity, ...scope }]) => ({ ...scope, before: identity, after: after.get(key)!.identity }))
+        const completedHistory = (claimed.history ?? history).map(item => item.id === activeExecutionId ? { ...item, status: 'succeeded' as const, completedAt, scopes } : item)
         const saved = await database.contentReleases.update({ id, expectedVersion: claimed.version, status: 'completed', history: completedHistory, result: { outcome: 'published', entries: entries.length } })
         if (!saved) throw new JobError('Release definition changed while publication was being committed.', { code: 'RELEASE_CONFLICT', retryable: false })
         return saved

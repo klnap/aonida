@@ -135,6 +135,11 @@ describe('PostgreSQL content releases', () => {
         expect(completed.status).toBe('completed')
         expect(completed.history).toHaveLength(1)
         expect(completed.history?.[0]?.status).toBe('succeeded')
+        const evidence = (await runtime.contentReleases.get(release.id))?.history?.[0]?.scopes
+        expect(evidence).toHaveLength(5)
+        expect(evidence).toContainEqual({ model: 'categories', documentId: first.id, scope: 'locale', locale: 'pl',
+          before: null, after: expect.stringMatching(/^[a-f0-9]{64}$/) })
+        expect(JSON.stringify(evidence)).not.toContain('Pierwszy')
         const [publishedFirst, publishedPolish, publishedSecond] = await Promise.all([
           runtime.api.findById({ model: 'categories', id: first.id, locale: 'en', stage: 'published' }),
           runtime.api.findById({ model: 'categories', id: first.id, locale: 'pl', stage: 'published' }),

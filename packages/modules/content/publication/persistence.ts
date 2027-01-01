@@ -76,6 +76,14 @@ export interface StoredContentRelease {
   readonly version: number
 }
 export interface ContentReleaseExecutionRecord {
+  readonly scopes?: readonly {
+    readonly model: string
+    readonly documentId: string
+    readonly scope: 'document' | 'shared' | 'locale'
+    readonly locale: string | null
+    readonly before: string | null
+    readonly after: string | null
+  }[]
   readonly id: string
   readonly status: 'running' | 'succeeded' | 'failed' | 'conflict' | 'cancelled'
   readonly startedAt: string
