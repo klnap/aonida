@@ -1,0 +1,53 @@
+import type { DatabaseTransaction } from 'aonida/database'
+import { OperationError } from 'aonida/errors'
+import type { CompiledModel } from 'aonida/models/schema'
+import { campaignDigest } from './campaign.js'
+import type { CampaignMember, StoredContentRelease, StoredContentReleaseEntry } from './persistence.js'
+import { splitAndValidateDocument } from '../validation.js'
+
+export interface CampaignEntry extends StoredContentReleaseEntry {
+  readonly checkpoint: CampaignMember
+}
+
+function conflict(): never {
+  throw new OperationError('CONCURRENCY_CONFLICT', 'Campaign sources changed or cannot be resolved. Review the release again.')
+}
+
+/** Resolve immutable heads and their publication bases independently of ordinary draft versions. */
+export async function campaignPlan(database: DatabaseTransaction, release: StoredContentRelease,
+  modelFor: (model: string) => CompiledModel, lock: boolean): Promise<CampaignEntry[]> {
+  const members = await database.contentReleases?.campaign?.readHeads?.(release.id, release.version)
+  if (!members?.length || members.length !== release.campaignCount || members.length > 100) conflict()
+  const entries: CampaignEntry[] = []
+  for (const checkpoint of members) {
+    const { model, documentId, locale, scope, snapshot } = checkpoint
+    const definition = modelFor(model)
+    if (snapshot.schemaVersion !== campaignDigest(definition.fields) || snapshot.releaseOnly || snapshot.source === 'new' ||
+      scope === 'shared' || (definition.localization === 'none') !== (scope === 'document') ||
+      (scope === 'locale') !== Boolean(locale) || checkpoint.releaseId !== release.id) conflict()
+    if (lock) {
+      if (!database.lockDocument) conflict()
+      await database.lockDocument({ model, id: documentId })
+    }
+    const [doc] = await database.getLifecycleSnapshots({ model, ids: [documentId], includeTrash: true })
+    if (!doc?.working || doc.trashed) conflict()
+    const variant = locale ? doc.locales.find(item => item.locale === locale) : undefined
+    if (locale && (!variant?.working || !doc.published)) conflict()
+    const base = locale ? variant?.published : doc.published
+    if (base) {
+      const fields = Object.fromEntries(definition.fields.filter(field => Object.hasOwn(base.data, field.name))
+        .map(field => [field.name, base.data[field.name]]))
+      const split = splitAndValidateDocument(definition.fields, fields, { complete: false, defaults: false, allowGenerated: true })
+      const digest = campaignDigest([base.publishedAt, snapshot.baseVersion ?? base.version, locale ? split.locale : split.document])
+      if (digest !== snapshot.base) conflict()
+    } else if (snapshot.base !== null || snapshot.intent === 'withdraw') conflict()
+    if (snapshot.source === 'revision') {
+      const revision = snapshot.sourceId && await database.getRevision({ model, id: documentId, revisionId: snapshot.sourceId })
+      if (!revision || !revision.snapshot || revision.operation === 'unpublish') conflict()
+    }
+    if (!doc.working.version) conflict()
+    entries.push({ model, documentId, checkpoint, expectedVersion: doc.working.version, locales: locale ? [locale] : [],
+      includeShared: !locale, operation: snapshot.intent === 'withdraw' ? 'unpublish' : 'publish' })
+  }
+  return entries
+}

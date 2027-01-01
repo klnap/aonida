@@ -61,7 +61,7 @@ import { checkPredicateInput, predicateFields } from '../models/predicate-input.
 import { measurementOutput, compileSort, compileReadWhere, compileWhere, includesMissingLocale, validateFindInput } from '../../../modules/content/query.js'
 import { canQueryRecordField, matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
 import { mergePublication } from '../../../modules/content/snapshot.js'
-import { bindReleaseGraphScope, releaseGraphAllows } from '../../../modules/content/publication/release-graph.js'
+import { bindReleaseGraphScope, releaseGraphAllows, validatedScope } from '../../../modules/content/publication/release-graph.js'
 import { enforceControlledWrite, isBusinessActivity } from '../../../modules/content/controlled.js'
 import { diffContent } from '../../../modules/content/diff.js'
 import { translationCoverage, fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from '../../../modules/content/localization.js'
@@ -1084,7 +1084,13 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       : undefined)
     if (localesBefore.length && !previousShared) throw new OperationError('DATABASE_OPERATION_ERROR', 'Published shared state is unavailable for an existing publication.')
     const sharedOnly = batch?.targets.size === 0
-    if (previous && (!locale || previous.localeDocument)) {
+    const checkpoint = validatedScope(input.context, connection, {
+      model: model.id, id: input.id, locale: locale ?? null, operation: 'publish',
+    })?.checkpoint
+    if (checkpoint) {
+      if (locale) localized = cloneData(checkpoint.snapshot.values)
+      else workingShared = cloneData(checkpoint.snapshot.values)
+    } else if (previous && (!locale || previous.localeDocument)) {
       const active = await connection.publicationDraft({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
       if (active) {
         const current = contentData(model, composeDocument(model, previous))

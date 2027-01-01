@@ -188,21 +188,26 @@ describe('PostgreSQL content releases', () => {
           expectedMemberVersion: campaignB.member!.version, expectedVersion: campaignB.releaseVersion }, ownerId)
         expect(await runtime.api.findById({ model: 'categories', id: first.id, locale: 'en', stage: 'published' })).toMatchObject({ name: 'First' })
         expect(await runtime.api.findById({ model: 'categories', id: first.id, locale: 'en' })).toMatchObject({ name: 'Ordinary draft edit' })
-        expect((await runtime.contentReleases.review(campaign.id, (await runtime.contentReleases.get(campaign.id))!.version, ownerId)).ready).toBe(false)
-        const emptyVersion = (await runtime.contentReleases.get(campaign.id))!.version
+        expect((await runtime.contentReleases.review(campaign.id, (await runtime.contentReleases.get(campaign.id))!.version, ownerId)).ready).toBe(true)
+        const reviewedVersion = (await runtime.contentReleases.get(campaign.id))!.version
         expect(await heads(campaignB.releaseVersion)).toBeNull()
-        expect(await heads(emptyVersion)).toEqual([expect.objectContaining({ id: campaignA.member!.id, version: 2 })])
-        await expect(runtime.contentReleases.publish(campaign.id, emptyVersion, ownerId)).rejects.toThrow()
-        await expect(runtime.contentReleases.schedule(campaign.id, emptyVersion, new Date(Date.now() + 60_000), 'UTC', ownerId)).rejects.toThrow()
+        expect(await heads(reviewedVersion)).toEqual([expect.objectContaining({ id: campaignA.member!.id, version: 2 })])
+        await expect(runtime.contentReleases.publish(campaign.id, campaignB.releaseVersion, ownerId)).rejects.toThrow()
+        await expect(runtime.contentReleases.schedule(campaign.id, campaignB.releaseVersion, new Date(Date.now() + 60_000), 'UTC', ownerId)).rejects.toThrow()
 
+        const campaignRace = await runtime.contentReleases.create({ name: 'Concurrent schedule and edit', entries: [] }, ownerId)
+        const contender = await runtime.contentReleases.campaign(campaignRace.id, { action: 'add', expectedVersion: campaignRace.version,
+          model: 'categories', documentId: first.id, scope: 'locale', locale: 'en' }, ownerId)
         const [save, seal] = await Promise.allSettled([
-          runtime.contentReleases.campaign(campaign.id, { action: 'patch', memberId: campaignA.member!.id,
-            expectedMemberVersion: 2, patch: { name: 'Still private' } }, ownerId),
-          runtime.contentReleases.schedule(campaign.id, emptyVersion, new Date(Date.now() + 60_000), 'UTC', ownerId),
+          runtime.contentReleases.campaign(campaignRace.id, { action: 'patch', memberId: contender.member!.id,
+            expectedMemberVersion: 1, patch: { name: 'Still private' } }, ownerId),
+          runtime.contentReleases.schedule(campaignRace.id, contender.releaseVersion, new Date(Date.now() + 600_000), 'UTC', ownerId),
         ])
-        expect(save.status).toBe('fulfilled')
-        expect(seal.status).toBe('rejected')
-        expect(await runtime.contentReleases.get(campaign.id)).toMatchObject({ status: 'draft', version: emptyVersion + 1 })
+        expect([save.status, seal.status].sort()).toEqual(['fulfilled', 'rejected'])
+        expect(await runtime.contentReleases.get(campaignRace.id)).toMatchObject({
+          status: seal.status === 'fulfilled' ? 'scheduled' : 'draft', version: contender.releaseVersion + 1,
+        })
+        if (seal.status === 'fulfilled') await runtime.contentReleases.cancel(campaignRace.id, seal.value.version, ownerId)
         await expect(runtime.contentReleases.campaign(completed.id, { action: 'add', expectedVersion: completed.version,
           model: 'categories', documentId: first.id, scope: 'locale', locale: 'en' }, ownerId))
           .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
@@ -334,6 +339,26 @@ describe('PostgreSQL content releases', () => {
         const changedBase = await runtime.contentReleases.campaign(campaign.id, { action: 'read', memberId: campaignA.member!.id }, ownerId)
         expect(changedBase.baseChanged).toBe(true)
         expect((await runtime.contentReleases.campaign(plA.id, { action: 'read', memberId: plAMember.member!.id }, ownerId)).baseChanged).toBe(false)
+
+        const independentRelease = await runtime.contentReleases.create({ name: 'Promote only campaign PL', entries: [] }, ownerId)
+        const member = await runtime.contentReleases.campaign(independentRelease.id, { action: 'add', expectedVersion: independentRelease.version,
+          model: 'categories', documentId: first.id, scope: 'locale', locale: 'pl', from: { kind: 'published' } }, ownerId)
+        const change = await runtime.contentReleases.campaign(independentRelease.id, { action: 'patch', memberId: member.member!.id,
+          expectedMemberVersion: member.member!.version, patch: { name: 'Promoted PL' } }, ownerId)
+        const [beforeDraft] = await runtime.api.getLifecycleMetadata({ model: 'categories', ids: [first.id] })
+        await runtime.api.update({ model: 'categories', id: first.id, locale: 'pl', expectedVersion: beforeDraft!.version, data: { name: 'Pending PL' } })
+        expect((await runtime.contentReleases.review(independentRelease.id, change.releaseVersion, ownerId)).ready).toBe(true)
+        await runtime.contentReleases.publish(independentRelease.id, change.releaseVersion, ownerId)
+        const fresh = await open()
+        try {
+          const key = { model: 'categories', id: first.id, locale: 'pl' }
+          expect(await fresh.api.findById({ ...key, stage: 'published' })).toMatchObject({ name: 'Promoted PL' })
+          expect(await fresh.api.findById(key)).toMatchObject({ name: 'Pending PL' })
+          expect(await fresh.api.findById({ ...key, locale: 'en', stage: 'published' })).toMatchObject({ name: 'Ordinary draft edit' })
+          expect(await fresh.contentReleases.campaign(plA.id, { action: 'read', memberId: plAMember.member!.id }, ownerId))
+            .toMatchObject({ baseChanged: true, member: { snapshot: { values: { name: 'Kampania A' } } } })
+          expect((await fresh.contentReleases.review(plA.id, plAEdit.releaseVersion, ownerId)).ready).toBe(false)
+        } finally { await fresh.close() }
 
         const revisionBound = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Selected historical title', identifier: 'revision-bound' } })
         const historical = (await runtime.api.findRevisions({ model: 'categories', id: revisionBound.id, locale: 'en', includeSummaries: true })).results.find(item => item.operation === 'create')!

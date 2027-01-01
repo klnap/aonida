@@ -32,7 +32,7 @@ export function campaignStore(execute: (query: SQL) => PromiseLike<Record<string
           c.version, c.author, c.snapshot
         FROM public.cms_content_release r JOIN public.cms_release_member m ON m.release_id = r.id AND NOT m.discarded
         JOIN public.cms_release_checkpoint c ON c.member_id = m.id AND c.version = m.version
-        WHERE r.id = ${releaseId}::uuid AND r.version = ${expectedVersion} AND r.status = 'draft' AND r.entries = '[]'::jsonb
+        WHERE r.id = ${releaseId}::uuid AND r.version = ${expectedVersion} AND r.status IN ('draft', 'scheduled', 'executing') AND r.entries = '[]'::jsonb
         ORDER BY m.model, m.document_id, m.scope, m.locale, m.id
         LIMIT 101`)
       if (!rows.length || rows.length > 100 || rows.length !== Number(rows[0]!.campaign_count)) return null

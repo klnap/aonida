@@ -6,6 +6,7 @@ import type { ContentReference } from '../references.js'
 export const validatedReleaseGraph = Symbol('aonida.validatedReleaseGraph')
 
 export interface ValidatedReleaseScope {
+  readonly checkpoint?: import('./persistence.js').CampaignMember
   readonly model: string
   readonly id: string
   readonly locale: string | null
@@ -17,18 +18,24 @@ export function withValidatedReleaseGraph<T extends object, TDatabase extends ob
   return Object.assign({}, context, { [validatedReleaseGraph]: { database, scopes } })
 }
 
-export function releaseGraphAllows(context: object | undefined, database: object, scope: ValidatedReleaseScope): boolean {
-  if (!context) return false
+export function validatedScope(context: object | undefined, database: object, scope: ValidatedReleaseScope) {
+  if (!context) return
   const validation = (context as { readonly [validatedReleaseGraph]?: { readonly database: object; readonly scopes: readonly ValidatedReleaseScope[] } })[validatedReleaseGraph]
-  return validation?.database === database && validation.scopes.some(item => item.model === scope.model && item.id === scope.id &&
+  if (validation?.database !== database) return
+  return validation.scopes.find(item => item.model === scope.model && item.id === scope.id &&
     item.locale === scope.locale && item.operation === scope.operation)
+}
+
+export function releaseGraphAllows(context: object | undefined, database: object, scope: ValidatedReleaseScope): boolean {
+  return !!validatedScope(context, database, scope)
 }
 
 /** Rebind a verified parent capability to one exact savepoint operation. */
 export function bindReleaseGraphScope(context: object | undefined, parent: object, child: object,
   scope: ValidatedReleaseScope): object | undefined {
-  if (!releaseGraphAllows(context, parent, scope)) return context
-  return withValidatedReleaseGraph(context!, child, [scope])
+  const reviewed = validatedScope(context, parent, scope)
+  if (!reviewed) return context
+  return withValidatedReleaseGraph(context!, child, [reviewed])
 }
 
 interface Scope extends DocumentReference {

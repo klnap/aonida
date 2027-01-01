@@ -156,7 +156,7 @@ test('campaign migration preserves consolidated scheduled revision entries and r
       await migrate({ url, folder })
       await sql`DROP TABLE cms_release_checkpoint, cms_release_member`
       await sql`ALTER TABLE cms_content_release DROP COLUMN campaign_count`
-      await sql`DELETE FROM mikro_orm_migrations_native_publication WHERE name = 'Native0002_publication'`
+      await sql`DELETE FROM mikro_orm_migrations_native_publication WHERE name IN ('Native0002_publication','Native0003_publication')`
       const id = crypto.randomUUID()
       const entries = [{ model: 'pages', documentId: 'original', locales: ['pl'], operation: 'publish',
         expectedVersion: 4, includeShared: true, revisionIds: ['rev_00000000000000000000000000'] }]
@@ -167,7 +167,7 @@ test('campaign migration preserves consolidated scheduled revision entries and r
       expect(await sql`SELECT status, entries, execution_id, campaign_count FROM cms_content_release WHERE id = ${id}`)
         .toEqual([{ status: 'scheduled', entries, execution_id: id, campaign_count: 0 }])
       expect(await sql`SELECT name FROM mikro_orm_migrations_native_publication ORDER BY id`)
-        .toEqual([{ name: 'Native0001_publication' }, { name: 'Native0002_publication' }])
+        .toEqual([{ name: 'Native0001_publication' }, { name: 'Native0002_publication' }, { name: 'Native0003_publication' }])
       await sql`ALTER TABLE cms_release_checkpoint DROP COLUMN author`
       await expect(migrate({ url, folder })).rejects.toThrow('native:publication')
     })
