@@ -26,6 +26,16 @@ export function fieldLeases(db: Executor): LeaseStore {
       // Clients send all held fences. A targeted release must retain sibling leases.
       const proof = JSON.stringify(editor.fences, action === 'release' && paths.length ? [...paths] : undefined)
       if (action === 'acquire') {
+        // An expired session cannot authenticate a release. Under the document
+        // lock, retire only requested leases whose session is no longer valid.
+        await db.execute(sql`DELETE FROM public.field_leases held
+          WHERE ${target(ref)} AND path IN (SELECT jsonb_array_elements_text(${JSON.stringify(paths)}::jsonb))
+            AND NOT EXISTS (SELECT 1 FROM public.session s
+              WHERE s.id = held.session_id AND s."userId" = held.user_id
+                AND s."expiresAt" > clock_timestamp()
+                AND s."updatedAt" + interval '1 hour' > clock_timestamp()
+                AND s."createdAt" + interval '24 hours' > clock_timestamp())`)
+
         const acquired = await db.execute(sql`INSERT INTO public.field_leases AS held
           (model, document_id, path, user_id, session_id, client_id, expires_at)
           SELECT ${ref.model}, ${ref.id}, path, ${editor.userId}, ${editor.sessionId}, ${editor.clientId}::uuid,

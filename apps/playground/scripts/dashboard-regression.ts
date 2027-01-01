@@ -111,15 +111,17 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     await runtime.api.publish({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: published.version! })
 
     // Editor coordination verifies both the session and the administrator grant in PostgreSQL.
-    const browserApp = async (userId: string) => {
+    const browserApp = async (userId: string, returning = false) => {
       const sessionId = crypto.randomUUID()
       const email = userId + '@example.test'
       const sql = new SQL(url, { max: 1 })
       try {
         await sql.begin(async tx => {
-          await tx`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${userId}, 'Fixture', ${email}, true)`
-          if (userId === 'fixture') await tx`INSERT INTO public.cms_administrators (user_id, origin) VALUES (${userId}, 'first-administrator')`
-          await tx`INSERT INTO public.cms_users (user_id, first_name, last_name, status) VALUES (${userId}, 'Fixture', 'Editor', 'active')`
+          if (!returning) {
+            await tx`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${userId}, 'Fixture', ${email}, true)`
+            if (userId === 'fixture') await tx`INSERT INTO public.cms_administrators (user_id, origin) VALUES (${userId}, 'first-administrator')`
+            await tx`INSERT INTO public.cms_users (user_id, first_name, last_name, status) VALUES (${userId}, 'Fixture', 'Editor', 'active')`
+          }
           await tx`INSERT INTO public.session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
             VALUES (${sessionId}, ${userId}, ${crypto.randomUUID()}, now(), now(), now() + interval '1 hour')`
         })
@@ -191,10 +193,19 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       app.get('/dashboard/*', async context => context.html(await Bun.file(join(assets, 'index.html')).text()))
       return app
     }
-    const app = await browserApp('fixture')
+    let app = await browserApp('fixture')
     const second = process.env.AONIDA_SESSION_RACE_ONLY === '1' ? await browserApp('other-fixture') : undefined
-    const fetch = (request: Request) => {
+    let expired = false
+    const fetch = async (request: Request) => {
       const session = second && request.headers.get('x-fixture-session')
+      if (session === 'expired' && !expired && new URL(request.url).pathname === '/api/admin/bootstrap') {
+        const sql = new SQL(url, { max: 1 })
+        try {
+          await sql`UPDATE public.session SET "expiresAt"=now() WHERE "userId"='fixture'`
+          expired = true
+          app = await browserApp('fixture', true)
+        } finally { await sql.close() }
+      }
       if (session === 'expired') return Response.json({ error: { code: 'UNAUTHENTICATED', message: 'Expired' } }, { status: 401 })
       return (session === 'second' && second ? second : app).fetch(request)
     }
