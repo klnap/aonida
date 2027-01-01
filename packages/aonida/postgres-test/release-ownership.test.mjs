@@ -272,3 +272,28 @@ test(
     }),
   60000,
 )
+
+test('the publication transaction protects the current publisher grant until completion', () =>
+  scenario(async ({ services, sql, owner }) => {
+    const document = await services.api.create({ model: 'categories', locale: 'en', data: { name: 'Grant', identifier: 'grant' } })
+    const release = await services.contentReleases.create({ name: 'Grant race', entries: [{
+      model: 'categories', documentId: document.id, operation: 'publish', locales: ['en'],
+      expectedVersion: document.version, includeShared: true,
+    }] }, owner.id)
+    let worker
+    try {
+      await sql.begin(async tx => {
+        await tx`SELECT id FROM public.categories WHERE id=${document.id} FOR UPDATE`
+        worker = services.contentReleases.publish(release.id, release.version, owner.id)
+        const deadline = AbortSignal.timeout(10000)
+        while (!(await tx`SELECT pid FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`).length)
+          deadline.throwIfAborted()
+        await tx`SAVEPOINT probe_grant`
+        await expect(tx`SELECT user_id FROM public.cms_administrators WHERE user_id=${owner.id} FOR UPDATE NOWAIT`)
+          .rejects.toMatchObject({ code: '55P03' })
+        await tx`ROLLBACK TO SAVEPOINT probe_grant`
+      })
+    } finally { await worker }
+    expect(await services.contentReleases.get(release.id)).toMatchObject({ status: 'completed' })
+    expect(await sql`SELECT user_id FROM public.cms_administrators WHERE user_id=${owner.id} FOR UPDATE NOWAIT`).toHaveLength(1)
+  }), 60000)

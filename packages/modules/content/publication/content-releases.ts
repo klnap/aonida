@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { Job, JobError } from '../../jobs/jobs.js'
 import type { JobDefinition, JobExecution, JobsAPI } from '../../jobs/jobs.js'
-import type { AccessManagementAPI } from "../../auth/access-management.js"
+import { activeUserOperationContext, type AccessManagementAPI } from "../../auth/access-management.js"
 import type { ContentReleaseDatabaseOperations, ContentReleaseExecutionRecord, StoredContentRelease, StoredContentReleaseEntry } from './persistence.js'
 import type { CompiledModel } from "aonida/models/schema"
 import type { LocalAPI } from '../types.js'
@@ -77,14 +77,16 @@ export function createContentReleases(options: {
     if (!model?.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${id}" does not support publication.`)
     return model
   }
-  const authorize = async (actor: string, entry: StoredContentReleaseEntry) => {
+  const authorize = async (actor: string, entry: StoredContentReleaseEntry,
+    locked?: NonNullable<Awaited<ReturnType<AccessManagementAPI['resolveUser']>>>) => {
+    const user = locked ?? await options.accessManagement.resolveUser(actor)
+    const allowed = (permission: string) => user?.status === 'active' && user.permissions.includes(permission)
     const permission = `model.${entry.model.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')}:${entry.operation}`
-    if (!await options.accessManagement.canUser(actor, permission)) throw new OperationError('INVALID_OPERATION', `The current user does not have ${permission}.`)
-    if (entry.operation === 'publish' && !await options.accessManagement.canUser(actor, 'publication:publish')) throw new OperationError('INVALID_OPERATION', 'The current user does not have publication:publish.')
-    if (entry.operation === 'unpublish' && !await options.accessManagement.canUser(actor, 'publication:unpublish')) throw new OperationError('INVALID_OPERATION', 'The current user does not have publication:unpublish.')
-    if (entry.revisionIds?.length && !await options.accessManagement.canUser(actor, 'revisions:restore'))
+    if (!allowed(permission)) throw new OperationError('INVALID_OPERATION', `The current user does not have ${permission}.`)
+    if (entry.operation === 'publish' && !allowed('publication:publish')) throw new OperationError('INVALID_OPERATION', 'The current user does not have publication:publish.')
+    if (entry.operation === 'unpublish' && !allowed('publication:unpublish')) throw new OperationError('INVALID_OPERATION', 'The current user does not have publication:unpublish.')
+    if (entry.revisionIds?.length && !allowed('revisions:restore'))
       throw new OperationError('RECORD_ACCESS_DENIED', 'Selected revisions require restore access.')
-    const user = await options.accessManagement.resolveUser(actor)
     const checkpoint = checkpointFor(entry)
     if (checkpoint && !user?.superAdmin) {
       const grants = user?.permissions ?? []
@@ -536,8 +538,14 @@ export function createContentReleases(options: {
     const claimed = executionId ? await store().claim({ id, expectedVersion: claimVersion, executionId }) : await store().update({ id, expectedVersion, status: 'executing', executionId: activeExecutionId, history })
     if (!claimed) throw new JobError('Release changed before execution could claim it.', { code: 'RELEASE_CONFLICT', retryable: false })
     try {
-        const operationContext = await options.accessManagement.operationContext(actorId, `content-release:${id}`)
       const completed = await options.api.transaction(async (tx, database) => {
+        const access = database.accessControl
+        if (!access) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Release execution requires transactional authorization.')
+        const publisher = await options.accessManagement.resolveUser(actorId, {
+          getUserAuthorization: user => access.getUserAuthorization(user, 'share'),
+        })
+        if (publisher?.status !== 'active') throw new OperationError('RECORD_ACCESS_DENIED', 'Publication access is no longer available.')
+        const operationContext = await activeUserOperationContext({ resolveUser: async () => publisher }, actorId, `content-release:${activeExecutionId}`)
         const entries = claimed.campaignCount
           ? await campaignPlan(database, claimed, modelFor, true,
             (model, id) => tx.assertRecordAccess({ operation: 'read', model, id, context: operationContext }))
@@ -552,7 +560,7 @@ export function createContentReleases(options: {
           await database.lockDocument({ model: entry.model, id: entry.documentId })
         }
         for (const entry of entries) {
-          await authorize(actorId, entry)
+          await authorize(actorId, entry, publisher)
           if (checkpointFor(entry)?.snapshot.releaseOnly) continue
           const state = (await tx.getLifecycleMetadata({ model: entry.model, ids: [entry.documentId] }))[0]
           if (!state || state.version !== entry.expectedVersion) throw new JobError(`Content ${entry.model}/${entry.documentId} changed after review.`, { code: 'RELEASE_CONTENT_STALE', retryable: false })
