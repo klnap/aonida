@@ -78,7 +78,7 @@ interface OperationPolicy<Input, Output> {
   authorizeReplay?(args: { input: Input; result: Output; actor: TrustedActor; documents: Pick<AppContext['documents'], 'findById'> }): Promise<boolean> | boolean
 }
 
-interface OperationBase<Input, Output, Raw> extends OperationPolicy<Input, Output> {
+export interface OperationBase<Input, Output, Raw> extends OperationPolicy<Input, Output> {
   readonly kind: 'query' | 'mutation'
   /** All effects, including hooks and nested Operations, participate in the local transaction. */
   readonly workflow?: 'transactional'
