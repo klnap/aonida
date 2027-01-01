@@ -5,6 +5,7 @@ import { sameEditorialCandidate, type EditorialReviewCandidate } from './review-
 export type EditorialRunStatus = 'draft' | 'in-review' | 'changes-requested' | 'ready' | 'cancelled'
 export interface EditorialRunVote { readonly round: number; readonly stepId: string; readonly userId: string }
 export interface EditorialRunEvent {
+  readonly requestId: string
   readonly round: number
   /** A submission pins the candidate for every subsequent decision in its round. */
   readonly candidate?: EditorialReviewCandidate
@@ -46,6 +47,7 @@ export type EditorialRunCommand =
   | { readonly action: 'reassign'; readonly expectedVersion: number; readonly targetUserId: string }
   | { readonly action: 'cancel'; readonly expectedVersion: number; readonly reason?: string | undefined }
 export interface EditorialRunContext {
+  readonly requestId: string
   readonly actor: Pick<TrustedActor, 'type' | 'id'>
   readonly eligibleUserIds: ReadonlySet<string>
   readonly now: string
@@ -56,7 +58,7 @@ export type EditorialRunResult = { readonly ok: true; readonly run: EditorialRev
 
 const event = (run: EditorialReviewRun, action: EditorialRunEvent['action'], context: EditorialRunContext,
   stepId?: string, reason?: string, targetUserId?: string): EditorialRunEvent => ({
-  version: run.version + 1, round: run.round, action, actorId: context.actor.id, at: context.now,
+  requestId: context.requestId, version: run.version + 1, round: run.round, action, actorId: context.actor.id, at: context.now,
   ...(stepId && { stepId }), ...(reason && { reason }), ...(targetUserId && { targetUserId }),
 })
 

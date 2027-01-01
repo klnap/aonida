@@ -17,7 +17,7 @@ const run: EditorialReviewRun = {
   authors: ['author'], status: 'draft', round: 0, stepIndex: 0, votes: [], events: [],
 }
 const context = (id: string, eligibleUserIds = new Set(['reviewer-1', 'reviewer-2', 'publisher'])) => ({
-  actor: { type: 'user', id } as const, eligibleUserIds, now: '2026-12-31T12:00:00.000Z',
+  actor: { type: 'user', id } as const, eligibleUserIds, requestId: 'test-request', now: '2026-12-31T12:00:00.000Z',
 })
 const command = (action: Parameters<typeof transitionEditorialRun>[1]['action'], expectedVersion: number, extra = {}) =>
   ({ action, expectedVersion, ...extra }) as Parameters<typeof transitionEditorialRun>[1]

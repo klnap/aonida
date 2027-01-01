@@ -30,6 +30,17 @@ export function editorialStore(context: object): EditorialStore | undefined {
   return stores.get(context)
 }
 
+// The append-only event doubles as a transactional outbox. Consumers receive only
+// the run identity and transition, never comments, source details or voter IDs.
+async function appendTransition(tx: Executor, run: EditorialReviewRun) {
+  const latest = run.events.at(-1)
+  if (!latest || latest.version !== run.version || run.events.length !== run.version)
+    throw new Error('Review transition must append one matching audit event.')
+  const intent = { runId: run.id, version: run.version, round: run.round, action: latest.action, status: run.status }
+  await tx.execute(sql`INSERT INTO public.editorial_review_event (run_id,version,event,request_id,downstream_intent)
+    VALUES (${run.id},${latest.version},${JSON.stringify(latest)}::jsonb,${latest.requestId},${JSON.stringify(intent)}::jsonb)`)
+}
+
 function postgresEditorial(db: Database): EditorialStore {
   return {
     async createRun(run) {
@@ -41,9 +52,7 @@ function postgresEditorial(db: Database): EditorialStore {
               ${JSON.stringify(run.candidate)}::jsonb,${JSON.stringify(run)}::jsonb)
             ON CONFLICT DO NOTHING RETURNING id`)
           if (!inserted.length) return false
-          for (const item of run.events)
-            await tx.execute(sql`INSERT INTO public.editorial_review_event (run_id,version,event)
-              VALUES (${run.id},${item.version},${JSON.stringify(item)}::jsonb)`)
+          await appendTransition(tx, run)
           return true
       })
     },
@@ -58,10 +67,7 @@ function postgresEditorial(db: Database): EditorialStore {
             snapshot=${JSON.stringify(run)}::jsonb,updated_at=clock_timestamp()
           WHERE id=${run.id} AND version=${expectedVersion} RETURNING id`)
         if (!updated.length) return false
-        const latest = run.events.at(-1)
-        if (!latest || latest.version !== run.version) throw new Error('Review transition must append one matching audit event.')
-        await tx.execute(sql`INSERT INTO public.editorial_review_event (run_id,version,event)
-          VALUES (${run.id},${latest.version},${JSON.stringify(latest)}::jsonb)`)
+        await appendTransition(tx, run)
         return true
       })
     },

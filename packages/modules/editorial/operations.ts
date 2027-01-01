@@ -3,7 +3,7 @@ import { OperationError, ValidationError } from 'aonida/errors'
 import { Operation, type AppContext } from 'aonida/internal'
 import type { CompiledModel } from 'aonida/models/schema'
 import { z } from 'zod'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { inspectReferences } from '@aonida/modules/content'
 import { isRoleSupportedField, permissionSegment, roleCanReadRelationshipTargets, roleHasEveryFieldGrant } from '@aonida/modules/auth'
 import type { EditorialDefinitionDraft, EditorialValidationIssue } from './definitions.js'
@@ -284,13 +284,13 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
           definitionVersion: definition.expectedVersion, definition, candidate, authors: [api.actor.id], status: 'draft', round: 0,
           stepIndex: 0, votes: [], events: [] }
         const result = transitionEditorialRun(base, { action: 'submit', expectedVersion: 0 }, {
-          actor: api.actor, eligibleUserIds: await api.eligible(base), now: new Date().toISOString(),
+          actor: api.actor, eligibleUserIds: await api.eligible(base), requestId: randomUUID(), now: new Date().toISOString(),
         })
         if (!result.ok) throw new OperationError(result.error === 'unstaffed' ? 'BUSINESS_CONFLICT' : 'INVALID_OPERATION', 'Review cannot be started.')
         if (!await api.store.createRun(result.run)) {
           const previous = await api.store.readRun(result.run.id)
           if (previous && previous.authors.includes(api.actor.id) && previous.definitionId === result.run.definitionId &&
-            previous.definitionVersion === result.run.definitionVersion && JSON.stringify(previous.candidate) === JSON.stringify(result.run.candidate))
+            previous.definitionVersion === result.run.definitionVersion && JSON.stringify(stable(previous.candidate)) === JSON.stringify(stable(result.run.candidate)))
             return previous
           throw new OperationError('CONCURRENCY_CONFLICT', 'Review run already exists.')
         }
@@ -336,7 +336,7 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
           : command) as EditorialRunCommand
         const result = transitionEditorialRun(current, effectiveCommand, { actor: api.actor,
           eligibleUserIds: await api.eligible(input.action === 'resubmit' && current.status === 'ready'
-            ? { ...current, stepIndex: 0 } : current), now: new Date().toISOString() })
+            ? { ...current, stepIndex: 0 } : current), requestId: randomUUID(), now: new Date().toISOString() })
         if (!result.ok) throw new OperationError(result.error === 'stale' ? 'CONCURRENCY_CONFLICT'
           : result.error === 'ineligible' ? 'RECORD_ACCESS_DENIED' : 'BUSINESS_CONFLICT',
         result.error === 'unstaffed' ? 'This review step needs more eligible reviewers.' : 'Review action unavailable.')

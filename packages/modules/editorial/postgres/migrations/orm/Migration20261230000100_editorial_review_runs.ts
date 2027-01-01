@@ -23,7 +23,12 @@ export class Migration20261230000100_editorial_review_runs extends Migration {
       run_id text NOT NULL REFERENCES public.editorial_review_run(id),
       version integer NOT NULL CHECK (version > 0),
       event jsonb NOT NULL,
+      request_id uuid NOT NULL UNIQUE,
+      downstream_intent jsonb NOT NULL,
+      delivered_at timestamptz,
       PRIMARY KEY (run_id, version)
     )`)
+    this.addSql(`CREATE INDEX editorial_review_pending ON public.editorial_review_event (run_id, version)
+      WHERE delivered_at IS NULL`)
   }
 }
