@@ -1,7 +1,7 @@
 import { ExtensionScope } from '../../extensions/scope.js'
 import { ViewRegion } from '../view-regions.js'
 import { ListState } from "../view-state.js"
-import { ResourceTags, TagFilterButton, useTagColumn } from '../../components/native-tags.js'
+import { ResourceTags, TagDropHandle, TagFilterButton, useTagColumn } from '../../components/native-tags.js'
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { isDocumentId } from 'aonida/models/identity'
 import { useModelContributions, useOptionalModelContributions } from '../../extensions/model-contributions.js'
@@ -518,7 +518,10 @@ function CollectionTable({ setPageSize, refetchList, showHeading, allLocales, mo
         : undefined
       if (renderer && field) return <renderer.component model={model.id} field={field.name} value={document[field.name]} documentId={document.id} />
       if (spreadsheet || !title) return formatCell(title ? getDocumentTitle(model, document) ?? document.id : field ? document[field.name] : undefined, t, i18n.language, field, !spreadsheet && field?.type === 'number')
-      return <TruncatedText text={getDocumentTitle(model, document) ?? document.id} className="block max-w-64" />
+      const handle = canTag && !refreshing && !staleRows && !listError ? <TagDropHandle locale={locale} resources={(selection[document.id]
+        ? selectedIds.map(id => ({ model: model.id, id })) : [{ model: model.id, id: document.id }])} /> : null
+      return handle ? <div className="flex min-w-0 items-center gap-1"><TruncatedText text={getDocumentTitle(model, document) ?? document.id} className="block max-w-64" />{handle}</div>
+        : <TruncatedText text={getDocumentTitle(model, document) ?? document.id} className="block max-w-64" />
     },
     translations: (document: DashboardDocument) => <><TranslationCount model={model} id={document.id} count={result.translations[document.id] ?? 0} locale={locale} stage={stage} />
       {result.coverage?.[document.id] && <span className="ml-1 text-xs">{t('editor.document.coverageShort', { ...result.coverage[document.id] })}</span>}</>,
