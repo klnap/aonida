@@ -421,3 +421,36 @@ test.each([undefined, 'all-locales'])('campaign readiness uses selected translat
     } else expect(live).toMatchObject({ title: 'English', slug: 'landing' })
   })
 }, 60000)
+
+test('a reserved shared relationship must resolve for every selected translation', () => {
+  const lifecycle = { drafts: true, revisions: true }
+  const title = text({ required: true, localized: true })
+  const target = Model({ name: 'target', localization: 'field', lifecycle, schema: { title } })
+  const page = Model({ name: 'page', localization: 'field', lifecycle,
+    schema: { title, link: reference('target', { required: true, localized: false }) } })
+  return customScenario([page, target], async ({ services: { api, contentReleases }, owner }) => {
+    const row = await api.create({ model: 'target', locale: 'en', data: { title: 'English' } })
+    const key = { model: 'target', id: row.id }
+    const en = await api.publish({ ...key, locale: 'en', expectedVersion: row.version, includeShared: true })
+    const campaign = await contentReleases.create({ name: 'Both translations', entries: [] }, owner.id)
+    let version = campaign.version
+    let documentId
+    for (const locale of [null, 'pl', 'en']) {
+      const current = await contentReleases.campaign(campaign.id, { action: 'add', expectedVersion: version,
+        model: 'page', ...(locale ? { documentId, scope: 'locale', locale } : { scope: 'shared' }), from: { kind: 'new' } }, owner.id)
+      documentId = current.member.documentId
+      const edited = await contentReleases.campaign(campaign.id, { action: 'patch', memberId: current.member.id,
+        expectedMemberVersion: current.member.version, patch: locale ? { title: locale } : { link: row.id } }, owner.id)
+      version = edited.releaseVersion
+    }
+    const review = () => contentReleases.review(campaign.id, version, owner.id)
+    expect((await review()).ready).toBe(false)
+    await expect(contentReleases.publish(campaign.id, version, owner.id)).rejects.toThrow()
+    expect(await api.findById({ model: 'page', id: documentId, locale: 'en' })).toBeNull()
+    const pl = await api.createLocale({ ...key, locale: 'pl', expectedVersion: en.version, data: { title: 'Polska' } })
+    await api.publish({ ...key, locale: 'pl', expectedVersion: pl.version, includeShared: false })
+    expect((await review()).ready).toBe(true)
+    await contentReleases.publish(campaign.id, version, owner.id)
+    expect(await api.findById({ model: 'page', id: documentId, locale: 'pl', stage: 'published' })).toMatchObject({ link: row.id })
+  })
+}, 60000)
