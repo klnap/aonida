@@ -2,6 +2,35 @@ import { integrityScanLimit } from '../integrity.js'
 import type { DocumentReference } from '../persistence.js'
 import type { ContentReference } from '../references.js'
 
+/** Internal capability passed only after the release's complete final graph is validated. */
+export const validatedReleaseGraph = Symbol('aonida.validatedReleaseGraph')
+
+export interface ValidatedReleaseScope {
+  readonly model: string
+  readonly id: string
+  readonly locale: string | null
+  readonly operation: 'publish' | 'unpublish'
+}
+
+export function withValidatedReleaseGraph<T extends object, TDatabase extends object>(context: T, database: TDatabase,
+  scopes: readonly ValidatedReleaseScope[]): T & { readonly [validatedReleaseGraph]: { readonly database: TDatabase; readonly scopes: readonly ValidatedReleaseScope[] } } {
+  return Object.assign({}, context, { [validatedReleaseGraph]: { database, scopes } })
+}
+
+export function releaseGraphAllows(context: object | undefined, database: object, scope: ValidatedReleaseScope): boolean {
+  if (!context) return false
+  const validation = (context as { readonly [validatedReleaseGraph]?: { readonly database: object; readonly scopes: readonly ValidatedReleaseScope[] } })[validatedReleaseGraph]
+  return validation?.database === database && validation.scopes.some(item => item.model === scope.model && item.id === scope.id &&
+    item.locale === scope.locale && item.operation === scope.operation)
+}
+
+/** Rebind a verified parent capability to one exact savepoint operation. */
+export function bindReleaseGraphScope(context: object | undefined, parent: object, child: object,
+  scope: ValidatedReleaseScope): object | undefined {
+  if (!releaseGraphAllows(context, parent, scope)) return context
+  return withValidatedReleaseGraph(context!, child, [scope])
+}
+
 interface Scope extends DocumentReference {
   readonly locale: string | null
 }

@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test'
 import { integrityScanLimit } from '../integrity.js'
-import { releaseReferenceBlocker } from './release-graph.js'
+import { releaseGraphAllows, releaseReferenceBlocker, withValidatedReleaseGraph } from './release-graph.js'
 
 const scope = (id: string, locale = 'pl') => ({ model: 'pages', id, locale })
 const link = (id: string, locale = 'pl') => ({ ...scope(id, locale), path: 'body.link', kind: 'relationship' as const })
@@ -33,4 +33,14 @@ test('ambiguous, incomplete and oversized graphs cannot pass', () => {
   expect(releaseReferenceBlocker({ ...empty, complete: false }, [])).toBe('incomplete')
   const oversized = page('a', ...Array.from({ length: integrityScanLimit + 1 }, () => link('a')))
   expect(releaseReferenceBlocker(empty, [publish(oversized)])).toBe('incomplete')
+})
+
+test('validated lifecycle bypass is limited to the exact transaction and reviewed operation scope', () => {
+  const transaction = {}
+  const context = withValidatedReleaseGraph({}, transaction, [{ model: 'pages', id: 'a', locale: 'pl', operation: 'publish' }])
+  expect(releaseGraphAllows(context, transaction, { model: 'pages', id: 'a', locale: 'pl', operation: 'publish' })).toBe(true)
+  expect(releaseGraphAllows(context, {}, { model: 'pages', id: 'a', locale: 'pl', operation: 'publish' })).toBe(false)
+  expect(releaseGraphAllows(context, transaction, { model: 'pages', id: 'b', locale: 'pl', operation: 'publish' })).toBe(false)
+  expect(releaseGraphAllows(context, transaction, { model: 'pages', id: 'a', locale: 'en', operation: 'publish' })).toBe(false)
+  expect(releaseGraphAllows(context, transaction, { model: 'pages', id: 'a', locale: 'pl', operation: 'unpublish' })).toBe(false)
 })

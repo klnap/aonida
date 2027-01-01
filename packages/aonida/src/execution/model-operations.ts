@@ -61,6 +61,7 @@ import { checkPredicateInput, predicateFields } from '../models/predicate-input.
 import { measurementOutput, compileSort, compileReadWhere, compileWhere, includesMissingLocale, validateFindInput } from '../../../modules/content/query.js'
 import { canQueryRecordField, matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
 import { mergePublication } from '../../../modules/content/snapshot.js'
+import { bindReleaseGraphScope, releaseGraphAllows } from '../../../modules/content/publication/release-graph.js'
 import { enforceControlledWrite, isBusinessActivity } from '../../../modules/content/controlled.js'
 import { diffContent } from '../../../modules/content/diff.js'
 import { translationCoverage, fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from '../../../modules/content/localization.js'
@@ -555,11 +556,12 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     }
   }
 
-  const runMutation = async <T>(work: (connection: DatabaseTransaction, after: AfterCommit[]) => Promise<T>, connection?: DatabaseTransaction, queue?: AfterCommit[]): Promise<T> => {
+  const runMutation = async <T>(work: (connection: DatabaseTransaction, after: AfterCommit[]) => Promise<T>, connection?: DatabaseTransaction, queue?: AfterCommit[],
+    rebind?: (parent: DatabaseTransaction, child: DatabaseTransaction) => void): Promise<T> => {
     if (connection) {
       if (!connection.savepoint) return work(connection, queue!)
       const localAfter: AfterCommit[] = []
-      const result = await connection.savepoint(tx => work(tx, localAfter))
+      const result = await connection.savepoint(tx => { rebind?.(connection, tx); return work(tx, localAfter) })
       acceptSavepoint(queue!, localAfter)
       return result
     }
@@ -739,7 +741,13 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       })
     }
     return result
-  }, connection, queue)
+  }, connection, queue, (parent, child) => {
+    const operation = action === 'content.publish' ? 'publish' : action === 'content.unpublish' ? 'unpublish' : undefined
+    if (!operation || !input.id) return
+    const scope = { model: input.model, id: input.id, locale: input.locale ?? null, operation } as const
+    const rebound = bindReleaseGraphScope(input.context, parent, child, scope)
+    if (rebound && rebound !== input.context) input = { ...input, context: rebound as I['context'] }
+  })
 
   const createInternal = async (connection: DatabaseTransaction, after: AfterCommit[], input: CreateInput): Promise<LocalDocument> => {
     const model = resolveModel(input.model)
@@ -1101,8 +1109,10 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     await validatePublicationCandidate(model, input.id, locale, candidateData, effectiveLocalized, publishedShared, policySnapshot,
       await modelLocales(model, connection), validationRuntime(input.context))
     const selfPublished = new Set([locale ?? '', ...(batch?.targets ?? [])])
-    await enforceReferences(connection, model, input.id, analyze(model, publishedShared), 'published', locale, selfPublished, 'shared')
-    await enforceReferences(connection, model, input.id, analyze(model, effectiveLocalized), 'published', locale, selfPublished, 'localized')
+    if (!releaseGraphAllows(input.context, connection, { model: model.id, id: input.id, locale: locale ?? null, operation: 'publish' })) {
+      await enforceReferences(connection, model, input.id, analyze(model, publishedShared), 'published', locale, selfPublished, 'shared')
+      await enforceReferences(connection, model, input.id, analyze(model, effectiveLocalized), 'published', locale, selfPublished, 'localized')
+    }
 
     const sharedChanged = includeShared && (!previousShared || !equalContent(previousShared.data, workingShared))
     const publishedLocalizedBefore = new Map<string, Readonly<Record<string, JsonValue>>>()
@@ -1115,8 +1125,10 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
         const combined = composeWithData(model, workingShared, publishedOther.localeDocument?.data ?? {}, input.id, otherLocale)
         requireRecordAccess(model, 'publish', input.context, contentData(model, combined), undefined, otherLocale, 'published')
         await validatePublication(model, contentData(model, combined), richText, validateCustomField, input.id, otherLocale, model.publicationCompleteness !== undefined, validationRuntime(input.context))
-        await enforceReferences(connection, model, input.id, analyze(model, workingShared), 'published', otherLocale, selfPublished, 'shared')
-        await enforceReferences(connection, model, input.id, analyze(model, publishedOther.localeDocument?.data), 'published', otherLocale, selfPublished, 'localized')
+        if (!releaseGraphAllows(input.context, connection, { model: model.id, id: input.id, locale: otherLocale, operation: 'publish' })) {
+          await enforceReferences(connection, model, input.id, analyze(model, workingShared), 'published', otherLocale, selfPublished, 'shared')
+          await enforceReferences(connection, model, input.id, analyze(model, publishedOther.localeDocument?.data), 'published', otherLocale, selfPublished, 'localized')
+        }
       }
     }
     if (input.impactToken) assertImpact(await previewImpact({ model: model.id, id: input.id, operation: 'publish',
@@ -1260,8 +1272,10 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const withdrawn = contentData(model, composeDocument(model, publishedRecord))
     requireRecordAccess(model, 'unpublish', input.context, withdrawn, undefined, locale, 'published')
     if (!Object.keys(withdrawn).length) throw new OperationError('DATABASE_OPERATION_ERROR', 'Cannot record an empty unpublish snapshot.')
-    const impact = await previewImpact({ model: model.id, id: input.id, operation: 'unpublish', ...(locale ? { locale } : {}) }, connection)
-    assertImpact(impact, input.impactToken)
+    if (!releaseGraphAllows(input.context, connection, { model: model.id, id: input.id, locale: locale ?? null, operation: 'unpublish' }) || input.impactToken) {
+      const impact = await previewImpact({ model: model.id, id: input.id, operation: 'unpublish', ...(locale ? { locale } : {}) }, connection)
+      assertImpact(impact, input.impactToken)
+    }
     await hierarchyFor(model, connection)?.unpublish({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
     const deleted = await connection.deletePublishedLocale({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
     if (!deleted) return false

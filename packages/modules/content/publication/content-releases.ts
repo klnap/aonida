@@ -16,6 +16,9 @@ import type { LocalAPI } from '../types.js'
 import { OperationError } from "aonida/errors"
 import type { JsonValue } from 'aonida/models'
 import { campaignVersions } from './campaign.js'
+import { overlayFields } from '../localization.js'
+import { releaseReferenceBlocker, withValidatedReleaseGraph } from './release-graph.js'
+import type { ValidatedReleaseScope } from './release-graph.js'
 
 const jobName = 'cms.content-release.execute'
 const input = z.object({ releaseId: z.string().uuid(), version: z.number().int().positive(), publisherId: z.string().min(1).optional() })
@@ -149,6 +152,166 @@ export function createContentReleases(options: {
     return resolved
   }
   const uploads = new Set(options.models.filter(model => model.upload).map(model => model.id))
+  const referenceFreeFeatures = new Set(['table', 'taskList', 'media'])
+  const projectFields = (fields: CompiledModel['fields'], source: Readonly<Record<string, JsonValue>>, scope: 'document' | 'localized'): Record<string, JsonValue> => {
+    const result: Record<string, JsonValue> = {}
+    for (const field of fields) {
+      const value = source[field.name]
+      if (field.type === 'group' && value && typeof value === 'object' && !Array.isArray(value)) {
+        const nested = projectFields(field.fields ?? [], value as Record<string, JsonValue>, scope)
+        if (Object.keys(nested).length) result[field.name] = nested
+      } else if (field.localized === (scope === 'localized') && value !== undefined) result[field.name] = value
+    }
+    return result
+  }
+  const projectScope = (model: CompiledModel, source: Readonly<Record<string, JsonValue>>, scope: 'document' | 'localized') => projectFields(model.fields, source, scope)
+  const validateFinalGraph = async (database: DatabaseTransaction, entries: readonly StoredContentReleaseEntry[], lock = false) => {
+    const integrity = database.integrity
+    if (!integrity) return 'incomplete' as const
+    const locales = (await database.localization?.read())?.locales.map(item => item.code) ?? []
+    if (lock) {
+      const locks = new Map<string, { model: string; id: string }>()
+      for (const entry of entries) {
+        locks.set(`${entry.model}\0${entry.documentId}`, { model: entry.model, id: entry.documentId })
+        if (entry.operation !== 'publish') continue
+        const model = modelFor(entry.model)
+        const [snapshot] = await database.getLifecycleSnapshots({ model: entry.model, ids: [entry.documentId] })
+        if (!snapshot?.working) return 'incomplete' as const
+        const revisions = await Promise.all((entry.revisionIds ?? []).map(revisionId => database.getRevision({ model: entry.model, id: entry.documentId, revisionId })))
+        const sources = [...revisions.flatMap(revision => revision?.snapshot ? [revision.snapshot] : []), snapshot.working.data]
+        for (const source of sources) {
+          let analysis: ReturnType<typeof inspectReferences>
+          try { analysis = inspectReferences(model, source, uploads, referenceFreeFeatures) }
+          catch { return 'incomplete' as const }
+          if (analysis.invalid.length || analysis.unsupported.length) return 'incomplete' as const
+          for (const reference of analysis.references) locks.set(`${reference.model}\0${reference.id}`, { model: reference.model, id: reference.id })
+        }
+      }
+      for (const target of [...locks.values()].sort((a, b) => `${a.model}\0${a.id}`.localeCompare(`${b.model}\0${b.id}`)))
+        await integrity.lock(target, true)
+    }
+    const snapshots = new Map<string, { model: CompiledModel; snapshot: import('../persistence.js').LifecycleDocumentSnapshot }>()
+    let remaining = 2000
+    for (const model of options.models) {
+      let after: string | undefined
+      while (true) {
+        const size = Math.min(100, remaining + 1)
+        const ids = await integrity.pageIds({ model: model.id, ...(after ? { after } : {}), limit: size })
+        if (ids.length > remaining) return 'incomplete' as const
+        remaining -= ids.length
+        for (const snapshot of await database.getLifecycleSnapshots({ model: model.id, ids })) snapshots.set(`${model.id}\0${snapshot.id}`, { model, snapshot })
+        if (ids.length < size) break
+        after = ids.at(-1)
+        if (!after || remaining <= 0) return 'incomplete' as const
+      }
+    }
+    type Scope = { model: string; id: string; locale: string | null }
+    type Projection = Scope & { references: ({ model: string; id: string; path: string; kind: 'relationship' | 'link' | 'media'; weak?: boolean; mediaKind?: 'visual' | 'image' | 'video' } & Scope)[] }
+    let complete = true
+    const current: Projection[] = []
+    const addProjection = (model: CompiledModel, snapshot: import('../persistence.js').LifecycleDocumentSnapshot, locale: string | null,
+      data: Readonly<Record<string, JsonValue>> | undefined, targetOnly = false) => {
+      if (!data) return
+      let analysis: ReturnType<typeof inspectReferences> | undefined
+      try { analysis = targetOnly ? undefined : inspectReferences(model, data, uploads, referenceFreeFeatures) }
+      catch { complete = false }
+      if (analysis && (analysis.invalid.length || analysis.unsupported.length)) { complete = false; return }
+      const references = (analysis?.references ?? []).flatMap(reference => {
+        const target = options.models.find(item => item.id === reference.model)
+        if (!target) return [{ ...reference, locale: null }]
+        const targetLocales = target.localization === 'none' ? [null] : locale ? [locale] : locales
+        return targetLocales.map(targetLocale => ({ ...reference, model: reference.model, id: reference.id, locale: targetLocale }))
+      })
+      current.push({ model: model.id, id: snapshot.id, locale, references: references.map(reference => ({ ...reference,
+        model: reference.model, id: reference.id, locale: reference.locale })) as Projection['references'] })
+    }
+    for (const { model, snapshot } of snapshots.values()) {
+      if (!model.publishing) {
+        if (!snapshot.working) continue
+        if (model.localization === 'none') addProjection(model, snapshot, null, {}, true)
+        else for (const variant of snapshot.locales) if (variant.working) addProjection(model, snapshot, variant.locale, {}, true)
+        continue
+      }
+      if (!snapshot.published) continue
+      if (model.localization === 'none') addProjection(model, snapshot, null, snapshot.published.data)
+      else for (const variant of snapshot.locales) if (variant.published) {
+        addProjection(model, snapshot, variant.locale, overlayFields(snapshot.published.data, variant.published.data, model.fields))
+      }
+    }
+    if (!complete) return 'incomplete' as const
+    const changes: ({ action: 'publish'; source: Projection } | { action: 'withdraw'; source: Scope })[] = []
+    for (const entry of entries) {
+      const model = modelFor(entry.model)
+      const selected = snapshots.get(`${entry.model}\0${entry.documentId}`)?.snapshot
+      if (!selected?.working) return 'incomplete' as const
+      const currentPublishedLocales = selected.locales.filter(item => item.published).map(item => item.locale)
+      const includeShared = model.localization === 'none' || entry.includeShared === true || currentPublishedLocales.length === 0
+      const workingShared = includeShared ? projectScope(model, selected.working.data, 'document') : selected.published?.data ?? projectScope(model, selected.working.data, 'document')
+      const sharedRevisionId = includeShared ? entry.revisionIds?.[0] : undefined
+      const sharedRevision = sharedRevisionId ? await database.getRevision({ model: entry.model, id: entry.documentId, revisionId: sharedRevisionId }) : undefined
+      const shared = sharedRevision?.snapshot ? projectScope(model, sharedRevision.snapshot, 'document') : workingShared
+      const targetLocales = entry.locales.length ? entry.locales : [undefined]
+      for (let index = 0; index < targetLocales.length; index++) {
+        const locale = targetLocales[index]
+        const scope: Scope = { model: entry.model, id: entry.documentId, locale: locale ?? null }
+        if (entry.operation === 'unpublish') { changes.push({ action: 'withdraw', source: scope }); continue }
+        const selectedRevisionId = entry.revisionIds?.[index]
+        const selectedRevision = selectedRevisionId ? await database.getRevision({ model: entry.model, id: entry.documentId, revisionId: selectedRevisionId }) : undefined
+        if (selectedRevisionId && !selectedRevision?.snapshot) return 'incomplete' as const
+        let localized: Readonly<Record<string, JsonValue>> = {}
+        if (locale) {
+        const working = selected.locales.find(item => item.locale === locale)?.working?.data
+          if (!working) return 'incomplete' as const
+          localized = selectedRevision?.snapshot ? projectScope(model, selectedRevision.snapshot, 'localized') : working
+        }
+        const effectiveShared = includeShared && index === 0 && selectedRevision?.snapshot
+          ? projectScope(model, selectedRevision.snapshot, 'document') : shared
+        const values = locale ? overlayFields(effectiveShared, localized, model.fields) : effectiveShared
+        let analysis: ReturnType<typeof inspectReferences>
+        try { analysis = inspectReferences(model, values, uploads, referenceFreeFeatures) }
+        catch { return 'incomplete' as const }
+        if (analysis.invalid.length || analysis.unsupported.length) return 'incomplete' as const
+        const references = analysis.references.flatMap(reference => {
+          const target = options.models.find(item => item.id === reference.model)
+          const targetLocales = !target || target.localization === 'none' ? [null] : locale ? [locale] : locales
+          return targetLocales.map(targetLocale => ({ ...reference, model: reference.model, id: reference.id, locale: targetLocale }))
+        }) as Projection['references']
+        changes.push({ action: 'publish', source: { ...scope, references } })
+      }
+      if (entry.operation === 'publish' && includeShared && entry.locales.length) {
+        const selectedLocales = new Set(entry.locales)
+        for (const variant of selected.locales) {
+          if (!variant.published || selectedLocales.has(variant.locale)) continue
+          const values = overlayFields(shared, variant.published.data, model.fields)
+          let analysis: ReturnType<typeof inspectReferences>
+          try { analysis = inspectReferences(model, values, uploads, referenceFreeFeatures) }
+          catch { return 'incomplete' as const }
+          if (analysis.invalid.length || analysis.unsupported.length) return 'incomplete' as const
+          const references = analysis.references.flatMap(reference => {
+            const target = options.models.find(item => item.id === reference.model)
+            const targetLocales = !target || target.localization === 'none' ? [null] : [variant.locale]
+            return targetLocales.map(targetLocale => ({ ...reference, model: reference.model, id: reference.id, locale: targetLocale }))
+          }) as Projection['references']
+          changes.push({ action: 'publish', source: { model: entry.model, id: entry.documentId, locale: variant.locale, references } })
+        }
+      }
+    }
+    return releaseReferenceBlocker({ complete: true, sources: current }, changes)
+  }
+  const validationScopes = async (database: DatabaseTransaction, entries: readonly StoredContentReleaseEntry[]): Promise<ValidatedReleaseScope[]> => {
+    const scopes: ValidatedReleaseScope[] = []
+    for (const entry of entries) {
+      const model = modelFor(entry.model)
+      const operation = entry.operation
+      const locales: (string | null)[] = entry.locales.length ? [...entry.locales] : [null]
+      if (operation === 'publish' && entry.locales.length && (entry.includeShared || model.localization === 'none')) {
+        const [snapshot] = await database.getLifecycleSnapshots({ model: entry.model, ids: [entry.documentId] })
+        for (const variant of snapshot?.locales ?? []) if (variant.published && !locales.includes(variant.locale)) locales.push(variant.locale)
+      }
+      for (const locale of locales) scopes.push({ model: entry.model, id: entry.documentId, locale, operation })
+    }
+    return scopes
+  }
   const lockNewPins = async (database: DatabaseTransaction, entries: readonly Pick<StoredContentReleaseEntry, 'model' | 'documentId' | 'revisionIds'>[]) => {
     const integrity = database.integrity
     const permanentDeletion = integrity?.permanentDeletion
@@ -227,8 +390,9 @@ export function createContentReleases(options: {
         return
       }
       if (impact.status !== 'blocked' && impact.status !== 'unavailable') return
-      if (!impact.issues.length) addIssue(entry, 'Publication impact could not be verified.', locale ? { locale } : {})
-      for (const issue of impact.issues) addIssue(entry, `${entry.model}/${entry.documentId}${locale ? ` (${locale})` : ''}: ${issue.message}`,
+      const issues = impact.issues.filter(issue => !['REFERENCE_UNAVAILABLE', 'REFERENCE_NOT_PUBLISHED', 'REFERENCE_UNSUPPORTED'].includes(issue.code))
+      if (!issues.length) return
+      for (const issue of issues) addIssue(entry, `${entry.model}/${entry.documentId}${locale ? ` (${locale})` : ''}: ${issue.message}`,
         { scope: issue.scope, ...(issue.locale ? { locale: issue.locale } : locale ? { locale } : {}), field: issue.field, code: issue.code, severity: issue.severity })
     }
     for (const entry of entries) {
@@ -281,6 +445,12 @@ export function createContentReleases(options: {
         }
       }
     }
+    const graph = await options.api.transaction((_tx, database) => validateFinalGraph(database, entries))
+    if (graph) {
+      const entry = entries[0]!
+      addIssue(entry, graph === 'missing-target' ? 'The final published release would leave a required reference unavailable.' : 'The final published reference graph could not be verified.',
+        { code: graph === 'missing-target' ? 'REFERENCE_UNAVAILABLE' : 'REFERENCE_UNSUPPORTED' })
+    }
     return { issues, findings }
   }
   const run = async (id: string, expectedVersion: number, actorId: string, executionId?: string, signal?: AbortSignal): Promise<StoredContentRelease | { readonly outcome: string }> => {
@@ -319,7 +489,7 @@ export function createContentReleases(options: {
     const claimed = executionId ? await store().claim({ id, expectedVersion: claimVersion, executionId }) : await store().update({ id, expectedVersion, status: 'executing', executionId: activeExecutionId, history })
     if (!claimed) throw new JobError('Release changed before execution could claim it.', { code: 'RELEASE_CONFLICT', retryable: false })
     try {
-      const context = await options.accessManagement.operationContext(actorId, `content-release:${id}`)
+        const operationContext = await options.accessManagement.operationContext(actorId, `content-release:${id}`)
       const completed = await options.api.transaction(async (tx, database) => {
         const entries = resolveEntries(claimed.entries)
         const versions = new Map<string, number>()
@@ -337,6 +507,10 @@ export function createContentReleases(options: {
           if (!state || state.version !== entry.expectedVersion) throw new JobError(`Content ${entry.model}/${entry.documentId} changed after review.`, { code: 'RELEASE_CONTENT_STALE', retryable: false })
           versions.set(`${entry.model}\0${entry.documentId}`, state.version)
         }
+        const graph = await validateFinalGraph(database, entries, true)
+        if (graph) throw new JobError(graph === 'missing-target' ? 'The final published release has an unavailable required reference.' : 'The final published reference graph could not be verified.',
+          { code: graph === 'missing-target' ? 'RELEASE_REFERENCE_UNAVAILABLE' : 'RELEASE_REFERENCE_UNSUPPORTED', retryable: false })
+        const context = withValidatedReleaseGraph(operationContext, database, await validationScopes(database, entries))
         for (const entry of entries) {
           signal?.throwIfAborted()
           const locales = entry.locales.length ? entry.locales : [undefined]

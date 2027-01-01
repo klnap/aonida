@@ -16,6 +16,9 @@ describe('PostgreSQL content releases', () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
       const releaseSchema = compilePostgresSchema(compileAppSchema({ models: [
+        Model({ name: 'releasePages', localization: 'none', lifecycle: { drafts: true, revisions: true }, schema: {
+          name: text({ required: true }), related: { type: 'relationship', relationTo: 'releasePages' },
+        } }),
         Model({ name: 'releaseTargets', localization: 'none', lifecycle: { drafts: true, revisions: true }, schema: {
           name: text({ required: true }), identifier: text({ required: true }),
         } }),
@@ -44,7 +47,9 @@ describe('PostgreSQL content releases', () => {
       })
       const open = () => createAppServices({ modules: [{ name: 'releaseControl', jobs: [control],
         hooks: [{ model: 'categories', onPublicContentChange(event) { publications.push(event.id) } }],
-      }], models: [{ id: 'categories', lifecycle: { drafts: true, revisions: true },
+      }], models: [{ id: 'releasePages', localization: 'none', lifecycle: { drafts: true, revisions: true }, fields: [
+        { name: 'name', type: 'text', required: true }, { name: 'related', type: 'relationship', relationTo: 'releasePages' },
+      ] }, { id: 'categories', lifecycle: { drafts: true, revisions: true },
         access: { read: ({ user, locale }) => user?.id !== 'english-reader' || locale === 'en',
           publish: ({ user, locale }) => user?.id === editorId && locale === 'en' && editorCanPublishEnglish },
         fields: [
@@ -56,6 +61,49 @@ describe('PostgreSQL content releases', () => {
       ] }], database: postgres({ url, maxConnections: 4 }) })
       const runtime = await open()
       try {
+        for (const reverse of [false, true]) {
+          const a = await runtime.api.create({ model: 'releasePages', data: { name: `Cycle A ${reverse}` } })
+          const b = await runtime.api.create({ model: 'releasePages', data: { name: `Cycle B ${reverse}` } })
+          const aUpdated = await runtime.api.update({ model: 'releasePages', id: a.id, expectedVersion: a.version!, data: { related: b.id } })
+          const bUpdated = await runtime.api.update({ model: 'releasePages', id: b.id, expectedVersion: b.version!, data: { related: a.id } })
+          const order = reverse ? [bUpdated, aUpdated] : [aUpdated, bUpdated]
+          const cycle = await runtime.contentReleases.create({ name: `Mutual release cycle ${reverse}`, entries: order.map(document => ({
+            model: 'releasePages', documentId: document.id, operation: 'publish' as const, locales: [], expectedVersion: document.version!, includeShared: true,
+          })) }, ownerId)
+          const cycleReview = await runtime.contentReleases.review(cycle.id, cycle.version, ownerId)
+          expect(cycleReview.ready).toBe(true)
+          await runtime.contentReleases.publish(cycle.id, cycle.version, ownerId)
+          expect((await runtime.api.findById({ model: 'releasePages', id: a.id, stage: 'published' }))?.related).toBe(b.id)
+          expect((await runtime.api.findById({ model: 'releasePages', id: b.id, stage: 'published' }))?.related).toBe(a.id)
+        }
+        const pageA = await runtime.api.create({ model: 'releasePages', data: { name: 'Relink A' } })
+        const pageB = await runtime.api.create({ model: 'releasePages', data: { name: 'Withdraw B' } })
+        const pageC = await runtime.api.create({ model: 'releasePages', data: { name: 'Replacement C' } })
+        const external = await runtime.api.create({ model: 'releasePages', data: { name: 'External source' } })
+        const linkedA = await runtime.api.update({ model: 'releasePages', id: pageA.id, expectedVersion: pageA.version!, data: { related: pageB.id } })
+        const linkedExternal = await runtime.api.update({ model: 'releasePages', id: external.id, expectedVersion: external.version!, data: { related: pageB.id } })
+        const initialGraph = await runtime.contentReleases.create({ name: 'Initial linked graph', entries: [linkedA, pageB, pageC, linkedExternal].map(document => ({
+          model: 'releasePages', documentId: document.id, operation: 'publish' as const, locales: [], expectedVersion: document.version!, includeShared: true,
+        })) }, ownerId)
+        await runtime.contentReleases.publish(initialGraph.id, initialGraph.version, ownerId)
+        const aState = (await runtime.api.getLifecycleMetadata({ model: 'releasePages', ids: [pageA.id] }))[0]!
+        const bState = (await runtime.api.getLifecycleMetadata({ model: 'releasePages', ids: [pageB.id] }))[0]!
+        const relinkedA = await runtime.api.update({ model: 'releasePages', id: pageA.id, expectedVersion: aState.version, data: { related: pageC.id } })
+        const relinkAndWithdraw = await runtime.contentReleases.create({ name: 'Relink and withdraw', entries: [
+          { model: 'releasePages', documentId: pageA.id, operation: 'publish', locales: [], expectedVersion: relinkedA.version!, includeShared: true },
+          { model: 'releasePages', documentId: pageB.id, operation: 'unpublish', locales: [], expectedVersion: bState.version, includeShared: true },
+        ] }, ownerId)
+        expect((await runtime.contentReleases.review(relinkAndWithdraw.id, relinkAndWithdraw.version, ownerId)).ready).toBe(false)
+        const externalState = (await runtime.api.getLifecycleMetadata({ model: 'releasePages', ids: [external.id] }))[0]!
+        const unlinkedExternal = await runtime.api.update({ model: 'releasePages', id: external.id, expectedVersion: externalState.version, data: { related: null } })
+        const removeExternalEdge = await runtime.contentReleases.create({ name: 'Remove external edge', entries: [{
+          model: 'releasePages', documentId: external.id, operation: 'publish', locales: [], expectedVersion: unlinkedExternal.version!, includeShared: true,
+        }] }, ownerId)
+        await runtime.contentReleases.publish(removeExternalEdge.id, removeExternalEdge.version, ownerId)
+        expect((await runtime.contentReleases.review(relinkAndWithdraw.id, relinkAndWithdraw.version, ownerId)).ready).toBe(true)
+        await runtime.contentReleases.publish(relinkAndWithdraw.id, relinkAndWithdraw.version, ownerId)
+        expect((await runtime.api.findById({ model: 'releasePages', id: pageA.id, stage: 'published' }))?.related).toBe(pageC.id)
+        expect(await runtime.api.findById({ model: 'releasePages', id: pageB.id, stage: 'published' })).toBeNull()
         expect((await runtime.project.get()).locales.map(locale => locale.code)).toContain('pl')
         const editorRole = await runtime.accessManagement.createRole({ name: 'Release publisher', permissions: ['publication:publish', 'publication:schedule', 'publication:schedule-manage', 'model.categories:publish'], actorId: ownerId })
         await runtime.accessManagement.assignRoles({ userId: editorId, roleIds: [editorRole.id], actorId: ownerId })
@@ -351,7 +399,7 @@ describe('PostgreSQL content releases', () => {
         await runtime.contentReleases.publish(unpublishTarget.id, unpublishTarget.version, ownerId)
         const invalidRelationshipReview = await runtime.contentReleases.review(relationshipRelease.id, relationshipRelease.version, ownerId)
         expect(invalidRelationshipReview.ready).toBe(false)
-        expect(invalidRelationshipReview.findings).toContainEqual(expect.objectContaining({ code: 'REFERENCE_NOT_PUBLISHED', severity: 'blocking' }))
+        expect(invalidRelationshipReview.findings).toContainEqual(expect.objectContaining({ code: 'REFERENCE_UNAVAILABLE', severity: 'blocking' }))
 
         const invalidWorking = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Selected valid source', identifier: 'invalid-working-source' } })
         const validSource = (await runtime.api.findRevisions({ model: 'categories', id: invalidWorking.id, locale: 'en', includeSummaries: true })).results.find(item => item.operation === 'create')!
