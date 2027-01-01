@@ -118,7 +118,7 @@ export function campaignVersions(options: {
         return data && { values: scoped(data), version: workspace?.version ?? 0 }
       }
       const published = await load('published')
-      const lifecycle = published ? (await db.getLifecycleSnapshots({ model: model.id, ids: [documentId] }))[0] : undefined
+      const lifecycle = published || target.scope === 'locale' ? (await db.getLifecycleSnapshots({ model: model.id, ids: [documentId] }))[0] : undefined
       const projection = target.scope === 'locale'
         ? lifecycle?.locales.find(item => item.locale === target.locale)?.published
         : lifecycle?.published
@@ -126,6 +126,10 @@ export function campaignVersions(options: {
       // Ordinary drafts advance the parent version without changing the published scope.
       const baseVersion = current?.snapshot.baseVersion ?? projection?.version
       const base = published ? campaignDigest([projection?.publishedAt, baseVersion, published.values]) : null
+      const sharedBase = target.scope === 'locale' && lifecycle?.published
+        ? campaignDigest(lifecycle.published.data) : null
+      const changed = (snapshot: CampaignMember['snapshot']) => snapshot.base !== base ||
+        target.scope === 'locale' && snapshot.sharedBase !== sharedBase
       if (fresh ? published || await load('draft') : !published && !await load('draft')) denied()
       function checkRecord(operation: 'read' | 'create' | 'update', document: Values, data?: Values) {
         if (!options.allowsRecord({
@@ -152,7 +156,7 @@ export function campaignVersions(options: {
           checkRecord(fresh ? 'create' : 'update', origin.values, origin.values)
       }
       if (command.action === 'history') return { releaseVersion: release.version, history: await store.history(releaseId, command.memberId, command.before) }
-      if (command.action === 'read') return { releaseVersion: release.version, member: current!, baseChanged: current!.snapshot.base !== base }
+      if (command.action === 'read') return { releaseVersion: release.version, member: current!, baseChanged: changed(current!.snapshot) }
       if (command.action !== 'add' && command.expectedMemberVersion !== current!.version)
         throw new OperationError('CONCURRENCY_CONFLICT', 'Reload the campaign version before saving.')
       if (command.action === 'discard') {
@@ -189,6 +193,7 @@ export function campaignVersions(options: {
         author: actorId, version: (current?.version ?? 0) + 1,
         snapshot: {
           ...(current?.snapshot ?? { source: from!.kind, sourceVersion, base, schemaVersion, ...(baseVersion !== undefined ? { baseVersion } : {}),
+            ...(target.scope === 'locale' ? { sharedBase } : {}),
             ...(fresh ? { releaseOnly: true } : {}),
             ...(copy ? { sourceId: copy.id, ...(from?.kind === 'checkpoint' ? { sourceReleaseId: from.releaseId } : {}) } : from?.kind === 'revision' ? { sourceId: from.revisionId } : {}) }),
           intent: command.action === 'patch' ? command.intent ?? current!.snapshot.intent : 'publish',
@@ -197,7 +202,7 @@ export function campaignVersions(options: {
       }
       const releaseVersion = await store.save(member, command.action === 'add' ? 'add' : 'edit',
         command.action === 'add' ? command.expectedVersion : undefined)
-      return { releaseVersion, member, baseChanged: member.snapshot.base !== base }
+      return { releaseVersion, member, baseChanged: changed(member.snapshot) }
     })
   }
 }

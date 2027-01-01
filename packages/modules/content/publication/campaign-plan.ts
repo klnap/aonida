@@ -40,6 +40,7 @@ export async function campaignPlan(database: DatabaseTransaction, release: Store
     if (!doc?.working || doc.trashed) conflict()
     const variant = locale ? doc.locales.find(item => item.locale === locale) : undefined
     if (locale && (!variant?.working || !doc.published)) conflict()
+    if (locale && checkpoint.snapshot.sharedBase !== campaignDigest(doc.published!.data)) conflict()
     const base = locale ? variant?.published : doc.published
     if (base) {
       const fields = Object.fromEntries(definition.fields.filter(field => Object.hasOwn(base.data, field.name))

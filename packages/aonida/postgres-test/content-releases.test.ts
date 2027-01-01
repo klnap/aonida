@@ -360,6 +360,10 @@ describe('PostgreSQL content releases', () => {
           expect((await fresh.contentReleases.review(plA.id, plAEdit.releaseVersion, ownerId)).ready).toBe(false)
         } finally { await fresh.close() }
 
+        const dependent = await runtime.contentReleases.create({ name: 'Depends on shared fields', entries: [] }, ownerId)
+        const dependentLocale = await runtime.contentReleases.campaign(dependent.id, { action: 'add', expectedVersion: dependent.version,
+          model: 'categories', documentId: first.id, scope: 'locale', locale: 'pl', from: { kind: 'published' } }, ownerId)
+        expect((await runtime.contentReleases.review(dependent.id, dependentLocale.releaseVersion, ownerId)).ready).toBe(true)
         for (const withLocale of [false, true]) {
           const sharedRelease = await runtime.contentReleases.create({ name: 'Shared campaign', entries: [] }, ownerId)
           const shared = await runtime.contentReleases.campaign(sharedRelease.id, { action: 'add', expectedVersion: sharedRelease.version,
@@ -374,6 +378,9 @@ describe('PostgreSQL content releases', () => {
               expectedMemberVersion: 1, patch: { name: 'Campaign EN' } }, ownerId)
           }
           await runtime.contentReleases.publish(sharedRelease.id, selection.releaseVersion, ownerId)
+          expect(await runtime.contentReleases.campaign(dependent.id, { action: 'read', memberId: dependentLocale.member!.id }, ownerId))
+            .toMatchObject({ baseChanged: true })
+          expect((await runtime.contentReleases.review(dependent.id, dependentLocale.releaseVersion, ownerId)).ready).toBe(false)
           const key = { model: 'categories', id: first.id }
           expect(await runtime.api.findById({ ...key, locale: 'en', stage: 'published' }))
             .toMatchObject({ name: withLocale ? 'Campaign EN' : 'Ordinary draft edit', identifier })

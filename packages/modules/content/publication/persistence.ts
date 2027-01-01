@@ -110,6 +110,7 @@ export interface CampaignMember {
     readonly schemaVersion: string
     readonly base: string | null
     readonly baseVersion?: number
+    readonly sharedBase?: string | null
     readonly intent: 'publish' | 'withdraw'
     readonly values: Readonly<Record<string, JsonValue>>
     readonly references: readonly import('../references.js').ContentReference[]
