@@ -25,9 +25,11 @@ test.runIf(tools)(
           let client = await dashboard()
           const { id } = await services.api.create({ model: 'managed', data: { title: 'Read only proof' } })
           await services.api.update({ model: 'siteconfig', data: { title: 'Home' } })
-          const page = await browser.newPage({ viewport: { width: 1440, height: 950 } })
+          const browserContext = await browser.newContext({ viewport: { width: 1440, height: 950 }, hasTouch: true })
+          const page = await browserContext.newPage()
           page.setDefaultTimeout(10000)
           const calls = []
+          const tagCommands = []
           const errors = []
           page.on('pageerror', (err) => errors.push(err.message))
 
@@ -37,7 +39,11 @@ test.runIf(tools)(
               path = url.pathname
             if (url.origin !== origin) return r.abort()
             if (path.startsWith('/api/')) {
-              calls.push(path.endsWith('/tags') ? req.postDataJSON().action : req.method() + ' ' + path)
+              if (path.endsWith('/tags')) {
+                const command = req.postDataJSON()
+                calls.push(command.action)
+                tagCommands.push(command)
+              } else calls.push(req.method() + ' ' + path)
               const result = await client.fetcher(req.url(), {
                 method: req.method(),
                 headers: req.headers(),
@@ -60,6 +66,13 @@ test.runIf(tools)(
           const menu = async (name, action) => {
             await button('Actions for ' + name).click()
             await page.getByRole('menuitem', { name: action, exact: true }).click()
+          }
+          const waitForTagMoves = async (count) => {
+            const deadline = Date.now() + 10000
+            while (tagCommands.filter((command) => command.action === 'move').length < count) {
+              if (Date.now() >= deadline) throw new Error(`Expected ${count} tag moves. Observed ${tagCommands.filter((command) => command.action === 'move').length}.`)
+              await page.waitForTimeout(25)
+            }
           }
           const hex = page.getByLabel('HEX', { exact: true })
           const shot = async (name) => {
@@ -179,6 +192,123 @@ test.runIf(tools)(
             await button('Assign tags', dialog).click()
             await dialog.getByText('Tag changes saved.').waitFor()
             await shot('assigned')
+
+            const createTag = async (name, parentId = null) => (await client.tags({
+              action: 'create', name, parentId, color: '#334455',
+            })).tags[0]
+            const sourceBranch = await createTag('Exhibitions 2026')
+            const destinationBranch = await createTag('Exhibitions 2027')
+            await createTag('Exhibition guide', destinationBranch.id)
+            const movingBranch = await createTag('Art Deco', sourceBranch.id)
+            const descendant = await createTag('Gallery', movingBranch.id)
+            await client.tags({ action: 'assign', model: 'managed', documentIds: [id], ids: [descendant.id] })
+            const assignmentsBeforeMove = (await client.tags({ action: 'assigned', model: 'managed', documentIds: [id] })).assignments[id]
+            await page.reload()
+            await tab('Tags').click()
+
+            const fileDropStart = tagCommands.length
+            await button('Move Exhibitions 2026').evaluate((handle) => {
+              const transfer = new DataTransfer()
+              transfer.items.add(new File(['local fixture'], 'fixture.txt', { type: 'text/plain' }))
+              for (const type of ['dragenter', 'dragover', 'drop'])
+                handle.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }))
+            })
+            expect(tagCommands.slice(fileDropStart)).toEqual([])
+
+            const moveHandle = button('Move Exhibitions 2026')
+            await moveHandle.focus()
+            await page.keyboard.press('Enter')
+            const destinationTarget = page.locator('[data-drop-compatible]').filter({ hasText: 'Exhibitions 2027' }).first()
+            for (let step = 0; step < 12 && !(await destinationTarget.getAttribute('data-drop-intent')); step++)
+              await page.keyboard.press('ArrowDown')
+            expect(await destinationTarget.getAttribute('data-drop-intent')).toBe('reparent')
+            expect(await button('Toggle Exhibitions 2026').getAttribute('aria-expanded')).toBe('false')
+            await page.waitForTimeout(600)
+            expect(await button('Toggle Exhibitions 2027').getAttribute('aria-expanded')).toBe('true')
+            expect(await button('Exhibition guide').count()).toBe(1)
+            const firstMove = tagCommands.length
+            await page.keyboard.press('Enter')
+            await waitForTagMoves(1)
+            await page.getByText('Changes applied.', { exact: true }).waitFor()
+            expect(await page.evaluate(() => document.activeElement?.textContent)).toContain('Move Exhibitions 2027 / Exhibitions 2026')
+            const firstMoveCommands = tagCommands.slice(firstMove).filter((command) => command.action === 'move')
+            expect(firstMoveCommands).toHaveLength(1)
+            expect(firstMoveCommands[0]).toMatchObject({ id: sourceBranch.id, parentId: destinationBranch.id, expectedParentId: null })
+            expect((await client.tags({ action: 'read', id: movingBranch.id })).tags[0].parentId).toBe(sourceBranch.id)
+            expect((await client.tags({ action: 'read', id: descendant.id })).tags[0].parentId).toBe(movingBranch.id)
+            expect((await client.tags({ action: 'assigned', model: 'managed', documentIds: [id] })).assignments[id])
+              .toEqual(assignmentsBeforeMove)
+
+            const touchHandle = button('Move Exhibitions 2027 / Exhibitions 2026')
+            const rootTarget = page.getByText('Root level', { exact: true }).locator('..')
+            const sourceBox = await touchHandle.boundingBox()
+            const rootBox = await rootTarget.boundingBox()
+            expect(sourceBox).toBeTruthy()
+            expect(rootBox).toBeTruthy()
+            const cdp = await browserContext.newCDPSession(page)
+            const finger = (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2, radiusX: 2, radiusY: 2, force: 1 })
+            const secondMove = tagCommands.length
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [finger(sourceBox)] })
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [finger(rootBox)] })
+            await page.waitForTimeout(30)
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+            await waitForTagMoves(2)
+            await page.getByText('Changes applied.', { exact: true }).waitFor()
+            const secondMoveCommands = tagCommands.slice(secondMove).filter((command) => command.action === 'move')
+            expect(secondMoveCommands).toHaveLength(1)
+            expect(secondMoveCommands[0]).toMatchObject({ id: sourceBranch.id, parentId: null, expectedParentId: destinationBranch.id })
+            expect((await client.tags({ action: 'read', id: sourceBranch.id })).tags[0].parentId).toBeNull()
+            expect((await client.tags({ action: 'assigned', model: 'managed', documentIds: [id] })).assignments[id])
+              .toEqual(assignmentsBeforeMove)
+
+            const permissionSource = await createTag('Permission source')
+            const permissionDestination = await createTag('Permission destination')
+            await invite(
+              context,
+              ['schema:read', 'documents:read', 'model.managed:read', 'field.managed.title:read'],
+              ['tags:read'],
+            )
+            await page.reload()
+            await tab('Tags').click()
+            const permissionHandle = button('Move Permission source')
+            await permissionHandle.focus()
+            await page.keyboard.press('Enter')
+            const permissionTarget = page.locator('[data-drop-compatible]').filter({ hasText: 'Permission destination' }).first()
+            for (let step = 0; step < 12 && !(await permissionTarget.getAttribute('data-drop-intent')); step++)
+              await page.keyboard.press('ArrowDown')
+            expect(await permissionTarget.getAttribute('data-drop-intent')).toBe('reparent')
+            const permissionAttempt = tagCommands.length
+            client = await context.login('editor@example.test', true)
+            await page.keyboard.press('Enter')
+            await page.getByText('You no longer have permission for this action.', { exact: true }).waitFor()
+            expect(tagCommands.slice(permissionAttempt).filter((command) => command.action === 'move')).toHaveLength(1)
+            expect((await client.tags({ action: 'read', id: permissionSource.id })).tags[0].parentId).toBeNull()
+
+            await page.reload()
+            await tab('Tags').click()
+            expect(await button('Move Permission source').count()).toBe(0)
+            client = await context.login('owner@example.test', true)
+            await page.reload()
+            await tab('Tags').click()
+            const retryHandle = button('Move Permission source')
+            await retryHandle.focus()
+            await page.keyboard.press('Enter')
+            const retryTarget = page.locator('[data-drop-compatible]').filter({ hasText: 'Permission destination' }).first()
+            for (let step = 0; step < 12 && !(await retryTarget.getAttribute('data-drop-intent')); step++)
+              await page.keyboard.press('ArrowDown')
+            expect(await retryTarget.getAttribute('data-drop-intent')).toBe('reparent')
+            const retryAttempt = tagCommands.length
+            await page.keyboard.press('Enter')
+            await waitForTagMoves(4)
+            await page.getByText('Changes applied.', { exact: true }).waitFor()
+            const retryCommands = tagCommands.slice(retryAttempt).filter((command) => command.action === 'move')
+            expect(retryCommands).toHaveLength(1)
+            expect(retryCommands[0]).toMatchObject({
+              id: permissionSource.id, parentId: permissionDestination.id, expectedParentId: null,
+            })
+            expect((await client.tags({ action: 'read', id: permissionSource.id })).tags[0].parentId)
+              .toBe(permissionDestination.id)
+
             await page.goto(origin + '/dashboard/siteconfig')
             const input = page.getByRole('textbox', { name: /Title/i }).first()
             await input.fill('Unsaved')
@@ -191,11 +321,6 @@ test.runIf(tools)(
             expect(
               calls.slice(switchStart).filter((call) => call !== 'list' && !call.includes('get-session')),
             ).toEqual([])
-            await invite(
-              context,
-              ['schema:read', 'documents:read', 'model.managed:read', 'field.managed.title:read'],
-              ['tags:read'],
-            )
             client = await context.login('editor@example.test', true)
             await page.goto(origin + '/dashboard/managed')
             await tab('Tags').click()

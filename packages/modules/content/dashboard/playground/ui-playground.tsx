@@ -13,6 +13,8 @@ import { createDataTableColumnHelper } from 'aonida/dashboard/components/data-ta
 import { useDataTable } from 'aonida/dashboard/components/data-table.js'
 import { Page } from 'aonida/dashboard/layouts/page.js'
 import { dashboardTokens } from 'aonida/dashboard/playground/tokens.js'
+import { VirtualList } from 'aonida/dashboard/components/virtual-collection.js'
+import { DropHandle, DropZone } from 'aonida/dashboard/components/drop-surface.js'
 import { ReorderableList } from 'aonida/dashboard/components/reorderable.js'
 import { DocumentToolbar, DocumentStatus, FieldActions, FieldLayout, PageHeading, PublicationAction } from 'aonida/dashboard/models/components/editorial-components.js'
 import { ErrorPanel } from 'aonida/dashboard/components/dashboard-states.js'
@@ -482,15 +484,54 @@ function DocumentPatterns() {
 function ReorderPattern() {
   const { t } = useTranslation('dashboard')
   const [order, setOrder] = useState(['title', 'summary', 'category'])
+  const [commits, setCommits] = useState(0)
   const labels = new Map([['title', t('developer.uiPlayground.titleField')], ['summary', t('developer.uiPlayground.summaryField')], ['category', t('developer.uiPlayground.categoryField')]])
   return <Container className="grid gap-4">
     <Heading level="h2">{t('developer.uiPlayground.reorderExample')}</Heading>
     <Text size="small" className="text-ui-fg-subtle">{t('developer.uiPlayground.reorderHint')}</Text>
-    <ReorderableList label={t('developer.uiPlayground.reorderExample')} items={order.map(id => ({ id, label: labels.get(id)! }))} onReorder={setOrder}
+    <ReorderableList label={t('developer.uiPlayground.reorderExample')} items={order.map(id => ({ id, label: labels.get(id)! }))} onReorder={next => { setOrder(next); setCommits(value => value + 1) }}
       renderItem={(id, index, handle) => <div className="flex min-w-0 items-center gap-3 rounded-md border border-ui-border-base px-3 py-2">
         {handle}<Text size="small">{labels.get(id)}</Text><Badge className="ms-auto" size="2xsmall">{index + 1}</Badge>
       </div>} />
+    <output data-reorder-commits={commits} className="sr-only">{order.join(',')}</output>
+    <VirtualSelectionExample />
   </Container>
+}
+
+function VirtualSelectionExample() {
+  const { t } = useTranslation('dashboard')
+  const rows = useMemo(() => Array.from({ length: 100 }, (_, index) => ({ id: String(index + 1) })), [])
+  const [chosen, choose] = useState(['1', '3'])
+  const [expanded, expand] = useState(false)
+  const [assigned, assign] = useState<string[]>([])
+  const [disallowed, setDisallowed] = useState(false)
+  const [failing, setFailing] = useState(false)
+  const add = () => assign(previous => [...new Set([...previous, ...chosen])])
+  const folder = t('drop.folder')
+  return <div className="grid gap-3 sm:grid-cols-2">
+    <div>
+      <DropHandle source={{ items: chosen.map(id => ({ kind: 'example-record', id })), label: t('drop.selected'),
+        intents: ['assign'], commit: () => { if (failing) throw new Error('Example drop failed.'); add() } }} />
+      <VirtualList items={rows} label={t('drop.selected')} height={150} estimateSize={36}>{row =>
+        <label className="flex h-9 items-center gap-2"><input type="checkbox" checked={chosen.includes(row.id)}
+          onChange={() => choose(chosen.includes(row.id) ? chosen.filter(id => id !== row.id) : [...chosen, row.id])} />
+          {t('drop.record', { id:row.id })}</label>}
+      </VirtualList>
+    </div>
+    <aside className="max-h-40 overflow-auto">
+      <DropZone target={{ identity: { kind: 'example-folder', id: 'later' }, intent: 'assign',
+        label: folder, expand: () => expand(true), accepts: request =>
+          !disallowed && request.items.every(item => item.kind === 'example-record' && chosen.includes(item.id)) || t('drop.denied') }}>
+        <Button type="button" aria-expanded={expanded} onClick={() => expand(!expanded)}>{folder} ({assigned.length})</Button>
+        <Button type="button" onClick={() => setDisallowed(value => !value)}>{disallowed ? 'Allow drop' : 'Reject drop'}</Button>
+        <Button type="button" onClick={() => setFailing(value => !value)}>{failing ? 'Allow commit' : 'Fail commit'}</Button>
+        {expanded && <div className="ms-4">
+          <Button type="button" disabled={!chosen.length} onClick={add}>{t('drop.add')}</Button>
+          <ul>{assigned.map(id => <li key={id}>{t('drop.record', { id })}</li>)}</ul>
+        </div>}
+      </DropZone>
+    </aside>
+  </div>
 }
 
 type FocusModalExample = 'form' | 'wide' | 'read-only' | 'nested'

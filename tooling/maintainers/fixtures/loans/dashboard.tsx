@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Dashboard, DetailView, Form, ListView, Page, Slot, useDetailView, useListView } from 'aonida/dashboard'
+import { Dashboard, DropHandle, DropZone, type DropSource, type DropTarget, DetailView, Form, ListView, Page, Slot, useDetailView, useListView } from 'aonida/dashboard'
 import { Button, Dialog, Select, Tabs } from 'aonida/ui'
 
 // The consuming application owns its generated package imports.
@@ -44,8 +44,28 @@ export function loansDashboard({ auth, loans }: Facades) {
   function Records() {
     const { result } = useListView()
     const [selected, select] = useState<string>()
+    const [marked, mark] = useState<string[]>([])
+    const [reading, save] = useState<string[]>([])
+    const ids = marked.filter(id => result.results.some(row => row.id === id))
+    function add(records: readonly string[]) {
+      save(previous => [...new Set([...previous, ...records])])
+    }
+    const source: DropSource = {
+      label: 'Selected loans', items: ids.map(id => ({ kind: 'loan', id })), intents: ['assign'],
+      commit: request => add(request.items.map(item => item.id)),
+    }
+    const target: DropTarget = {
+      identity: { kind: 'reading-list', id: 'later' }, intent: 'assign', label: 'Read later',
+      accepts: request => request.items.every(item => item.kind === 'loan' && ids.includes(item.id)) || 'Select visible loans',
+    }
     return <div>
+      <DropHandle source={source} />
+      <aside><DropZone target={target}>
+        <Button type="button" disabled={!ids.length} onClick={() => add(ids)}>Read later ({reading.length})</Button>
+      </DropZone></aside>
       <ul>{result.results.map(item => <li key={item.id}>
+        <input type="checkbox" aria-label={String(item.title)} checked={ids.includes(item.id)}
+          onChange={() => mark(ids.includes(item.id) ? ids.filter(id => id !== item.id) : [...ids, item.id])} />
         <Button type="button" onClick={() => select(item.id)}>{String(item.title)}</Button>
       </li>)}</ul>
       {selected && <LoanEditor id={selected} />}

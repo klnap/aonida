@@ -135,13 +135,18 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       assert(access?.status === 'active')
       const fixtureActor = Object.freeze({ type: 'user' as const, id: `user:${userId}` as const, name: 'Fixture', email,
         superAdmin: access.superAdmin, permissions: access.permissions, roles: access.roles.map(role => role.id) })
+      const commentSelection = process.env.AONIDA_COMMENT_SELECTION_ONLY === '1'
+      const reviewer = Object.freeze({ ...fixtureActor, id: 'user:fixture-reviewer', name: 'Fixture reviewer', email: 'reviewer@example.test' })
+      const actorFor = (request: Request) => commentSelection && request.headers.get('x-aonida-fixture-reviewer') === '1' &&
+        new URL(request.url).pathname.endsWith('/comments') ? reviewer : fixtureActor
+      const trusted = (value: unknown): value is typeof fixtureActor | typeof reviewer => value === fixtureActor || value === reviewer
       const fixtureAuthentication = {
         recoveryEnabled: false, otpEnabled: false, minPasswordLength: 15,
-        actor: async () => ({ status: 'ok' as const, setCookies: [], actor: fixtureActor }),
-        humanActor: async () => fixtureActor.superAdmin ? { status: 'ok' as const, setCookies: [], actor: fixtureActor } : { status: 'forbidden' as const },
+        actor: async (request: Request) => ({ status: 'ok' as const, setCookies: [], actor: actorFor(request) }),
+        humanActor: async (request: Request) => fixtureActor.superAdmin ? { status: 'ok' as const, setCookies: [], actor: actorFor(request) } : { status: 'forbidden' as const },
         roleActor: async () => ({ status: 'ok' as const, setCookies: [], actor: fixtureActor }),
-        isTrustedActor: (value: unknown): value is typeof fixtureActor => value === fixtureActor,
-        currentActor: async (value: unknown) => value === fixtureActor ? fixtureActor : undefined,
+        isTrustedActor: trusted,
+        currentActor: async (value: unknown) => trusted(value) ? value : undefined,
         sessionId: () => sessionId,
         sessionIdentity: async () => ({ status: 'ok' as const, sessionId, user: { id: userId, name: 'Fixture', email }, setCookies: [] }),
         listCredentials: async () => [], createCredential: async () => { throw new Error('Not available in the fixture.') },
@@ -169,8 +174,8 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       }
 
       const app = createAdminAPI(runtime, { allowLocalMutations: true, authentication: fixtureAuthentication,
-        ...(editorial ? { comments: () => ({
-          actor: { id: fixtureActor.id, name: fixtureActor.name },
+        ...(editorial || commentSelection ? { comments: (_request, actor) => ({
+          actor: { id: actor.id, name: actor.name },
           allows: () => true,
           mentionable: async () => [{ id: 'user:reader', name: 'Editorial Reader' }],
         }) } : {}),
