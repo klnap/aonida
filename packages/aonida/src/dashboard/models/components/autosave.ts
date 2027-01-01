@@ -22,6 +22,21 @@ export function scheduleAutosave(timer: { current: number | undefined; deadline?
   timer.current = token
 }
 
+// Retire synchronously, before React unmounts the previous account's editor.
+export function bindAutosaveSession(timer: { current: number | undefined; deadline?: number | undefined },
+  retire: () => void, target: Pick<Window, 'addEventListener' | 'removeEventListener' | 'clearTimeout' | 'setTimeout'> = window) {
+  const controller = new AbortController()
+  const close = () => {
+    if (controller.signal.aborted) return
+    target.removeEventListener('aonida-auth-required', close)
+    controller.abort()
+    scheduleAutosave(timer, undefined, () => {}, target)
+    retire()
+  }
+  target.addEventListener('aonida-auth-required', close)
+  return { signal: controller.signal, close }
+}
+
 /** A failed read cannot turn an acknowledged mutation into a retryable write. */
 export async function refreshCommittedLocale(
   committed: DashboardDocument,
@@ -90,7 +105,7 @@ export const EditorSaveInspector = import.meta.env?.DEV
 
 export type RuleObservation = {
   readonly path: string
-  readonly kind: 'visibility' | 'required' | 'readOnly' | 'options'
+  readonly kind: 'visibility' | 'required' | 'readOnly' | 'options' | 'validation' | 'computed'
   readonly owner: string
   readonly rule: string
   readonly dependencies: readonly string[]
@@ -100,12 +115,24 @@ export type RuleObservation = {
 
 export function ruleObservations() {
   let history: readonly RuleObservation[] = []
+  // Keep only current, value-free decisions for mounted fields. Opening the
+  // Inspector can explain a hidden field without re-evaluating its conditions.
+  const current = new Set<RuleObservation>()
   const listeners = new Set<() => void>()
   return {
     snapshot: () => history,
     subscribe(listener: () => void) {
+      if (!listeners.size) history = [...current].slice(-100)
       listeners.add(listener)
       return () => { listeners.delete(listener); if (!listeners.size) history = [] }
+    },
+    mount(decisions: readonly RuleObservation[]) {
+      for (const decision of decisions) current.add(decision)
+      if (listeners.size && decisions.length) {
+        history = [...history, ...decisions].slice(-100)
+        for (const listener of listeners) listener()
+      }
+      return () => { for (const decision of decisions) current.delete(decision) }
     },
     record(observation: RuleObservation) {
       if (!listeners.size) return

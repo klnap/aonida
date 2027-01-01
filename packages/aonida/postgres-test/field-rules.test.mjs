@@ -198,7 +198,10 @@ test('localized presence survives unrelated edits inside a required group', asyn
     const updated = await api.update({ ...key, expectedVersion: 1, data: { name: 'Edited' } })
     await expect(api.publish({ ...key, expectedVersion: updated.version })).rejects.toMatchObject({
       code: 'PUBLICATION_VALIDATION_ERROR',
+      issues: [expect.objectContaining({ field: 'details', locale: 'en', scope: 'localized', code: 'REQUIRED_FIELD' })],
     })
+    await expect(api.findById({ ...key, stage: 'published' })).resolves.toBeNull()
+    await expect(api.findById(key)).resolves.toMatchObject({ name: 'Edited', version: updated.version })
     const supplied = await api.update({
       ...key,
       expectedVersion: updated.version,
