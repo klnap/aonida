@@ -59,10 +59,13 @@ function mediaSelection(url: URL) {
   return [...new Set(values[0]!.split(','))]
 }
 
+const retirementOperations = new Set(['previewMediaRetirement', 'revalidateMediaRetirement', 'confirmMediaRetirement'])
+
 export function authorizeMediaAccess(models: CompiledSchema['models'], actor: HumanActor, operationId: string,
   modelId?: string, selected: readonly string[] = []): AccessDecision {
+  const retirementReview = retirementOperations.has(operationId)
   const needs: 'media:read' | 'media:write' | 'media:delete' = operationId === 'uploadMediaFile' || operationId === 'createMediaRendition' || operationId === 'updateMediaMetadata'
-    ? 'media:write' : operationId === 'deleteMedia' ? 'media:delete' : 'media:read'
+    ? 'media:write' : operationId === 'deleteMedia' || retirementReview ? 'media:delete' : 'media:read'
   const mediaGrant = authorizeHumanPermissions(actor, [needs])
   if (!mediaGrant.allowed) return mediaGrant
   const readable = (model: CompiledSchema['models'][number]) =>
@@ -79,7 +82,7 @@ export function authorizeMediaAccess(models: CompiledSchema['models'], actor: Hu
   }
   const model = models.find(candidate => candidate.id === modelId)
   if (!model?.upload) return { allowed: false, reason: 'Media access requires an upload model.' }
-  const action = operationId === 'uploadMediaFile' ? 'create' : operationId === 'deleteMedia' ? 'delete' : operationId === 'updateMediaMetadata' || operationId === 'createMediaRendition' ? 'update' : 'read'
+  const action = operationId === 'uploadMediaFile' ? 'create' : operationId === 'deleteMedia' || retirementReview ? 'delete' : operationId === 'updateMediaMetadata' || operationId === 'createMediaRendition' ? 'update' : 'read'
   const modelGrant = authorizeHumanPermissions(actor, [`model.${permissionSegment(model.id)}:${action}`])
   if (!modelGrant.allowed) return modelGrant
   if (!readable(model) || (action === 'create' && !roleHasEveryFieldGrant(model.id, model.fields, actor.permissions, 'write'))) {
@@ -241,7 +244,8 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
       }
       return { allowed: true }
     }
-    if (operation === 'uploadMediaFile' || operation === 'createMediaRendition' || operation === 'downloadMediaFile' || operation === 'deleteMedia') return { allowed: true }
+    if (operation === 'uploadMediaFile' || operation === 'createMediaRendition' || operation === 'downloadMediaFile' || operation === 'deleteMedia' ||
+      retirementOperations.has(operation)) return { allowed: true }
     if (operation === 'publishDocument' || operation === 'publishAllDocumentLocales') {
       return roleHasEveryFieldGrant(model.id, model.fields, grants, 'read') && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write')
         ? { allowed: true }
@@ -322,6 +326,14 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
     const release = ['listContentReleases', 'getContentRelease', 'createContentRelease', 'updateContentRelease',
       'reviewContentRelease', 'publishContentRelease', 'retryContentRelease', 'scheduleContentRelease',
       'rescheduleContentRelease', 'cancelContentRelease', 'archiveContentRelease'].includes(operation)
+    // Private authoring is checked again against the actual member and its source.
+    if (operation === 'editContentReleaseCampaign')
+      return authorizeHumanPermissions(actor, ['documents:read', 'documents:write'])
+    if (operation === 'createContentRelease' && !releaseScope(actor).length) {
+      const body = await readBody(request.clone(), 1_048_576)
+      if (isRecord(body) && Array.isArray(body.entries) && body.entries.length === 0)
+        return authorizeHumanPermissions(actor, ['documents:read', 'documents:write'])
+    }
     if (release) {
       // The handlers bind this scope to the stored version and any replacement entries.
       if (!releaseScope(actor).length) return { allowed: false, reason: 'No eligible publication scope.' }
@@ -399,7 +411,7 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
       return authorizeHumanPermissions(actor, required)
     }
     const mediaOperations = new Set(['listMedia', 'getMediaMetadata', 'getMediaUsage', 'listMediaRenditions', 'createMediaRendition',
-      'downloadMediaFile', 'uploadMediaFile', 'updateMediaMetadata', 'deleteMedia'])
+      'downloadMediaFile', 'uploadMediaFile', 'updateMediaMetadata', 'deleteMedia', ...retirementOperations])
     if (mediaOperations.has(operationId)) {
       const decision = authorizeMediaAccess(runtime.schema.models, actor, operationId, matched.params.model,
         mediaSelection(url))

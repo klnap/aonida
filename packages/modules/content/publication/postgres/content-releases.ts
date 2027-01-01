@@ -3,6 +3,7 @@ import type { Executor } from 'aonida/database/postgres/types'
 import type { ContentReleaseDatabaseOperations, ContentReleaseStatus, StoredContentRelease, StoredContentReleaseEntry, JsonValue } from 'aonida/database'
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { SQL } from 'aonida/database/postgres/orm/sql'
+import { campaignStore } from './campaign.js'
 
 type Execute = (query: SQL) => PromiseLike<Record<string, unknown>[]>
 
@@ -10,6 +11,7 @@ export function postgresContentReleases(execute: Execute,
   read: <T>(run: (executor: Executor) => Promise<T>) => Promise<T> = run => run({ execute }),
 ): ContentReleaseDatabaseOperations {
   return {
+    campaign: campaignStore(execute),
     async create(input) {
       const rows = await execute(sql`INSERT INTO public.cms_content_release
         (id, name, description, status, entries, scheduled_at, time_zone, execution_id, history, created_by, failure_code, failure_message, result)
@@ -86,6 +88,7 @@ function map(row: Record<string, unknown>): StoredContentRelease {
   return {
     id: String(row.id), name: String(row.name), ...(row.description ? { description: String(row.description) } : {}),
     status: row.status as ContentReleaseStatus, entries: row.entries as StoredContentReleaseEntry[],
+    ...(Number(row.campaign_count) > 0 ? { campaignCount: Number(row.campaign_count) } : {}),
     ...(row.scheduled_at ? { scheduledAt: new Date(String(row.scheduled_at)).toISOString() } : {}),
     ...(row.time_zone ? { timeZone: String(row.time_zone) } : {}), ...(row.execution_id ? { executionId: String(row.execution_id) } : {}),
     ...(Array.isArray(row.history) ? { history: row.history as NonNullable<StoredContentRelease['history']> } : {}),
@@ -95,10 +98,11 @@ function map(row: Record<string, unknown>): StoredContentRelease {
 }
 
 // One row per pinned revision, even if several active releases select it.
-export function activeReleasePins(owner: string): SQL {
+export function activeReleasePins(owner?: string): SQL {
   return sql`SELECT DISTINCT jsonb_array_elements_text(item -> 'revisionIds') AS revision_id
     FROM public.cms_content_release r CROSS JOIN LATERAL jsonb_array_elements(r.entries) item
-    WHERE r.created_by=${owner} AND r.status NOT IN ('completed','cancelled','archived')
+    WHERE (${owner ?? null}::text IS NULL OR r.created_by=${owner ?? null})
+      AND r.status NOT IN ('completed','cancelled','archived')
       AND jsonb_typeof(item -> 'revisionIds') = 'array'`
 }
 
@@ -110,7 +114,11 @@ export function releaseUsesRevision(id: SQL): SQL {
 }
 
 export function releaseUsesDocument(target: { model: string; id: string }): SQL {
-  return sql`EXISTS (SELECT 1 FROM public.cms_content_release r
+  return sql`EXISTS (SELECT 1 FROM public.cms_release_member m
+    JOIN public.cms_release_checkpoint c ON c.member_id = m.id AND c.version = m.version
+    WHERE NOT m.discarded AND ((m.model = ${target.model} AND m.document_id = ${target.id})
+      OR c.snapshot->'references' @> ${JSON.stringify([target])}::jsonb))
+    OR EXISTS (SELECT 1 FROM public.cms_content_release r
     WHERE r.status NOT IN ('completed','cancelled','archived')
       AND r.entries @> ${JSON.stringify([{ model: target.model, documentId: target.id }])}::jsonb)`
 }

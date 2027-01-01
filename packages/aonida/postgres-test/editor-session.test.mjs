@@ -264,7 +264,7 @@ test(
 
 test('Dashboard editors share fenced leases across sessions and release after a save', async () => {
   const { FieldEditing } = await import('../src/dashboard/models/components/field-editing.js')
-  await scenario(async ({ dashboard, replicaDashboard, sql }) => {
+  await scenario(async ({ dashboard, replicaDashboard, services, sql }) => {
     const a = await dashboard(), b = await replicaDashboard()
     const { id, version } = await create(a)
     const first = new FieldEditing(a, model, id, locale)
@@ -279,6 +279,11 @@ test('Dashboard editors share fenced leases across sessions and release after a 
         scope: 'localized', data: { name: 'Updated' }, edit })
       const before = await stored()
       expect(before).toEqual([{ version, name: 'City', client: edit.clientId, proof: Object.values(edit.fences)[0] }])
+      await expect(services.api.update({ model, id, locale, expectedVersion: version, data: { name: 'Service write' } }))
+        .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      await expect(b.updateDocument(model, id, { locale, expectedVersion: version,
+        scope: 'localized', data: { name: 'Collection edit' } })).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      expect(await stored()).toEqual(before)
       const [write, acquisition] = await Promise.allSettled([save(), second.proof([['name']])])
       expect(acquisition).toMatchObject({ status: 'rejected',
         reason: { code: expect.stringMatching(/^(CONCURRENCY_CONFLICT|REFERENCE_BUSY)$/) } })
@@ -289,6 +294,13 @@ test('Dashboard editors share fenced leases across sessions and release after a 
       }
       const committed = await stored()
       expect(committed).toEqual([{ ...before[0], version: version + 1, name: 'Updated' }])
+      // Force failure after the guard has attempted to release the selected proof.
+      await sql`ALTER TABLE categories_revisions ADD CONSTRAINT fixture_reject_save
+        CHECK ((snapshot->>'name') IS DISTINCT FROM 'Reject fixture write')`
+      await expect(a.updateDocument(model, id, { locale, expectedVersion: version + 1,
+        scope: 'localized', data: { name: 'Reject fixture write' }, edit: { ...edit, releaseOnSave: true } }))
+        .rejects.toMatchObject({ status: 500 })
+      expect(await stored()).toEqual(committed)
       await expect(a.updateDocument(model, id, { locale, expectedVersion: version, scope: 'localized',
         data: { name: 'Stale' }, edit: { ...edit, releaseOnSave: true } }))
         .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
@@ -300,6 +312,24 @@ test('Dashboard editors share fenced leases across sessions and release after a 
     } finally { await first.close(); await second.close() }
   })
 }, 30000)
+
+test('a new session can acquire an expired session’s field with a fresh fence', async () => {
+  const { FieldEditing } = await import('../src/dashboard/models/components/field-editing.js')
+  await scenario(async ({ dashboard, replicaDashboard, sql }) => {
+    const a = await dashboard(), b = await replicaDashboard()
+    const { id } = await create(a)
+    const first = new FieldEditing(a, model, id, locale)
+    const second = new FieldEditing(b, model, id, locale)
+    try {
+      const prior = await first.proof([['name']])
+      await sql`UPDATE public.session SET "expiresAt"=clock_timestamp()
+        WHERE id IN (SELECT session_id FROM public.field_leases WHERE model=${model} AND document_id=${id})`
+      const next = await second.proof([['name']])
+      expect(Object.values(next.fences)).toHaveLength(1)
+      expect(Object.values(next.fences)).not.toEqual(Object.values(prior.fences))
+    } finally { await Promise.allSettled([first.close(), second.close()]) }
+  })
+}, 60000)
 
 test('a localized lease survives intermediate saves until its editor finishes', async () => {
   const { FieldEditing } = await import('../src/dashboard/models/components/field-editing.js')

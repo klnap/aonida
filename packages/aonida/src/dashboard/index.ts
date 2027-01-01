@@ -2,6 +2,7 @@ export { ListView, DetailView } from "./models/views/public-views.js"
 export { Pagination } from "./components/view-pagination.js"
 export type { ViewRegions, RenderRegion } from "./models/view-regions.js"
 export { Form, Editor } from "./models/form.js"
+export { useEditorTitle } from './models/components/editor-title.js'
 export { useEditor, type EditorSnapshot, type EditorForm } from './models/editor-api.js'
 export { Tabs, type ComposerConfig } from "./models/composer.js"
 export { useListView, useDetailView, useForm, useField, type ListViewState, type DetailViewState, type FormState } from "./models/view-state.js"
@@ -73,3 +74,7 @@ export { Toolbar } from './components/toolbar.js'
 export { AuthLayout as AuthenticationLayout } from './layouts/auth-layout.js'
 export { redirectsDashboardExtension } from '@aonida/modules/redirects/dashboard/redirects/redirects-route.js'
 export { DataTable, DataList, DataGrid } from './components/data-presentation.js'
+
+export { DropHandle, DropZone } from './components/drop-surface.js'
+export type { DropSource, DropTarget, DropIntent, DropIdentity, DropRequest } from './components/drop-operation.js'
+export { ReorderableList, type ReorderableListProps, type ReorderDetails } from './components/reorderable.js'

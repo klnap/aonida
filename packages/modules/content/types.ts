@@ -1,6 +1,7 @@
 import type { ImpactInput, ImpactResult, IntegrityIssue, IntegrityTarget, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from './integrity-types.js'
 import type { Dependency } from './integrity.js'
 import type { JsonValue } from 'aonida/models'
+import type { CommentAnchor } from '../comments/types.js'
 
 export type LocalDocument = Readonly<Record<string, JsonValue> & {
   id: string
@@ -143,7 +144,9 @@ export interface TranslationReviewInput {
 }
 
 export interface FindInput {
-  readonly perspective?: { readonly release: string; readonly version?: number; readonly depth?: number; readonly fallback?: boolean }
+  readonly perspective?: ({ readonly release: string; readonly version?: number; readonly layers?: never }
+    | { readonly layers: readonly { readonly release: string; readonly version: number }[]; readonly release?: never; readonly version?: never })
+    & { readonly depth?: number; readonly fallback?: boolean }
   readonly units?: Readonly<Record<string, import('aonida/models/unit-conversion').MeasurementUnit>>
   readonly search?: string
   readonly tags?: import('aonida/contracts/dashboard').TagFilter
@@ -238,6 +241,10 @@ export interface UpdateInput extends FindByIdInput {
   readonly data: Readonly<Record<string, JsonValue>>
   readonly expectedVersion?: number
   readonly mode?: 'draft' | 'autosave'
+  /** Internal Rich Text anchor updates committed with this source version. */
+  readonly selectionMappingKeys?: readonly string[]
+  readonly authorizeSelectionMapping?: (anchor: Exclude<CommentAnchor, { scope: 'document' }>) => boolean | Promise<boolean>
+  readonly selectionMappings?: readonly { readonly key: string; readonly threadId: string; readonly selection: { readonly start: { readonly blockId: string; readonly offset: number }; readonly end: { readonly blockId: string; readonly offset: number }; readonly quote: string; readonly before: string; readonly after: string } | null }[]
 }
 
 export interface SingletonUpdateInput {

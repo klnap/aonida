@@ -38,10 +38,13 @@ const pickPerspective = async name => {
   }
 }
 const saved = () => page.getByRole('status').filter({ hasText: /^Saved$/ }).waitFor()
-const request = (path, method = 'GET', body) => page.evaluate(async ({ path, method, body, origin }) => {
-  const response = await fetch(new URL(path, origin), { method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) })
+const request = (path, method = 'GET', body, headers) => page.evaluate(async ({ path, method, body, origin, headers }) => {
+  const response = await fetch(new URL(path, origin), { method,
+    headers: body ? { 'content-type': 'application/json', ...headers } : headers,
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  })
   return { status: response.status, data: await response.json() }
-}, { path, method, body, origin })
+}, { path, method, body, origin, headers })
 const patchResponse = ok => page.waitForResponse(response => response.url().includes(endpoint) && response.request().method() === 'PATCH' && response.ok() === ok)
 const read = async (locale = 'pl', stage = 'draft') => (await request(`${endpoint}?locale=${locale}&stage=${stage}`)).data.document
 const waitForTitle = async (value, field = title) => {
@@ -93,7 +96,7 @@ function latch() {
   let resolve
   return { promise: new Promise(done => { resolve = done }), release: (...args) => resolve(...args) }
 }
-async function holdUpdate() {
+async function holdUpdate(matches = match) {
   const arrived = latch()
   const gate = latch()
   let intercepted = false
@@ -102,9 +105,9 @@ async function holdUpdate() {
     intercepted = true
     arrived.release(route.request().postDataJSON())
     await gate.promise
-    try { await route.continue() } finally { await page.unroute(match, handler) }
+    try { await route.continue() } finally { await page.unroute(matches, handler) }
   }
-  await page.route(match, handler)
+  await page.route(matches, handler)
   return { arrived: arrived.promise, release: gate.release }
 }
 async function failUpdates(status = 503) {
@@ -143,7 +146,500 @@ async function contrast(locator) {
   })
 }
 
+async function observeEdit(field, edit) {
+  await field.evaluate(element => {
+    const started = performance.now()
+    let changed
+    let cloneCalls = 0
+    let cloneMs = 0
+    const nativeClone = globalThis.structuredClone
+    const observer = new MutationObserver(() => { changed ??= performance.now() })
+    observer.observe(element, { attributes: true, childList: true, characterData: true, subtree: true })
+    globalThis.structuredClone = function (...args) {
+      const cloneStarted = performance.now()
+      try { return nativeClone.apply(this, args) }
+      finally { cloneCalls++; cloneMs += performance.now() - cloneStarted }
+    }
+    window.__dashboardEditObservation = {
+      read: () => ({ mutationMs: changed === undefined ? null : changed - started,
+        nextFrameMs: performance.now() - started, cloneCalls, cloneMs }),
+      stop: () => { observer.disconnect(); globalThis.structuredClone = nativeClone },
+    }
+  })
+  try {
+    await edit()
+    return await field.evaluate(() => new Promise(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.__dashboardEditObservation.read())))
+    }))
+  } finally {
+    await field.evaluate(() => {
+      window.__dashboardEditObservation.stop()
+      delete window.__dashboardEditObservation
+    })
+  }
+}
+
+async function sessionRace() {
+  await open()
+  await waitForTitle('Original Polish')
+  const baseline = await read()
+  const committed = latch()
+  const release = latch()
+  const delivered = latch()
+  let writes = 0
+  await page.route(match, async route => {
+    if (route.request().method() !== 'PATCH') return route.continue()
+    writes++
+    if (writes !== 1) return route.continue()
+    const response = await route.fetch()
+    assert(response.ok())
+    committed.release()
+    await release.promise
+    await route.fulfill({ response })
+    delivered.release()
+  })
+  await title.fill('First committed')
+  await timed(committed.promise)
+  await title.fill('First unsaved')
+  await page.waitForFunction(async () => {
+    const name = 'tbd-cms-draft-recovery'
+    if (!(await indexedDB.databases()).some(database => database.name === name)) return false
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open(name)
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        const db = open.result
+        const rows = db.transaction('drafts').objectStore('drafts').getAll()
+        rows.onsuccess = () => resolve(rows.result.some(row => row.entries.some(entry => entry.after === 'First unsaved')))
+        rows.onerror = () => reject(rows.error)
+        db.close()
+      }
+    })
+  })
+  await page.setExtraHTTPHeaders({ 'x-fixture-session': 'expired' })
+  const rejected = page.waitForResponse(response => response.url().endsWith('/api/admin/bootstrap') && response.status() === 401)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await rejected
+  await title.waitFor({ state: 'hidden' })
+  const denied = await context.request.patch(origin + endpoint, {
+    headers: { 'x-fixture-session': 'expired' },
+    data: { locale: 'pl', expectedVersion: baseline.version + 1, data: { title: 'Denied write' } },
+  })
+  assert.equal(denied.status(), 401)
+  await page.setExtraHTTPHeaders({ 'x-fixture-session': 'second' })
+  await page.evaluate(() => window.dispatchEvent(new Event('aonida-auth-required')))
+  const secondTitle = page.locator('#field-title')
+  await waitForTitle('First committed', secondTitle)
+  assert.equal((await read()).version, baseline.version + 1)
+  await secondTitle.fill('Second account edit')
+  release.release()
+  await timed(delivered.promise)
+  await saved()
+  assert.equal(await secondTitle.inputValue(), 'Second account edit')
+  const persisted = await read()
+  assert.equal(persisted.title, 'Second account edit')
+  assert.equal(persisted.version, baseline.version + 2)
+  assert.equal(writes, 2)
+  assert.equal((await read('pl', 'published')).title, 'Original Polish')
+  assert.equal(await page.getByText('First unsaved').count(), 0)
+  assert.equal(await button('Review recovered changes').count(), 0)
+  await page.setExtraHTTPHeaders({})
+  await page.evaluate(() => window.dispatchEvent(new Event('aonida-auth-required')))
+  await waitForTitle('Second account edit')
+  await button('Review recovered changes').click()
+  await page.getByRole('dialog', { name: 'Review recovered changes' }).waitFor()
+  assert.equal((await read()).version, baseline.version + 2)
+  assert.equal(writes, 2)
+  assert.deepEqual(errors, [])
+  console.log('Passed session handoff with two writes and unchanged publication.')
+}
+
+if (process.env.AONIDA_LOCALE_RACE_ONLY === '1') {
+  try {
+    await page.goto(`${origin}${route}?localeMode=all&stage=draft`)
+    const pl = page.locator('[id="field-translations.l1.title"]')
+    const en = page.locator('[id="field-translations.l0.title"]')
+    await waitForTitle('Original Polish', pl)
+    await waitForTitle('Original English', en)
+    const writes = []
+    page.on('request', request => {
+      if (request.method() === 'PATCH' && match(new URL(request.url()))) writes.push(request.postDataJSON())
+    })
+    const first = await holdUpdate()
+    const idleEdit = await observeEdit(pl, () => pl.fill('Submitted A'))
+    assert.equal((await timed(first.arrived)).locale, 'pl')
+    const inFlightEdit = await observeEdit(pl, () => pl.fill('Pending B'))
+    await en.fill('Pending C')
+    assert.equal(writes.length, 1)
+    first.release()
+    await saved()
+    assert.equal(await pl.inputValue(), 'Pending B')
+    assert.equal(await en.inputValue(), 'Pending C')
+    assert.equal((await read()).title, 'Pending B')
+    assert.equal((await read('en')).title, 'Pending C')
+    assert.equal((await read('pl', 'published')).title, 'Original Polish')
+    assert.equal((await read('en', 'published')).title, 'Original English')
+    assert.deepEqual(writes.map(item => item.data.title).sort((a, b) => a.localeCompare(b)), ['Pending B', 'Pending C', 'Submitted A'])
+    assert.deepEqual(errors, [])
+    console.log(`Article edit observations (ms; no thresholds): ${JSON.stringify({ idle: idleEdit, inFlight: inFlightEdit, writes: writes.length })}`)
+    const tab = name => page.getByRole('tab', { name, exact: true }).click()
+    await tab('Details')
+    const shared = page.locator('[data-editorial-form-path="shared.externalId"]').getByRole('textbox')
+    const sharedSave = await holdUpdate()
+    await shared.fill('shared-submitted')
+    assert.equal((await timed(sharedSave.arrived)).scope, 'shared')
+    await shared.fill('shared-pending')
+    await tab('Story')
+    await en.fill('New English')
+    assert.equal(writes.length, 4)
+    sharedSave.release()
+    await saved()
+    assert.equal(await en.inputValue(), 'New English')
+    assert.equal((await read()).title, 'Pending B')
+    assert.equal((await read('en')).title, 'New English')
+    assert.equal((await read()).externalId, 'shared-pending')
+    assert.equal((await read('en')).externalId, 'shared-pending')
+    assert.equal(writes.length, 6)
+    assert.deepEqual(errors, [])
+    const singleton = '/api/admin/models/site-settings/singleton'
+    const settings = url => url.pathname.startsWith('/api/admin/models/site-settings/documents/')
+    await page.goto(origin + '/dashboard/site-settings?stage=draft')
+    const site = page.locator('#field-siteName')
+    await waitForTitle('Editorial fixture', site)
+    const updates = []
+    page.on('request', request => {
+      if (request.method() === 'PATCH' && settings(new URL(request.url()))) updates.push(request.postDataJSON())
+    })
+    const pending = await holdUpdate(settings)
+    await site.fill('Submitted settings')
+    await timed(pending.arrived)
+    await site.fill('New settings')
+    await page.locator('#field-websiteLocales').fill('en,pl')
+    pending.release()
+    await saved()
+    assert.equal(await site.inputValue(), 'New settings')
+    const stored = (await request(singleton + '?stage=draft')).data.document
+    assert.equal(stored.siteName, 'New settings')
+    assert.equal(stored.websiteLocales, 'en,pl')
+    assert.equal(updates.length, 2)
+    assert.deepEqual(errors, [])
+    const lost = latch()
+    await page.route(settings, async route => {
+      if (route.request().method() !== 'PATCH') return route.continue()
+      const response = await route.fetch()
+      assert(response.ok())
+      await route.abort('failed')
+      lost.release()
+    })
+    await site.fill('Unconfirmed settings')
+    await timed(lost.promise)
+    await button('Resolve conflict').waitFor()
+    const committed = (await request(singleton + '?stage=draft')).data.document
+    assert.equal(committed.version, stored.version + 1)
+    assert.equal(committed.siteName, 'Unconfirmed settings')
+    await button('Resolve conflict').click()
+    await page.getByRole('dialog').waitFor()
+    assert.equal(updates.length, 3)
+    assert.deepEqual(errors, [])
+    console.log('Eight acknowledged writes preserved later edits. One lost singleton response opened reconciliation without replay.')
+  } finally { await browser.close() }
+  process.exit(0)
+}
+
+if (process.env.AONIDA_SESSION_RACE_ONLY === '1') {
+  try { await sessionRace() } finally { await browser.close() }
+  process.exit(0)
+}
+
 try {
+  await open()
+  if (process.env.AONIDA_TAG_DROP_ONLY === '1') {
+    const { verifyTagAssignment } = await import('./dashboard-tag-assignment.mjs')
+    await verifyTagAssignment({ page, origin, ids, request })
+    assert.deepEqual(errors, [])
+    await browser.close()
+    process.exit(0)
+  }
+  if (process.env.AONIDA_COMMENT_SELECTION_ONLY === '1') {
+    const phrase = '1923'
+    const text = 'In 1923 and again in 1923.'
+    const baseline = await read()
+    const seed = await request(endpoint, 'PATCH', {
+      locale: 'pl', scope: 'localized', expectedVersion: baseline.version,
+      data: { richContent: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] } },
+    })
+    assert.equal(seed.status, 200)
+    const source = await read()
+    const block = source.richContent.content[0]
+    const offset = text.lastIndexOf(phrase)
+    const position = offset => ({ blockId: block.attrs.id, offset })
+    const comments = endpoint + '/comments?stage=draft&locale=pl'
+    const anchor = { scope: 'localized', locale: 'pl', path: ['richContent'], selection: {
+      version: 1, sourceVersion: source.version, sourceUpdatedAt: source.updatedAt,
+      start: position(offset), end: position(offset + phrase.length), quote: phrase,
+      before: text.slice(0, offset), after: '.',
+    } }
+    const created = await request(comments, 'POST', {
+      action: 'create', anchor, content: [{ type: 'text', text: 'Discuss the second year.' }],
+    })
+    assert.equal(created.data.ok, true, JSON.stringify(created.data))
+    const thread = () => request(comments + '&view=thread&thread=' + created.data.threadId)
+    const story = page.getByRole('tab', { name: 'Story', exact: true })
+    const body = page.locator('[contenteditable=true][id$=".richContent"]')
+    const highlight = body.locator('.bg-ui-bg-highlight')
+    let prefix = ''
+    const assertHighlight = async () => {
+      await highlight.waitFor()
+      assert.equal(await highlight.count(), 1)
+      assert.equal(await highlight.textContent(), phrase)
+      assert.equal(await highlight.evaluate(node => node.previousSibling?.textContent), prefix + text.slice(0, offset))
+    }
+    await open()
+    await story.click()
+    await assertHighlight()
+    const insert = async addition => {
+      await body.press('Control+Home')
+      await page.keyboard.insertText(addition)
+      prefix = addition + prefix
+    }
+    const assertPersisted = async version => {
+      const current = await read()
+      const { data } = await thread()
+      assert.equal(current.version, version)
+      assert.deepEqual(data.thread.anchor.selection.start, position(offset + prefix.length))
+      assert.equal(data.thread.anchor.selection.sourceVersion, current.version)
+      assert.equal(current.richContent.content[0].content[0].text, prefix + text)
+    }
+
+    const held = await holdUpdate()
+    const second = page.waitForResponse(response => response.ok() && response.request().method() === 'PATCH' &&
+      match(new URL(response.url())) && response.request().postDataJSON().data.richContent?.content[0].content[0].text === 'Second. First. ' + text)
+    let lateThread
+    try {
+      await insert('First. ')
+      const first = await timed(held.arrived)
+      assert.equal(first.selectionMappings[0].selection.start.offset, offset + 'First. '.length)
+      const posted = await request(comments, 'POST', { action: 'create', anchor,
+        content: [{ type: 'text', text: 'Added between autosaves.' }],
+      }, { 'x-aonida-fixture-reviewer': '1' })
+      assert.equal(posted.data.ok, true)
+      lateThread = posted.data.threadId
+      const replied = await request(comments, 'POST', { action: 'reply', threadId: lateThread,
+        content: [{ type: 'text', text: 'Keep this reply.' }],
+      })
+      assert.equal(replied.data.ok, true)
+      await insert('Second. ')
+      assert.equal((await read()).version, source.version)
+    } finally { held.release() }
+    await second
+    await saved()
+    await assertPersisted(source.version + 2)
+    await assertHighlight()
+
+    const serverResponse = latch()
+    const loseResponse = async route => {
+      if (route.request().method() !== 'PATCH') return route.fallback()
+      try {
+        const response = await route.fetch()
+        serverResponse.release(response.status())
+        await route.abort('failed')
+      } finally { await page.unroute(match, loseResponse) }
+    }
+    await page.route(match, loseResponse)
+    await insert('Committed. ')
+    assert.equal(await timed(serverResponse.promise), 200)
+    await page.getByRole('alert').filter({ hasText: /result couldn’t be confirmed/i }).waitFor()
+    await assertPersisted(source.version + 3)
+    await open()
+    await story.click()
+    await assertHighlight()
+    await assertPersisted(source.version + 3)
+    const late = (await request(comments + '&view=replies&thread=' + lateThread)).data
+    assert.equal(late.thread.root.author.id, 'user:fixture-reviewer')
+    assert.equal(late.thread.detached, true)
+    assert.equal(late.thread.anchor.selection, undefined)
+    assert.equal(late.thread.originalQuote, phrase)
+    assert.deepEqual(late.items.map(reply => reply.content), [[{ type: 'text', text: 'Keep this reply.' }]])
+    assert.deepEqual(errors, [])
+    console.log('Passed duplicate Rich Text selection mapping through queued autosaves, a lost response and a fresh reload.')
+    await browser.close()
+    process.exit(0)
+  }
+  if (process.env.AONIDA_LEASE_LIFECYCLE_ONLY === '1') {
+    await waitForTitle('Original Polish')
+    const baseline = await read()
+    const clientId = crypto.randomUUID()
+    const path = `${endpoint}/coordination`
+    const coordinate = (action, extra = {}) => request(path, 'POST', { action, clientId, locale: 'pl', ...extra })
+    const paths = [['title']]
+    const writes = []
+    page.on('request', request => {
+      if (request.method() === 'PATCH' && match(new URL(request.url()))) writes.push(request.postDataJSON())
+    })
+    for (const [index, value] of ['First held edit', 'Second held edit'].entries()) {
+      const savedEdit = patchResponse(true)
+      await title.fill(value)
+      await savedEdit
+      await saved()
+      assert.equal((await read()).version, baseline.version + index + 1)
+      assert.equal((await read()).title, value)
+      const visible = await coordinate('sync')
+      assert.equal(visible.status, 200)
+      assert.deepEqual(visible.data.leases.map(({ path, mine, holder, fence }) => ({ path, mine, sameAccount: holder?.sameAccount, fence })),
+        [{ path: ['title'], mine: false, sameAccount: true, fence: undefined }])
+      assert.equal((await coordinate('acquire', { paths })).status, 409)
+    }
+    assert.equal(writes.length, 2)
+    assert.deepEqual(writes[1].edit, writes[0].edit)
+    assert.equal(writes[0].edit.releaseOnSave, undefined)
+    const release = page.waitForResponse(response => new URL(response.url()).pathname === path &&
+      response.request().postDataJSON()?.action === 'release' && response.ok())
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Articles', exact: true }).click()
+    await release
+    const acquired = await coordinate('acquire', { paths })
+    assert.equal(acquired.status, 200)
+    assert(acquired.data.leases[0].fence)
+    assert(!Object.values(writes[0].edit.fences).includes(acquired.data.leases[0].fence))
+    assert.equal((await read('pl', 'published')).title, 'Original Polish')
+    assert.deepEqual(errors, [])
+    console.log('Passed two compiled Dashboard autosaves with one retained field lease and release on route exit.')
+    await browser.close()
+    process.exit(0)
+  }
+  await page.setViewportSize({ width: 390, height: 1000 })
+  await page.goto(origin + '/dashboard/ui-playground')
+  await page.getByRole('tab', { name: 'Patterns' }).click()
+  const reorder = page.getByRole('list', { name: 'Reorderable fields', exact: true })
+  const reorderIds = () => reorder.locator('li[data-reorder-index]').evaluateAll(rows => rows.map(row =>
+    row.querySelector('[data-reorder-handle]')?.getAttribute('aria-label')?.replace(/^Reorder /, '').toLowerCase()))
+  const commits = page.locator('[data-reorder-commits]')
+  const categoryHandle = reorder.getByRole('button', { name: 'Reorder Category', exact: true })
+  await categoryHandle.focus()
+  await page.keyboard.press('Space')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('Space')
+  assert.deepEqual(await reorderIds(), ['category', 'title', 'summary'], 'Keyboard reorder should move C, A, B with stable IDs.')
+  assert.equal(await commits.getAttribute('data-reorder-commits'), '1', 'A keyboard drop should invoke exactly one reorder callback.')
+  const titleHandle = reorder.getByRole('button', { name: 'Reorder Title', exact: true })
+  await titleHandle.focus()
+  await page.keyboard.press('Space')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Escape')
+  assert.deepEqual(await reorderIds(), ['category', 'title', 'summary'], 'Escape should restore the original order.')
+  assert.equal(await commits.getAttribute('data-reorder-commits'), '1', 'A cancelled keyboard reorder should not invoke the callback.')
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Reorder Title', 'Cancel should restore focus to the handle.')
+  const keyboardOrder = await reorderIds()
+  await page.reload()
+  await page.getByRole('tab', { name: 'Patterns' }).click()
+  assert.deepEqual(await reorderIds(), ['title', 'summary', 'category'], 'Both inputs should start from the same order.')
+  await reorder.evaluate(element => element.scrollIntoView({ block: 'center' }))
+  const sourceBox = await categoryHandle.boundingBox()
+  const targetBox = await titleHandle.locator('xpath=ancestor::li[@data-reorder-index]').boundingBox()
+  assert(sourceBox && targetBox, 'Pointer reorder controls should be visible.')
+  await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 4, { steps: 8 })
+  await page.mouse.up()
+  assert.deepEqual(await reorderIds(), keyboardOrder, 'Pointer and keyboard reorder should commit the same stable IDs.')
+  assert.equal(await commits.getAttribute('data-reorder-commits'), '1', 'A pointer drop should invoke exactly one reorder callback.')
+  const dropSource = page.getByRole('button', { name: 'Selected records', exact: true })
+  const virtualSource = page.getByRole('list', { name: 'Selected records', exact: true })
+  await dropSource.focus()
+  await page.keyboard.press('Space')
+  await virtualSource.evaluate(element => { element.scrollTop = element.scrollHeight })
+  await page.waitForFunction(() => document.querySelector('[aria-posinset="100"]') !== null)
+  assert.equal(await dropSource.getAttribute('aria-pressed'), 'true', 'Scrolling recycled virtual rows must keep the original drag source active.')
+  assert.match(await page.locator('[role="status"]').last().innerText(), /Picked up 2/,
+    'A recycled virtual row must not replace the two captured source identities.')
+  await page.keyboard.press('Escape')
+  assert.match(await page.locator('[role="status"]').last().innerText(), /cancelled/i, 'Cancelling after virtual scrolling should end the original source gesture.')
+  const nestedTarget = dropSource.locator('xpath=../../aside')
+  const targetButton = nestedTarget.getByRole('button', { name: /Read later/ })
+  await targetButton.click()
+  await page.getByRole('button', { name: 'Reject drop', exact: true }).click()
+  await dropSource.focus()
+  await page.keyboard.press('Space')
+  await page.keyboard.press('ArrowDown')
+  assert.match(await page.locator('[role="status"]').last().innerText(), /unavailable/i, 'A rejected destination should announce its reason.')
+  await page.keyboard.press('Enter')
+  assert.equal(await targetButton.innerText(), 'Read later (0)', 'A rejected drop must not mutate the target.')
+  await page.getByRole('button', { name: 'Allow drop', exact: true }).click()
+  await page.getByRole('button', { name: 'Fail commit', exact: true }).click()
+  await dropSource.focus()
+  await page.keyboard.press('Space')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => [...document.querySelectorAll('[role="status"]')].some(element => element.textContent?.includes('change failed')))
+  assert.equal(await targetButton.innerText(), 'Read later (0)', 'A failed owning mutation must not display a successful effect.')
+  await page.getByRole('button', { name: 'Allow commit', exact: true }).click()
+  await targetButton.click()
+  await dropSource.scrollIntoViewIfNeeded()
+  const sourceBounds = await dropSource.boundingBox()
+  const targetBounds = await nestedTarget.boundingBox()
+  assert(sourceBounds && targetBounds, 'Touch source and nested target should be visible.')
+  const touch = await context.newCDPSession(page)
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1,
+    x: sourceBounds.x + sourceBounds.width / 2, y: sourceBounds.y + sourceBounds.height / 2 }] })
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 1,
+    x: targetBounds.x + targetBounds.width / 2, y: targetBounds.y + 12 }] })
+  await page.waitForTimeout(650)
+  assert.equal(await nestedTarget.getByRole('button', { name: /Read later/ }).getAttribute('aria-expanded'), 'true',
+    'A collapsed nested destination should expand after a delayed touch hover.')
+  await nestedTarget.evaluate(element => {
+    const scrollFixture = document.createElement('ul')
+    scrollFixture.dataset.testNestedScrollContent = 'true'
+    for (let index = 0; index < 24; index++) {
+      const item = document.createElement('li')
+      item.textContent = `Nested target ${index + 1}`
+      scrollFixture.append(item)
+    }
+    element.firstElementChild?.append(scrollFixture)
+  })
+  const expandedBounds = await nestedTarget.boundingBox()
+  assert(expandedBounds, 'The expanded target should have visible bounds.')
+  const edgeY = expandedBounds.y + expandedBounds.height - 2
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 1,
+    x: targetBounds.x + targetBounds.width / 2, y: edgeY }] })
+  await nestedTarget.evaluate(async element => {
+    const deadline = Date.now() + 2500
+    while (element.scrollTop <= 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25))
+  })
+  const nestedScroll = await nestedTarget.evaluate(element => ({ top: element.scrollTop, height: element.scrollHeight,
+    client: element.clientHeight, text: element.innerText, expanded: element.querySelector('button')?.getAttribute('aria-expanded'),
+    bounds: element.getBoundingClientRect().toJSON(), viewport: innerHeight }))
+  assert(nestedScroll.top > 0, `Dragging near the nested sidebar edge should scroll the nested container. ${JSON.stringify(nestedScroll)}`)
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await page.getByRole('status').filter({ hasText: 'Changes applied.' }).waitFor()
+  assert.equal(await nestedTarget.getByRole('button', { name: 'Read later (2)', exact: true }).count(), 1,
+    'Touch drop should keep and apply all selected record identities.')
+  await touch.detach()
+  console.log('Passed keyboard, pointer, touch, nested edge scrolling, delayed expansion, cancellation, focus and callback checks.')
+  if (process.env.AONIDA_REORDER_ONLY === '1' || process.env.AONIDA_DROP_ONLY === '1') {
+    await page.goto(`${origin}/dashboard/media?collection=assets`)
+    await button('Upload files').click()
+    const queueFile = await page.evaluate(async id => {
+      const response = await fetch(`/api/admin/models/assets/assets/${id}`)
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      return btoa(String.fromCharCode(...bytes))
+    }, ids.media)
+    const queueUpload = page.waitForResponse(response => response.request().method() === 'POST' && (
+      response.url().includes('/api/admin/models/assets/assets?') || response.url().includes('/api/admin/media/upload-intents/assets/') && response.url().endsWith('/finalize')))
+    await page.getByRole('region', { name: 'Upload files', exact: true }).evaluate((element, base64) => {
+      const bytes = Uint8Array.from(atob(base64), character => character.charCodeAt(0))
+      const transfer = new DataTransfer()
+      transfer.items.add(new File([bytes], 'queue-drop.png', { type: 'image/png' }))
+      element.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+      element.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+    }, queueFile)
+    const queueResponse = await queueUpload
+    assert([200, 201].includes(queueResponse.status()), 'A file drop should register the uploaded asset.')
+    await page.getByRole('status').filter({ hasText: '1 of 1 uploaded' }).waitFor()
+    await page.getByText('Complete', { exact: true }).waitFor()
+    console.log('Passed upload queue file drop alongside reorder interactions.')
+    await browser.close()
+    process.exit(0)
+  }
   await open()
   const tagName = `browser-undo-${Date.now()}`
   const tagEndpoint = '/api/admin/management/v1/tags'
@@ -173,9 +669,13 @@ try {
   })
   const assignedTag = page.waitForResponse(response => response.url().includes(tagEndpoint) &&
     response.request().method() === 'POST' && response.request().postDataJSON().action === 'assign' && response.ok())
+  const alertCountBeforeAssign = await page.getByRole('alert').count()
+  const firstAssignmentRequest = page.waitForRequest(request => request.url().includes(tagEndpoint) &&
+    request.method() === 'POST' && request.postDataJSON()?.action === 'assign')
   await tagDialog.getByRole('button', { name: 'Assign tags', exact: true }).click()
-  await page.getByRole('alert').waitFor()
-  const firstRequestId = assignmentRequests[0]?.requestId
+  const failedAssignment = await firstAssignmentRequest
+  await page.waitForFunction(previous => document.querySelectorAll('[role="alert"]').length > previous, alertCountBeforeAssign)
+  const firstRequestId = failedAssignment.postDataJSON()?.requestId
   assert(firstRequestId, 'The first assignment request should have an idempotency key.')
   await tagDialog.getByRole('button', { name: 'Close', exact: true }).click()
   await button('Resource tags').click()

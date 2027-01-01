@@ -2,7 +2,7 @@ import { IconButton, Icon, Button, ToggleGroup, ToggleGroupItem, Separator, Kbd,
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { clipboardDestinations } from './clipboard-targets.js'
 import { useBootstrap } from 'aonida/dashboard/api/dashboard-queries.js'
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { ReactNode } from 'react'
@@ -38,8 +38,11 @@ import { mediaQueryKey } from 'aonida/dashboard/api/media-state.js'
 import { isDashboardMessage, message } from 'aonida/dashboard/i18n/errors.js'
 import { DashboardRequestError } from 'aonida/contracts/dashboard'
 import { countRichTextCharacters, countRichTextWords, findRichTextMatches, refreshRichTextSearch, replaceRichTextMatch, richTextSearchExtension } from './rich-text-search.js'
+import { mappedRichTextDiscussionSelections, richTextDiscussionSelections, setRichTextDiscussionSelections } from './rich-text-selection.js'
+import type { SavedEditorSelection } from './rich-text-selection.js'
 import { clipboardTextNodes } from './rich-text-markdown.js'
 
+const noDiscussionSelections: readonly SavedEditorSelection[] = []
 const emptyDocument: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] }
 type Command = { id: string; icon: DashboardActionIcon; title(): string; group(): string; keywords: readonly string[]; run(editor: Editor): void }
 
@@ -50,9 +53,11 @@ type SlashMenu = {
   select(item: Command): void
 }
 
-export function RichTextFieldEditor({ field, disabled, name, client, locale, direction, focused, focusLabel, describedBy, invalid, onCloseFocus, restoreFieldFocus }: {
+export function RichTextFieldEditor({ field, disabled, name, client, locale, direction, focused, focusLabel, describedBy, invalid, discussionSelections, onDiscussionMappings, onCloseFocus, restoreFieldFocus }: {
   field: DashboardField; disabled: boolean; name: Path<Record<string, unknown>>; client: DashboardClient; locale?: string | undefined
   direction?: 'ltr' | 'rtl' | undefined
+  discussionSelections?: readonly SavedEditorSelection[] | undefined
+  onDiscussionMappings?: (mappings: ReturnType<typeof mappedRichTextDiscussionSelections>, value: JSONContent) => void
   focused: boolean; focusLabel: string; describedBy?: string | undefined; invalid?: boolean; onCloseFocus(): void; restoreFieldFocus(): void
 }) {
   const { control } = useFormContext()
@@ -92,6 +97,8 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
   const [schemaError, setSchemaError] = useState<'unsupported' | 'incompatible'>()
   const [initializedEditor, setInitializedEditor] = useState<Editor | null>(null)
   const lastEmittedValue = useRef<string | undefined>(undefined)
+  const discussionMappingsRef = useRef(onDiscussionMappings)
+  discussionMappingsRef.current = onDiscussionMappings
   const hydrated = useRef(false)
   const value = controlled.field.value
   const incoming = useMemo(() => {
@@ -135,6 +142,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
     }),
     createSlashExtension(commands, i18n, setSlashMenu),
     richTextSearchExtension(() => searchRef.current, () => setFindOpen(true)),
+    richTextDiscussionSelections,
   ], [extensions, commands, client, i18n])
   const editor = useEditor({
     extensions: editorExtensions,
@@ -149,6 +157,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
       if (transaction.getMeta('dashboardLanguage') || !hydrated.current || invalidRef.current) return
       const json = current.getJSON()
       lastEmittedValue.current = JSON.stringify(json)
+      discussionMappingsRef.current?.(mappedRichTextDiscussionSelections(current), json)
       controlled.field.onChange(json)
     },
     editorProps: {
@@ -294,6 +303,10 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
     editor.view.dispatch(tr)
     editor.commands.setTextSelection(Math.min(editor.state.doc.content.size, matches[0]!.from + replaceTerm.length))
   }
+  useLayoutEffect(() => {
+    if (editorReady && editor) setRichTextDiscussionSelections(editor, discussionSelections ?? noDiscussionSelections)
+  }, [editor, editorReady, discussionSelections])
+
   const [contentSurface, setContentSurface] = useState<HTMLDivElement | null>(null)
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const [toolbarWidth, setToolbarWidth] = useState(0)

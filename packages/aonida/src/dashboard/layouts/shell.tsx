@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState } from 'r
 import type { CSSProperties, ComponentType, PropsWithChildren, ReactNode, Ref, RefObject } from 'react'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from '../components/ui/sidebar.js'
+import { TagDropDock } from '../components/native-tags.js'
 import { ScrollArea } from '../components/ui/scroll-area.js'
 import { NavigationFeedback } from './navigation-progress.js'
 
@@ -72,6 +73,7 @@ function Root({ children, composed = false }: PropsWithChildren<{ composed?: boo
 }
 
 function ShellFrame({ children, composed }: PropsWithChildren<{ composed: boolean }>) {
+  const { expanded, onToggle } = useHost()
   const [hasSidebar, setHasSidebar] = useState(false)
   const { isMobile, setOpenMobile } = useSidebar()
   const mainId = useId()
@@ -110,6 +112,7 @@ function ShellFrame({ children, composed }: PropsWithChildren<{ composed: boolea
       <Frame.Provider value={{ mainId, main, mobileTrigger, loading, launch, onMobileOpenChangeComplete, hasSidebar, setHasSidebar }}>
         {!composed && <SkipLink />}
         {children}
+        <TagDropDock expanded={expanded} onToggle={onToggle} />
       </Frame.Provider>
     </NavigationFeedback>
   </div>

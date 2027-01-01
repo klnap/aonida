@@ -16,7 +16,8 @@ import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeT
 import type { Dependency } from '@aonida/modules/browser'
 import { collectionOutcomes } from 'aonida/contracts/dashboard'
 import type { CollectionChange, CollectionChangePreview } from 'aonida/contracts/dashboard'
-import type { MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaUsagePage } from '@aonida/modules/browser'
+import type { MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaRetirementReview,
+  MediaRetirementRevalidation, MediaRetirementRevalidationInput, MediaRetirementConfirmationInput, MediaRetirementConfirmation, MediaUsagePage } from '@aonida/modules/browser'
 import type { MediaRendition } from '@aonida/modules/media'
 import type { MediaRecipe } from '@aonida/modules/media'
 import type { UploadTransfer } from '@aonida/modules/browser'
@@ -33,7 +34,7 @@ import { DashboardRequestError } from 'aonida/contracts/dashboard'
 import type { PublishAllResult } from '@aonida/modules/browser'
 import { fieldValidationReasons, operationErrorReasons } from 'aonida/errors'
 
-import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView, EditorPresence } from '@aonida/modules/browser'
+import type { CommentAnchor, CommentEntry, CommentHighlight, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView, EditorPresence } from '@aonida/modules/browser'
 import type { NotificationPage, NotificationPreference, NotificationRecord, NotificationTypeInfo } from '@aonida/modules/browser'
 import type { Pagination } from '@aonida/sdk/contracts'
 
@@ -65,6 +66,7 @@ export type CommentMutation = { action: 'create'; anchor: CommentAnchor; content
   | { action: 'edit'; threadId: string; commentId: string; version: number; content: readonly CommentPart[] }
   | { action: 'delete'; threadId: string; commentId: string; version: number }
   | { action: 'resolve' | 'reopen'; threadId: string; version: number }
+  | { action: 'reattach'; threadId: string; version: number; anchor: CommentAnchor }
 
 export interface DashboardRedirectRule {
   id: string; scopeId: string; scopeKey: string; scopeName: string; sourcePath: string; destinationPath: string; statusCode: 301 | 302; enabled: boolean
@@ -158,6 +160,13 @@ export class DashboardClient {
     return this.#request(commentPath(model, id, { stage, view: 'counts', ...(locale ? { locale } : {}) }), signal, (value): value is CommentCounts =>
       isRecord(value) && isNumber(value.total) && isRecord(value.fields) && Object.values(value.fields).every(isNumber) &&
       typeof value.writable === 'boolean' && isString(value.actorId))
+  }
+
+  commentHighlights(model: string, id: string, stage: string, signal?: AbortSignal, locale?: string): Promise<readonly CommentHighlight[]> {
+    return this.#request(commentPath(model, id, { stage, view: 'selections', ...(locale ? { locale } : {}) }), signal,
+      (value): value is { readonly items: readonly CommentHighlight[] } =>
+        isRecord(value) && Array.isArray(value.items) && value.items.every(isCommentHighlight))
+      .then(result => result.items)
   }
 
   commentThreads(model: string, id: string, options: { stage: string; locale?: string; scope: CommentScope; status: CommentStatus; anchor?: CommentAnchor | undefined; offset: number }, signal?: AbortSignal): Promise<CommentThreadPage> {
@@ -1158,6 +1167,24 @@ export class DashboardClient {
     return this.#request(`/media/${encodeURIComponent(asset.model)}/${encodeURIComponent(asset.id)}/usage?page=${page}`, signal, isMediaUsage)
   }
 
+  mediaRetirement(asset: MediaIdentity, signal?: AbortSignal): Promise<MediaRetirementReview> {
+    return this.#request(`/management/v1/media/${encodeURIComponent(asset.model)}/${encodeURIComponent(asset.id)}/retirement`, signal,
+      isManagementMediaRetirementResponse).then(response => response.review)
+  }
+
+  confirmMediaRetirement(input: MediaRetirementConfirmationInput): Promise<MediaRetirementConfirmation> {
+    const { model, id, scope, expectedVersion, expectedSourceVersion, impactToken, confirm } = input
+    return this.#mutation(`/management/v1/media/${encodeURIComponent(model)}/${encodeURIComponent(id)}/retirement/confirm`, 'POST',
+      { scope, expectedVersion, expectedSourceVersion, impactToken, confirm }, isManagementMediaRetirementConfirmationResponse)
+      .then(response => response.result)
+  }
+
+  revalidateMediaRetirement(input: MediaRetirementRevalidationInput): Promise<MediaRetirementRevalidation> {
+    const { model, id, ...review } = input
+    return this.#mutation(`/management/v1/media/${encodeURIComponent(model)}/${encodeURIComponent(id)}/retirement/revalidate`, 'POST', review,
+      isManagementMediaRetirementRevalidationResponse).then(response => response.result)
+  }
+
   async deleteAssets(assets: readonly MediaIdentity[]): Promise<readonly MediaDeleteResult[]> {
     const result = await this.#mutation('/media/delete', 'POST', { assets }, isMediaDeletion)
     return result.results
@@ -1203,7 +1230,7 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/singleton`, 'POST', input, documentFor(undefined, input.locale))
   }
 
-  updateDocument(model: string, id: string, input: { locale?: string; data: Readonly<Record<string, unknown>>; expectedVersion?: number; expectedUpdatedAt?: string; mode?: 'autosave'; scope?: 'shared' | 'localized'; edit?: DocumentEditProof }): Promise<DashboardDocumentResult> {
+  updateDocument(model: string, id: string, input: { locale?: string; data: Readonly<Record<string, unknown>>; expectedVersion?: number; expectedUpdatedAt?: string; mode?: 'autosave'; scope?: 'shared' | 'localized'; edit?: DocumentEditProof; selectionMappingKeys?: readonly string[]; selectionMappings?: readonly { readonly key: string; readonly threadId: string; readonly selection: { readonly start: { readonly blockId: string; readonly offset: number }; readonly end: { readonly blockId: string; readonly offset: number }; readonly quote: string; readonly before: string; readonly after: string } | null }[] }): Promise<DashboardDocumentResult> {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}`, 'PATCH', input, documentFor(id, input.locale))
   }
 
@@ -1844,12 +1871,42 @@ function isMediaCatalog(value: unknown): value is MediaCatalogPage {
 }
 function isMediaUsage(value: unknown): value is MediaUsagePage {
   return isRecord(value) && typeof value.ready === 'boolean' &&
+    (value.retirement === undefined || value.retirement === 'blocked' || value.retirement === 'incomplete' ||
+      value.retirement === 'history-only' || value.retirement === 'unused') &&
     (value.pinned === undefined || isNumber(value.pinned) && Number.isSafeInteger(value.pinned) && value.pinned >= 0) &&
     ['total', 'documents', 'working', 'published', 'historical', 'posters'].every(key => isNumber(value[key])) &&
     Array.isArray(value.docs) && value.docs.every(row => isRecord(row) && isString(row.occurrenceId) && isString(row.model) && isString(row.id) &&
       (row.pinned === undefined || typeof row.pinned === 'boolean') &&
       (row.sourceVersion === undefined || isString(row.sourceVersion) && /^[a-f0-9]{64}$/.test(row.sourceVersion)) &&
       isString(row.recordId) && isString(row.path) && ['working', 'published', 'revision'].includes(String(row.scope)))
+}
+function isMediaRetirementReview(value: unknown): value is MediaRetirementReview {
+  return isRecord(value) && isString(value.model) && isString(value.id) && isRecord(value.actor) &&
+    (value.actor.type === 'user' || value.actor.type === 'system' || value.actor.type === 'integration') && isString(value.actor.id) &&
+    value.scope === 'media.permanent-delete' && isNumber(value.expectedVersion) && Number.isSafeInteger(value.expectedVersion) && value.expectedVersion >= 0 &&
+    (value.expectedSourceVersion === undefined || isString(value.expectedSourceVersion) && /^[a-f0-9]{64}$/.test(value.expectedSourceVersion)) &&
+    (value.status === 'blocked' || value.status === 'incomplete' || value.status === 'history-only' || value.status === 'unused') && isRecord(value.evidence) &&
+    (value.evidence.referenceIndex === 'complete' || value.evidence.referenceIndex === 'incomplete') &&
+    (value.evidence.assetVersion === 'verified' || value.evidence.assetVersion === 'incomplete') &&
+    (value.evidence.currentSource === 'verified' || value.evidence.currentSource === 'incomplete') &&
+    (value.evidence.retainedSources === 'none' || value.evidence.retainedSources === 'verified' || value.evidence.retainedSources === 'incomplete') &&
+    isString(value.impactToken) && /^[a-f0-9]{64}$/.test(value.impactToken)
+}
+function isManagementMediaRetirementConfirmationResponse(value: unknown): value is { contractVersion: 1; result: MediaRetirementConfirmation } {
+  if (!isRecord(value) || value.contractVersion !== 1 || !isRecord(value.result)) return false
+  const { current, confirmed, reason } = value.result
+  if (!isMediaRetirementReview(current)) return false
+  return confirmed === true ? reason === undefined && (current.status === 'history-only' || current.status === 'unused')
+    : confirmed === false && (reason === 'changed' || reason === 'blocked' || reason === 'incomplete')
+}
+function isMediaRetirementRevalidation(value: unknown): value is MediaRetirementRevalidation {
+  return isRecord(value) && typeof value.unchanged === 'boolean' && isMediaRetirementReview(value.current)
+}
+function isManagementMediaRetirementResponse(value: unknown): value is { contractVersion: 1; review: MediaRetirementReview } {
+  return isRecord(value) && value.contractVersion === 1 && isMediaRetirementReview(value.review)
+}
+function isManagementMediaRetirementRevalidationResponse(value: unknown): value is { contractVersion: 1; result: MediaRetirementRevalidation } {
+  return isRecord(value) && value.contractVersion === 1 && isMediaRetirementRevalidation(value.result)
 }
 function isMediaDeletion(value: unknown): value is { results: readonly MediaDeleteResult[] } {
   return isRecord(value) && Array.isArray(value.results) && value.results.every(row => isRecord(row) && isString(row.model) &&
@@ -1889,7 +1946,8 @@ function isReleaseFinding(item: unknown): item is ReleaseFinding {
 }
 
 function isContentRelease(value: unknown): value is DashboardContentRelease {
-  return isRecord(value) && isString(value.id) && isString(value.name) &&
+  return isRecord(value) && (value.campaignCount === undefined || isNumber(value.campaignCount) &&
+    Number.isInteger(value.campaignCount) && value.campaignCount >= 0 && value.campaignCount <= 100) && isString(value.id) && isString(value.name) &&
     ['draft','scheduled','executing','completed','failed','conflict','cancelled','archived'].includes(String(value.status)) &&
     Array.isArray(value.entries) && value.entries.every(entry => isRecord(entry) && isString(entry.model) && isString(entry.documentId) &&
       ['publish','unpublish'].includes(String(entry.operation)) && Array.isArray(entry.locales) && entry.locales.every(isString) &&
@@ -1924,6 +1982,14 @@ function isCommentAnchor(value: unknown): value is CommentAnchor {
   if (value.scope === 'document') return true
   return Array.isArray(value.path) && value.path.length > 0 && value.path.every(isString) &&
     (value.scope === 'shared' || value.scope === 'localized' && isString(value.locale))
+}
+
+function isCommentHighlight(value: unknown): value is CommentHighlight {
+  if (!isRecord(value) || !isString(value.threadId) || !isCommentAnchor(value.anchor) ||
+    value.anchor.scope === 'document' || !isRecord(value.range)) return false
+  const { sourceVersion, sourceUpdatedAt, start, end, quote } = value.range
+  const point = (entry: unknown) => isRecord(entry) && isString(entry.blockId) && isNumber(entry.offset)
+  return isNumber(sourceVersion) && isString(sourceUpdatedAt) && isString(quote) && point(start) && point(end)
 }
 
 function isJobResponse(value: unknown): value is { readonly job: JobExecution } {

@@ -9,10 +9,18 @@ const policySchema = {
   ],
 } as const
 const expectedVersionSchema = { type: 'integer', minimum: 1 } as const
+const campaignId = { type: 'string', format: 'uuid', pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$' } as const
+const campaignSource = { oneOf: [
+  { type: 'object', properties: { kind: { enum: ['new', 'published', 'draft'] } }, required: ['kind'], additionalProperties: false },
+  { type: 'object', properties: { kind: { const: 'revision' }, revisionId: { type: 'string', pattern: '^rev_[0-9a-hjkmnp-tv-z]{26}$' } },
+    required: ['kind', 'revisionId'], additionalProperties: false },
+  { type: 'object', properties: { kind: { const: 'checkpoint' }, releaseId: campaignId, memberId: campaignId, version: expectedVersionSchema },
+    required: ['kind', 'releaseId', 'memberId', 'version'], additionalProperties: false },
+] } as const
 const impactTokenSchema = { type: 'string', pattern: '^[a-f0-9]{64}$' } as const
 const localizedDataSchema = { type: 'object', additionalProperties: true } as const
 const jobScheduleName = { type: 'string', pattern: '^[a-z][a-z0-9._-]{1,119}$' } as const
-const contentReleaseEntriesSchema = { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', properties: {
+const contentReleaseEntriesSchema = { type: 'array', maxItems: 100, items: { type: 'object', properties: {
   model: { type: 'string', minLength: 1, maxLength: 100 }, documentId: { type: 'string', minLength: 1, maxLength: 100 }, operation: { enum: ['publish', 'unpublish'] },
   locales: { type: 'array', maxItems: 100, uniqueItems: true, items: localeCodeSchema }, expectedVersion: expectedVersionSchema, includeShared: { type: 'boolean' },
   revisionIds: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'string', pattern: '^rev_[0-9a-hjkmnp-tv-z]{26}$' } },
@@ -41,7 +49,7 @@ export const managementInputSchemas = {
     tagAction('read', { id: tagId }, 'id'),
     tagAction('create', { ...tagMetadata, parentId: tagParent }, 'name', 'color'),
     tagAction('update', { ...tagMetadata, id: tagId }, 'id', 'name', 'color'),
-    tagAction('move', { id: tagId, parentId: tagParent }, 'id', 'parentId'),
+    tagAction('move', { id: tagId, parentId: tagParent, expectedParentId: tagParent }, 'id', 'parentId'),
     tagAction('delete', { id: tagId, mode: { enum: ['branch','promote'] } }, 'id'),
     tagAction('merge', { ids: { ...tagIds, minItems: 1 }, targetId: tagId }, 'ids', 'targetId'),
     tagAction('assigned', tagResources, 'model', 'documentIds'),
@@ -57,7 +65,7 @@ export const managementInputSchemas = {
   modelLocalePolicyReset: { type: 'object', properties: { expectedPolicy: policySchema }, required: ['expectedPolicy'], additionalProperties: false },
   documentCreate: { type: 'object', properties: { locale: localeCodeSchema, data: localizedDataSchema }, required: ['data'], additionalProperties: false },
   documentCreateLocale: { type: 'object', properties: { locale: localeCodeSchema, data: localizedDataSchema, expectedVersion: expectedVersionSchema }, required: ['locale', 'data'], additionalProperties: false },
-  documentUpdate: { type: 'object', properties: { locale: localeCodeSchema, data: localizedDataSchema, expectedVersion: expectedVersionSchema, scope: { enum: ['shared', 'localized'] } }, required: ['data'], additionalProperties: false },
+  documentUpdate: { type: 'object', properties: { locale: localeCodeSchema, data: localizedDataSchema, expectedVersion: expectedVersionSchema, scope: { enum: ['shared', 'localized'] }, selectionMappingKeys: { type: 'array', maxItems: 128, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 512 } }, selectionMappings: { type: 'array', maxItems: 128, items: { type: 'object', properties: { key: { type: 'string', minLength: 1, maxLength: 512 }, threadId: { type: 'string', format: 'uuid' }, selection: { anyOf: [{ type: 'null' }, { type: 'object', properties: { start: { type: 'object', properties: { blockId: { type: 'string', minLength: 1, maxLength: 128 }, offset: { type: 'integer', minimum: 0 } }, required: ['blockId', 'offset'], additionalProperties: false }, end: { type: 'object', properties: { blockId: { type: 'string', minLength: 1, maxLength: 128 }, offset: { type: 'integer', minimum: 0 } }, required: ['blockId', 'offset'], additionalProperties: false }, quote: { type: 'string', minLength: 1, maxLength: 2048 }, before: { type: 'string', maxLength: 32 }, after: { type: 'string', maxLength: 32 } }, required: ['start', 'end', 'quote', 'before', 'after'], additionalProperties: false }] } }, required: ['key', 'threadId', 'selection'], additionalProperties: false } } }, required: ['data'], additionalProperties: false },
   documentPublish: { type: 'object', properties: { locale: localeCodeSchema, expectedVersion: expectedVersionSchema, includeShared: { type: 'boolean' }, impactToken: impactTokenSchema }, required: ['expectedVersion'], additionalProperties: false },
   documentUnpublish: { type: 'object', properties: { locale: localeCodeSchema, expectedVersion: expectedVersionSchema, impactToken: impactTokenSchema }, required: ['expectedVersion'], additionalProperties: false },
   documentPublishAll: { type: 'object', properties: { expectedVersion: expectedVersionSchema, confirmShared: { type: 'boolean' }, impactToken: impactTokenSchema }, required: ['expectedVersion'], additionalProperties: false },
@@ -66,6 +74,12 @@ export const managementInputSchemas = {
   trashRestore: { type: 'object', properties: { trashedAt: { type: 'string', format: 'date-time' }, expectedVersion: expectedVersionSchema, impactToken: impactTokenSchema }, required: ['trashedAt', 'impactToken'], additionalProperties: false },
   documentDeleteLocale: { type: 'object', properties: { expectedVersion: expectedVersionSchema }, additionalProperties: false },
   mediaUpdate: { type: 'object', properties: { data: localizedDataSchema, expectedUpdatedAt: { type: 'string', format: 'date-time' } }, required: ['data', 'expectedUpdatedAt'], additionalProperties: false },
+  mediaRetirementRevalidate: { type: 'object', properties: { scope: { const: 'media.permanent-delete' }, expectedVersion: expectedVersionSchema,
+    expectedSourceVersion: { type: 'string', pattern: '^[a-f0-9]{64}$' }, impactToken: impactTokenSchema },
+    required: ['scope', 'expectedVersion', 'impactToken'], additionalProperties: false },
+  mediaRetirementConfirm: { type: 'object', properties: { scope: { const: 'media.permanent-delete' }, expectedVersion: expectedVersionSchema,
+    expectedSourceVersion: { type: 'string', pattern: '^[a-f0-9]{64}$' }, impactToken: impactTokenSchema, confirm: { const: true } },
+    required: ['scope', 'expectedVersion', 'impactToken', 'confirm'], additionalProperties: false },
   mediaDelete: { type: 'object', properties: {}, additionalProperties: false },
   translation: { type: 'object', properties: { sourceLocale: localeCodeSchema, targetLocale: localeCodeSchema, field: { type: 'string', minLength: 1, maxLength: 128 }, fields: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } }, overwrite: { type: 'boolean' } }, required: ['sourceLocale', 'targetLocale'], additionalProperties: false },
   credentialCreate: { type: 'object', properties: {
@@ -185,6 +199,22 @@ export const managementInputSchemas = {
     entries: contentReleaseEntriesSchema,
   }, required: ['expectedVersion', 'name', 'entries'], additionalProperties: false },
   contentReleaseAction: { type: 'object', properties: { expectedVersion: expectedVersionSchema }, required: ['expectedVersion'], additionalProperties: false },
+  contentReleaseCampaign: { oneOf: [
+    { type: 'object', properties: {
+      action: { const: 'add' }, expectedVersion: expectedVersionSchema,
+      model: { type: 'string', minLength: 1, maxLength: 100 }, documentId: { type: 'string', minLength: 1, maxLength: 100 },
+      scope: { enum: ['document', 'shared', 'locale'] }, locale: localeCodeSchema, from: campaignSource,
+    }, required: ['action', 'expectedVersion', 'model', 'scope'], additionalProperties: false },
+    { type: 'object', properties: { action: { const: 'read' }, memberId: campaignId, version: expectedVersionSchema },
+      required: ['action', 'memberId'], additionalProperties: false },
+    { type: 'object', properties: { action: { const: 'history' }, memberId: campaignId, before: expectedVersionSchema },
+      required: ['action', 'memberId'], additionalProperties: false },
+    { type: 'object', properties: { action: { const: 'patch' }, memberId: campaignId, expectedMemberVersion: expectedVersionSchema,
+      patch: { type: 'object', maxProperties: 100, additionalProperties: true }, intent: { enum: ['publish', 'withdraw'] } },
+      required: ['action', 'memberId', 'expectedMemberVersion', 'patch'], additionalProperties: false },
+    { type: 'object', properties: { action: { const: 'discard' }, memberId: campaignId, expectedMemberVersion: expectedVersionSchema, expectedVersion: expectedVersionSchema },
+      required: ['action', 'memberId', 'expectedMemberVersion', 'expectedVersion'], additionalProperties: false },
+  ] },
   contentReleaseSchedule: { type: 'object', properties: { expectedVersion: expectedVersionSchema, at: { type: 'string', format: 'date-time' }, timeZone: { type: 'string', minLength: 1, maxLength: 100 } }, required: ['expectedVersion', 'at', 'timeZone'], additionalProperties: false },
   configurationPlan: { type: 'object', properties: { configuration: { type: 'object', additionalProperties: true } }, required: ['configuration'], additionalProperties: false },
   configurationApply: { type: 'object', properties: { plan: { type: 'object', additionalProperties: true } }, required: ['plan'], additionalProperties: false },

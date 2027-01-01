@@ -124,10 +124,11 @@ const schemas: Record<string, Schema> = {
   PublicationSchedule: obj({ id: str, model: str, documentId: str, action: { enum: ['publish', 'unpublish'] }, locales: list(str), startsAt: str, endsAt: str, timeZone: str, expectedVersion: int, includeShared: bool, status: str, createdBy: str, createdAt: str, updatedAt: str, version: int, result: json, failure: json, startExecution: ref('JobExecution'), endExecution: ref('JobExecution') }, ['id', 'model', 'documentId', 'action', 'locales', 'startsAt', 'timeZone', 'expectedVersion', 'includeShared', 'status', 'createdBy', 'createdAt', 'updatedAt', 'version']),
   PublicationSchedulesResponse: envelope(paginated(ref('PublicationSchedule'))),
   PublicationScheduleResponse: envelope({ schedule: ref('PublicationSchedule') }),
-  ContentRelease: obj({ id: str, name: str, description: str, status: str, entries: list({ type: 'object', additionalProperties: true }), scheduledAt: str, timeZone: str, executionId: str, createdBy: str, failure: json, result: json, history: list({ type: 'object', additionalProperties: true }), version: int, createdAt: str, updatedAt: str, execution: ref('JobExecution') }, ['id', 'name', 'status', 'entries', 'createdBy', 'version', 'createdAt', 'updatedAt']),
+  ContentRelease: obj({ id: str, name: str, description: str, status: str, entries: list({ type: 'object', additionalProperties: true }), campaignCount: int, scheduledAt: str, timeZone: str, executionId: str, createdBy: str, failure: json, result: json, history: list({ type: 'object', additionalProperties: true }), version: int, createdAt: str, updatedAt: str, execution: ref('JobExecution') }, ['id', 'name', 'status', 'entries', 'createdBy', 'version', 'createdAt', 'updatedAt']),
   ContentReleasesResponse: envelope(paginated(ref('ContentRelease'))),
   ContentReleaseFinding: obj({ model: str, documentId: str, scope: { enum: ['shared', 'localized'] }, locale: str, field: str, code: str, severity: { enum: ['blocking', 'warning', 'info'] }, message: str }, ['model', 'documentId', 'scope', 'field', 'code', 'severity', 'message']),
   ContentReleaseResponse: envelope({ release: ref('ContentRelease'), review: obj({ ready: bool, issues: list(str), findings: list(ref('ContentReleaseFinding')) }, ['ready', 'issues']) }, ['contractVersion', 'release']),
+  ContentReleaseCampaignResponse: envelope({ releaseVersion: int, member: { type: 'object', additionalProperties: true }, baseChanged: bool, history: list({ type: 'object', additionalProperties: true }) }, ['contractVersion', 'releaseVersion']),
   ScheduleResponse: envelope({ schedule: ref('JobSchedule') }),
   ScheduleUpdateResponse: envelope({ changed: bool }),
   ImportExportInspectionResponse: envelope({ format: { enum: ['json', 'csv', 'xlsx'] }, headers: list(str), worksheets: list(str), items: int, preview: list({ type: 'object', additionalProperties: true }) }, ['contractVersion', 'format', 'items', 'preview']),
@@ -169,6 +170,17 @@ const schemas: Record<string, Schema> = {
   MediaRenditionResponse: envelope({ rendition: ref('MediaRendition') }),
   MediaRendition: obj({ model: str, id: str, renditionId: str, kind: { enum: ['image', 'video', 'audio'] }, recipe: json, file: ref('MediaFileMetadata'), createdAt: str }),
   MediaUsageResponse: envelope({ usage: { type: 'object', required: ['ready', 'total', 'docs'], properties: { ready: bool, total: int, documents: int, working: int, published: int, historical: int, pinned: int, posters: int, docs: list({ type: 'object', additionalProperties: true }) }, additionalProperties: true } }),
+  MediaRetirementReview: obj({ model: str, id: str, actor: obj({ type: { enum: ['user', 'system', 'integration'] }, id: str }),
+    scope: { const: 'media.permanent-delete' }, expectedVersion: int, expectedSourceVersion: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+    status: { enum: ['blocked', 'incomplete', 'history-only', 'unused'] },
+    evidence: obj({ referenceIndex: { enum: ['complete', 'incomplete'] }, assetVersion: { enum: ['verified', 'incomplete'] },
+      currentSource: { enum: ['verified', 'incomplete'] }, retainedSources: { enum: ['none', 'verified', 'incomplete'] } }),
+    impactToken: { type: 'string', pattern: '^[a-f0-9]{64}$' } },
+    ['model', 'id', 'actor', 'scope', 'expectedVersion', 'status', 'evidence', 'impactToken']),
+  MediaRetirementConfirmation: obj({ confirmed: bool, current: ref('MediaRetirementReview'), reason: { enum: ['changed', 'blocked', 'incomplete'] } }, ['confirmed', 'current']),
+  MediaRetirementResponse: envelope({ review: ref('MediaRetirementReview') }),
+  MediaRetirementRevalidationResponse: envelope({ result: obj({ unchanged: bool, current: ref('MediaRetirementReview') }) }),
+  MediaRetirementConfirmationResponse: envelope({ result: ref('MediaRetirementConfirmation') }),
   MediaUploadResponse: envelope({ model: str, id: str, file: ref('MediaFileMetadata') }),
   MediaUpdateResponse: envelope({ model: str, id: str, updatedAt: str }),
   TagResponse: { oneOf: [envelope(paginated(ref('Tag'))), envelope({ tags: list(ref('Tag')), total: { type: 'integer' },
@@ -243,7 +255,7 @@ export function managementOpenApi(business?: import('../models/registry.js').Mod
       ? { '*/*': { schema: { type: 'string', contentEncoding: 'binary' } } }
       : { 'application/json': { schema: ref(operation.response) },
           ...(operation.path.startsWith('/configuration') && { [routingMediaType]: { schema: ref('Localized' + operation.response) } }) }
-    const mutates = operation.method !== 'get' && operation.method !== 'head'
+    const mutates = operation.method !== 'get' && operation.method !== 'head' && !operation.effect?.startsWith('Read-only.')
     paths[`${apiBase}/admin/management/v1${operation.path}`] = {
       ...paths[`${apiBase}/admin/management/v1${operation.path}`],
       [operation.method]: {

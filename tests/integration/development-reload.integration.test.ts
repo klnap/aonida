@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { mkdirSync, symlinkSync, mkdtempSync, readFileSync, renameSync, statSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -33,9 +34,21 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
     }
     let child: ReturnType<typeof spawn> | undefined
     let exited: Promise<unknown> | undefined
+    const origin = `http://127.0.0.1:${port}`
+    const setupToken = randomBytes(32).toString('base64url')
+    const startDevelopment = () => {
+      const supervisor = spawn('bun', [join(import.meta.dirname, '../../packages/aonida/src/cli.ts'), 'dev'], {
+        cwd,
+        env: { ...process.env, DATABASE_URL: databaseUrl, PORT: String(port), AONIDA_SETUP_TOKEN: setupToken },
+        stdio: 'ignore',
+      })
+      child = supervisor
+      exited = new Promise(resolve => supervisor.once('exit', resolve))
+    }
     try {
       mkdirSync(join(cwd, 'node_modules'))
       symlinkSync(join(import.meta.dirname, '../../packages/aonida'), join(cwd, 'node_modules/aonida'), 'dir')
+      symlinkSync(join(import.meta.dirname, '../../node_modules/zod'), join(cwd, 'node_modules/zod'), 'dir')
       const owner = join(cwd, 'modules/orders')
       const dashboard = join(owner, 'dashboard/i18n')
       const email = join(owner, 'notifications/emails/i18n')
@@ -43,19 +56,28 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
         mkdirSync(directory, { recursive: true })
         writeFileSync(join(directory, 'en.ts'), "export default { save: 'Save' }")
       }
-      writeFileSync(join(owner, 'index.ts'), "import { Module } from 'aonida'; export default Module({ name: 'orders', api: () => ({ list: () => [] }) })()")
+      const ordersSource = (mode: string) => [
+        "import { Module, Operation } from 'aonida'",
+        "import { z } from 'zod'",
+        'export default Module({',
+        "  name: 'orders',",
+        '  api: () => ({ list: () => [] }),',
+        '  operations: [Operation.query({',
+        "    name: 'orders.snapshot', management: true, access: { permission: 'documents:read' },",
+        '    input: z.strictObject({}), output: z.object({ mode: z.string() }),',
+        `    run: () => ({ mode: ${JSON.stringify(mode)} }),`,
+        '  })],',
+        '})()',
+      ].join('\n')
+      const ordersEntry = join(owner, 'index.ts')
+      writeFileSync(ordersEntry, ordersSource('original'))
       const valid = "import { Config } from 'aonida'\nimport Orders from './modules/orders/index.ts'\nexport default Config({ modules: [Orders] })"
       writeFileSync(config, valid)
       const migration = spawnSync('bun', [join(import.meta.dirname, '../../packages/aonida/src/cli.ts'), 'migrate', '--json'], {
         cwd, env: { ...process.env, DATABASE_URL: databaseUrl }, stdio: 'ignore',
       })
       expect(migration.status).toBe(0)
-      child = spawn('bun', [join(import.meta.dirname, '../../packages/aonida/src/cli.ts'), 'dev'], {
-        cwd,
-        env: { ...process.env, DATABASE_URL: databaseUrl, PORT: String(port) },
-        stdio: 'ignore',
-      })
-      exited = new Promise((resolve) => child!.once('exit', resolve))
+      startDevelopment()
       const ready = await waitForStatus(value => value.revision === 1 && value.phase === 'ready')
       expect(ready).toMatchObject({ activeRevision: 1, workerPid: expect.any(Number) })
       const activeArtifacts = () => ['features.json', 'i18n-dashboard.ts', 'i18n-server.ts'].map(name => {
@@ -197,10 +219,53 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
       expect(ownerArtifacts()).toEqual([])
       expect(() => process.kill(serverEdit.workerPid as number, 0)).toThrow()
       writeFileSync(config, 'export default { incomplete: [\n')
-      const afterRepair = await waitForStatus(value => Number(value.revision) > Number(removed.revision) && value.code === 'SOURCE_SYNTAX_ERROR')
-      expect(afterRepair).toMatchObject({ activeRevision: removed.revision, workerPid: removed.workerPid })
+      const lastFailure = await waitForStatus(value => Number(value.revision) > Number(removed.revision) && value.code === 'SOURCE_SYNTAX_ERROR')
+      expect(lastFailure).toMatchObject({ activeRevision: removed.revision, workerPid: removed.workerPid })
       expect((await fetch('http://127.0.0.1:' + port + '/health/live')).status).toBe(200)
-      child.kill('SIGTERM')
+      writeFileSync(ordersEntry, ordersSource('repaired'))
+      writeFileSync(config, valid)
+      const repaired = await waitForStatus(value => Number(value.activeRevision) > Number(lastFailure.revision) && value.phase === 'ready')
+      expect(repaired.workerPid).not.toBe(removed.workerPid)
+      const outputs = () => ['features.json', 'facades.js', 'facades.d.ts', 'i18n-dashboard.ts', 'i18n-server.ts']
+        .map(name => readFileSync(join(cwd, '.aonida', name), 'utf8'))
+      const probes = () => Promise.all(['live', 'ready'].map(async name => {
+        const response = await fetch(`http://127.0.0.1:${port}/health/${name}`)
+        return { status: response.status, body: await response.json() as { status: string } }
+      }))
+      const credentials = { email: 'reload@example.test', password: crypto.randomUUID() }
+      const post = (path: string, body: object, headers?: Record<string, string>) => fetch(origin + path, {
+        method: 'POST', headers: { origin, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
+      })
+      const setup = await post('/api/admin/setup', {
+        projectName: 'Development reload', locale: { code: 'en' }, administrator: { name: 'Reload owner', ...credentials },
+      }, { authorization: `Bearer ${setupToken}` })
+      expect(setup.status).toBe(200)
+      const ordersResponse = async () => {
+        const session = await post('/api/auth/sign-in/email', credentials)
+        expect(session.status).toBe(200)
+        const cookie = session.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+        const response = await post('/api/admin/management/v1/operations/orders.snapshot', { contractVersion: 1, input: {} }, { cookie })
+        expect(response.status).toBe(200)
+        return response.json()
+      }
+      const repairedOrders = await ordersResponse()
+      expect(repairedOrders).toEqual({ contractVersion: 1, result: { mode: 'repaired' } })
+      const repairedOutputs = outputs()
+      const repairedProbes = await probes()
+      expect(repairedProbes.map(probe => probe.status)).toEqual([200, 200])
+      const repairedConnectionCount = (await connections()).length
+
+      child?.kill('SIGTERM')
+      await exited
+      await expect.poll(connections, { timeout: 5000 }).toEqual([])
+      rmSync(join(cwd, '.aonida'), { force: true, recursive: true })
+      startDevelopment()
+      await waitForStatus(value => value.revision === 1 && value.phase === 'ready')
+      expect(await ordersResponse()).toEqual(repairedOrders)
+      expect(outputs()).toEqual(repairedOutputs)
+      expect(await probes()).toEqual(repairedProbes)
+      expect(await connections()).toHaveLength(repairedConnectionCount)
+      child?.kill('SIGTERM')
       await exited
       await expect.poll(connections, { timeout: 5000 }).toEqual([])
     } finally {

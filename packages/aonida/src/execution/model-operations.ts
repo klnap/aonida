@@ -758,6 +758,8 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (integrity?.permanentDeletion && input.id !== undefined) {
       const identity = { model: model.id, id }
       await integrity.lock(identity, true)
+      if (await connection.contentReleases?.campaign?.reservesIdentity(model.id, id))
+        throw new OperationError('RELATIONSHIP_CONFLICT', 'The document identity is unavailable.')
       if (await integrity.permanentDeletion.wasDeleted(identity)) {
         throw new OperationError('RELATIONSHIP_CONFLICT', 'A permanently deleted document identity cannot be reused.', { errorReason: 'mediaIdentityReserved' })
       }
@@ -942,6 +944,20 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!updated) throw new OperationError('DATABASE_OPERATION_ERROR', 'Updated document could not be read back.')
     const document = composeDocument(model, updated, nextVersion)
+    const selectionMappingKeys = 'selectionMappingKeys' in input ? input.selectionMappingKeys ?? [] : []
+    const selectionMappings = 'selectionMappings' in input ? input.selectionMappings ?? [] : []
+    if (selectionMappingKeys.length || selectionMappings.length) {
+      if (!connection.comments?.mapSelections || version === undefined || nextVersion === undefined)
+        throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This database cannot atomically map inline discussion selections.')
+      const authorize = 'authorizeSelectionMapping' in input ? input.authorizeSelectionMapping : undefined
+      await connection.comments.mapSelections({
+        model: model.id, id: input.id, definition: model,
+        before: currentData, after: contentData(model, document), changedFields: Object.keys(materialized),
+        ...(locale ? { locale } : {}), ...(authorize ? { authorize } : {}),
+        sourceVersion: version, targetVersion: nextVersion, targetUpdatedAt: document.updatedAt,
+        keys: selectionMappingKeys, mapped: selectionMappings,
+      })
+    }
     await runAfterHooks(after, connection, model.id, 'update', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
     return document
   }
@@ -1774,8 +1790,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     }))
     if (manifest && input.perspective?.depth) {
       const perspective = input.perspective
-      await expandPreview(model, docs, input.perspective.depth, async (id, ids, depth) => {
-        if ((budget.remaining -= ids.length) < 0) throw new OperationError('QUERY_VALIDATION_ERROR', 'Release expansion exceeds the relationship budget.')
+      await expandPreview(model, docs, input.perspective.depth, budget, async (id, ids, depth) => {
         const target = resolveModel(id)
         previewAccess(target, schema.models, input.context)
         const records: LocalDocument[] = []

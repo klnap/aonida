@@ -1,3 +1,5 @@
+import { campaignDigest } from './campaign.js'
+import { splitAndValidateDocument } from '../validation.js'
 import { predicateFields } from 'aonida/models/predicate-input'
 import { OperationError } from 'aonida/errors'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
@@ -13,7 +15,7 @@ function unavailable(): never {
 }
 
 function unsafe(fields: readonly CompiledField[]): boolean {
-  return fields.some(field => field.encrypted || field.sensitive || field.type === 'computed' || field.type === 'generated' ||
+  return fields.some(field => field.encrypted || field.sensitive || field.type === 'polymorphicRelationship' || field.type === 'computed' || field.type === 'generated' ||
     unsafe(field.fields ?? []) || field.blocks?.some(block => unsafe(block.fields)))
 }
 
@@ -41,28 +43,128 @@ function hasStatus(model: CompiledModel, where?: Where): boolean {
   return !!where && [...predicateFields(where, model.fields.some(field => field.name === 'not'))].some(([key]) => key.startsWith('$'))
 }
 
+const releaseIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+
 export async function previewPlan(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput, model: CompiledModel) {
   const perspective = input.perspective!
-  if (!perspective || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(perspective.release) ||
-    Object.keys(perspective).some(key => !['release','version','depth','fallback'].includes(key)) ||
+  const layered = perspective?.layers !== undefined
+  if (!perspective || Object.keys(perspective).some(key => !(layered
+    ? ['layers', 'depth', 'fallback'] : ['release', 'version', 'depth', 'fallback']).includes(key)) ||
     perspective.fallback !== undefined && typeof perspective.fallback !== 'boolean' ||
     !Number.isInteger(perspective.depth ?? 0) || (perspective.depth ?? 0) < 0 || (perspective.depth ?? 0) > 3 ||
     input.search !== undefined || input.stage === 'draft' || input.publication || input.translation || input.allLocales ||
     hasStatus(model, input.where) || !model.publishing)
     throw new OperationError('QUERY_VALIDATION_ERROR', 'Unsupported release perspective query.')
+  const layers = layered ? perspective.layers : [{ release: perspective.release, version: perspective.version }]
+  if (!Array.isArray(layers) || !layers.length || layers.length > 4 || layers.some(layer =>
+    !layer || typeof layer !== 'object' || Object.keys(layer).some(key => !['release', 'version'].includes(key)) ||
+    typeof layer.release !== 'string' || !releaseIdPattern.test(layer.release) ||
+    (layered || layer.version !== undefined) && (!Number.isSafeInteger(layer.version) || layer.version! < 1)) ||
+    new Set(layers.map(layer => layer.release.toLowerCase())).size !== layers.length)
+    throw new OperationError('QUERY_VALIDATION_ERROR', 'Unsupported release perspective layers.')
   const auth = previewAccess(model, models, input.context)
   if (!auth.superAdmin && (!auth.permissions.includes('publication:publish') ||
     !auth.permissions.includes('model.' + permissionSegment(model.id) + ':publish'))) unavailable()
-  const release = await db.previewManifest?.(perspective.release)
-  if (!release || !['draft','scheduled'].includes(release.status) || !release.entries.length || release.entries.length > 100 ||
-    perspective.version !== undefined && perspective.version !== release.version) unavailable()
+  const byModel = new Map<string, ReleaseRow[]>()
+  const effective = new Map<string, Set<string>>()
+  const versions: number[] = []
+  let scopes = 0
+  let fallback: Awaited<ReturnType<NonNullable<DatabaseOperations['localization']>['read']>> | undefined
+  for (const layer of layers) {
+    const release = await db.previewManifest?.(layer.release)
+    if (!release || !['draft','scheduled'].includes(release.status) ||
+      (release.campaignCount ? layer.version === undefined || release.entries.length || release.campaignCount > 100 : !release.entries.length || release.entries.length > 100) ||
+      layer.version !== undefined && layer.version !== release.version) unavailable()
+    const plan = release.campaignCount ? await readCampaignLayer(db, models, input, auth, release, 500 - scopes)
+      : await readPerspectiveLayer(db, models, input, auth, release, layered, 500 - scopes)
+    scopes += plan.scopes
+    versions.push(release.version)
+    fallback ??= plan.state
+    for (const [id, rows] of plan.byModel) {
+      const current = byModel.get(id) ?? []
+      const occupied = effective.get(id) ?? new Set<string>()
+      for (const row of rows) {
+        const key = JSON.stringify([row.id, row.locale])
+        const sharedKey = JSON.stringify([row.id])
+        const shared = row.shared && !occupied.has(sharedKey)
+        if (shared) occupied.add(sharedKey)
+        if (occupied.has(key)) {
+          if (shared && row.locale !== null) current.push({ ...row, sharedOnly: true })
+          continue
+        }
+        occupied.add(key)
+        current.push({ ...row, shared })
+      }
+      byModel.set(id, current)
+      effective.set(id, occupied)
+    }
+  }
+  const chains = perspective.fallback && fallback ? localeChains(fallback.locales) : undefined
+  return { byModel, version: layered ? versions : versions[0]!, chain(target: CompiledModel, code: string | undefined) {
+    if (!chains || !fallback || !code) return []
+    const allowed = effectiveModelLocales(target, fallback)
+    return (chains.get(code) ?? []).filter(item => allowed.includes(item))
+  } }
+}
+
+async function readCampaignLayer(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput,
+  auth: ReturnType<typeof previewAccess>, release: import('./persistence.js').StoredContentRelease, remaining: number) {
+  if (!release.campaignCount || release.campaignCount > remaining) unavailable()
+  const members = await db.previewCampaign?.(release.id)
+  if (!members || members.length !== release.campaignCount) unavailable()
+  const state = await db.localization?.read()
+  const byModel = new Map<string, ReleaseRow[]>()
+  for (const id of new Set(members.map(member => member.model))) {
+    const model = models.find(candidate => candidate.id === id)
+    if (!model?.publishing || model.system || model.upload || model.hierarchy || model.validate) unavailable()
+    previewAccess(model, models, input.context)
+    const group = members.filter(member => member.model === id)
+    const ids = [...new Set(group.map(member => member.documentId))]
+    const documents = await db.getLifecycleSnapshots({ model: id, ids, includeTrash: true })
+    const rows: ReleaseRow[] = []
+    for (const member of group) {
+      const { snapshot, documentId, scope, locale } = member
+      const fresh = snapshot.releaseOnly || snapshot.source === 'new'
+      const operation = snapshot.intent === 'publish' ? 'publish' : 'unpublish'
+      requireLifecycleAction(model, operation)
+      const prefix = 'model.' + permissionSegment(id) + ':'
+      if (!auth.superAdmin && (!auth.permissions.includes('publication:' + operation) ||
+          !auth.permissions.includes(prefix + operation) || !auth.permissions.includes(prefix + (fresh ? 'create' : 'update')) ||
+          snapshot.source === 'revision' && !auth.permissions.includes('revisions:read'))) unavailable()
+      if (snapshot.schemaVersion !== campaignDigest(model.fields) || (model.localization === 'none') !== (scope === 'document') ||
+          (scope === 'locale') !== Boolean(locale) || locale && (!state || !effectiveModelLocales(model, state).includes(locale)) ||
+          snapshot.references.some(reference => reference.kind === 'media')) unavailable()
+      const doc = documents.find(item => item.id === documentId)
+      if (doc?.trashed || (fresh ? doc?.working : !doc?.working)) unavailable()
+      const base = locale ? doc?.locales.find(item => item.locale === locale)?.published : doc?.published
+      const fields = base && Object.fromEntries(model.fields.filter(field => Object.hasOwn(base.data, field.name))
+        .map(field => [field.name, base.data[field.name]]))
+      const split = fields && splitAndValidateDocument(model.fields, fields, { complete: false, defaults: false, allowGenerated: true })
+      const digest = base && split ? campaignDigest([base.publishedAt, snapshot.baseVersion ?? base.version, locale ? split.locale : split.document]) : null
+      if (digest !== snapshot.base || operation === 'unpublish' && (!base || scope === 'shared')) unavailable()
+      if (snapshot.source === 'revision') {
+        const revision = snapshot.sourceId && await db.getRevision({ model: id, id: documentId, revisionId: snapshot.sourceId })
+        if (!revision || !revision.snapshot || revision.operation === 'unpublish') unavailable()
+      }
+      rows.push({ id: documentId, locale: locale || null, shared: scope !== 'locale', sharedOnly: scope === 'shared',
+        pinnedLayer: true, publish: operation === 'publish', revision: member.id,
+        checkpoint: { values: snapshot.values, version: member.version, timestamp: release.updatedAt, member: member.id } })
+    }
+    byModel.set(id, rows)
+  }
+  return { byModel, scopes: members.length, state }
+}
+
+async function readPerspectiveLayer(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput,
+  auth: ReturnType<typeof previewAccess>, release: import('./persistence.js').StoredContentRelease, layered: boolean, remaining: number) {
   const byModel = new Map<string, ReleaseRow[]>()
   const visited = new Set<string>()
   const parents = new Set<string>()
-  const state = perspective.fallback || release.entries.some(entry => entry.locales.length) ? await db.localization?.read() : undefined
+  const state = input.perspective?.fallback || release.entries.some(entry => entry.locales.length) ? await db.localization?.read() : undefined
   for (const entry of release.entries) {
     const target = models.find(item => item.id === entry.model)
-    if (!target?.publishing || !['publish','unpublish'].includes(entry.operation)) unavailable()
+    if ('source' in entry || !target?.publishing || !['publish','unpublish'].includes(entry.operation)) unavailable()
+    if (layered && entry.operation === 'publish' && !entry.revisionIds) unavailable()
     previewAccess(target, models, input.context)
     if (!auth.superAdmin && (!auth.permissions.includes('publication:' + entry.operation) ||
       !auth.permissions.includes('model.' + permissionSegment(target.id) + ':' + entry.operation) ||
@@ -79,12 +181,12 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
       catch { unavailable() }
       const key = target.id + '/' + entry.documentId
       const shared = index === 0 && entry.includeShared && entry.operation === 'publish'
-      if (visited.has(key + '/' + locale) || shared && parents.has(key) || visited.size >= 500 ||
+      if (visited.has(key + '/' + locale) || shared && parents.has(key) || visited.size >= remaining ||
         (locale === null ? target.localization !== 'none' : !enabled.includes(locale)) ||
         entry.revisionIds && !entry.revisionIds[index]) unavailable()
       visited.add(key + '/' + locale)
       if (shared) parents.add(key)
-      rows.push({ id: entry.documentId, locale, publish: entry.operation === 'publish', shared, revision: entry.revisionIds?.[index] ?? null })
+      rows.push({ id: entry.documentId, locale, pinnedLayer: layered, publish: entry.operation === 'publish', shared, revision: entry.revisionIds?.[index] ?? null })
     }
     byModel.set(target.id, rows)
   }
@@ -93,12 +195,7 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
     const versions = new Map(release.entries.filter(entry => entry.model === id).map(entry => [entry.documentId, entry.expectedVersion]))
     if (!await db.validatePreview(id, rows.map(row => ({ ...row, version: versions.get(row.id)! })))) unavailable()
   }
-  const chains = perspective.fallback && state ? localeChains(state.locales) : undefined
-  return { byModel, version: release.version, chain(target: CompiledModel, code: string | undefined) {
-    if (!chains || !state || !code) return []
-    const allowed = effectiveModelLocales(target, state)
-    return (chains.get(code) ?? []).filter(item => allowed.includes(item))
-  } }
+  return { byModel, scopes: visited.size, state }
 }
 
 type Document = import('../types.js').LocalDocument
@@ -107,6 +204,7 @@ type Json = import('aonida/models').JsonValue
 // Replace IDs only on a fresh projection. Each model is fetched in batches at
 // each level, under the caller's original snapshot and manifest.
 export async function expandPreview(model: CompiledModel, documents: readonly Document[], depth: number,
+  budget: { remaining: number },
   read: (model: string, ids: string[], depth: number) => Promise<readonly Document[]>) {
   const links = new Map<string, Map<string, ((value: Json) => void)[]>>()
   const visit = (fields: readonly CompiledField[], value: Json) => {
@@ -120,6 +218,9 @@ export async function expandPreview(model: CompiledModel, documents: readonly Do
       if (field.type !== 'relationship' || !field.relationTo) continue
       const group = links.get(field.relationTo) ?? new Map<string, ((value: Json) => void)[]>()
       const many = Array.isArray(current)
+      // Count edges before allocating callbacks. Repeated IDs still expand in the response.
+      budget.remaining -= many ? current.length : 1
+      if (budget.remaining < 0) throw new OperationError('QUERY_VALIDATION_ERROR', 'Release expansion exceeds the relationship budget.')
       const list = many ? [...current] : [current]
       if (many) object[field.name] = list
       for (const [index, id] of list.entries()) {

@@ -1,12 +1,12 @@
 import { SlugControl } from './slug-control.js'
-import { EditorTitle } from './editor-title.js'
+import { EditorTitle, EditorTitleScope } from './editor-title.js'
 import { ViewRegion } from '../view-regions.js'
 import { Composer, FieldContent } from "../composer.js"
 import { EditorState as FormScope, FieldState } from "../view-state.js"
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { GlossaryHints } from './glossary-hints.js'
 import { FieldEditing, patchPaths } from './field-editing.js'
-import { EditorRuleInspector, EditorRuleTrace, EditorSaveInspector, advanceOptionRequest, isCurrentOptionRequest, ruleObservations, saveObservations, autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
+import { bindAutosaveSession, EditorRuleInspector, EditorRuleTrace, EditorSaveInspector, advanceOptionRequest, isCurrentOptionRequest, ruleObservations, saveObservations, autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
 import { useModelContributions, useOptionalModelContributions } from '../../extensions/model-contributions.js'
 import { ExtensionPoint, InjectionZone, Slot } from '../../extensions/injection-zone.js'
@@ -31,7 +31,9 @@ import { useBlocker, useLocation } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { bootstrapKey, useBootstrap } from '../../api/dashboard-queries.js'
 import type { CommentTarget } from '@aonida/modules/comments/dashboard/comments/comments-drawer.js'
-import type { CommentAnchor } from '@aonida/modules/browser'
+import type { CommentAnchor, CommentHighlight } from '@aonida/modules/browser'
+import type { MappedDiscussionSelection } from '@aonida/modules/content/dashboard/rich-text-selection.js'
+import { commentAnchorKey } from '@aonida/modules/browser'
 import { icons } from '../../components/icons.js'
 import { cn as clx } from 'tailwind-variants/merge'
 import { Badge } from '../../components/ui/badge.js'
@@ -379,7 +381,8 @@ export function DocumentEditor(props: {
   const dashboardToast = useDashboardToast()
   const [fieldFailures, setFieldFailures] = useState<ReadonlyMap<string, FieldIssue | DashboardRequestError>>(() => new Map())
   const isMultilingual = Boolean(props.workspace)
-  const schema = useQueryClient().getQueryData<DashboardBootstrap>(bootstrapKey)
+  const queryClient = useQueryClient()
+  const schema = queryClient.getQueryData<DashboardBootstrap>(bootstrapKey)
   const recoveryModel = schema?.models.find(model => model.id === props.model.id) ?? props.model
   const editingDisabled = props.readOnly || props.canEdit === false
   const initialValues = useMemo(() => props.workspace ? {
@@ -583,6 +586,8 @@ export function DocumentEditor(props: {
   const commentOpener = useRef<HTMLElement | null>(null)
   const commentStage: 'draft' | 'published' = props.readOnly ? 'published' : 'draft'
   const commentIdentity = { model: props.model.id, documentId: props.document.id, stage: commentStage, locale: props.locale } as const
+  const commentSession = JSON.stringify([schema?.workspaceIdentity, props.recoveryIdentity, props.model.id, props.document.id, commentStage])
+  const commentSelectionScope = JSON.stringify([commentSession, props.resetKey, props.locale])
   useEffect(() => {
     if (!props.commentsEnabled || props.onCloseGuard) return
     const message = parseCommentLink(hash)
@@ -601,14 +606,29 @@ export function DocumentEditor(props: {
     commentOpener.current = opener
     setCommentContext(target)
   }
+  const highlights = useQuery({
+    queryKey: [...commentQueryKey(commentIdentity), 'selections', commentSelectionScope],
+    enabled: Boolean(props.commentsEnabled),
+    queryFn: ({ signal }) => props.client.commentHighlights(commentIdentity.model, commentIdentity.documentId, commentStage, signal, commentIdentity.locale),
+  })
+  const currentCommentSelections = useMemo(() => highlights.isError ? [] :
+    (highlights.data ?? []).filter(({ range }) => range.sourceVersion === props.document.version || state === 'saving'),
+  [highlights.data, highlights.isError, props.document.version, state])
   const fieldComments = props.commentsEnabled
-    ? { counts: commentCounts.data?.fields ?? {}, open: openComments, workspace: isMultilingual } : undefined
+    ? { counts: commentCounts.data?.fields ?? {}, open: openComments, workspace: isMultilingual, selections: currentCommentSelections,
+        mapSelections: (anchor: FieldCommentAnchor, mappings: readonly MappedDiscussionSelection[], value: unknown) => {
+          const key = commentAnchorKey(anchor)
+          if (mappings.length) selectionMappings.current.set(key, { anchor, mappings, value })
+          else selectionMappings.current.delete(key)
+        } } : undefined
   const { errors: fieldErrors } = useFormState({ control: form.control })
   const unparsed = hasUnparsedField(fieldErrors)
   const lifecycleInFlight = useRef(false)
   const acknowledged = useRef<EditorData>(structuredClone(initialValues))
   const existingLocales = useRef(new Set(props.workspace?.locales.filter(item => item.values !== null).map(item => item.locale)))
   const version = useRef(props.document.version ?? 1)
+  const selectionMappings = useRef<DiscussionMappingSnapshot>(new Map())
+  useEffect(() => { selectionMappings.current.clear() }, [commentSelectionScope])
   const trace = useMemo(() => import.meta.env?.DEV ? saveObservations() : undefined, [props.resetKey])
   const registerTrace = EditorSaveInspector ? use(EditorSaveInspector) : null
   useEffect(() => trace && registerTrace ? registerTrace(trace) : undefined, [registerTrace, trace])
@@ -620,13 +640,17 @@ export function DocumentEditor(props: {
   const applyingIdentity = useRef(false)
   const saved = useRef(stable(initialValues))
   const retryAutosave = useRef(false)
-  const pending = useRef<EditorData | undefined>(undefined)
+  // While a write is in flight, RHF owns the next edit. Snapshot once after
+  // acknowledgement so newly assigned row identities are included as well.
+  const pending = useRef<EditorData | 'latest' | undefined>(undefined)
+  const pendingSelectionMappings = useRef<DiscussionMappingSnapshot | undefined>(undefined)
   const activeSave = useRef<Promise<DashboardDocument> | null>(null)
   const latestDocument = useRef(props.document)
   const propsRef = useRef(props)
   propsRef.current = props
   const timer = useRef({ current: undefined as number | undefined, deadline: undefined as number | undefined }).current
   const mounted = useRef(true)
+  const saveSession = useRef<AbortSignal | undefined>(undefined)
 
   const editing = useRef(new Map<string, FieldEditing>())
   const [participants, setParticipants] = useState<readonly { id: string; name: string }[]>([])
@@ -693,8 +717,15 @@ export function DocumentEditor(props: {
 
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false; if (timer.current) window.clearTimeout(timer.current) }
-  }, [])
+    const session = bindAutosaveSession(timer, () => {
+      mounted.current = false
+      pending.current = undefined
+      pendingSelectionMappings.current = undefined
+      retryAutosave.current = false
+    })
+    saveSession.current = session.signal
+    return session.close
+  }, [timer])
 
   useEffect(() => {
     historyEpoch.current++
@@ -710,6 +741,7 @@ export function DocumentEditor(props: {
     setIssues([])
     latestDocument.current = props.document
     pending.current = undefined
+    pendingSelectionMappings.current = undefined
     conflictDetected.current = false
     unconfirmed.current = false
     setState('saved')
@@ -756,6 +788,9 @@ export function DocumentEditor(props: {
   }, [props.document, form])
 
   const save = useCallback(async (data: EditorData, autosave = false): Promise<DashboardDocument> => {
+    const session = saveSession.current
+    if (!session) throw new DashboardMessageError('errors.methodUnavailable')
+    session.throwIfAborted()
     if (propsRef.current.readOnly || propsRef.current.canEdit === false) throw new DashboardMessageError('errors.methodUnavailable')
     if (conflictDetected.current) throw new DashboardMessageError('editor.document.conflictBeforeSave')
     if (!Number.isSafeInteger(latestDocument.current.version)) throw new DashboardMessageError('editor.document.scopeReloadFailed')
@@ -768,7 +803,10 @@ export function DocumentEditor(props: {
     if (activeSave.current) {
       trace?.record('pending', version.current)
       pending.current = structuredClone(data)
+      pendingSelectionMappings.current = new Map(selectionMappings.current)
       await activeSave.current
+      session.throwIfAborted()
+      if (!autosave) await releaseEditing()
       return latestDocument.current
     }
     if (!unconfirmed.current && stable(data) === saved.current) {
@@ -777,10 +815,13 @@ export function DocumentEditor(props: {
         setMessage(undefined)
         setState('saved')
       }
+      if (!autosave) await releaseEditing()
       return latestDocument.current
     }
     pending.current = structuredClone(data)
+    pendingSelectionMappings.current = new Map(selectionMappings.current)
     const currentProps = propsRef.current
+    const startingVersion = version.current
     setState('saving')
     let workspaceChanged = false
     let submitted: EditorData | undefined
@@ -788,8 +829,10 @@ export function DocumentEditor(props: {
     let createdTranslationLocale: string | undefined
     const operation = (async (): Promise<DashboardDocument> => {
       while (pending.current) {
-        let snapshot = pending.current
+        let snapshot: EditorData = pending.current === 'latest' ? structuredClone(form.getValues()) : pending.current
+        const mappingsSnapshot = pendingSelectionMappings.current
         pending.current = undefined
+        pendingSelectionMappings.current = undefined
         if (!unconfirmed.current && stable(snapshot) === saved.current) continue
         if (hasUnparsedField(form.formState.errors)) throw new DashboardMessageError('editor.document.fixFieldsBeforeSave')
         if (currentProps.workspace) {
@@ -820,14 +863,18 @@ export function DocumentEditor(props: {
             failedScope = scope
             if (creating) await releaseEditing()
             const edit = creating ? undefined : await editProof(patch, scope.locale)
+            session.throwIfAborted()
             trace?.record('sending', version.current)
             const response = creating && scope.locale ? await currentProps.client.createLocale(currentProps.model.id, workspace.id, {
               locale: scope.locale, data, explicitOnly: true, ...expected,
             }) : await currentProps.client.updateDocument(currentProps.model.id, workspace.id, {
-              ...(scope.locale ? { locale: scope.locale } : {}), scope: scope.localized ? 'localized' : 'shared', data, ...expected, ...(edit && { edit: { ...edit, releaseOnSave: true } }),
+              ...(scope.locale ? { locale: scope.locale } : {}), scope: scope.localized ? 'localized' : 'shared', data, ...expected,
+              ...(edit && { edit: autosave ? edit : { ...edit, releaseOnSave: true } }),
               ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
+              ...discussionMappingPatch(mappingsSnapshot, patch, revisionValue, scope.localized ? scope.locale : undefined),
             })
-            if (edit) editing.current.get(scope.locale ?? '')?.committed()
+            session.throwIfAborted()
+            if (edit && !autosave) editing.current.get(scope.locale ?? '')?.committed()
             if (!response.document?.version) throw new DashboardMessageError('editor.document.scopeReloadFailed')
             trace?.record('acknowledged', version.current)
             if (creating && scope.locale) createdTranslationLocale = scope.locale
@@ -846,7 +893,7 @@ export function DocumentEditor(props: {
                 else if (id) row.id = id
               })
               adopt(next)
-              if (pending.current) adopt(dataAt(pending.current, scope.key))
+              if (typeof pending.current === 'object') adopt(dataAt(pending.current, scope.key))
               if (mounted.current) {
                 applyingIdentity.current = true
                 try { adopt(dataAt(form.getValues(), scope.key), true) } finally { applyingIdentity.current = false }
@@ -874,19 +921,23 @@ export function DocumentEditor(props: {
         // Acknowledge only the saved scope. The next iteration uses its returned version.
         if (saveShared && Object.keys(local).length) {
           pending.current = snapshot
+          pendingSelectionMappings.current = mappingsSnapshot
           snapshot = localizedDocumentValues(fields, snapshot, acknowledged.current)
         }
         submitted = snapshot
         const edit = await editProof(patch, saveShared ? undefined : currentProps.locale)
+        session.throwIfAborted()
         trace?.record('sending', version.current)
         const response = await currentProps.client.updateDocument(currentProps.model.id, currentProps.document.id, {
           ...(saveShared ? { scope: 'shared' as const }
             : currentProps.locale ? { scope: 'localized' as const, locale: currentProps.locale } : {}),
-          data: persistedStructureData(fields, patch), ...(edit && { edit: { ...edit, releaseOnSave: true } }),
+          data: persistedStructureData(fields, patch), ...(edit && { edit: autosave ? edit : { ...edit, releaseOnSave: true } }),
           expectedVersion: version.current,
           ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
+          ...discussionMappingPatch(mappingsSnapshot, patch, revisionValue, saveShared ? undefined : currentProps.locale),
         })
-        if (edit) editing.current.get(saveShared ? '' : currentProps.locale ?? '')?.committed()
+        session.throwIfAborted()
+        if (edit && !autosave) editing.current.get(saveShared ? '' : currentProps.locale ?? '')?.committed()
         const committed = response.document
         if (!committed?.version || committed.id !== currentProps.document.id)
           throw new DashboardMessageError('editor.document.reloadAfterSaveFailed')
@@ -904,7 +955,7 @@ export function DocumentEditor(props: {
             if (typeof item.id === 'string') item.id = assigned.get(item.id) ?? item.id
           })
           adopt(snapshot)
-          if (pending.current) adopt(pending.current)
+          if (typeof pending.current === 'object') adopt(pending.current)
           if (mounted.current) {
             applyingIdentity.current = true
             try {
@@ -925,6 +976,7 @@ export function DocumentEditor(props: {
           ? await refreshCommittedLocale(committed, locale, () =>
               currentProps.client.getDocument(currentProps.model.id, currentProps.document.id, locale))
           : committed
+        session.throwIfAborted()
         latestDocument.current = document
         if (mounted.current) currentProps.onDocument(document)
       }
@@ -945,6 +997,7 @@ export function DocumentEditor(props: {
     activeSave.current = operation
     try {
       const result = await operation
+      session.throwIfAborted()
       if (mounted.current && saveErrorPaths.current.size) {
         const cleared = [...saveErrorPaths.current].filter(path => form.getFieldState(path).error?.type === 'server')
         form.clearErrors(cleared)
@@ -955,7 +1008,8 @@ export function DocumentEditor(props: {
           return next
         })
       }
-      await releaseEditing()
+      if (!autosave) await releaseEditing()
+      session.throwIfAborted()
       if (activeSave.current === operation) activeSave.current = null
       if (createdTranslationLocale && currentProps.onOpenCreatedTranslation) {
         const openLocale = currentProps.onOpenCreatedTranslation
@@ -971,6 +1025,7 @@ export function DocumentEditor(props: {
       if (pending.current) return save(form.getValues() as EditorData, autosave)
       return result
     } catch (error) {
+      session.throwIfAborted()
       retryAutosave.current = autosave
       const uncertain = error instanceof DashboardRequestError && (error.outcome === 'unknown' || error.outcome === 'committed')
       const conflict = uncertain || error instanceof DashboardRequestError && error.code === 'CONCURRENCY_CONFLICT'
@@ -1000,20 +1055,30 @@ export function DocumentEditor(props: {
       throw error
     } finally {
       if (activeSave.current === operation) activeSave.current = null
-      recoveryRefresh.current()
+      if (!session.aborted) recoveryRefresh.current()
       if (workspaceChanged && mounted.current) currentProps.onLocalizationSaved?.()
+      if (currentProps.commentsEnabled && version.current !== startingVersion) {
+        void queryClient.invalidateQueries({ queryKey: commentQueryKey({
+          model: currentProps.model.id, documentId: currentProps.document.id, stage: 'draft',
+        }) })
+      }
     }
-  }, [form, editProof, releaseEditing, trace])
+  }, [form, editProof, releaseEditing, trace, queryClient, commentQueryKey])
 
   useEffect(() => {
     if (editingDisabled) return
-    const unsubscribe = form.subscribe({ formState: { values: true }, callback: ({ values }) => {
+    const unsubscribe = form.subscribe({ formState: { values: true }, callback: ({ values, name }) => {
       const current = values as EditorData
-      if (conflictDetected.current || applyingIdentity.current) return
-      if (stable(current) === saved.current && !activeSave.current && !unconfirmed.current) {
+      if (!mounted.current || conflictDetected.current || applyingIdentity.current) return
+      // A changed text field proves the form is dirty. Reverts and unnamed
+      // updates still compare the entire form, including sibling edits.
+      const edited = name && valueAt(current, name)
+      const changedText = name && typeof edited === 'string' && edited !== valueAt(acknowledged.current, name)
+      if (!activeSave.current && !unconfirmed.current && !changedText && stable(current) === saved.current) {
         if (timer.current) window.clearTimeout(timer.current)
         timer.current = undefined
         pending.current = undefined
+        pendingSelectionMappings.current = undefined
         void releaseEditing()
         setState('saved')
         setMessage(undefined)
@@ -1041,7 +1106,8 @@ export function DocumentEditor(props: {
       if (activeSave.current) {
         scheduleAutosave(timer, undefined, () => {})
         trace?.record('pending', version.current)
-        pending.current = structuredClone(current)
+        pending.current = 'latest'
+        pendingSelectionMappings.current = new Map(selectionMappings.current)
         return
       }
       const drafts = props.model.lifecycle?.drafts
@@ -1063,6 +1129,7 @@ export function DocumentEditor(props: {
     if (timer.current) window.clearTimeout(timer.current)
     timer.current = undefined
     pending.current = undefined
+    pendingSelectionMappings.current = undefined
     const error = new DashboardMessageError('editor.document.fixFieldsBeforeSave')
     setMessage({ kind: 'error', error })
     setState('failed')
@@ -1161,6 +1228,7 @@ export function DocumentEditor(props: {
     if (timer.current) window.clearTimeout(timer.current)
     timer.current = undefined
     pending.current = undefined
+    pendingSelectionMappings.current = undefined
     conflictDetected.current = false
     unconfirmed.current = false
     applyingIdentity.current = true
@@ -1502,6 +1570,7 @@ export function DocumentEditor(props: {
 
   const zoneContext = { model: props.model.id, documentId: props.document.id, locale: props.locale, stage: commentStage, revision: props.document.version ?? 1, canWrite: !editingDisabled, view: props.singleton ? 'singleton' : 'document' }
   return <EditorRuleTrace.Provider value={ruleTrace}><EditorProvider store={editorStore}>
+  <EditorTitleScope model={props.model} workspace={props.workspace} locale={props.locale}>
   <ExtensionScope {...zoneContext}>
   <TargetRendererContext.Provider value={target => {
     if (target === 'editor.publish') return reviewOpen ? null : publishAction
@@ -1557,6 +1626,7 @@ export function DocumentEditor(props: {
             } catch (error) {
               // The grid owns unconfirmed edits. Never enqueue them for background autosave.
               pending.current = undefined
+              pendingSelectionMappings.current = undefined
               throw error
             }
             applyingIdentity.current = true
@@ -1799,7 +1869,7 @@ export function DocumentEditor(props: {
           }
         }} />
     })()}
-    {props.commentsEnabled && <CommentsDrawer key={`${props.document.id}:${commentStage}`} fields={props.model.fields} {...commentIdentity}
+    {props.commentsEnabled && <CommentsDrawer key={commentSession} fields={props.model.fields} {...commentIdentity}
       client={props.client} context={commentContext} allowWrite={!editingDisabled}
       metadata={props.localeMetadata} onContextChange={setCommentContext} opener={commentOpener}
       canRevealField={anchor => anchor.scope !== 'localized' || Boolean(props.allLocales || anchor.locale === props.locale)}
@@ -1817,7 +1887,7 @@ export function DocumentEditor(props: {
   </FieldFailures.Provider></ReferenceGalleries.Provider></GalleryFields.Provider></FormScope.Provider></FormProvider>
   </TargetRendererContext.Provider>
   </ExtensionScope>
-  </EditorProvider></EditorRuleTrace.Provider>
+  </EditorTitleScope></EditorProvider></EditorRuleTrace.Provider>
 }
 
 function historyExcluded(field: DashboardField): boolean {
@@ -2786,7 +2856,28 @@ function hasUnparsedField(errors: object): boolean {
     (value.type === 'parse' || typeof value.type !== 'string' && hasUnparsedField(value)))
 }
 
-type FieldComments = { counts: Readonly<Record<string, number>>; workspace: boolean; open(target: CommentTarget, opener: HTMLElement | null): void }
+type FieldCommentAnchor = Exclude<CommentAnchor, { scope: 'document' }>
+type DiscussionMappingSnapshot = Map<string, {
+  readonly anchor: FieldCommentAnchor
+  readonly mappings: readonly MappedDiscussionSelection[]
+  readonly value: unknown
+}>
+
+function discussionMappingPatch(snapshot: DiscussionMappingSnapshot | undefined, patch: EditorData,
+  revisionValue: (value: unknown, path: readonly string[]) => unknown, locale?: string) {
+  const keys: string[] = []
+  const mappings: (MappedDiscussionSelection & { readonly key: string })[] = []
+  for (const [key, { anchor, mappings: fieldMappings, value }] of snapshot ?? []) {
+    if ((anchor.scope === 'localized' ? anchor.locale : undefined) !== locale ||
+      !Object.hasOwn(patch, anchor.path[0]!)) continue
+    const path = anchor.path.map(segment => segment.startsWith('@blk_') ? segment.split(':')[0]! : segment)
+    if (!equalContent(value, revisionValue(patch, path))) continue
+    keys.push(key)
+    mappings.push(...fieldMappings.map(mapping => ({ key, ...mapping })))
+  }
+  return keys.length ? { selectionMappingKeys: keys, selectionMappings: mappings } : {}
+}
+type FieldComments = { counts: Readonly<Record<string, number>>; workspace: boolean; selections: readonly CommentHighlight[]; open(target: CommentTarget, opener: HTMLElement | null): void; mapSelections?(anchor: FieldCommentAnchor, mappings: readonly MappedDiscussionSelection[], value: unknown): void }
 const FieldFocusContext = createContext(false)
 
 export function FieldFocusModal({ label, readOnly, wide = false, canClose, onClose, restoreFocus, children }: {
@@ -2914,9 +3005,22 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
   </div>
 }
 
+function useRowIdentity(name: string) {
+  const { control } = useFormContext<FieldValues>()
+  const formSegments = name.split('.')
+  const rowIdPaths = formSegments.flatMap((part, index) => /^\d+$/.test(part) ? [`${formSegments.slice(0, index + 1).join('.')}.id`] : [])
+  const rowIds = useWatch({ control, name: rowIdPaths, disabled: rowIdPaths.length === 0 })
+  return rowIds.flatMap(id => {
+    if (typeof id !== 'string') return []
+    return /^(?:itm|blk)_[0-9a-hjkmnp-tv-z]{26}$/.test(id) ||
+      /^new:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id) ? [id] : []
+  }).join('/') || undefined
+}
+
 function ConditionalField(props: FieldRendererProps) {
   const { t } = useTranslation('dashboard')
   const ruleTrace = use(EditorRuleTrace)
+  const rowIdentity = useRowIdentity(ruleTrace ? props.field.name : '')
   const scope = /^(translations\.l\d+|shared)\./.exec(props.field.name)?.[1] ?? ''
   const path = scope ? props.field.name.slice(scope.length + 1) : props.field.name
   const { condition, readOnly } = props.field.admin ?? {}
@@ -2941,12 +3045,12 @@ function ConditionalField(props: FieldRendererProps) {
       requirement && { kind: 'required' as const, rule: 'requiredWhen', result: requiredResult!, dependencies: comparisons(requirement).map(item => item.field) },
       readOnlyCondition && { kind: 'readOnly' as const, rule: 'readOnly', result: readOnlyResult!, dependencies: comparisons(readOnlyRule!).map(item => item.field) },
     ].filter((item): item is NonNullable<typeof item> => Boolean(item))
-    for (const observation of observations) ruleTrace.record({
+    return ruleTrace.mount(observations.map(observation => ({
       path: props.field.path.replace(/\.\d+(?=\.|$)/g, '.[]'), kind: observation.kind,
       owner: props.modelId, rule: observation.rule, dependencies: observation.dependencies,
-      result: observation.result,
-    })
-  }, [ruleTrace, props.field.path, props.modelId, condition, requirement, readOnlyCondition, visibilityResult, requiredResult, readOnlyResult, dependencies])
+      result: observation.result, ...(rowIdentity ? { rowIdentity } : {}),
+    })))
+  }, [ruleTrace, rowIdentity, props.field.path, props.modelId, condition, requirement, readOnlyCondition, visibilityResult, requiredResult, readOnlyResult, dependencies])
   if (condition && unavailable?.condition === condition) return <Text size="xsmall" className="py-2 text-ui-fg-subtle">
     {props.field.label ?? humanize(props.field.name)} · {props.field.admin?.conditionDescription ?? conditionExplanation(condition, t)}
   </Text>
@@ -2959,7 +3063,7 @@ function conditionExplanation(condition: WorkspaceCondition['condition'], t: TFu
   return t('editor.fields.conditionUnavailable', { field: humanize(field.split('.').at(-1) ?? field) })
 }
 
-function useCommentAnchor(field: DashboardField, locale: string | undefined, comments?: FieldComments): CommentAnchor | undefined {
+function useCommentAnchor(field: DashboardField, locale: string | undefined, comments?: FieldComments): FieldCommentAnchor | undefined {
   const { control, getValues } = useFormContext<FieldValues>()
   const formPath = field.name.split('.')
   const first = !comments?.workspace ? 0 : formPath[0] === 'translations' ? 2 : 1
@@ -3052,6 +3156,7 @@ function TemporalRangeInput({ value, type, disabled, inputProps, inputRef, onCha
 }
 
 function FieldControl({ field, disabled: inheritedDisabled, modelId, client, locale, localeMetadata, onFieldHistory, historyPath = field.path, headerStatus, showOptional = true, actionOptions, comments, commentLabel, copyFieldLink }: FieldRendererProps) {
+  const ruleTrace = use(EditorRuleTrace)
   const { commentAnchorKey } = useModelContributions('comments')
   const { RichTextFieldEditor } = useModelContributions('content')
   const { AssetUsageControl, asUsage } = useModelContributions('media')
@@ -3069,6 +3174,11 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
   const defaultFromValue = useWatch({ control, name: defaultFromPath ?? name, disabled: !defaultFromPath })
   const trackLength = field.minLength !== undefined || field.maxLength !== undefined
   const currentValue = useWatch({ control, name, disabled: !defaultFromPath && !trackLength && field.defaultValue === undefined })
+  useEffect(() => {
+    if (!ruleTrace || field.type !== 'computed' && field.type !== 'generated') return
+    return ruleTrace.mount([{ path: field.path.replace(/\.\d+(?=\.|$)/g, '.[]'), kind: 'computed', owner: modelId,
+      rule: field.type === 'computed' ? 'server-computed' : 'server-generated', dependencies: [], result: 'server-managed' }])
+  }, [ruleTrace, field.path, field.type, modelId])
   const optionsFromPath = field.optionsFrom ? [...field.name.split('.').slice(0, -1), field.optionsFrom.field].join('.') as Path<FieldValues> : undefined
   const optionsFromValue = useWatch({ control, name: optionsFromPath ?? name, disabled: !optionsFromPath })
   useEffect(() => {
@@ -3162,6 +3272,12 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
       .catch(error => dashboardToast.error(error instanceof EditorialClipboardError ? uiMessage(`editor.document.clipboard.${error.reason}`) : uiMessage('editor.fields.copyValueFailed')))
   }
 
+  const anchorKey = anchor ? commentAnchorKey(anchor) : undefined
+  const selections = comments?.selections
+  const discussionSelections = useMemo(() => selections?.flatMap(({ threadId, anchor, range }) =>
+    commentAnchorKey(anchor) === anchorKey ? [{ threadId, selectedText: range.quote, start: range.start, end: range.end,
+      sourceVersion: range.sourceVersion, sourceUpdatedAt: range.sourceUpdatedAt }] : []), [anchorKey, selections])
+
   const fieldActionProps: ComponentProps<typeof FieldActions> = {
     ...actionOptions,
     label: focusLabel,
@@ -3222,8 +3338,13 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
     reserveValidation={field.type !== 'computed' && field.type !== 'generated'} metadata={inlineControl ? undefined : <FieldMetadata field={field} value={currentValue} />}>
     {content}
   </FieldLayout>
-  if (field.type === 'table') return renderInFocus(layout(<Controller control={control} name={name} rules={{ validate: value => validateTableInput(field, value,
-    (row, column) => t('editor.fields.table.requiredCell', { row, column }), () => t('validation.required')) }} render={({ field: input }) =>
+  if (field.type === 'table') return renderInFocus(layout(<Controller control={control} name={name} rules={{ validate: value => {
+    const result = validateTableInput(field, value,
+      (row, column) => t('editor.fields.table.requiredCell', { row, column }), () => t('validation.required'))
+    ruleTrace?.record({ path: field.path.replace(/\.\d+(?=\.|$)/g, '.[]'), kind: 'validation', owner: modelId,
+      rule: 'table-input', dependencies: [], result: result === true ? 'valid' : 'invalid' })
+    return result
+  } }} render={({ field: input }) =>
       <TableEditor field={field} value={input.value} disabled={disabled} onChange={input.onChange} id={controlId}
         labelledBy={a11y['aria-labelledby']} describedBy={a11y['aria-describedby']} invalid={a11y['aria-invalid']} />
     } />), true)
@@ -3296,7 +3417,8 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
           inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur} onChange={input.onChange} />} />
     </Suspense> : field.type === 'richText' ? <Suspense fallback={<Text className="p-3 text-ui-fg-subtle" size="small" role="status">{t('editor.fields.loadingRichText')}</Text>}>
       <RichTextFieldEditor field={field} disabled={disabled} name={name} client={client} locale={locale} focused={focused}
-        direction={textDirection}
+        direction={textDirection} discussionSelections={discussionSelections}
+        onDiscussionMappings={(mappings, value) => { if (anchor) comments?.mapSelections?.(anchor, mappings, value) }}
         focusLabel={focusLabel} describedBy={a11y['aria-describedby']} invalid={Boolean(error)}
         onCloseFocus={() => setFocused(false)} restoreFieldFocus={restoreFocus} />
     </Suspense> : field.type === 'textarea' ? <Textarea {...a11y} lang={textDirection ? locale : undefined} dir={textDirection}
@@ -3452,14 +3574,7 @@ function ContextualSelect({ field, source, client, disabled, modelId, locale, co
     : [...field.name.split('.').slice(0, -1), key].join('.')), [field.name, source])
   const values = useWatch({ control, name: paths })
   const ruleTrace = use(EditorRuleTrace)
-  const formSegments = field.name.split('.')
-  const rowIdPaths = formSegments.flatMap((part, index) => /^\d+$/.test(part) ? [`${formSegments.slice(0, index + 1).join('.')}.id`] : [])
-  const rowIds = useWatch({ control, name: rowIdPaths, disabled: rowIdPaths.length === 0 })
-  const rowIdentity = rowIds.flatMap(id => {
-    if (typeof id !== 'string') return []
-    return /^(?:itm|blk)_[0-9a-hjkmnp-tv-z]{26}$/.test(id) ||
-      /^new:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id) ? [id] : []
-  }).join('/') || undefined
+  const rowIdentity = useRowIdentity(field.name)
   const requestKey = JSON.stringify([locale, values, field.path, rowIdentity])
   const request = useRef({ key: requestKey, fieldPath: field.path, rowIdentity: rowIdentity as string | undefined, generation: 0 })
   request.current = advanceOptionRequest(request.current, requestKey, field.path, rowIdentity)

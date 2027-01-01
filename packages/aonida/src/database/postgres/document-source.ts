@@ -20,6 +20,10 @@ export interface ReleaseRow {
   revision: string | null
   publish: boolean
   shared: boolean
+  /** In an ordered stack shared fields may come from a shadowed translation. */
+  sharedOnly?: boolean
+  pinnedLayer?: boolean
+  checkpoint?: { values: Readonly<Record<string, unknown>>; version: number; timestamp: string; member: string }
 }
 
 // Join the bounded release manifest to native rows. Unaffected records read
@@ -83,18 +87,35 @@ function source(model: PostgresModelSchema, table: PhysicalTable, locale: string
   if (preview) {
     // Shared values come from the first selected language only. A locale-only
     // withdrawal must never remove other published translations.
-    const manifest = localized || !model.localized ? preview : preview.filter((row, index) => row.publish &&
+    const manifest = localized ? preview.filter(row => !row.sharedOnly) : !model.localized ? preview : preview.filter((row, index) => row.publish &&
       (row.shared || !preview.some(other => other.id === row.id && other.shared) && preview.findIndex(other => other.id === row.id && other.publish) === index))
-      // Release restoration of a localized revision restores only its locale.
-      // Shared publication uses the reviewed working document.
-      .map(row => ({ ...row, revision: null }))
+      // Legacy previews use the working shared document. Stacks must never read a draft.
+      .map(row => row.pinnedLayer ? row : { ...row, revision: null })
     const match = localized ? sql`m.id = r.parent_id AND m.locale = r.locale` : sql`m.id = r.id`
     const revision = localized ? sql`d.document_id = r.parent_id AND d.locale = r.locale` : sql`d.document_id = r.id AND d.locale IS NOT DISTINCT FROM m.locale`
-    return sql`(SELECT ${sql.join(columns, sql`, `)}${links} FROM ${name} r
-      LEFT JOIN jsonb_to_recordset(${JSON.stringify(manifest)}::jsonb) AS m(id text, locale text, revision text, publish boolean, shared boolean) ON ${match}
-        ${localized || !model.localized ? sql` ` : sql`AND (m.shared OR r.published_at IS NULL)`}
-      LEFT JOIN ${revisions} d ON m.publish AND ${revision}
+    // Release-only identities have no physical row. Materialize metadata only,
+    // leaving the existing typed projection in charge of all business fields.
+    const extra = manifest.flatMap(({ id, locale, publish, checkpoint }) => checkpoint && publish ? [{
+      id: localized ? checkpoint.member : id, parent_id: id, locale, version: checkpoint.version,
+      created_at: checkpoint.timestamp, updated_at: checkpoint.timestamp,
+    }] : [])
+    const records = !extra.length ? name : sql`(SELECT * FROM ${name} UNION ALL
+      SELECT x.* FROM jsonb_populate_recordset(NULL::${name}, ${JSON.stringify(extra)}::jsonb) x
+      WHERE NOT EXISTS (SELECT 1 FROM ${name} existing WHERE ${localized
+        ? sql`existing.parent_id = x.parent_id AND existing.locale = x.locale` : sql`existing.id = x.id`}))`
+    const draft = sql`LEFT JOIN ${revisions} d ON m.publish AND ${revision}
+        AND (CASE WHEN m.revision IS NULL THEN d.status = 'draft' ELSE d.id = m.revision END)`
+    const candidates = !extra.length ? draft : sql`LEFT JOIN LATERAL (
+      SELECT d.* FROM ${revisions} d WHERE m.checkpoint IS NULL AND ${revision}
         AND (CASE WHEN m.revision IS NULL THEN d.status = 'draft' ELSE d.id = m.revision END)
+      UNION ALL SELECT c.* FROM jsonb_populate_record(NULL::${revisions},
+        jsonb_build_object('id', m.checkpoint->>'member', 'snapshot', m.checkpoint->'values')) c
+        WHERE m.checkpoint IS NOT NULL
+    ) d ON m.publish`
+    return sql`(SELECT ${sql.join(columns, sql`, `)}${links} FROM ${records} r
+      LEFT JOIN jsonb_to_recordset(${JSON.stringify(manifest)}::jsonb) AS m(id text, locale text, revision text, publish boolean, shared boolean, checkpoint jsonb) ON ${match}
+        ${localized || !model.localized ? sql` ` : sql`AND (m.shared OR r.published_at IS NULL)`}
+      ${candidates}
       ${base}
       WHERE COALESCE(m.publish, r.published_at IS NOT NULL))`
   }

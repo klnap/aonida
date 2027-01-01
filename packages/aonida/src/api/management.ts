@@ -10,7 +10,8 @@ import type { RevisionDocument, RevisionFindResult } from "../../../modules/cont
 import type { Dependency } from "../../../modules/content/integrity.js"
 import type { ImpactResult, IntegrityIssue, TrashEntry } from "../../../modules/content/integrity-types.js"
 import type { CollectionChangeRecord } from "aonida/contracts/dashboard"
-import type { MediaCatalogPage, MediaCatalogQuery, MediaUsagePage } from "../../../modules/media/catalog.js"
+import type { MediaCatalogPage, MediaCatalogQuery, MediaRetirementReview, MediaRetirementRevalidation, MediaUsagePage,
+  MediaRetirementConfirmation } from "../../../modules/media/catalog.js"
 import type { MediaMetadata } from "../../../modules/media/api.js"
 import type { MediaRendition } from "../../../modules/media/rendition.js"
 import { OperationError } from "aonida/errors"
@@ -41,10 +42,11 @@ export const managementCapabilities = [
   'jobs.list', 'jobs.get', 'jobs.cancel', 'jobs.retry', 'schedules.list', 'schedules.create', 'schedules.update', 'schedules.activate', 'schedules.cancel',
   'publicationSchedules.list', 'publicationSchedules.get', 'publicationSchedules.create', 'publicationSchedules.update', 'publicationSchedules.cancel', 'publicationSchedules.retry',
   'editorialCalendar.list',
-  'contentReleases.list', 'contentReleases.get', 'contentReleases.create', 'contentReleases.update', 'contentReleases.review', 'contentReleases.publish', 'contentReleases.retry', 'contentReleases.schedule', 'contentReleases.reschedule', 'contentReleases.cancel', 'contentReleases.archive',
+  'contentReleases.list', 'contentReleases.get', 'contentReleases.create', 'contentReleases.update', 'contentReleases.campaign', 'contentReleases.review', 'contentReleases.publish', 'contentReleases.retry', 'contentReleases.schedule', 'contentReleases.reschedule', 'contentReleases.cancel', 'contentReleases.archive',
   'configuration.export', 'configuration.plan', 'configuration.apply',
   'translation.status', 'translation.field', 'translation.document', 'translation.missing',
   'media.list', 'media.metadata', 'media.file', 'media.usage', 'media.upload', 'media.update', 'media.delete',
+  'media.retirement.preview', 'media.retirement.revalidate',
   'redirects.list', 'redirects.create', 'redirects.update', 'redirects.delete',
   'redirects.scopes.list', 'redirects.scopes.create', 'redirects.scopes.update', 'redirects.scopes.delete',
 ] as const
@@ -175,6 +177,7 @@ export type ManagementPublicationSchedulesResponse = { readonly contractVersion:
 export interface ManagementPublicationScheduleResponse { readonly contractVersion: 1; readonly schedule: import("../../../modules/content/publication/publication-scheduling.js").PublicationSchedule }
 export type ManagementContentReleasesResponse = { readonly contractVersion: 1 } & import('@aonida/sdk/contracts').Paginated<import("../../../modules/content/publication/content-releases.js").ContentRelease, import('@aonida/sdk/contracts').PaginationInput>
 export interface ManagementContentReleaseResponse { readonly contractVersion: 1; readonly release: import("../../../modules/content/publication/content-releases.js").ContentRelease; readonly review?: { readonly ready: boolean; readonly issues: readonly string[]; readonly findings?: readonly import("../../../modules/content/publication/content-releases.js").ContentReleaseFinding[] } }
+export interface ManagementContentReleaseCampaignResponse { readonly contractVersion: 1; readonly releaseVersion: number; readonly member?: import('../../../modules/content/publication/persistence.js').CampaignMember; readonly baseChanged?: boolean; readonly history?: readonly { readonly version: number; readonly author: string }[] }
 
 export interface ManagementLocalesResponse {
   readonly contractVersion: 1
@@ -333,6 +336,8 @@ export interface ManagementDocumentUpdateInput {
   readonly data: Readonly<Record<string, JsonValue>>
   /** Required when the model uses versioned publication; absent for unversioned content. */
   readonly expectedVersion?: number
+  readonly selectionMappingKeys?: readonly string[]
+  readonly selectionMappings?: readonly { readonly key: string; readonly threadId: string; readonly selection: { readonly start: { readonly blockId: string; readonly offset: number }; readonly end: { readonly blockId: string; readonly offset: number }; readonly quote: string; readonly before: string; readonly after: string } | null }[]
 }
 
 export interface ManagementDocumentLifecycleInput {
@@ -450,6 +455,20 @@ export interface ManagementMediaUsageResponse {
   readonly usage: MediaUsagePage
 }
 
+export interface ManagementMediaRetirementResponse {
+  readonly contractVersion: 1
+  readonly review: MediaRetirementReview
+}
+
+export interface ManagementMediaRetirementRevalidationResponse {
+  readonly contractVersion: 1
+  readonly result: MediaRetirementRevalidation
+}
+export interface ManagementMediaRetirementConfirmationResponse {
+  readonly contractVersion: 1
+  readonly result: MediaRetirementConfirmation
+}
+
 export interface ManagementMediaUploadResponse {
   readonly contractVersion: 1
   readonly model: string
@@ -488,6 +507,8 @@ type ManagementInputMap = {
   mediaUpdate: ManagementMediaUpdateInput
   tags: import('../contracts/dashboard/tags.js').TagCommand
   mediaDelete: Record<string, never>
+  mediaRetirementRevalidate: Omit<import('../../../modules/media/catalog.js').MediaRetirementRevalidationInput, 'model' | 'id'>
+  mediaRetirementConfirm: Omit<import('../../../modules/media/catalog.js').MediaRetirementConfirmationInput, 'model' | 'id'>
   collectionChange: ManagementCollectionChangeInput
   redirectCreate: Omit<import("../database/types.js").RedirectRecordInput, 'origin' | 'scopeId'> & { readonly scopeKey: string }
   redirectUpdate: Omit<import("../database/types.js").RedirectRecordInput, 'origin' | 'scopeId'> & { readonly expectedUpdatedAt: string }
@@ -506,6 +527,7 @@ type ManagementInputMap = {
   contentReleaseCreate: import("../../../modules/content/publication/content-releases.js").ContentReleaseInput
   contentReleaseUpdate: import("../../../modules/content/publication/content-releases.js").ContentReleaseInput & { readonly expectedVersion: number }
   contentReleaseAction: { readonly expectedVersion: number }
+  contentReleaseCampaign: import('../../../modules/content/publication/campaign.js').CampaignCommand
   contentReleaseSchedule: { readonly expectedVersion: number; readonly at: string; readonly timeZone: string }
   credentialCreate: ManagementCredentialCreateInput
   credentialUpdate: ManagementCredentialUpdateInput

@@ -95,6 +95,11 @@ export function postgresTags(db: Executor, models: ReadonlyMap<string, PostgresM
         SET name=${command.name.normalize()},color=${command.color.toLowerCase()},description=${command.description ?? null},
         updated_at=clock_timestamp() WHERE id=${command.id} RETURNING *`), 1)
       if (command.action === 'move') {
+        if ('expectedParentId' in command) {
+          const [current] = await db.execute(sql`SELECT parent_id FROM public.aonida_tags WHERE id=${command.id}`)
+          if (!current || (current.parent_id ?? null) !== command.expectedParentId)
+            throw new OperationError('CONCURRENCY_CONFLICT', 'This tag moved since you opened the move action. Refresh the tag list and try again.')
+        }
         await validateParent(command.parentId, command.id)
         return metadata(await db.execute(sql`UPDATE public.aonida_tags SET parent_id=${command.parentId},
           updated_at=clock_timestamp() WHERE id=${command.id} RETURNING *`), 1)
