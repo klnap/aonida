@@ -372,6 +372,42 @@ test('review runs keep their original definition version while an unbound defini
         model: 'categories', documentId: created.id, locale: null, locales: ['en'], source: { kind: 'draft' } }))
         .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
 
+      const peerEmail = 'second-reviewer@example.test'
+      const peerPassword = crypto.randomUUID()
+      const peerInvite = await access.createInvitation({ email: peerEmail, roleIds: [role.id], expiresInDays: 2, actorId: owner.id })
+      const peerId = await host.authentication.establishInvitedAccount({ email: peerEmail, password: peerPassword, ...names })
+      await access.acceptInvitation({ token: peerInvite.token, userId: peerId, ...names })
+      const peer = await login(host, peerEmail, peerPassword)
+      const sharedStep = { ...definition(1).steps[0], reviewers: [{ type: 'role', id: role.id }, { type: 'user', id: reviewer.id }],
+        approvalThreshold: 2, authorMayApprove: false }
+      const sharedDefinition = { ...definition(1), id: 'overlapping-pool', steps: [sharedStep] }
+      await store.write({ action: 'create', draft: sharedDefinition }, actor.id)
+      await store.write({ action: 'activate', id: sharedDefinition.id, expectedVersion: 1 }, actor.id)
+      const submit = id => start({ id, definitionId: sharedDefinition.id, model: 'categories', documentId: created.id,
+        locale: null, locales: ['en'], source: { kind: 'draft' } })
+      const act = (who, id, expectedVersion, action = 'approve') => host.app.api.execute('reviews.actOnRun',
+        { action, id, expectedVersion, ...(action === 'request-changes' ? { reason: 'Correct the title.' } : {}) }, { actor: who })
+      const sharedRun = await submit('two-reviewers')
+      const simultaneous = await Promise.allSettled([act(reviewer, sharedRun.id, 1), act(peer, sharedRun.id, 1)])
+      expect(simultaneous.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+      const partial = await store.readRun(sharedRun.id)
+      expect(partial).toMatchObject({ version: 2, status: 'in-review', stepIndex: 0 })
+      expect(partial.votes).toHaveLength(1)
+      const remaining = partial.votes[0].userId === reviewer.id ? peer : reviewer
+      await act(remaining, sharedRun.id, 2)
+      const completed = await store.readRun(sharedRun.id)
+      expect(completed).toMatchObject({ version: 3, status: 'ready', stepIndex: 1 })
+      expect(completed.votes.map(vote => vote.userId).sort()).toEqual([reviewer.id, peer.id].sort())
+      expect(completed.events.map(event => event.actorId)).toEqual([actor.id, partial.votes[0].userId, remaining.id])
+      const disputed = await submit('disputed-review')
+      await act(reviewer, disputed.id, 1)
+      const outcomes = await Promise.allSettled([act(peer, disputed.id, 2), act(peer, disputed.id, 2, 'request-changes')])
+      expect(outcomes.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+      const winner = await store.readRun(disputed.id)
+      expect(winner.version).toBe(3)
+      expect(winner.status).toBe(outcomes[0].status === 'fulfilled' ? 'ready' : 'changes-requested')
+      expect(winner.events).toHaveLength(3)
+
       const polish = await host.app.api.createLocale({ model: 'categories', id: created.id, locale: 'pl',
         expectedVersion: created.version, data: { name: 'Polish review item' } }, { actor })
       const independentDefinition = { ...definition(1), id: 'independent-review', name: 'Independent review', languageReview: 'independent' }
