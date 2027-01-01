@@ -5,12 +5,12 @@ import type { CompiledModel } from 'aonida/models/schema'
 import { z } from 'zod'
 import { createHash } from 'node:crypto'
 import { inspectReferences } from '@aonida/modules/content'
-import { isRoleSupportedField, permissionSegment, roleCanReadRelationshipTargets } from '../auth/field-access.js'
-import { roleHasEveryFieldGrant } from '../auth/permissions.js'
+import { isRoleSupportedField, permissionSegment, roleCanReadRelationshipTargets, roleHasEveryFieldGrant } from '@aonida/modules/auth'
 import type { EditorialDefinitionDraft, EditorialValidationIssue } from './definitions.js'
 import { cloneDraft, type EditorialStore, type EditorialWrite } from './persistence.js'
 import type { reviewValidator } from './review-validation.js'
 import { transitionEditorialRun, type EditorialReviewRun, type EditorialReviewRunView, type EditorialRunCommand } from './review-run.js'
+import { reviewMediaVersion } from './review-media.js'
 import { sameEditorialCandidate, type EditorialReviewCandidate } from './review-state.js'
 
 export type ReviewExecution = (ctx: AppContext, owner: string, operation: string) => {
@@ -104,26 +104,8 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
       if (analysis.unsupported.length || analysis.invalid.length)
         throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Review candidate references cannot be verified.')
       for (const reference of analysis.references.filter(item => item.kind === 'media')) {
-        const versions = new Set<string>()
-        if (input.source.kind === 'draft') {
-          const inspection = await ctx.app.media.inspect({ model: reference.model, id: reference.id })
-          if (inspection?.sourceVersion) versions.add(inspection.sourceVersion)
-        } else {
-          let page = 1
-          let total = 0
-          do {
-            const usage = await ctx.app.media.usage({ model: reference.model, id: reference.id, page, limit: 50 })
-            if (!usage.ready) break
-            total = usage.total
-            for (const occurrence of usage.docs) {
-              if (occurrence.scope === 'revision' && occurrence.model === input.model && occurrence.id === input.documentId &&
-                occurrence.recordId === input.source.id && occurrence.locale === locale && occurrence.path === reference.path &&
-                'sourceVersion' in occurrence && typeof occurrence.sourceVersion === 'string') versions.add(occurrence.sourceVersion)
-            }
-            page++
-          } while ((page - 1) * 50 < total && page <= 200)
-        }
-        mediaVersions[`${locale ?? ''}:${reference.path}`] = versions.size === 1 ? [...versions][0]! : null
+        mediaVersions[`${locale ?? ''}:${reference.path}`] = await reviewMediaVersion(ctx.app.media, reference,
+          input.source.kind === 'revision' ? { model: input.model, documentId: input.documentId, locale, id: input.source.id } : undefined)
       }
       valuesByLocale.push({ locale, values: Object.fromEntries(scopedModel.fields.map(field => [field.name, data[field.name]])) })
     }
@@ -296,6 +278,8 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
           throw new OperationError('INVALID_LOCALIZATION', 'Independent review requires one explicit locale.')
         const { locales, ...candidateInput } = input
         const candidate = await resolveCandidate(ctx, api.models, { ...candidateInput, ...(locales ? { locales } : {}) }, true)
+        if (Object.values(candidate.mediaVersions ?? {}).includes(null))
+          throw new OperationError('BUSINESS_CONFLICT', 'Review dependency unavailable. Retry when the source is available.')
         const base: EditorialReviewRun = { id: input.id, version: 0, definitionId: definition.id,
           definitionVersion: definition.expectedVersion, definition, candidate, authors: [api.actor.id], status: 'draft', round: 0,
           stepIndex: 0, votes: [], events: [] }
@@ -343,6 +327,8 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
         if (!await canReadCandidate(ctx, api.models, current.candidate)) throw new OperationError('RECORD_ACCESS_DENIED', 'Review unavailable.')
         const latestCandidate = input.action === 'cancel' ? current.candidate :
           await resolveCandidate(ctx, api.models, current.candidate, input.action === 'resubmit')
+        if (Object.values(latestCandidate.mediaVersions ?? {}).includes(null))
+          throw new OperationError('BUSINESS_CONFLICT', 'Review dependency unavailable. Retry when the source is available.')
         if (input.action !== 'resubmit' && input.action !== 'cancel' && !sameEditorialCandidate(current.candidate, latestCandidate))
           throw new OperationError('CONCURRENCY_CONFLICT', 'Reviewed content changed. Start a fresh review round.')
         const effectiveCommand = (input.action === 'resubmit' ? { ...command, candidate: latestCandidate }
