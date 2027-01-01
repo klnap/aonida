@@ -30,7 +30,7 @@ export const tagCommandSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('read'), id }),
   z.strictObject({ action: z.literal('create'), ...metadata, parentId: id.nullable().optional() }),
   z.strictObject({ action: z.literal('update'), ...metadata, id }),
-  z.strictObject({ action: z.literal('move'), id, parentId: id.nullable() }),
+  z.strictObject({ action: z.literal('move'), id, parentId: id.nullable(), expectedParentId: id.nullable().optional() }),
   z.strictObject({ action: z.literal('merge'), ids: ids.min(1), targetId: id }),
   z.strictObject({ action: z.literal('delete'), id, mode: z.enum(['branch','promote']).optional() }),
   z.strictObject({ action: z.literal('assigned'), ...resources }),

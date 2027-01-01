@@ -30,6 +30,12 @@ export interface CommentSelection {
   readonly after: string
 }
 
+export interface CommentHighlight {
+  readonly threadId: string
+  readonly anchor: Exclude<CommentAnchor, { scope: 'document' }>
+  readonly range: Pick<CommentSelection, 'sourceVersion' | 'sourceUpdatedAt' | 'start' | 'end' | 'quote'>
+}
+
 export type CommentPart = { readonly type: 'text'; readonly text: string }
   | { readonly type: 'mention'; readonly id: string; readonly label: string }
 
@@ -57,6 +63,8 @@ export interface CommentThread {
 export interface CommentThreadView extends CommentThread {
   readonly label: string
   readonly unavailable: boolean
+  readonly detached?: true
+  readonly originalQuote?: string
   readonly writable?: boolean
 }
 

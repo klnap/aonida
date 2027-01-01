@@ -1,4 +1,4 @@
-import { ResourceTags, TagFilterButton } from 'aonida/dashboard/components/native-tags.js'
+import { ResourceTags, TagDropHandle, TagFilterButton } from 'aonida/dashboard/components/native-tags.js'
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { Icon, AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, IconButton, Checkbox, DropdownMenu, Select, Text, Empty, EmptyHeader, EmptyTitle, Skeleton } from 'aonida/ui'
 import type { FilterCondition, FilterExpression } from 'aonida/contracts/dashboard'
@@ -247,6 +247,11 @@ export function MediaWorkspace(props: Props) {
       <div className="absolute start-2 top-2 rounded-sm bg-ui-bg-base p-0.5">
         <Checkbox aria-label={t('media.selectAsset', { filename: asset.filename })} disabled={!selectable(asset)} checked={selection.has(mediaKey(asset))} onCheckedChange={value => toggle(asset, value === true)} />
       </div>
+      {library && rowsCurrent && <div className="absolute start-2 bottom-2 rounded-sm bg-ui-bg-base p-0.5">
+        <TagDropHandle resources={selection.has(mediaKey(asset))
+          ? [...selection.values()].map(item => ({ model: item.model, id: item.id }))
+          : [{ model: asset.model, id: asset.id }]} preview={<div className="size-12 overflow-hidden rounded"><MediaThumbnail asset={asset} client={client} fill /></div>} />
+      </div>}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-ui-bg-base px-2 py-1 text-xs text-ui-fg-base opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[visible=true]:opacity-100" data-visible={!asset.file || asset.kind === 'audio' || asset.kind === 'file'}>
         <span className="block truncate">{asset.filename}</span>
       </div>
@@ -421,8 +426,12 @@ function useMediaTable({ docs, client, models, state, selection, activate, toggl
       disabled={!selectable(row.original)} checked={selection.has(mediaKey(row.original))} onCheckedChange={value => toggle(row.original, value === true)} /> }),
     helper.display({ id: 'thumb', header: '', cell: ({ row }) => <MediaThumbnail asset={row.original} client={client} compact /> }),
     helper.accessor('filename', { header: t('media.filename'), enableSorting: true, cell: ({ row }) =>
-      <TruncatedText text={row.original.filename} className="block max-w-56 text-start hover:text-ui-fg-base hover:underline focus-visible:ring-3 focus-visible:ring-ui-border-interactive/30"
-        render={props => <button {...props} type="button" data-table-row-link disabled={!rowsCurrent} onClick={() => activate(row.original)} />} /> }),
+      <div className="flex min-w-0 items-center gap-1"><TruncatedText text={row.original.filename} className="block max-w-56 text-start hover:text-ui-fg-base hover:underline focus-visible:ring-3 focus-visible:ring-ui-border-interactive/30"
+        render={props => <button {...props} type="button" data-table-row-link disabled={!rowsCurrent} onClick={() => activate(row.original)} />} />
+        {library && rowsCurrent && <TagDropHandle resources={selection.has(mediaKey(row.original))
+          ? [...selection.values()].map(item => ({ model: item.model, id: item.id }))
+          : [{ model: row.original.model, id: row.original.id }]} preview={<div className="size-12 overflow-hidden rounded"><MediaThumbnail asset={row.original} client={client} fill /></div>} />}
+      </div> }),
     helper.accessor('kind', { header: t('media.type'), cell: ({ getValue }) => { const kind = getValue(); return kind ? t(`media.kindNames.${kind}`) : t('media.unavailableValue') } }),
     helper.accessor('model', { header: t('media.collection'), cell: ({ getValue }) => models.find(model => model.id === getValue())?.label ?? getValue() }),
     helper.display({ id: 'dimensions', header: t('media.dimensions'), cell: ({ row }) => row.original.file?.width && row.original.file.height ? t('media.pixelDimensions', { width: row.original.file.width, height: row.original.file.height }) : t('common.actions.blank') }),

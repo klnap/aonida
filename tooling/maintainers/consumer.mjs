@@ -11,7 +11,7 @@ import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
 import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
-import { access, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdtemp, mkdir, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
@@ -366,29 +366,72 @@ try {
         await access(destination)
       }
     }
-    const owned = 'Owner notes\r\n' + original + 'Local footer\r\n'
-    const stale = owned.replace('Version-matched', 'Old')
-    await writeFile(instructions, stale)
-    await assert.rejects(check(), { code: 1 })
-    assert.equal(await readFile(instructions, 'utf8'), stale)
-    const update = () => run(cli, ['agents:update'], { ...options, cwd: starter })
-    for (let i = 0; i < 2; i++) {
-      await update()
-      assert.equal(await readFile(instructions, 'utf8'), owned)
+    const ownerNotes = '# Zespół Łódź\r\n\r\n'
+    const localFooter = '\r\nNotatki zespołu 🌱\r\n'
+    const crlfBlock = original.replace(/\r?\n/g, '\r\n')
+    const owned = ownerNotes + crlfBlock + localFooter
+    // Simulate an in-place upgrade with guidance from before the development skill shipped.
+    const stale = owned.replace(
+      /^Read `dist\/docs\/index\.md`[^\r\n]+/m,
+      'Start at `node_modules/aonida/dist/docs/index.md`. Read `installation.md` before first setup and `agent-experience.md` before using Management or MCP.',
+    )
+    assert.notEqual(stale, owned)
+    const snapshot = async () => {
+      const { mode, mtimeMs } = await stat(instructions)
+      return { bytes: await readFile(instructions), mode: mode & 0o777, mtimeMs }
     }
+    await writeFile(instructions, stale)
+    await chmod(instructions, 0o640)
+    await utimes(instructions, 1, 1)
+    const before = await snapshot()
+    await assert.rejects(check(), error => {
+      assert.equal(error.code, 1)
+      assert.match(error.stdout + error.stderr, /agents:update/)
+      return true
+    })
+    assert.deepEqual(await snapshot(), before)
+    const update = () => run(cli, ['agents:update'], { ...options, cwd: starter })
+    await update()
+    const repaired = await snapshot()
+    assert.deepEqual(repaired.bytes, Buffer.from(owned))
+    assert.equal(repaired.mode, before.mode)
+    await update()
     await check()
+    assert.deepEqual(await snapshot(), repaired)
     if (manager === 'bun') {
-      const duplicate = owned + 'synthetic-guidance-sentinel\n' + original
-      await writeFile(instructions, duplicate)
-      for (const command of [check, update]) {
-        await assert.rejects(command(), error => {
-          assert.equal(error.code, 1)
-          assert.match(error.stdout + error.stderr, /repair the BEGIN and END markers/)
-          assert.doesNotMatch(error.stdout + error.stderr, /synthetic-guidance-sentinel/)
-          return true
-        })
-        assert.equal(await readFile(instructions, 'utf8'), duplicate)
+      const sentinel = 'synthetic-guidance-sentinel'
+      const malformed = [
+        owned + sentinel + '\r\n' + crlfBlock,
+        owned.replace('<!-- END:aonida-agent-rules -->', sentinel),
+      ]
+      for (const contents of malformed) {
+        await writeFile(instructions, contents)
+        const invalid = await snapshot()
+        for (const command of [check, update]) {
+          await assert.rejects(command(), error => {
+            assert.equal(error.code, 1)
+            assert.match(error.stdout + error.stderr, /repair the BEGIN and END markers/)
+            assert.ok(!(error.stdout + error.stderr).includes(sentinel))
+            return true
+          })
+          assert.deepEqual(await snapshot(), invalid)
+        }
       }
+      await writeFile(instructions, ownerNotes)
+      const unmarked = await snapshot()
+      await assert.rejects(check(), { code: 1 })
+      assert.deepEqual(await snapshot(), unmarked)
+      await update()
+      assert.deepEqual((await snapshot()).bytes, Buffer.from(ownerNotes + crlfBlock))
+      await check()
+
+      await writeFile(instructions, stale)
+      await chmod(instructions, 0o440)
+      const readOnly = await snapshot()
+      await assert.rejects(update(), { code: 1 })
+      assert.deepEqual(await snapshot(), readOnly)
+      assert.ok(!(await readdir(starter)).some(name => name.startsWith('.aonida-rules-')))
+      await chmod(instructions, 0o640)
       await writeFile(instructions, owned)
     }
     const help = await run(join(cwd, 'node_modules/.bin/aonida'), ['--help'], options)
@@ -460,6 +503,54 @@ createClient({})
         error.stderr === '' &&
         Boolean(JSON.parse(error.stdout).diagnostic.code),
     )
+    const secret = 'offline-auth-secret-sentinel-' + 'x'.repeat(32)
+    const orders = { name: 'orders', modules: { required: ['inventory'], optional: ['mail'] } }
+    const peerFixture = modules => `export default ${JSON.stringify({
+      authentication: { secret },
+      database: { url: 'postgres://127.0.0.1:1/offline' },
+      modules,
+    })}\n`
+    await writeFile(config, peerFixture([orders]))
+    for (const command of ['config:validate', 'app:info']) {
+      await assert.rejects(run(cli, [command, '--json'], options), error => {
+        assert.equal(error.code, 1)
+        assert.equal(error.stderr, '')
+        assert.ok(!error.stdout.includes(secret))
+        const { phase, diagnostic } = JSON.parse(error.stdout)
+        assert.equal(phase, 'configuration')
+        assert.equal(diagnostic.code, 'MISSING_DEPENDENCY')
+        assert.deepEqual({ owner: diagnostic.owner, path: diagnostic.declarationPath, chain: diagnostic.dependencyChain }, {
+          owner: 'orders', path: 'modules.required', chain: ['orders', 'inventory'],
+        })
+        return true
+      })
+    }
+    await writeFile(config, peerFixture([orders, { name: 'inventory' }]))
+    const checkPeer = (checks, code, path, status, peer) => assert.ok(checks.some(check =>
+      check.code === code && check.owner === 'orders' && check.declarationPath === path &&
+      check.status === status && check.evidence === 'declared' &&
+      check.dependencyChain.join(',') === 'orders,' + peer), code)
+    for (const command of ['config:validate', 'app:info']) {
+      const { stdout, stderr } = await run(cli, [command, '--json'], options)
+      assert.equal(stderr, '')
+      assert.ok(!stdout.includes(secret))
+      const { checks } = JSON.parse(stdout)
+      checkPeer(checks, 'MODULE_DEPENDENCY_AVAILABLE', 'modules.required', 'healthy', 'inventory')
+      checkPeer(checks, 'OPTIONAL_DEPENDENCY_ABSENT', 'modules.optional', 'disabled', 'mail')
+      assert.ok(!checks.some(check => check.evidence === 'probed'))
+    }
+    await assert.rejects(run(cli, ['doctor', '--json'], options), error => {
+      assert.equal(error.code, 1)
+      assert.equal(error.stderr, '')
+      assert.ok(!error.stdout.includes(secret))
+      const { database, checks, diagnostic } = JSON.parse(error.stdout)
+      assert.equal(database, 'unavailable')
+      assert.ok(checks.some(check => check.capability === 'database' &&
+        check.status === 'unavailable' && check.code === (diagnostic?.code ?? 'DATABASE_UNAVAILABLE')))
+      assert.ok(checks.some(check => check.capability === 'schema' && check.status === 'unknown'))
+      checkPeer(checks, 'OPTIONAL_DEPENDENCY_ABSENT', 'modules.optional', 'disabled', 'mail')
+      return true
+    })
     await writeFile(config, source)
     const appInfoStarted = process.hrtime.bigint()
     const result = await run(cli, ['app:info', '--json'], options)
@@ -522,6 +613,68 @@ export default Config({ models: unrelated, modules: [Module({ name: 'blog' })] }
     )
     assert.equal(info.providers.email, 'non-delivering')
     await run(cli, ['types:generate', 'content.generated.ts'], options)
+    if (manager === 'bun') {
+      const originalConfig = await readFile(config)
+      try {
+        await writeFile(config, "import { Config } from 'aonida'\nexport default Config({})\n")
+        const applyReviewed = async args => {
+          const preview = JSON.parse((await run(cli, [...args, '--json'], options)).stdout)
+          assert.equal(preview.status, 'new', args.join(' '))
+          assert.ok(preview.revision)
+          await run(cli, [...args, '--apply', preview.revision, '--json'], options)
+          const repeated = JSON.parse((await run(cli, [...args, '--json'], options)).stdout)
+          assert.equal(repeated.status, 'unchanged', args.join(' '))
+          return preview
+        }
+        await applyReviewed(['module:create', 'orders'])
+        const operations = [
+          ['operation:create', 'approveOrder', '--module', 'orders', '--permission', 'orders:approveOrder'],
+          ['job:create', 'refreshIndex', '--module', 'orders'],
+          ['workflow:create', 'fulfillOrder', '--module', 'orders', '--permission', 'orders:fulfillOrder'],
+          ['field:create', 'barcodeLabel', '--module', 'orders'],
+          ['email:create', 'orderConfirmation', '--module', 'orders'],
+          ['test:create', 'orders'],
+          ['page:create', 'inventory', '--module', 'orders'],
+          ['widget:create', 'salesSummary', '--module', 'orders'],
+          ['provider:create', 'email', 'mailbox'],
+          ['provider:create', 'storage', 'media'],
+        ]
+        for (const command of operations) await applyReviewed(command)
+        const generatedFiles = [
+          'modules/orders/index.ts',
+          'modules/orders/operations/approveOrder.ts',
+          'modules/orders/operations/approveOrder.test.ts',
+          'modules/orders/jobs/refreshIndex.ts',
+          'modules/orders/workflows/fulfillOrder.ts',
+          'modules/orders/fields/barcodeLabel.ts',
+          'modules/orders/notifications/orderConfirmation.ts',
+          'modules/orders/index.test.ts',
+          'modules/orders/dashboard/index.tsx',
+          'modules/orders/dashboard/pages/inventory.tsx',
+          'modules/orders/dashboard/widgets/salesSummary.tsx',
+          'providers/mailbox.ts',
+          'providers/media.ts',
+        ]
+        for (const file of generatedFiles) assert.ok((await readFile(join(cwd, file), 'utf8')).length > 0, file)
+        const updatedConfig = await readFile(config, 'utf8')
+        assert.match(updatedConfig, /email: MailboxProvider/)
+        assert.match(updatedConfig, /media: MediaProvider/)
+        await run(cli, ['config:validate', '--json'], options)
+        const operationTest = await run('bun', ['test', 'modules/orders/operations/approveOrder.test.ts'], options)
+        assert.match(operationTest.stdout + operationTest.stderr, /1 pass/)
+        const moduleTest = await run('bun', ['test', 'modules/orders/index.test.ts'], options)
+        assert.match(moduleTest.stdout + moduleTest.stderr, /1 pass/)
+        await run(resolve('node_modules/.bin/tsc'), [
+          '--strict', '--noEmit', '--skipLibCheck', '--target', 'ES2022',
+          '--moduleResolution', 'NodeNext', '--module', 'NodeNext', '--jsx', 'react-jsx', '--types', 'node',
+          ...generatedFiles.filter(file => /\.(?:ts|tsx)$/.test(file)), 'app.config.ts',
+        ], options)
+        const generatedInfo = JSON.parse((await run(cli, ['app:info', '--json'], options)).stdout)
+        assert.deepEqual(generatedInfo.modules, ['orders'])
+      } finally {
+        await writeFile(config, originalConfig)
+      }
+    }
     // Compile the installed testing and query examples. Never run a documentation snippet.
     const framework = await readFile(join(docs, 'model-engine.md'), 'utf8')
     const examples = [...framework.matchAll(/```ts\r?\n([^]*?)\r?\n```/g)]
