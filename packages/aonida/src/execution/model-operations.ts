@@ -1124,7 +1124,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const policySnapshot = locale && model.publicationCompleteness
       ? (await connection.getLifecycleSnapshots({ model: model.id, ids: [input.id] }))[0] : undefined
     await validatePublicationCandidate(model, input.id, locale, candidateData, effectiveLocalized, publishedShared, policySnapshot,
-      await modelLocales(model, connection), validationRuntime(input.context))
+      await modelLocales(model, connection), validationRuntime(input.context), reviewed?.translations)
     const selfPublished = new Set([locale ?? '', ...(batch?.targets ?? [])])
     const deferPublication = releaseGraphAllows(input.context, connection, { model: model.id, id: input.id, locale: locale ?? null, operation: 'publish' })
     await enforceReferences(connection, model, input.id, analyze(model, publishedShared), 'published', locale, selfPublished, 'shared', deferPublication)
@@ -2246,14 +2246,17 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
 
   async function validatePublicationCandidate(model: CompiledModel, id: string, locale: string | undefined,
     candidateData: Readonly<Record<string, JsonValue>>, localized: Readonly<Record<string, JsonValue>>,
-    publishedShared: Readonly<Record<string, JsonValue>>, snapshot: LifecycleDocumentSnapshot | undefined, locales: readonly string[], runtime = validationRuntime()): Promise<void> {
+    publishedShared: Readonly<Record<string, JsonValue>>, snapshot: LifecycleDocumentSnapshot | undefined, locales: readonly string[], runtime = validationRuntime(),
+    translations?: import('../../../modules/content/publication/release-graph.js').ValidatedReleaseScope['translations']): Promise<void> {
     if (locale && model.publicationCompleteness) {
       const issues = localizationReadiness(model.fields, candidateData, { documentId: id, scope: 'shared', richText, validateCustomField }).issues
       issues.push(...localizationReadiness(model.fields, candidateData, { documentId: id, locale, scope: 'localized', richText, validateCustomField }).issues)
       for (const other of locales) {
         if (other === locale) continue
         const variant = snapshot?.locales.find(item => item.locale === other)
-        const workingValues = variant?.working?.data ?? {}
+        const selected = translations?.get(other)
+        const workingValues = selected ? selected.snapshot.intent === 'publish' ? selected.snapshot.values : {}
+          : (translations ? variant?.published : variant?.working)?.data ?? {}
         if (model.publicationCompleteness === 'started-locales' && !variant?.published && !hasLocalizedContent(model.fields, workingValues)) continue
         const combined = overlayFields(publishedShared, workingValues, model.fields)
         issues.push(...localizationReadiness(model.fields, combined, { documentId: id, locale: other, scope: 'localized', richText, validateCustomField }).issues)

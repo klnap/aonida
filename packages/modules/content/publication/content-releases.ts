@@ -330,8 +330,13 @@ export function createContentReleases(options: {
       const locales: (string | null)[] = entry.locales.length ? [...entry.locales] : [null]
       const checkpoint = checkpointFor(entry)
       const sharedCheckpoint = sharedCheckpointFor(entry)
+      const translations = checkpoint ? new Map(entries.flatMap(other => {
+        const member = checkpointFor(other)
+        return member?.scope === 'locale' && other.model === entry.model && other.documentId === entry.documentId
+          ? [[member.locale, member] as const] : []
+      })) : undefined
       for (const locale of locales) scopes.push({ model: entry.model, id: entry.documentId, locale, operation,
-        ...(checkpoint ? { checkpoint } : {}), ...(sharedCheckpoint ? { sharedCheckpoint } : {}) })
+        ...(translations ? { translations } : {}), ...(checkpoint ? { checkpoint } : {}), ...(sharedCheckpoint ? { sharedCheckpoint } : {}) })
     }
     return scopes
   }

@@ -1,6 +1,8 @@
 import type { DatabaseTransaction } from 'aonida/database'
 import { OperationError } from 'aonida/errors'
 import type { CompiledModel } from 'aonida/models/schema'
+import { effectiveModelLocales } from '../../localization/localization.js'
+import { localizationReadiness, overlayFields } from '../localization.js'
 import { campaignDigest } from './campaign.js'
 import type { CampaignMember, StoredContentRelease, StoredContentReleaseEntry } from './persistence.js'
 import { splitAndValidateDocument } from '../validation.js'
@@ -29,6 +31,7 @@ export async function campaignPlan(database: DatabaseTransaction, release: Store
     }
   }
   await checkCampaignMedia(database, members, modelFor, lock, checkMediaAccess)
+  const localization = await database.localization?.read()
   const entries: CampaignEntry[] = []
   // Compose shared values only after every explicit translation has been checked.
   const ordered = [...members].sort((a, b) => Number(a.scope === 'shared') - Number(b.scope === 'shared'))
@@ -39,6 +42,21 @@ export async function campaignPlan(database: DatabaseTransaction, release: Store
       scope === 'shared' && snapshot.intent !== 'publish' || (definition.localization === 'none') !== (scope === 'document') ||
       (scope === 'locale') !== Boolean(locale) || checkpoint.releaseId !== release.id) conflict()
     const [doc] = await database.getLifecycleSnapshots({ model, ids: [documentId], includeTrash: true })
+    if (locale) {
+      if (!localization) conflict()
+      const enabled = effectiveModelLocales(definition, localization)
+      if (!enabled.includes(locale)) conflict()
+      if (snapshot.intent === 'publish' && definition.publicationCompleteness === 'all-locales') {
+        const selected = members.filter(item => item.model === model && item.documentId === documentId)
+        const shared = selected.find(item => item.scope === 'shared')?.snapshot.values ?? doc?.published?.data ?? {}
+        for (const language of enabled) {
+          const translation = selected.find(item => item.locale === language)
+          const data = translation ? translation.snapshot.values : doc?.locales.find(item => item.locale === language)?.published?.data
+          if (!data || translation?.snapshot.intent === 'withdraw' || localizationReadiness(definition.fields,
+            overlayFields(shared, data, definition.fields), { documentId, locale: language, scope: 'localized' }).issues.length) conflict()
+        }
+      }
+    }
     if (snapshot.releaseOnly || snapshot.source === 'new') {
       const siblings = members.filter(item => item.model === model && item.documentId === documentId)
       if (doc || snapshot.intent !== 'publish' || snapshot.base !== null ||
@@ -56,8 +74,9 @@ export async function campaignPlan(database: DatabaseTransaction, release: Store
     }
     if (!doc?.working || doc.trashed) conflict()
     const variant = locale ? doc.locales.find(item => item.locale === locale) : undefined
-    if (locale && (!variant?.working || !doc.published)) conflict()
-    if (locale && checkpoint.snapshot.sharedBase !== campaignDigest(doc.published!.data)) conflict()
+    if (locale && (!variant?.working || !doc.published && !members.some(item =>
+      item.model === model && item.documentId === documentId && item.scope === 'shared'))) conflict()
+    if (locale && checkpoint.snapshot.sharedBase !== (doc.published ? campaignDigest(doc.published.data) : null)) conflict()
     const base = locale ? variant?.published : doc.published
     if (base) {
       const fields = Object.fromEntries(definition.fields.filter(field => Object.hasOwn(base.data, field.name))
