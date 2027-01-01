@@ -125,6 +125,19 @@ test('reassignment changes only the assignee and never transfers a vote', () => 
   expect(firstVote).toMatchObject({ ok: true, run: { assigneeId: 'reviewer-2', votes: [{ userId: 'reviewer-1' }] } })
 })
 
+test('reassignment remains possible below quorum without reducing the vote threshold', () => {
+  const threeRequired = { ...run, definition: { ...definition, steps: [{ ...definition.steps[0]!, approvalThreshold: 3 }] } }
+  const submitted = transitionEditorialRun(threeRequired, command('submit', 1), context('author'))
+  if (!submitted.ok) throw new Error('Expected submission.')
+  const understaffed = new Set(['reviewer-1', 'reviewer-2'])
+  const reassigned = transitionEditorialRun(submitted.run,
+    command('reassign', 2, { targetUserId: 'reviewer-2' }), context('reviewer-1', understaffed))
+  expect(reassigned).toMatchObject({ ok: true, run: { version: 3, assigneeId: 'reviewer-2', votes: [],
+    events: [{ action: 'submit' }, { action: 'reassign', actorId: 'reviewer-1', targetUserId: 'reviewer-2' }] } })
+  expect(transitionEditorialRun(submitted.run, command('approve', 2), context('reviewer-1', understaffed)))
+    .toEqual({ ok: false, error: 'unstaffed' })
+})
+
 test('a material edit after Ready starts a fresh review round and keeps the prior timeline', () => {
   const submitted = transitionEditorialRun(run, command('submit', 1), context('author'))
   if (!submitted.ok) throw new Error('Expected submission.')

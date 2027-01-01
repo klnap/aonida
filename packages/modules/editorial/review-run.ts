@@ -123,7 +123,6 @@ export function transitionEditorialRun(run: EditorialReviewRun, command: Editori
   }
   if (run.status !== 'in-review' || !step) return { ok: false, error: 'invalid' }
   const pool = eligible(step, run, context.eligibleUserIds)
-  if (pool.size < step.approvalThreshold) return { ok: false, error: 'unstaffed' }
 
   if (command.action === 'reassign') {
     if (!pool.has(context.actor.id) || !pool.has(command.targetUserId) || command.targetUserId === context.actor.id)
@@ -131,6 +130,7 @@ export function transitionEditorialRun(run: EditorialReviewRun, command: Editori
     return { ok: true, run: { ...run, version: nextVersion, assigneeId: command.targetUserId,
       events: addEvent('reassign', step.id, undefined, command.targetUserId) } }
   }
+  if (pool.size < step.approvalThreshold) return { ok: false, error: 'unstaffed' }
   if (!pool.has(context.actor.id)) return { ok: false, error: 'ineligible' }
   const counted = new Set(run.votes.filter(vote => vote.round === run.round && vote.stepId === step.id && pool.has(vote.userId)).map(vote => vote.userId))
   if (counted.has(context.actor.id)) return { ok: false, error: 'complete' }
