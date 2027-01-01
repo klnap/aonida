@@ -128,16 +128,33 @@ export function validatePreviewBrowserEvidence(output, expected) {
     scenario: evidence.scenario, instance: evidence.instance, seedDigest: evidence.seedDigest, actions: evidence.actions }
 }
 
+export function previewReadyOrigin(output, instance) {
+  for (const line of output.split('\n')) {
+    if (!line.includes('"previewReady"')) continue
+    try {
+      const record = JSON.parse(line)
+      if (record.previewReady !== instance || typeof record.port !== 'number' ||
+          !Number.isInteger(record.port) || record.port < 1 || record.port > 65535) continue
+      return 'http://127.0.0.1:' + record.port
+    } catch { /* Ignore incomplete output and diagnostics. */ }
+  }
+}
+
 export function previewPassed(status, evidence, { failed = false, cleanupState = 'stopped' } = {}) {
   return status === 0 && Boolean(evidence) && !failed && cleanupState === 'stopped'
 }
 
 export function parsePreviewOptions(options) {
-  const parsed = { execution: 'isolated-runner', planned: false, checkout: undefined }
+  const parsed = { execution: 'isolated-runner', planned: false, checkout: undefined, scenario: 'editorial' }
+  let scenarioSeen = false
   let modeSeen = false
   for (let index = 0; index < options.length; index += 1) {
     const option = options[index]
     if (option === '--plan' && !parsed.planned) parsed.planned = true
+    else if (option === '--scenario' && !scenarioSeen && options[index + 1] === 'editorial') {
+      scenarioSeen = true
+      parsed.scenario = options[++index]
+    }
     else if ((option === '--trusted-host' || option === '--runner') && !modeSeen) {
       parsed.execution = option === '--trusted-host' ? 'trusted-host' : 'isolated-runner'
       modeSeen = true
@@ -145,7 +162,7 @@ export function parsePreviewOptions(options) {
     else if (option === '--checkout' && parsed.checkout === undefined && options[index + 1] && !options[index + 1].startsWith('--')) {
       parsed.checkout = resolve(options[++index])
     }
-    else throw new Error('Usage: node tooling/testing/playground-preview.mjs <issue> <full SHA> [--plan] [--trusted-host|--runner] [--checkout PATH], status, stop <instance>, or recover')
+    else throw new Error('Usage: node tooling/testing/playground-preview.mjs <issue> <full SHA> [--scenario editorial] [--plan] [--trusted-host|--runner] [--checkout PATH], status, stop <instance>, or recover')
   }
   return parsed
 }
@@ -190,7 +207,7 @@ export async function runPreview([task, revision, ...options], { sessionRoot = d
     console.log(JSON.stringify({ recovered }))
     return 0
   }
-  const { execution, planned, checkout } = parsePreviewOptions(options)
+  const { execution, planned, checkout, scenario } = parsePreviewOptions(options)
   const taskRoot = checkout ? await realpath(checkout) : root
   if (execution === 'trusted-host' && taskRoot !== await realpath(root)) {
     throw new Error('Trusted-host execution must use the launcher checkout. Omit --checkout or use the isolated runner.')
@@ -198,7 +215,7 @@ export async function runPreview([task, revision, ...options], { sessionRoot = d
   if (execution === 'isolated-runner' && taskRoot === await realpath(root)) {
     const reason = 'Run the launcher from a trusted checkout and pass the task checkout with --checkout PATH.'
     if (planned) {
-      console.log(JSON.stringify({ task: Number(task), revision, fixtureVersion, execution,
+      console.log(JSON.stringify({ task: Number(task), revision, fixtureVersion, scenario, execution,
         status: 'planned', browser: 'unavailable', missing: [reason] }))
       return 0
     }
@@ -209,7 +226,7 @@ export async function runPreview([task, revision, ...options], { sessionRoot = d
   verifyPreviewCheckout(task, revision, gitAtTask)
   const checkoutEvidence = previewCheckoutFingerprint(gitAtTask)
   const { found, missing } = await browserInputs(process.env)
-  const input = { task: Number(task), revision, fixtureVersion, scenario: 'editorial' }
+  const input = { task: Number(task), revision, fixtureVersion, scenario }
   const runnerAvailable = execution !== 'isolated-runner' || previewDockerAvailable()
   if (execution === 'isolated-runner' && !runnerAvailable) missing.push('local Docker and cached preview runner/PostgreSQL images')
   if (planned || missing.length) {
@@ -219,14 +236,20 @@ export async function runPreview([task, revision, ...options], { sessionRoot = d
   const session = await createPreviewSession({ task, revision, runner: execution === 'isolated-runner' ? 'docker' : 'host', sessionRoot, leaseMs: 600_000 })
   const startedAt = performance.now()
   let startupMs
+  let loopbackOrigin
   let serviceCleanupMs
   let status
   let failure
   const output = createBoundedCapture(browserOutputLimit)
+  const onChildOutput = (chunk, stream) => {
+    output.append(chunk)
+    if (stream !== 'stdout' || loopbackOrigin || output.overflow) return
+    loopbackOrigin = previewReadyOrigin(output.text(), session.instance)
+    if (loopbackOrigin) startupMs = Math.round(performance.now() - startedAt)
+  }
   try {
     let childExitedAt
     const onChildStart = async ({ pid, startToken: childStartToken }) => {
-      startupMs = Math.round(performance.now() - startedAt)
       session.state = 'running'
       const startToken = childStartToken ?? await processStartToken(pid)
       if (process.platform === 'linux' && !startToken) throw new Error('Cannot record a safe process identity for the preview child.')
@@ -235,7 +258,7 @@ export async function runPreview([task, revision, ...options], { sessionRoot = d
     }
     if (execution === 'isolated-runner') {
       status = await runIsolatedPreview({ session, root: taskRoot, trustedRoot: root, dependencyRoot: taskRoot, browser: found, input, onChildStart,
-        onChildOutput: output.append })
+        onChildOutput })
       childExitedAt = performance.now()
       session.child = null
       session.state = 'stopping'
@@ -248,7 +271,7 @@ export async function runPreview([task, revision, ...options], { sessionRoot = d
           AONIDA_PLAYGROUND_PREVIEW: JSON.stringify({ ...input, instance: session.instance }), CI: '1' },
         timeoutMs: 600_000,
         onChildStart,
-        onChildOutput: output.append,
+        onChildOutput,
         onChildExit: async () => {
           childExitedAt = performance.now()
           session.child = null
@@ -276,7 +299,7 @@ export async function runPreview([task, revision, ...options], { sessionRoot = d
   const result = { version: 1, attachedTo: 343, ...input, fingerprint: checkoutEvidence.fingerprint, execution, instance: session.instance,
     status: cleanup.state === 'stopped' ? browserPassed ? 'browser-passed' : status === 124 ? 'expired' : 'failed' : 'cleanup-pending',
     browserEvidence: browserPassed ? { actions: evidence.actions, seedDigest: evidence.seedDigest } : 'not-accepted',
-    missingSteps, startupMs: startupMs ?? null, serviceCleanupMs: serviceCleanupMs ?? null, cleanupMs,
+    missingSteps, loopbackOrigin, startupMs: startupMs ?? null, serviceCleanupMs: serviceCleanupMs ?? null, cleanupMs,
     residualResources: cleanup.state !== 'stopped' }
   if (checkoutEvidence.head === revision) await writePreviewEvidence(taskRoot, result)
   console.log(JSON.stringify(result))

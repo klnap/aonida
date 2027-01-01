@@ -18,6 +18,7 @@ try {
   assert.equal(evidence.status(), 200, 'The browser could not reach its preview instance.')
   const observed = await evidence.json()
   assert.deepEqual(observed, expected, 'The browser reached another preview instance or revision.')
+  console.log(JSON.stringify({ previewReady: observed.instance, port: Number(origin.port) }))
   const reviewerBootstrap = await (await reviewer.request.get(new URL('/api/admin/bootstrap', origin).href)).json()
   assert.equal(reviewerBootstrap.workspaceIdentity, 'user:fixture')
   assert.equal(reviewerBootstrap.administrator, true)

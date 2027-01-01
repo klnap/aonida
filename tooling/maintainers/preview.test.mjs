@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { browserInputs, parsePreviewOptions, previewCheckoutFingerprint, previewEvidenceStatus, previewExecutionMode, previewPassed, runPreview, validatePreviewBrowserEvidence, verifyPreviewCheckout, writePreviewEvidence } from '../testing/playground-preview.mjs'
+import { browserInputs, parsePreviewOptions, previewCheckoutFingerprint, previewEvidenceStatus, previewExecutionMode, previewPassed, previewReadyOrigin, runPreview, validatePreviewBrowserEvidence, verifyPreviewCheckout, writePreviewEvidence } from '../testing/playground-preview.mjs'
 import { createPreviewSession, listPreviewSessions, recoverPreviewSessions, stopPreviewSession, writePreviewSession } from '../testing/preview-sessions.mjs'
 import { browserDirectory, cleanupPreviewDockerResources, createRunnerContainerArgs, previewDockerAvailable, previewRunnerImage, runIsolatedPreview, trustedHarnessPaths, workspaceDependencyMounts } from '../testing/preview-runner.mjs'
 
@@ -55,8 +55,11 @@ test('host execution requires an explicit trusted-host choice', () => {
   expect(previewExecutionMode(['--trusted-host'])).toBe('trusted-host')
   expect(() => previewExecutionMode(['--trusted-host', '--runner'])).toThrow('Usage:')
   expect(parsePreviewOptions(['--checkout', '/tmp/task', '--runner', '--plan'])).toEqual({
-    execution: 'isolated-runner', planned: true, checkout: '/tmp/task',
+    execution: 'isolated-runner', planned: true, checkout: '/tmp/task', scenario: 'editorial',
   })
+  expect(parsePreviewOptions(['--scenario', 'editorial']).scenario).toBe('editorial')
+  expect(() => parsePreviewOptions(['--scenario', 'unknown'])).toThrow('Usage:')
+  expect(() => parsePreviewOptions(['--scenario', 'editorial', '--scenario', 'editorial'])).toThrow('Usage:')
   expect(() => parsePreviewOptions(['--checkout', '--plan'])).toThrow('Usage:')
   expect(() => previewExecutionMode(['--runner', '--runner'])).toThrow('Usage:')
 })
@@ -418,4 +421,11 @@ test('archive links cannot redirect trusted harness setup outside the disposable
     expect(docker).not.toHaveBeenCalled()
     await expect(stat(join(outside, 'playground'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
+})
+
+test('readiness reports only the matching instance and a valid loopback port', () => {
+  const marker = port => JSON.stringify({ previewReady: 'current', port, url: 'https://example.test' })
+  expect(previewReadyOrigin(marker(4040), 'old')).toBeUndefined()
+  for (const port of [0, -1, 65536, 1.5, '443']) expect(previewReadyOrigin(marker(port), 'current')).toBeUndefined()
+  expect(previewReadyOrigin('building\n' + marker(4040), 'current')).toBe('http://127.0.0.1:4040')
 })
