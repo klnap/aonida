@@ -1819,8 +1819,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     }))
     if (manifest && input.perspective?.depth) {
       const perspective = input.perspective
-      await expandPreview(model, docs, input.perspective.depth, async (id, ids, depth) => {
-        if ((budget.remaining -= ids.length) < 0) throw new OperationError('QUERY_VALIDATION_ERROR', 'Release expansion exceeds the relationship budget.')
+      await expandPreview(model, docs, input.perspective.depth, budget, async (id, ids, depth) => {
         const target = resolveModel(id)
         previewAccess(target, schema.models, input.context)
         const records: LocalDocument[] = []

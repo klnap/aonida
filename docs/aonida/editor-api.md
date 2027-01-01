@@ -13,6 +13,8 @@ const dirty = useEditor(editor => editor.isDirty)
 const save = useEditor(editor => editor.save)
 ```
 
+Inside a document editor extension, import `useEditorTitle` from `aonida/dashboard` and call `const title = useEditorTitle()`. It follows the active language or shared title before autosave. A cleared, missing or restricted title uses the model label. The Article sidebar and copy action use this hook to stay in sync with the heading.
+
 The snapshot contains the document id, model, active locale, status and version, plus save, publication, and revision capability flags. Lifecycle methods are asynchronous and must only be called when their matching `can*` property is true. The Dashboard still enforces the current user's authorization and record capabilities when each operation runs.
 
 `editor.form.store` is the active React Hook Form instance used by the document editor. It remains the only value store. `editor.form.validate(schema)` accepts the Standard Schema interface, including schemas that implement that protocol such as Zod 4. It returns a promise with parsed values or the schema's issues without converting or discarding their paths. A schema transform therefore appears in `values` after successful validation.

@@ -1,5 +1,5 @@
-import { expect, test } from 'vite-plus/test'
-import { advanceOptionRequest, isCurrentOptionRequest, saveObservations, autosaveInterval, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
+import { expect, test, vi } from 'vite-plus/test'
+import { bindAutosaveSession, advanceOptionRequest, isCurrentOptionRequest, saveObservations, autosaveInterval, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
 
 test('dependent option results become stale when an array row moves at the same field path', () => {
   const first = advanceOptionRequest({ key: '', fieldPath: '', generation: 0 }, '["en",["same"]]', 'items.0.choice', 'itm_00000000000000000000000000')
@@ -53,6 +53,34 @@ test('only the last scheduled edit runs and disabling autosave cancels a queued 
   callbacks[2].run()
   expect(cleared).toEqual([1, 3])
   expect(calls).toEqual(['latest'])
+})
+
+test('the last edit flushes at the deadline and a lone edit waits only for debounce', () => {
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime(0)
+    const timer = { current: undefined }
+    const writes = []
+    const edit = value => scheduleAutosave(timer, 1200, reason => {
+      writes.push([Date.now(), reason, value])
+    }, globalThis, 5000)
+    for (const value of ['a', 'ab', 'abc', 'abcd', 'abcde']) {
+      if (value !== 'a') vi.advanceTimersByTime(1000)
+      edit(value)
+    }
+    vi.advanceTimersByTime(999)
+    expect(writes).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(writes).toEqual([[5000, 'maxWait', 'abcde']])
+    edit('next')
+    vi.advanceTimersByTime(1199)
+    expect(writes).toHaveLength(1)
+    vi.advanceTimersByTime(1)
+    expect(writes[1]).toEqual([6200, 'debounce', 'next'])
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test('continuous typing respects maxWait and the next burst starts fresh', () => {
@@ -154,4 +182,33 @@ test('a completed attempt cannot lend its baseline to later observations', () =>
   trace.record('sending', 9)
   expect(trace.snapshot().at(-1)).toEqual({ phase: 'sending', attempt: 2, baseline: 9, elapsed: 0 })
   second()
+})
+
+test('session expiry retires queued work before a held acknowledgement can resume it', async () => {
+  const events = new EventTarget()
+  const callbacks = []
+  events.setTimeout = callback => callbacks.push(callback)
+  events.clearTimeout = () => {}
+  const timer = { current: undefined }
+  let pending = 'A2'
+  let writes = 1
+  const session = bindAutosaveSession(timer, () => { pending = undefined }, events)
+  const response = Promise.withResolvers()
+  const resume = response.promise.then(() => {
+    session.signal.throwIfAborted()
+    writes++
+  })
+  scheduleAutosave(timer, 1200, () => writes++, events, 5000)
+  events.dispatchEvent(new Event('aonida-auth-required'))
+  const next = bindAutosaveSession(timer, () => {}, events)
+  scheduleAutosave(timer, 1200, () => writes++, events, 5000)
+  callbacks[0]()
+  response.resolve()
+  await expect(resume).rejects.toMatchObject({ name: 'AbortError' })
+  expect(pending).toBeUndefined()
+  expect(writes).toBe(1)
+  session.close()
+  callbacks[1]()
+  expect(writes).toBe(2)
+  next.close()
 })

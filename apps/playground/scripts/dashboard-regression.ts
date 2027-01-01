@@ -100,7 +100,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       model: 'articles', id: story.id, locale: 'pl', expectedVersion: story.version!,
       data: { title: 'Powtórzony obraz', richContent: storyContent },
     })
-    if (editorial) await runtime.api.update({ model: 'site-settings', data: { siteName: 'Editorial fixture' } })
+    if (editorial || process.env.AONIDA_LOCALE_RACE_ONLY === '1') await runtime.api.update({ model: 'site-settings', data: { siteName: 'Editorial fixture' } })
     const category = await runtime.api.create({ model: 'categories', data: { identifier: 'browser' } })
     await runtime.api.update({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: category.version!, data: { name: 'Browser category' } })
     const other = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Other document' } })
@@ -111,73 +111,110 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     await runtime.api.publish({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: published.version! })
 
     // Editor coordination verifies both the session and the administrator grant in PostgreSQL.
-    const sessionId = crypto.randomUUID()
-    const userId = 'fixture'
-    const sql = new SQL(url, { max: 1 })
-    try {
-      await sql.begin(async tx => {
-        await tx`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${userId}, 'Fixture', 'fixture@example.test', true)`
-        await tx`INSERT INTO public.cms_administrators (user_id, origin) VALUES (${userId}, 'first-administrator')`
-        await tx`INSERT INTO public.cms_users (user_id, first_name, last_name, status) VALUES (${userId}, 'Fixture', 'Editor', 'active')`
-        await tx`INSERT INTO public.session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
-          VALUES (${sessionId}, ${userId}, ${crypto.randomUUID()}, now(), now(), now() + interval '1 hour')`
-      })
-    } finally { await sql.close() }
-    // The browser still uses a synthetic Super Admin. This does not test sign-in.
-    const fixtureActor = Object.freeze({ type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', superAdmin: true as const, permissions: Object.freeze([]) })
-    const commentSelection = process.env.AONIDA_COMMENT_SELECTION_ONLY === '1'
-    const reviewer = Object.freeze({ ...fixtureActor, id: 'user:fixture-reviewer', name: 'Fixture reviewer', email: 'reviewer@example.test' })
-    const actorFor = (request: Request) => commentSelection && request.headers.get('x-aonida-fixture-reviewer') === '1' &&
-      new URL(request.url).pathname.endsWith('/comments') ? reviewer : fixtureActor
-    const trusted = (value: unknown): value is typeof fixtureActor | typeof reviewer => value === fixtureActor || value === reviewer
-    const fixtureAuthentication = {
-      recoveryEnabled: false, otpEnabled: false, minPasswordLength: 15,
-      actor: async (request: Request) => ({ status: 'ok' as const, setCookies: [], actor: actorFor(request) }),
-      humanActor: async (request: Request) => ({ status: 'ok' as const, setCookies: [], actor: actorFor(request) }),
-      isTrustedActor: trusted,
-      currentActor: async (value: unknown) => trusted(value) ? value : undefined,
-      sessionId: () => sessionId,
-      listCredentials: async () => [], createCredential: async () => { throw new Error('Not available in the fixture.') },
-      updateCredential: async () => false, rotateCredential: async () => undefined, revokeCredential: async () => false,
-      remote: undefined,
-      handle: async (request: Request) => request.method === 'GET' && new URL(request.url).pathname === '/api/auth/get-session'
-        ? Response.json({ session: { id: sessionId }, user: { id: userId } })
-        : new Response(null, { status: 404 }),
-      status: async () => ({ schema: 'available' as const, superAdmin: 'provisioned' as const }),
-      provisionSuperAdmin: async () => { throw new Error('Not available in the fixture.') },
-      establishInvitedAccount: async () => { throw new Error('Not available in the fixture.') },
-      revokeUserSessions: async () => undefined,
-      listUserSessions: async () => [],
-      revokeUserSession: async () => false,
-      resolveClientAddress: (_request: Request, socketAddress: string | undefined) => socketAddress,
-      layouts: {
-        getTable: async () => ({ preference: { version: 1 as const, items: [] }, revision: null }),
-        saveTable: async (_scope: string, _user: string, preference: import('aonida/dashboard-contract').TablePerspectives) => ({ preference, revision: 1 }),
-        get: async () => ({}),
-        savePersonal: async (_scope: string, _user: string, preference: LayoutPreference) => ({ preference, revision: 1 }),
-        deletePersonal: async () => undefined,
-        saveProject: async (_scope: string, _user: string, preference: LayoutPreference) => ({ preference, revision: 1 }),
-        deleteProject: async () => 'ok' as const,
-      },
-    }
+    const browserApp = async (userId: string, returning = false) => {
+      const sessionId = crypto.randomUUID()
+      const email = userId + '@example.test'
+      const sql = new SQL(url, { max: 1 })
+      try {
+        await sql.begin(async tx => {
+          if (!returning) {
+            await tx`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${userId}, 'Fixture', ${email}, true)`
+            if (userId === 'fixture') await tx`INSERT INTO public.cms_administrators (user_id, origin) VALUES (${userId}, 'first-administrator')`
+            await tx`INSERT INTO public.cms_users (user_id, first_name, last_name, status) VALUES (${userId}, 'Fixture', 'Editor', 'active')`
+          }
+          await tx`INSERT INTO public.session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
+            VALUES (${sessionId}, ${userId}, ${crypto.randomUUID()}, now(), now(), now() + interval '1 hour')`
+        })
+      } finally { await sql.close() }
+      // Synthetic sessions exercise server-side grants without a real sign-in flow.
+      if (userId !== 'fixture') {
+        const role = await runtime.accessManagement.createRole({ name: 'Session fixture editor', actorId: 'fixture',
+          permissions: ['documents:read', 'documents:write', 'model.articles:read', 'model.articles:update',
+            'field.articles.title:read', 'field.articles.title:write'] })
+        await runtime.accessManagement.assignRoles({ userId, roleIds: [role.id], actorId: 'fixture' })
+      }
+      const access = await runtime.accessManagement.resolveUser(userId)
+      assert(access?.status === 'active')
+      const fixtureActor = Object.freeze({ type: 'user' as const, id: `user:${userId}` as const, name: 'Fixture', email,
+        superAdmin: access.superAdmin, permissions: access.permissions, roles: access.roles.map(role => role.id) })
+      const commentSelection = process.env.AONIDA_COMMENT_SELECTION_ONLY === '1'
+      const reviewer = Object.freeze({ ...fixtureActor, id: 'user:fixture-reviewer', name: 'Fixture reviewer', email: 'reviewer@example.test' })
+      const actorFor = (request: Request) => commentSelection && request.headers.get('x-aonida-fixture-reviewer') === '1' &&
+        new URL(request.url).pathname.endsWith('/comments') ? reviewer : fixtureActor
+      const trusted = (value: unknown): value is typeof fixtureActor | typeof reviewer => value === fixtureActor || value === reviewer
+      const fixtureAuthentication = {
+        recoveryEnabled: false, otpEnabled: false, minPasswordLength: 15,
+        actor: async (request: Request) => ({ status: 'ok' as const, setCookies: [], actor: actorFor(request) }),
+        humanActor: async (request: Request) => fixtureActor.superAdmin ? { status: 'ok' as const, setCookies: [], actor: actorFor(request) } : { status: 'forbidden' as const },
+        roleActor: async () => ({ status: 'ok' as const, setCookies: [], actor: fixtureActor }),
+        isTrustedActor: trusted,
+        currentActor: async (value: unknown) => trusted(value) ? value : undefined,
+        sessionId: () => sessionId,
+        sessionIdentity: async () => ({ status: 'ok' as const, sessionId, user: { id: userId, name: 'Fixture', email }, setCookies: [] }),
+        listCredentials: async () => [], createCredential: async () => { throw new Error('Not available in the fixture.') },
+        updateCredential: async () => false, rotateCredential: async () => undefined, revokeCredential: async () => false,
+        remote: undefined,
+        handle: async (request: Request) => request.method === 'GET' && new URL(request.url).pathname === '/api/auth/get-session'
+          ? Response.json({ session: { id: sessionId }, user: { id: userId } })
+          : new Response(null, { status: 404 }),
+        status: async () => ({ schema: 'available' as const, superAdmin: 'provisioned' as const }),
+        provisionSuperAdmin: async () => { throw new Error('Not available in the fixture.') },
+        establishInvitedAccount: async () => { throw new Error('Not available in the fixture.') },
+        revokeUserSessions: async () => undefined,
+        listUserSessions: async () => [],
+        revokeUserSession: async () => false,
+        resolveClientAddress: (_request: Request, socketAddress: string | undefined) => socketAddress,
+        layouts: {
+          getTable: async () => ({ preference: { version: 1 as const, items: [] }, revision: null }),
+          saveTable: async (_scope: string, _user: string, preference: import('aonida/dashboard-contract').TablePerspectives) => ({ preference, revision: 1 }),
+          get: async () => ({}),
+          savePersonal: async (_scope: string, _user: string, preference: LayoutPreference) => ({ preference, revision: 1 }),
+          deletePersonal: async () => undefined,
+          saveProject: async (_scope: string, _user: string, preference: LayoutPreference) => ({ preference, revision: 1 }),
+          deleteProject: async () => 'ok' as const,
+        },
+      }
 
-    const app = createAdminAPI(runtime, { allowLocalMutations: true, authentication: fixtureAuthentication,
-      ...(editorial || commentSelection ? { comments: (_request, actor) => ({
-        actor: { id: actor.id, name: actor.name },
-        allows: () => true,
-        mentionable: async () => [{ id: 'user:reader', name: 'Editorial Reader' }],
-      }) } : {}),
-      runRequest: (actor, source, work) => {
-        if (!actor) return Promise.reject(new Error('The Dashboard fixture requires an authenticated actor.'))
-        return runtime.execution.run({ actor, context: actorOperationContext(actor, source) }, () => work(actor))
-      } })
-    const assets = join(import.meta.dir, '../.aonida/build/dashboard/')
-    app.get('/dashboard/_assets/*', serveStatic({
-      root: assets,
-      rewriteRequestPath: path => path.slice('/dashboard/'.length),
-    }), context => context.notFound())
-    app.get('/dashboard/*', async context => context.html(await Bun.file(join(assets, 'index.html')).text()))
-    const server = Bun.serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+      const app = createAdminAPI(runtime, { allowLocalMutations: true, authentication: fixtureAuthentication,
+        ...(editorial || commentSelection ? { comments: (_request, actor) => ({
+          actor: { id: actor.id, name: actor.name },
+          allows: () => true,
+          mentionable: async () => [{ id: 'user:reader', name: 'Editorial Reader' }],
+        }) } : {}),
+        runRequest: (actor, source, work) => {
+          if (!actor) return Promise.reject(new Error('The Dashboard fixture requires an authenticated actor.'))
+          return runtime.execution.run({ actor, context: actorOperationContext(actor, source) }, () => work(actor))
+        } })
+      const assets = join(import.meta.dir, '../.aonida/build/dashboard/')
+      app.get('/dashboard/_assets/*', serveStatic({
+        root: assets,
+        rewriteRequestPath: path => path.slice('/dashboard/'.length),
+      }), context => context.notFound())
+      app.get('/dashboard/*', async context => context.html(await Bun.file(join(assets, 'index.html')).text()))
+      return app
+    }
+    let app = await browserApp('fixture')
+    const second = process.env.AONIDA_SESSION_RACE_ONLY === '1' ? await browserApp('other-fixture') : undefined
+    let expired = false
+    const fetch = async (request: Request) => {
+      const session = second && request.headers.get('x-fixture-session')
+      if (session === 'expired' && !expired && new URL(request.url).pathname === '/api/admin/bootstrap') {
+        const sql = new SQL(url, { max: 1 })
+        try {
+          await sql`UPDATE public.session SET "expiresAt"=now() WHERE "userId"='fixture'`
+          expired = true
+          app = await browserApp('fixture', true)
+        } finally { await sql.close() }
+      }
+      if (session === 'expired') return Response.json({ error: { code: 'UNAUTHENTICATED', message: 'Expired' } }, { status: 401 })
+      return (session === 'second' && second ? second : app).fetch(request)
+    }
+    const publicArticle = () => runtime.content.query({
+      operation: 'findById', model: 'articles', id: draft.id, locale: 'pl', select: { title: true },
+    })
+    const publishedBefore = second ? await publicArticle() : undefined
+    if (second) assert.deepEqual(publishedBefore, { title: 'Original Polish' })
+    const server = Bun.serve({ fetch, hostname: '127.0.0.1', port: 0 })
     if (workerEnvironment) workerEnvironment.CMS_BASE_URL = server.url.origin
     try {
       const job = Bun.spawn([process.execPath, join(import.meta.dir, editorial ? 'dashboard-editorial.mjs' : 'dashboard-regression.mjs')], {
@@ -185,6 +222,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
         env: { ...process.env, ...(process.env.AONIDA_TAG_DROP_ONLY === '1' ? { AONIDA_TAG_FIXTURE_DATABASE: url } : {}), AONIDA_DASHBOARD_FIXTURE_ORIGIN: server.url.origin, AONIDA_DASHBOARD_FIXTURE_IDS: JSON.stringify({ draft: draft.id, story: story.id, other: other.id, category: category.id, keyboardPublish: keyboardPublish.id, media: fixtureMedia.document.id }) },
       })
       assert.equal(await job.exited, 0, 'Dashboard browser regression scenarios failed.')
+      if (second) assert.deepEqual(await publicArticle(), publishedBefore)
     } finally { server.stop(true) }
   } finally { globalThis.fetch = originalFetch; workerServer?.stop(true); await cms?.close() }
 })

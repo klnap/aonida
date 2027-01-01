@@ -144,7 +144,9 @@ export interface TranslationReviewInput {
 }
 
 export interface FindInput {
-  readonly perspective?: { readonly release: string; readonly version?: number; readonly depth?: number; readonly fallback?: boolean }
+  readonly perspective?: ({ readonly release: string; readonly version?: number; readonly layers?: never }
+    | { readonly layers: readonly { readonly release: string; readonly version: number }[]; readonly release?: never; readonly version?: never })
+    & { readonly depth?: number; readonly fallback?: boolean }
   readonly units?: Readonly<Record<string, import('aonida/models/unit-conversion').MeasurementUnit>>
   readonly search?: string
   readonly tags?: import('aonida/contracts/dashboard').TagFilter

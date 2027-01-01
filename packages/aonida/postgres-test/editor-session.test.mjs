@@ -313,6 +313,24 @@ test('Dashboard editors share fenced leases across sessions and release after a 
   })
 }, 30000)
 
+test('a new session can acquire an expired session’s field with a fresh fence', async () => {
+  const { FieldEditing } = await import('../src/dashboard/models/components/field-editing.js')
+  await scenario(async ({ dashboard, replicaDashboard, sql }) => {
+    const a = await dashboard(), b = await replicaDashboard()
+    const { id } = await create(a)
+    const first = new FieldEditing(a, model, id, locale)
+    const second = new FieldEditing(b, model, id, locale)
+    try {
+      const prior = await first.proof([['name']])
+      await sql`UPDATE public.session SET "expiresAt"=clock_timestamp()
+        WHERE id IN (SELECT session_id FROM public.field_leases WHERE model=${model} AND document_id=${id})`
+      const next = await second.proof([['name']])
+      expect(Object.values(next.fences)).toHaveLength(1)
+      expect(Object.values(next.fences)).not.toEqual(Object.values(prior.fences))
+    } finally { await Promise.allSettled([first.close(), second.close()]) }
+  })
+}, 60000)
+
 test('a localized lease survives intermediate saves until its editor finishes', async () => {
   const { FieldEditing } = await import('../src/dashboard/models/components/field-editing.js')
   await scenario(async ({ dashboard, sql }) => {
