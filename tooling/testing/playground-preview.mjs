@@ -16,7 +16,7 @@ import {
 import { previewDockerAvailable, runIsolatedPreview } from './preview-runner.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const fixtureVersion = 1
+const fixtureVersion = 2
 const browserRequirements = [
   ['AONIDA_DASHBOARD_PLAYWRIGHT_MODULE', constants.R_OK],
   ['AONIDA_DASHBOARD_CHROMIUM', constants.X_OK],

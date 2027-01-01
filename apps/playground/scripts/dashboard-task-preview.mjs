@@ -37,9 +37,10 @@ try {
   const beforeArticle = await fetchArticle()
   const beforeApproval = await fetchApproval()
   assert.equal(beforeArticle.title, 'Keyboard publish')
+  assert.match(beforeArticle.externalId, /^task-2026-01-01-\d{1,6}$/)
   assert.equal(beforeApproval.article, articleId)
   assert.equal(beforeApproval.approved, false)
-  const seedDigest = createHash('sha256').update(JSON.stringify({ title: beforeArticle.title, approval: beforeApproval.approved, reviewModel: 'articleReview', locale: 'pl', stage: 'draft' })).digest('hex')
+  const seedDigest = createHash('sha256').update(JSON.stringify({ title: beforeArticle.title, externalId: beforeArticle.externalId, approval: beforeApproval.approved, reviewModel: 'articleReview', locale: 'pl', stage: 'draft' })).digest('hex')
 
   const deny = await reader.request.patch(new URL(approvalPath, origin).href, {
     headers: { origin: origin.origin }, data: { expectedVersion: beforeApproval.version, data: { approved: true } },
@@ -50,7 +51,6 @@ try {
 
   const editor = new URL(`/dashboard/articleReview/${approvalId}`, origin)
   const editorResponse = await page.goto(editor.href)
-  await page.waitForTimeout(1000)
   assert.equal(editorResponse?.status(), 200, 'The review record editor did not load.')
   const approval = page.getByRole('switch', { name: /Approved for review/ })
   const submitted = page.waitForResponse(response => new URL(response.url()).pathname === approvalPath && response.request().method() === 'PATCH')

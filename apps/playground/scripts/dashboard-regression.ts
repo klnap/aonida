@@ -11,6 +11,8 @@ import { boolean, reference } from 'aonida/fields'
 import { sanityStorage, type SanityStorageClient } from 'aonida/storage/sanity'
 import { compilePostgresSchema, diffSchema, postgres } from 'aonida/database/postgres'
 import cloudflareUploadWorker from '@aonida/cloudflare-upload'
+import { factories } from 'aonida/testing'
+import articles from '../models/articles.js'
 import { config } from '../app.config.js'
 import { createAdminAPI } from 'aonida'
 import { withIsolatedFixture } from './isolated-fixture.js'
@@ -146,7 +148,13 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     await runtime.api.update({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: category.version!, data: { name: 'Browser category' } })
     const other = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Other document' } })
     const draft = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Original Polish', externalId: 'shared-base', seo: { metaTitle: 'Polish meta', canonicalUrl: 'https://example.test/base' }, illustration: { model: 'assets', assetId: fixtureMedia.document.id, framing: {} } } })
-    const keyboardPublish = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Keyboard publish' } })
+    const keyboardData = preview
+      ? factories({ seed: 346, now: '2026-01-01T00:00:00Z' }).define(articles, ({ now, random }) => ({
+          title: 'Keyboard publish',
+          externalId: 'task-' + now.slice(0, 10) + '-' + Math.floor(random() * 1_000_000),
+        })).build().data
+      : { title: 'Keyboard publish' }
+    const keyboardPublish = await runtime.api.create({ model: 'articles', locale: 'pl', data: keyboardData })
     const approval = preview ? await runtime.api.create({ model: 'articleReview', data: { article: keyboardPublish.id, approved: false } }) : undefined
     const english = await runtime.api.createLocale({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: draft.version!, data: { title: 'Original English', seo: { metaTitle: 'English meta' } } })
     const published = await runtime.api.publish({ model: 'articles', id: draft.id, locale: 'pl', expectedVersion: english.version!, includeShared: true })
