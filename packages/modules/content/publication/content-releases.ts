@@ -239,15 +239,20 @@ export function createContentReleases(options: {
       }
     }
     if (!complete) return 'incomplete' as const
+    const siblings = (entry: StoredContentReleaseEntry) => entries.filter(item =>
+      item.model === entry.model && item.documentId === entry.documentId)
     const changes: ({ action: 'publish'; source: Projection } | { action: 'withdraw'; source: Scope })[] = []
     for (const entry of entries) {
       const model = modelFor(entry.model)
       const selected = snapshots.get(`${entry.model}\0${entry.documentId}`)?.snapshot
       if (!selected?.working) return 'incomplete' as const
       const currentPublishedLocales = selected.locales.filter(item => item.published).map(item => item.locale)
-      const includeShared = model.localization === 'none' || entry.includeShared === true || currentPublishedLocales.length === 0
+      const rows = siblings(entry)
+      const sharedSource = rows.find(item => item.operation === 'publish' && item.includeShared)
+        ?? (currentPublishedLocales.length === 0 ? rows.find(item => item.operation === 'publish') : undefined)
+      const includeShared = sharedSource !== undefined
       const workingShared = includeShared ? projectScope(model, selected.working.data, 'document') : selected.published?.data ?? projectScope(model, selected.working.data, 'document')
-      const sharedRevisionId = includeShared ? entry.revisionIds?.[0] : undefined
+      const sharedRevisionId = sharedSource?.revisionIds?.[0]
       const sharedRevision = sharedRevisionId ? await database.getRevision({ model: entry.model, id: entry.documentId, revisionId: sharedRevisionId }) : undefined
       const shared = sharedRevision?.snapshot ? projectScope(model, sharedRevision.snapshot, 'document') : workingShared
       const targetLocales = entry.locales.length ? entry.locales : [undefined]
@@ -260,13 +265,11 @@ export function createContentReleases(options: {
         if (selectedRevisionId && !selectedRevision?.snapshot) return 'incomplete' as const
         let localized: Readonly<Record<string, JsonValue>> = {}
         if (locale) {
-        const working = selected.locales.find(item => item.locale === locale)?.working?.data
+          const working = selected.locales.find(item => item.locale === locale)?.working?.data
           if (!working) return 'incomplete' as const
           localized = selectedRevision?.snapshot ? projectScope(model, selectedRevision.snapshot, 'localized') : working
         }
-        const effectiveShared = includeShared && index === 0 && selectedRevision?.snapshot
-          ? projectScope(model, selectedRevision.snapshot, 'document') : shared
-        const values = locale ? overlayFields(effectiveShared, localized, model.fields) : effectiveShared
+        const values = locale ? overlayFields(shared, localized, model.fields) : shared
         let analysis: ReturnType<typeof inspectReferences>
         try { analysis = inspectReferences(model, values, uploads, referenceFreeFeatures) }
         catch { return 'incomplete' as const }
@@ -278,8 +281,8 @@ export function createContentReleases(options: {
         }) as Projection['references']
         changes.push({ action: 'publish', source: { ...scope, references } })
       }
-      if (entry.operation === 'publish' && includeShared && entry.locales.length) {
-        const selectedLocales = new Set(entry.locales)
+      if (entry === sharedSource && entry.locales.length) {
+        const selectedLocales = new Set(rows.flatMap(row => row.locales))
         for (const variant of selected.locales) {
           if (!variant.published || selectedLocales.has(variant.locale)) continue
           const values = overlayFields(shared, variant.published.data, model.fields)
@@ -493,8 +496,8 @@ export function createContentReleases(options: {
       const completed = await options.api.transaction(async (tx, database) => {
         const entries = resolveEntries(claimed.entries)
         const versions = new Map<string, number>()
-        // Lock each parent once in a locale-independent order. Keep the reviewed
-        // order for lifecycle writes, including the first shared publication.
+        // Keep editor order in storage. Apply the shared source before dependent translations.
+        entries.sort((a, b) => Number(b.includeShared) - Number(a.includeShared))
         const parents = new Map(entries.map(entry => [`${entry.model}\0${entry.documentId}`, entry]))
         if (!database.lockDocument) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Release execution requires document locks.')
         for (const key of [...parents.keys()].sort()) {

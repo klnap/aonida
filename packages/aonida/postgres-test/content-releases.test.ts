@@ -639,6 +639,25 @@ describe('PostgreSQL content releases', () => {
         await expect(runtime.contentReleases.archive(failed.id, failed.version, editorId)).rejects.toThrow()
         expect(await runtime.contentReleases.get(failed.id)).toMatchObject({ version: failed.version, status: 'failed' })
         expect(await runtime.api.findById({ model: 'categories', id: permissionDocument.id, locale: 'en', stage: 'published' })).toBeNull()
+        for (const reverse of [false, true]) {
+          const key = { model: 'categories', id: createDocumentId() }
+          const draft = await runtime.api.create({ ...key, locale: 'en', data: { name: 'Initial', identifier: 'initial-' + reverse } })
+          await runtime.api.createLocale({ ...key, locale: 'pl', expectedVersion: draft.version!, data: { name: 'Polski' } })
+          const [initial] = await runtime.api.getLifecycleMetadata({ model: key.model, ids: [key.id] })
+          const context = await runtime.accessManagement.operationContext(ownerId, 'split-locale-setup')
+          const english = await runtime.api.publish({ ...key, context, locale: 'en', expectedVersion: initial!.version, includeShared: true })
+          await runtime.api.publish({ ...key, context, locale: 'pl', expectedVersion: english.version! })
+          const [state] = await runtime.api.getLifecycleMetadata({ model: key.model, ids: [key.id] })
+          const update = await runtime.api.update({ ...key, locale: 'en', expectedVersion: state!.version,
+            data: { name: 'Updated', identifier: 'updated-' + reverse } })
+          const rows = ['en', 'pl'].map(locale => ({ model: key.model, documentId: key.id, operation: 'publish' as const,
+            locales: [locale], expectedVersion: update.version!, includeShared: locale === 'en' }))
+          const split = await runtime.contentReleases.create({ name: 'Split localized rows', entries: reverse ? rows.reverse() : rows }, ownerId)
+          expect((await runtime.contentReleases.review(split.id, split.version, ownerId)).ready).toBe(true)
+          await runtime.contentReleases.publish(split.id, split.version, ownerId)
+          for (const locale of ['en', 'pl']) expect(await runtime.api.findById({ ...key, locale, stage: 'published' }))
+            .toMatchObject({ name: locale === 'en' ? 'Updated' : 'Polski', identifier: 'updated-' + reverse })
+        }
       } finally { await runtime.close() }
     })
   }, 180_000)
