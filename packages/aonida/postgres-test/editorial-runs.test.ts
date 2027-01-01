@@ -28,12 +28,12 @@ test('editorial review run and audit events commit atomically with optimistic co
       const run: EditorialReviewRun = { id:'review-run-1', version:1, definitionId:definition.id, definitionVersion:1,
         definition, candidate:{ model:'articles', documentId:'article-1', version:1, locale:'en', source:{ kind:'draft' } },
         authors:['author'], status:'in-review', round:1, stepIndex:0, votes:[],
-        events:[{ version:1, action:'submit', actorId:'author', at:'2026-12-31T12:00:00.000Z', stepId:'verify' }] }
+        events:[{ version:1, round:1, action:'submit', actorId:'author', at:'2026-12-31T12:00:00.000Z', stepId:'verify' }] }
       expect(await store.createRun(run)).toBe(true)
       expect(await store.readRun(run.id)).toEqual(run)
       const next: EditorialReviewRun = { ...run, version:2, status:'ready', stepIndex:1,
         votes:[{ round:1, stepId:'verify', userId:'reviewer' }],
-        events:[...run.events, { version:2, action:'approve', actorId:'reviewer', at:'2026-12-31T12:01:00.000Z', stepId:'verify' }] }
+        events:[...run.events, { version:2, round:1, action:'approve', actorId:'reviewer', at:'2026-12-31T12:01:00.000Z', stepId:'verify' }] }
       const updated = await Promise.all([store.updateRun(1, next), store.updateRun(1, next)])
       expect(updated.filter(Boolean)).toHaveLength(1)
       expect(await store.readRun(run.id)).toEqual(next)

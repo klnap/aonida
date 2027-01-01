@@ -5,6 +5,9 @@ import { sameEditorialCandidate, type EditorialReviewCandidate } from './review-
 export type EditorialRunStatus = 'draft' | 'in-review' | 'changes-requested' | 'ready' | 'cancelled'
 export interface EditorialRunVote { readonly round: number; readonly stepId: string; readonly userId: string }
 export interface EditorialRunEvent {
+  readonly round: number
+  /** A submission pins the candidate for every subsequent decision in its round. */
+  readonly candidate?: EditorialReviewCandidate
   readonly version: number
   readonly action: 'submit' | 'approve' | 'request-changes' | 'resubmit' | 'reassign' | 'cancel'
   readonly actorId: string
@@ -53,7 +56,7 @@ export type EditorialRunResult = { readonly ok: true; readonly run: EditorialRev
 
 const event = (run: EditorialReviewRun, action: EditorialRunEvent['action'], context: EditorialRunContext,
   stepId?: string, reason?: string, targetUserId?: string): EditorialRunEvent => ({
-  version: run.version + 1, action, actorId: context.actor.id, at: context.now,
+  version: run.version + 1, round: run.round, action, actorId: context.actor.id, at: context.now,
   ...(stepId && { stepId }), ...(reason && { reason }), ...(targetUserId && { targetUserId }),
 })
 
@@ -102,8 +105,11 @@ export function transitionEditorialRun(run: EditorialReviewRun, command: Editori
     const firstStep = run.definition.steps[first]
     if (!firstStep || eligible(firstStep, run, context.eligibleUserIds).size < firstStep.approvalThreshold)
       return { ok: false, error: 'unstaffed' }
-    const next = { ...run, ...((returning || changedDuringReview) && { candidate: command.candidate }), version: nextVersion, status: 'in-review' as const, round: run.round + 1,
-      stepIndex: first, votes: [], events: addEvent(command.action, run.definition.steps[first]?.id) }
+    const candidate = command.action === 'resubmit' ? command.candidate : run.candidate
+    const round = run.round + 1
+    const submission = { ...event(run, command.action, context, firstStep.id), round, candidate }
+    const next = { ...run, candidate, version: nextVersion, status: 'in-review' as const, round,
+      stepIndex: first, votes: [], events: [...run.events, submission] }
     return { ok: true, run: next }
   }
   if (command.action === 'cancel') {

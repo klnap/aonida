@@ -522,6 +522,10 @@ test('review runs keep their original definition version while an unbound defini
       expect(verified).toMatchObject({ version: 6, status: 'in-review', stepIndex: 1 })
       const ready = await decide({ action: 'approve', id: first.id, expectedVersion: 6 })
       expect(ready).toMatchObject({ version: 7, status: 'ready', stepIndex: 2 })
+      const history = await store.readRun(first.id)
+      expect(history.events.map(event => event.round)).toEqual([1, 2, 2, 2, 3, 3, 3])
+      expect(history.events.filter(event => event.candidate).map(event => event.candidate))
+        .toEqual([first.candidate, resubmitted.candidate, corrected.candidate])
       expect(await store.readRun(second.id)).toMatchObject({ version: 1, definitionVersion: 4, votes: [] })
       const current = await host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'draft' }, { actor })
       await host.app.api.update({ model: 'categories', id: created.id, locale: 'en',
