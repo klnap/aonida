@@ -125,4 +125,5 @@ run_browser_suite browser \
 
 bun run --filter @aonida/playground dashboard:regression || failed=1
 bun run --filter @aonida/playground dashboard:regression --editorial || failed=1
+AONIDA_TAG_DROP_ONLY=1 bun run --filter @aonida/playground dashboard:regression || failed=1
 exit "$failed"

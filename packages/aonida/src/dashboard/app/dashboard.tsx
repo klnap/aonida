@@ -2,6 +2,7 @@
 import { MetadataProvider, modelViewTitle, useDashboardTitle } from '../layouts/metadata.js'
 import type { DashboardMetadata } from '../layouts/metadata.js'
 import { visibleExtensions } from '../extensions/slots.js'
+import { DropSurface } from '../components/drop-surface.js'
 import { TagNavigation } from '../components/native-tags.js'
 import { parseTagFilter } from '../api/media-state.js'
 import { CollectionView } from '../models/views/collection-view.js'
@@ -451,7 +452,8 @@ function LocalizedDashboard({ instance, resources, documentLanguage }: {
     if (!import.meta.hot) return
     let active = true
     let revision = 0
-    const update = (next: DashboardI18nResources) => {
+    const update = (next?: DashboardI18nResources) => {
+      if (!next) return
       const current = ++revision
       void refreshDashboardResources(instance, client.recoveryEndpoint, next).then(accepted => {
         if (active && current === revision && accepted) setVisibleResources(next)
@@ -622,6 +624,7 @@ function RootRoute(): UI {
   const currentMatch = useRouterState<DashboardRouterInstance, DashboardRouterInstance['state']['matches'][number] | undefined>({
     router, select: state => state.matches.at(-1),
   })
+  const dropRoute = useRouterState({ router, select: state => state.location.href })
   const pathname = useRouterState({ router, select: state => state.location.pathname })
   const historyState = useRouterState({ router, select: state => state.location.state })
   const rawSearch = useRouterState({ router, select: state => state.location.search as Record<string, unknown> })
@@ -861,6 +864,7 @@ function RootRoute(): UI {
       return entry ? [entry] : []
     }) : []
   const dashboardLayout = <TooltipProvider>
+    <DropSurface scope={JSON.stringify([dropRoute, data.workspaceIdentity, data.sessionRow, data.authentication?.account?.email])}>
     <div className="contents" ref={productivity.targetRef}>
     <WorkspaceMenuActions.Provider value={productivity.workspace}>
     <DashboardHomeContext.Provider value={{ bootstrap: data, preferences: productivity, destinations: workspace.entries }}>
@@ -948,6 +952,7 @@ function RootRoute(): UI {
     <InjectionZone name="application.overlays" />
     <CommandPalette {...productivity.overlay} />
     <Toaster theme={theme} />
+    </DropSurface>
   </TooltipProvider>
   return import.meta.env?.DEV && providedPlan ? <SaveInspectorScope><DashboardInspector plan={providedPlan} extensions={sourceExtensions} enabled={extensions}
     runtime={InspectorRuntime ? <InspectorRuntime resources={inspectorLanguages}

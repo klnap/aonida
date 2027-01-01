@@ -20,7 +20,7 @@ export type TagCommand =
   | { action: 'read'; id: string }
   | ({ action: 'create'; parentId?: string | null } & Metadata)
   | ({ action: 'update'; id: string } & Metadata)
-  | { action: 'move'; id: string; parentId: string | null }
+  | { action: 'move'; id: string; parentId: string | null; expectedParentId?: string | null }
   | { action: 'delete'; id: string; mode?: 'branch' | 'promote' }
   | { action: 'merge'; ids: readonly string[]; targetId: string }
   | ({ action: 'assigned' } & Resources)
