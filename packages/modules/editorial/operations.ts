@@ -209,7 +209,49 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
     }
   }
 
+  const toolbarScope = z.strictObject({
+    model: z.string().min(1).max(120), documentId: z.string().min(1).max(160), locale: z.string().min(1).max(80).nullable(),
+  })
+  const toolbarAccess = { permission: 'editorial:participate', humanOnly: true } as const
   return {
+    toolbar: Operation.query({ access: toolbarAccess, management: true, input: toolbarScope,
+      output: z.strictObject({
+        submit: z.boolean(), joint: z.boolean(), run: z.strictObject({
+          id: z.string(), version: z.number(), status: z.string(), round: z.number(), step: z.string().optional(),
+          candidateStatus: z.string(), stepUnstaffed: z.boolean(), permittedActions: z.array(z.string()),
+        }).optional(),
+      }),
+      async run({ ctx, input }) {
+        const api = runService(ctx, 'toolbar')
+        const hidden = { submit: false, joint: false }
+        if (!await canReadCandidate(ctx, api.models, { ...input, source: { kind: 'draft' }, version: 1 })) return hidden
+        const bound = await api.store.forModel(input.model)
+        const id = await api.store.latestDraftRun(input.model, input.documentId, input.locale)
+        const joint = bound?.action === 'activate' && bound.draft.languageReview === 'joint' && input.locale !== null
+        const submit = bound?.action === 'activate'
+        if (!id) return { submit, joint }
+        const view = await ctx.app.api.execute('reviews.getRun', { id }) as EditorialReviewRunView | null
+        if (!view) return hidden
+        return { submit: submit && view.status === 'cancelled', joint, run: {
+          id, version: view.version, status: view.status, round: view.round,
+          step: view.definition.steps[view.stepIndex]?.name, candidateStatus: view.candidateStatus,
+          stepUnstaffed: view.stepUnstaffed, permittedActions: [...view.permittedActions],
+        } }
+      } }),
+    decide: Operation.mutation({ access: toolbarAccess, management: true,
+      input: z.discriminatedUnion('action', [
+        toolbarScope.extend({ action: z.literal('submit'), id: z.uuid(), locales: z.array(z.string().min(1).max(80)).min(1).max(32).optional() }),
+        z.strictObject({ action: z.enum(['approve', 'request-changes', 'cancel', 'resubmit', 'reassign']),
+          id: z.string().min(1).max(120), expectedVersion: z.number().int().positive(),
+          reason: z.string().max(2000).optional(), targetUserId: z.string().min(1).max(160).optional() }),
+      ]), output: z.strictObject({ id: z.string(), version: z.number() }),
+      async run({ ctx, input }) {
+        const { action, ...command } = input
+        const result = await (action === 'submit'
+          ? ctx.app.api.execute('reviews.startRun', { ...command, source: { kind: 'draft' } })
+          : ctx.app.api.execute('reviews.actOnRun', input)) as EditorialReviewRun
+        return { id: result.id, version: result.version }
+      } }),
     getRun: Operation.query({ access: { permission: 'editorial:participate', humanOnly: true },
       input: z.strictObject({ id: z.string().min(1).max(120) }), async run({ ctx, input }) {
         const api = runService(ctx, 'getRun')

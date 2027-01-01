@@ -355,6 +355,13 @@ test('review runs keep their original definition version while an unbound defini
       expect(await host.app.api.execute('reviews.getRun', { id: first.id }, { actor }))
         .toMatchObject({ candidateCurrent: true, candidateStatus: 'current', stepUnstaffed: false, permittedActions: ['cancel'] })
 
+      const toolbar = () => host.app.api.execute('reviews.toolbar', {
+        model: 'categories', documentId: created.id, locale: 'en',
+      }, { actor })
+      expect(await toolbar()).toEqual({ submit: false, joint: false, run: {
+        id: first.id, version: 1, status: 'in-review', round: 1, step: 'Verify',
+        candidateStatus: 'current', stepUnstaffed: false, permittedActions: ['cancel'],
+      } })
       await store.write({ action: 'save', draft: definition(2) }, actor.id)
       await store.write({ action: 'activate', id: 'run-contract', expectedVersion: 3 }, actor.id)
       const second = await start({ id: 'review-v2', definitionId: 'run-contract', model: 'categories', documentId: created.id,
@@ -398,7 +405,10 @@ test('review runs keep their original definition version while an unbound defini
       expect(partial).toMatchObject({ version: 2, status: 'in-review', stepIndex: 0 })
       expect(partial.votes).toHaveLength(1)
       const remaining = partial.votes[0].userId === reviewer.id ? peer : reviewer
-      await act(remaining, sharedRun.id, 2)
+      const toolbarApproval = { action: 'approve', id: sharedRun.id, expectedVersion: 2 }
+      expect(await host.app.api.execute('reviews.decide', toolbarApproval, { actor: remaining }))
+        .toEqual({ id: sharedRun.id, version: 3 })
+      await expect(host.app.api.execute('reviews.decide', toolbarApproval, { actor: remaining })).rejects.toThrow()
       const completed = await store.readRun(sharedRun.id)
       expect(completed).toMatchObject({ version: 3, status: 'ready', stepIndex: 1 })
       expect(completed.votes.map(vote => vote.userId).sort()).toEqual([reviewer.id, peer.id].sort())

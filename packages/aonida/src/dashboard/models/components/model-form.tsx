@@ -1,4 +1,5 @@
 import { SlugControl } from './slug-control.js'
+import { EditorialActions } from './editorial-actions.js'
 import { EditorTitle } from './editor-title.js'
 import { ViewRegion } from '../view-regions.js'
 import { Composer, FieldContent } from "../composer.js"
@@ -1531,6 +1532,11 @@ export function DocumentEditor(props: {
   const saveAction = !editingDisabled && (!props.model.publishing || autosaveInterval === undefined)
     ? <Button type="button" size="sm" variant={props.model.publishing ? 'secondary' : undefined} disabled={props.model.publishing && publishing} loading={state === 'saving'} onClick={() => void flush().catch(() => undefined)}><Icon icon={icons.action.save} />{t('common.actions.save')}</Button>
     : undefined
+  const editorialActions = props.model.publishing && !reviewOpen && <EditorialActions
+    key={JSON.stringify([props.model.id, props.document.id, props.locale, props.document.version])}
+    client={props.client} scope={{ model: props.model.id, documentId: props.document.id, locale: props.locale ?? null }}
+    revision={props.document.version ?? 1} disabled={unparsed || publishing || state !== 'saved'}
+    locales={props.workspace?.locales.filter(row => row.values !== null).map(row => row.locale) ?? (props.locale ? [props.locale] : [])} />
   const publishAction = props.model.publishing && !props.readOnly && mayPublish
     ? <PublicationAction scope={publishScope} locales={props.workspace && (!reviewOpen || props.allLocales) ? props.workspace.locales.map(variant => variant.locale) : undefined}
         localeMetadata={props.localeMetadata} publishing={publishing} mayPublish={mayPublish} blockReason={publicationBlockReason}
@@ -1542,7 +1548,7 @@ export function DocumentEditor(props: {
   return <EditorRuleTrace.Provider value={ruleTrace}><EditorProvider store={editorStore}>
   <ExtensionScope {...zoneContext}>
   <TargetRendererContext.Provider value={target => {
-    if (target === 'editor.publish') return reviewOpen ? null : publishAction
+    if (target === 'editor.publish') return reviewOpen ? null : <>{editorialActions}{publishAction}</>
     if (target === 'editor.save') return reviewOpen && !props.model.publishing ? null : saveAction
     return null
   }}>
@@ -1620,10 +1626,11 @@ export function DocumentEditor(props: {
         </Tooltip>
         {props.model.publishing && autosaveInterval === undefined && saveAction &&
           <ExtensionPoint name="editor.save" context={zoneContext}>{saveAction}</ExtensionPoint>}
+        {!primaryAction && editorialActions}
         <ExtensionPoint name="editor.revisions">{props.renderHistory?.(publishing)}</ExtensionPoint>
       </>}
       primaryAction={reviewOpen || !primaryAction ? undefined : props.model.publishing
-        ? <ExtensionPoint name="editor.publish" context={zoneContext}>{primaryAction}</ExtensionPoint>
+        ? <ExtensionPoint name="editor.publish" context={zoneContext}>{editorialActions}{primaryAction}</ExtensionPoint>
         : <ExtensionPoint name="editor.save" context={zoneContext}>{primaryAction}</ExtensionPoint>}
       separatePrimaryAction={props.model.publishing}
       overflowAction={props.renderOverflow?.({
