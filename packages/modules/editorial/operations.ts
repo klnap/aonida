@@ -173,7 +173,7 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
     pools.flatMap(pool => pool?.principalKeys.map(userId => `user:${userId}`) ?? [])
 
   function runService(ctx: AppContext, method: string) {
-    const { database, models } = execution(ctx, 'reviews', `reviews.${method}`)
+    const { database, models, options } = execution(ctx, 'reviews', `reviews.${method}`)
     const actor = ctx.actor
     if (actor.type !== 'user' || !actor.id || (!actor.superAdmin && !actor.permissions.includes('editorial:participate')))
       throw new OperationError('RECORD_ACCESS_DENIED', 'Review participation requires an authorized user.')
@@ -185,7 +185,9 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
       const users = await Promise.all(step.reviewers.map(selector => resolvePool(database.accessControl as Parameters<typeof resolvePool>[0], selector, 'editorial:participate')))
       return new Set(actorIds(users))
     }
-    return { actor, database, store, models, accessControl: database.accessControl, eligible }
+    const allowed = options?.allowedModelIds
+    const accepts = (id: string) => allowed === undefined || Array.isArray(allowed) && allowed.includes(id)
+    return { actor, database, store, models, accessControl: database.accessControl, eligible, accepts }
   }
 
   async function canReadCandidate(ctx: AppContext, models: readonly CompiledModel[], candidate: EditorialReviewCandidate): Promise<boolean> {
@@ -248,7 +250,7 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
       async run({ ctx, input }) {
         const api = runService(ctx, 'toolbar')
         const hidden = { submit: false, joint: false }
-        if (!await canReadCandidate(ctx, api.models, { ...input, source: { kind: 'draft' }, version: 1 })) return hidden
+        if (!api.accepts(input.model) || !await canReadCandidate(ctx, api.models, { ...input, source: { kind: 'draft' }, version: 1 })) return hidden
         const bound = await api.store.forModel(input.model)
         const id = await api.store.latestDraftRun(input.model, input.documentId, input.locale)
         const joint = bound?.action === 'activate' && bound.draft.languageReview === 'joint' && input.locale !== null
@@ -280,7 +282,7 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
       input: z.strictObject({ id: z.string().min(1).max(120) }), async run({ ctx, input }) {
         const api = runService(ctx, 'getRun')
         const run = await api.store.readRun(input.id)
-        if (!run) return null
+        if (!run || !api.accepts(run.candidate.model)) return null
         const users = await Promise.all(run.definition.steps.map(step => Promise.all(step.reviewers.map(selector =>
           resolvePool(api.accessControl as Parameters<typeof resolvePool>[0], selector, 'editorial:participate')))))
         const canRead = run.authors.includes(api.actor.id) || actorIds(users.flat()).includes(api.actor.id)
@@ -333,7 +335,11 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
         }
         if (!definition) throw new OperationError('INVALID_OPERATION', 'No active review definition governs this model.')
         const model = api.models.find(item => item.id === input.model)
-        if (!model) throw new OperationError('RECORD_ACCESS_DENIED', 'Review candidate unavailable.')
+        if (!model || !api.accepts(input.model) || !model.publishing || model.lifecycle.drafts === false ||
+          (['create', 'update', 'publish'] as const).some(action => model.lifecycle.actions?.[action] === false))
+          throw new OperationError('RECORD_ACCESS_DENIED', 'Review candidate unavailable.')
+        if (model.localization !== 'none' && !definition.languageReview)
+          throw new OperationError('INVALID_LOCALIZATION', 'Choose a language review policy before starting a localized review.')
         if (input.locales && (input.locale !== null || !definition.languageReview || definition.languageReview !== 'joint' ||
           [...input.locales].sort().some((locale, index) => locale !== input.locales![index]) ||
           new Set(input.locales).size !== input.locales.length))
@@ -374,7 +380,7 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
       ]), async run({ ctx, input }) {
         const api = runService(ctx, 'actOnRun')
         const current = await api.store.readRun(input.id)
-        if (!current) throw new OperationError('RECORD_ACCESS_DENIED', 'Review unavailable.')
+        if (!current || !api.accepts(current.candidate.model)) throw new OperationError('RECORD_ACCESS_DENIED', 'Review unavailable.')
         const step = current.definition.steps[current.stepIndex]
         const participants = step ? await Promise.all(step.reviewers.map(selector =>
           resolvePool(api.accessControl as Parameters<typeof resolvePool>[0], selector, 'editorial:participate'))) : []
@@ -443,8 +449,14 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
       return api.write({ ...input, action: 'archive' })
     } }),
     activate: Operation.mutation({ access, input: revision, async run({ ctx, input }) {
-      await service(ctx, 'activate').current(input)
-      throw new OperationError('INVALID_OPERATION', 'Review activation requires publication enforcement.')
+      const api = service(ctx, 'activate')
+      const record = await api.current(input)
+      // Explicitly selected definitions can run independently. Never enable or remove a publication gate here.
+      if (record.current.draft.modelIds.length || record.active?.draft.modelIds.length)
+        throw new OperationError('INVALID_OPERATION', 'Binding activation requires publication enforcement.')
+      const validationIssues = await api.validate(record.current.draft)
+      if (validationIssues.length) throw new ValidationError('Invalid review definition.', { validationIssues })
+      return await api.store.write({ action: 'activate', ...input }, ctx.actor.id!) ?? conflict()
     } }),
   }
 }

@@ -234,7 +234,7 @@ test('editorial owner preserves the active snapshot across restart, stale edits 
     } finally { await database.close() }
   }), 30000)
 
-test('registered review commands edit drafts but even a super admin cannot activate them', () =>
+test('registered review commands keep publication bindings disabled even for administrators', () =>
   withDatabase(async (url, sql) => {
     await migrate({ url, folder })
     const config = {
@@ -345,7 +345,7 @@ test('review runs keep their original definition version while an unbound defini
             tasks: { enabled: false, notifications: false } },
         ] })
       await store.write({ action: 'create', draft: definition(1) }, actor.id)
-      await store.write({ action: 'activate', id: 'run-contract', expectedVersion: 1 }, actor.id)
+      await host.app.api.execute('reviews.activate', { id: 'run-contract', expectedVersion: 1 }, { actor })
       const start = input => host.app.api.execute('reviews.startRun', input, { actor })
       const noEditDefinition = { ...definition(1), id: 'no-edit-contract', steps: definition(1).steps.map(step => ({ ...step, editPolicy: 'no-edit' })) }
       await store.write({ action: 'create', draft: noEditDefinition }, actor.id)
@@ -377,7 +377,7 @@ test('review runs keep their original definition version while an unbound defini
         candidateStatus: 'current', stepUnstaffed: false, permittedActions: ['cancel'],
       } })
       await store.write({ action: 'save', draft: definition(2) }, actor.id)
-      await store.write({ action: 'activate', id: 'run-contract', expectedVersion: 3 }, actor.id)
+      await host.app.api.execute('reviews.activate', { id: 'run-contract', expectedVersion: 3 }, { actor })
       const second = await start({ id: 'review-v2', definitionId: 'run-contract', model: 'categories', documentId: created.id,
         locale: null, locales: ['en'], source: { kind: 'draft' } })
       expect(second).toMatchObject({ definitionVersion: 4, definition: { steps: [{ id: 'verify-v2' }, { id: 'ready-v2' }] } })
@@ -440,6 +440,10 @@ test('review runs keep their original definition version while an unbound defini
       try {
         expect(await editorialStore(reopened).readRun(disputed.id)).toEqual(winner)
       } finally { await reopened.close() }
+
+      // A rejection leaves an author-only correction open. Close it before testing unrelated reviewer edits.
+      if (winner.status === 'changes-requested')
+        await host.app.api.execute('reviews.actOnRun', { action: 'cancel', id: winner.id, expectedVersion: winner.version }, { actor })
 
       const restrictedVote = await submit('human-review-only')
       await expect(act({ ...peer, type: 'integration' }, restrictedVote.id, 1))

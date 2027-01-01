@@ -201,7 +201,7 @@ Use `reviewsModule({ allowedModelIds: ['articles', 'products'] })` to restrict t
 
 An authenticated human with `editorial:administer` can use `reviews.list`, `reviews.read` and `reviews.validate`. Use `reviews.create` with `expectedVersion: 1` to seed a draft. Use `reviews.saveDraft` and `reviews.setBindings` with the current draft version. Omitting `languageReview` from `setBindings` keeps the current choice. Pass `null` to clear it explicitly. On conflict, read the latest version and reconcile local edits before retrying. Reviewer selectors resolve against active users with `editorial:participate`. Validation counts distinct eligible users across teams, roles and direct selections.
 
-`reviews.clone` creates an unbound draft. `reviews.archive` requires both draft and active bindings to be clear. Binding edits affect only the draft. `reviews.activate` rejects even administrators until publication enforcement is available. Registration starts no review workers.
+`reviews.clone` creates an unbound draft. `reviews.archive` requires both draft and active bindings to be clear. Binding edits affect only the draft. `reviews.activate` revalidates an unbound definition and makes it available for explicit selection by ID. Open runs keep their original definition version. Activation rejects changes to publication bindings until publication enforcement is available. Registration starts no review workers.
 
 If an existing active binding cannot resolve, suspend publication for the affected model. Restore the module registration, model identity and reviewer access, then validate the definition again. Preserve the active version and its history. Do not delete binding rows or treat an unresolved binding as approval.
 
