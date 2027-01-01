@@ -497,6 +497,29 @@ for (const item of plan) {
 
 The inventory is read-only and flags objects without a persisted provider mapping for manual reconciliation. Each copy streams through a bounded verifier to a deterministic destination key, compares complete SHA-256 digests and checks the source again before a locked mapping update. Repeating an acknowledged or interrupted item is safe. A provider that assigns a different key, cannot verify reads or cannot attest the same public-delivery policy is rejected. Use providers that change the object version metadata on replacement. A provider that silently changes bytes while retaining the same key, size and creation time cannot reliably signal a concurrent replacement. This operation moves active originals only. The dry-run inventory includes retained historical originals and renditions so operators can plan their separate handling. This operation does not move them. It never removes source objects. Review each result and keep both providers available until all intended mappings have moved.
 
+Permanent-deletion impact review is read-only and requires `media:delete` plus the upload model's delete grant. It checks actor-visible references, complete reference-index coverage, active release pins, the asset document version, the exact source version reported by its recorded provider, retained historical source versions and shared storage ownership. Restricted references and private storage evidence affect the opaque review token but are not returned as locations, counts or identities. Missing providers, stale or missing bytes, unknown historical versions and incomplete indexes produce an `incomplete` status. Visible active uses and visible active release pins are `blocked`; verified historical-only and unused cases are distinct statuses.
+
+```ts
+const review = await app.media.previewRetirement({ model: 'asset', id }, { actor })
+const check = await app.media.revalidateRetirement({
+  model: review.model,
+  id: review.id,
+  scope: review.scope,
+  expectedVersion: review.expectedVersion,
+  ...(review.expectedSourceVersion ? { expectedSourceVersion: review.expectedSourceVersion } : {}),
+  impactToken: review.impactToken,
+}, { actor })
+if (!check.unchanged) throw new Error('Review the current impact again.')
+```
+
+Revalidation reads the current actor, permissions, scope, asset version, source version, reference-index fingerprint, active release pins and storage evidence. It does not update the database or queue, write or remove storage objects, or call reconciliation. The token detects a changed review; it is not deletion authority. Configure the same `contentAPI.cursorSecret` on all App instances to revalidate across them. Without a configured secret, review tokens are scoped to one App instance. The review stays incomplete if it exceeds the evidence budget of 1,000 indexed occurrences or release entries, or 50 retained source versions. The separate permanent-deletion execution path must recompute these checks inside its write boundary.
+
+Removal paths have different guards and effects:
+
+- `media.delete` and `media.deleteMany` reach the native model delete transaction. The database guard checks current strong references and active release pins before the asset is marked pending; post-commit cleanup removes its original, retained sources and renditions only when ownership checks allow it. The authenticated Management `DELETE /media/{model}/{id}` and Dashboard bulk delete route use these paths.
+- Normal `media.reconcile()` is maintenance and can change the reference index and media journal, update metadata, and remove expired staged objects, orphaned originals and renditions after the grace period. Its `dryRun` mode only inspects. Impact planning never invokes either mode.
+- Upload cancellation, failed upload completion and upload rollback clean only their uncommitted staged object or multipart reservation. These paths do not retire a ready asset or its historical sources.
+
 For multiple writers, mount the same object namespace and use identical provider IDs. A local directory on each independent host will split the data. Keep temporary processing space separate. For background import/export also configure durable private storage. When replacing an asset, upload a new object and update the reference with the reviewed document version. Published and historical references can retain the original. If deletion reports an unavailable Media index, review storage and run `await media.reconcile({}, { actor })` as a verified Super Admin during maintenance. Inspect reported issues before deleting anything. Reconciliation can clean staged objects.
 
 For authenticated HTTP invocations, create one `createRequestHost(config)` from `aonida` per isolate. Await `host.withRequest(request, app => ...)` for each invocation. Concurrent cold requests share startup and the next invocation retries a failed startup. Await writes and durable enqueue operations inside the callback. The host starts no queue consumer. Call `await host.close()` at shutdown. Set `database.maxConnections` to a positive integer to limit the application pool (default 5). For example, `Config({ database: { url, maxConnections: 3 } })` allows four warm isolates to use at most 12 application pool connections in total. Standard authentication shares this pool. Budget separately for workers and migration tools.

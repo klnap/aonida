@@ -74,6 +74,12 @@ export const managementInputSchemas = {
   trashRestore: { type: 'object', properties: { trashedAt: { type: 'string', format: 'date-time' }, expectedVersion: expectedVersionSchema, impactToken: impactTokenSchema }, required: ['trashedAt', 'impactToken'], additionalProperties: false },
   documentDeleteLocale: { type: 'object', properties: { expectedVersion: expectedVersionSchema }, additionalProperties: false },
   mediaUpdate: { type: 'object', properties: { data: localizedDataSchema, expectedUpdatedAt: { type: 'string', format: 'date-time' } }, required: ['data', 'expectedUpdatedAt'], additionalProperties: false },
+  mediaRetirementRevalidate: { type: 'object', properties: { scope: { const: 'media.permanent-delete' }, expectedVersion: expectedVersionSchema,
+    expectedSourceVersion: { type: 'string', pattern: '^[a-f0-9]{64}$' }, impactToken: impactTokenSchema },
+    required: ['scope', 'expectedVersion', 'impactToken'], additionalProperties: false },
+  mediaRetirementConfirm: { type: 'object', properties: { scope: { const: 'media.permanent-delete' }, expectedVersion: expectedVersionSchema,
+    expectedSourceVersion: { type: 'string', pattern: '^[a-f0-9]{64}$' }, impactToken: impactTokenSchema, confirm: { const: true } },
+    required: ['scope', 'expectedVersion', 'impactToken', 'confirm'], additionalProperties: false },
   mediaDelete: { type: 'object', properties: {}, additionalProperties: false },
   translation: { type: 'object', properties: { sourceLocale: localeCodeSchema, targetLocale: localeCodeSchema, field: { type: 'string', minLength: 1, maxLength: 128 }, fields: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } }, overwrite: { type: 'boolean' } }, required: ['sourceLocale', 'targetLocale'], additionalProperties: false },
   credentialCreate: { type: 'object', properties: {

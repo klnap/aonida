@@ -9,7 +9,7 @@ import type { TranslationFilter } from '@aonida/modules/browser'
 import { DashboardClient } from './client.js'
 import { allLocaleOption, defaultModelLocale, resolveLocaleScope } from '../workspace/locale-scope.js'
 import type { MediaViewState } from './media-state.js'
-import { mediaCatalogOptions, mediaQueryKey, mediaUsageKey } from './media-state.js'
+import { mediaCatalogOptions, mediaQueryKey, mediaRetirementKey, mediaUsageKey } from './media-state.js'
 import type { DashboardBootstrap, DashboardModel, FilterExpression } from 'aonida/contracts/dashboard'
 
 export type SearchState = {
@@ -192,6 +192,7 @@ export function prefetchDocument(context: DashboardRouteContext, modelId: string
 
 export function refreshMediaQueries(queryClient: QueryClient, assetChanged = false) {
   void queryClient.invalidateQueries({ queryKey: mediaUsageKey, refetchType: 'active' })
+  void queryClient.invalidateQueries({ queryKey: mediaRetirementKey, refetchType: 'active' })
   if (assetChanged) void queryClient.invalidateQueries({ queryKey: mediaQueryKey })
 }
 

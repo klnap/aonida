@@ -151,6 +151,31 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       return count
     },
     referenceState,
+    async retirementFingerprint(input) {
+      // A review that exceeds the evidence budget stays incomplete.
+      const [row] = rows(await db.execute(sql`
+        WITH refs AS MATERIALIZED (
+          SELECT owner_model, owner_id, scope, record_id, locale, path, source_version
+          FROM public.media_reference WHERE asset_model=${input.model} AND asset_id=${input.id} ${strongUses}
+          LIMIT 1001
+        ), releases AS MATERIALIZED (
+          SELECT release.id, release.version, release.status, release.created_by, item
+          FROM public.cms_content_release release CROSS JOIN LATERAL jsonb_array_elements(release.entries) item
+          WHERE release.status NOT IN ('completed','cancelled','archived')
+            AND jsonb_typeof(item -> 'revisionIds') = 'array'
+            AND EXISTS (SELECT 1 FROM refs WHERE scope='revision' AND (item -> 'revisionIds') ? refs.record_id)
+          LIMIT 1001
+        )
+        SELECT CASE WHEN (SELECT count(*) FROM refs) > 1000 OR (SELECT count(*) FROM releases) > 1000 THEN NULL
+          ELSE md5(
+            COALESCE((SELECT string_agg(jsonb_build_array(owner_model, owner_id, scope, record_id, locale, path, source_version)::text, ','
+              ORDER BY owner_model, owner_id, scope, record_id, locale, path, source_version) FROM refs), '') || E'\\n' ||
+            COALESCE((SELECT string_agg(jsonb_build_array(id, version, status, created_by, item)::text, ','
+              ORDER BY id, item::text) FROM releases), '')
+          ) END AS fingerprint
+      `))
+      return typeof row?.fingerprint === 'string' ? row.fingerprint : null
+    },
     async checkDeletion(input) {
       const target = models.get(input.model)!
       await db.execute(sql`SELECT id FROM ${sql.identifier(target.document.name)} WHERE id = ${input.id} FOR UPDATE`)
@@ -185,9 +210,10 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       await db.execute(sql`UPDATE public.media_renditions SET state='pending'
         WHERE model=${input.model} AND asset_id=${input.id} AND state='ready'`)
     },
-    async retainedSources(input) {
+    async retainedSources(input, limit) {
       const where = input ? sql`WHERE model=${input.model} AND asset_id=${input.id}` : sql``
-      return rows(await db.execute(sql`SELECT model, asset_id, source_version, storage, object_key FROM public.media_source_versions ${where}`))
+      const window = limit === undefined ? sql`` : sql`ORDER BY model, asset_id, source_version LIMIT ${limit}`
+      return rows(await db.execute(sql`SELECT model, asset_id, source_version, storage, object_key FROM public.media_source_versions ${where} ${window}`))
         .map(row => ({ model: String(row.model), id: String(row.asset_id), storage: String(row.storage), objectKey: String(row.object_key), version: String(row.source_version) }))
     },
     async removeSources(input) {

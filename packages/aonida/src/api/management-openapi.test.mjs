@@ -42,6 +42,10 @@ function check(document) {
   }
   expect(ids).toEqual(new Set([...managementOperations.map((op) => op.id), 'headMediaFile']))
   expect(ids.size).toBe(managementOperations.length + 1)
+  expect(document.paths[prefix + '/media/{model}/{id}/retirement'].get['x-mutates']).toBe(false)
+  expect(document.paths[prefix + '/media/{model}/{id}/retirement/revalidate'].post['x-mutates']).toBe(false)
+  expect(document.paths[prefix + '/media/{model}/{id}/retirement/confirm'].post['x-mutates']).toBe(false)
+  expect(document.components.schemas.MediaRetirementReview.required).not.toContain('expectedSourceVersion')
   for (const op of managementOperations) {
     const route = document.paths[prefix + op.path][op.method]
     expect(route.operationId).toBe(op.id)

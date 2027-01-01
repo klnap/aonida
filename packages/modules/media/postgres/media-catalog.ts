@@ -180,6 +180,7 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
             WHEN EXISTS (SELECT 1 FROM global_refs WHERE scope <> 'revision'
               OR record_id IN (SELECT revision_id FROM all_pins)) THEN
               CASE WHEN EXISTS (SELECT 1 FROM refs WHERE scope <> 'revision' OR pinned) THEN 'blocked' ELSE 'incomplete' END
+            WHEN EXISTS (SELECT 1 FROM global_refs WHERE scope = 'revision' AND source_version IS NULL) THEN 'incomplete'
             WHEN EXISTS (SELECT 1 FROM global_refs WHERE scope = 'revision') THEN
               CASE WHEN EXISTS (SELECT 1 FROM refs WHERE scope = 'revision') THEN 'history-only' ELSE 'incomplete' END
             ELSE 'unused'

@@ -10,7 +10,8 @@ import type { RevisionDocument, RevisionFindResult } from "../../../modules/cont
 import type { Dependency } from "../../../modules/content/integrity.js"
 import type { ImpactResult, IntegrityIssue, TrashEntry } from "../../../modules/content/integrity-types.js"
 import type { CollectionChangeRecord } from "aonida/contracts/dashboard"
-import type { MediaCatalogPage, MediaCatalogQuery, MediaUsagePage } from "../../../modules/media/catalog.js"
+import type { MediaCatalogPage, MediaCatalogQuery, MediaRetirementReview, MediaRetirementRevalidation, MediaUsagePage,
+  MediaRetirementConfirmation } from "../../../modules/media/catalog.js"
 import type { MediaMetadata } from "../../../modules/media/api.js"
 import type { MediaRendition } from "../../../modules/media/rendition.js"
 import { OperationError } from "aonida/errors"
@@ -45,6 +46,7 @@ export const managementCapabilities = [
   'configuration.export', 'configuration.plan', 'configuration.apply',
   'translation.status', 'translation.field', 'translation.document', 'translation.missing',
   'media.list', 'media.metadata', 'media.file', 'media.usage', 'media.upload', 'media.update', 'media.delete',
+  'media.retirement.preview', 'media.retirement.revalidate',
   'redirects.list', 'redirects.create', 'redirects.update', 'redirects.delete',
   'redirects.scopes.list', 'redirects.scopes.create', 'redirects.scopes.update', 'redirects.scopes.delete',
 ] as const
@@ -451,6 +453,20 @@ export interface ManagementMediaUsageResponse {
   readonly usage: MediaUsagePage
 }
 
+export interface ManagementMediaRetirementResponse {
+  readonly contractVersion: 1
+  readonly review: MediaRetirementReview
+}
+
+export interface ManagementMediaRetirementRevalidationResponse {
+  readonly contractVersion: 1
+  readonly result: MediaRetirementRevalidation
+}
+export interface ManagementMediaRetirementConfirmationResponse {
+  readonly contractVersion: 1
+  readonly result: MediaRetirementConfirmation
+}
+
 export interface ManagementMediaUploadResponse {
   readonly contractVersion: 1
   readonly model: string
@@ -489,6 +505,8 @@ type ManagementInputMap = {
   mediaUpdate: ManagementMediaUpdateInput
   tags: import('../contracts/dashboard/tags.js').TagCommand
   mediaDelete: Record<string, never>
+  mediaRetirementRevalidate: Omit<import('../../../modules/media/catalog.js').MediaRetirementRevalidationInput, 'model' | 'id'>
+  mediaRetirementConfirm: Omit<import('../../../modules/media/catalog.js').MediaRetirementConfirmationInput, 'model' | 'id'>
   collectionChange: ManagementCollectionChangeInput
   redirectCreate: Omit<import("../database/types.js").RedirectRecordInput, 'origin' | 'scopeId'> & { readonly scopeKey: string }
   redirectUpdate: Omit<import("../database/types.js").RedirectRecordInput, 'origin' | 'scopeId'> & { readonly expectedUpdatedAt: string }
