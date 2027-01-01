@@ -37,7 +37,7 @@ try {
   const beforeArticle = await fetchArticle()
   const beforeApproval = await fetchApproval()
   assert.equal(beforeArticle.title, 'Keyboard publish')
-  assert.match(beforeArticle.externalId, /^task-2026-01-01-\d{1,6}$/)
+  assert.match(beforeArticle.externalId, /^task-2026-01-01-[a-f0-9]{8}$/)
   assert.equal(beforeApproval.article, articleId)
   assert.equal(beforeApproval.approved, false)
   const seedDigest = createHash('sha256').update(JSON.stringify({ title: beforeArticle.title, externalId: beforeArticle.externalId, approval: beforeApproval.approved, reviewModel: 'articleReview', locale: 'pl', stage: 'draft' })).digest('hex')
