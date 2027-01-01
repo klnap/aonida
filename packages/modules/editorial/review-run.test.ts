@@ -34,6 +34,45 @@ test('requires distinct eligible human votes and advances a step exactly once', 
   expect(second).toMatchObject({ ok: true, run: { status: 'in-review', stepIndex: 1, events: [{ action: 'submit' }, {}, { action: 'approve', stepId: 'verify' }] } })
 })
 
+test('completes Verification, Correction, resubmission, Verification, and Ready with exact round history', () => {
+  const submitted = transitionEditorialRun(run, command('submit', 1), context('author'))
+  if (!submitted.ok) throw new Error('Expected submission.')
+  const verifiedOnce = transitionEditorialRun(submitted.run, command('approve', 2), context('reviewer-1'))
+  if (!verifiedOnce.ok) throw new Error('Expected the first verification vote.')
+  const verified = transitionEditorialRun(verifiedOnce.run, command('approve', 3), context('reviewer-2'))
+  if (!verified.ok) throw new Error('Expected Verification to complete.')
+  const correction = transitionEditorialRun(verified.run,
+    command('request-changes', 4, { reason: 'Correct the title.' }), context('reviewer-1'))
+  if (!correction.ok) throw new Error('Expected Correction.')
+  const resubmitted = transitionEditorialRun(correction.run, {
+    action: 'resubmit', expectedVersion: 5,
+    candidate: { ...correction.run.candidate, version: correction.run.candidate.version + 1,
+      contentDigest: 'a'.repeat(64) },
+  }, context('author'))
+  if (!resubmitted.ok) throw new Error('Expected a new review round.')
+  const reverifiedOnce = transitionEditorialRun(resubmitted.run, command('approve', 6), context('reviewer-1'))
+  if (!reverifiedOnce.ok) throw new Error('Expected the first verification vote in round two.')
+  const reverified = transitionEditorialRun(reverifiedOnce.run, command('approve', 7), context('reviewer-2'))
+  if (!reverified.ok) throw new Error('Expected Verification in round two to complete.')
+  const ready = transitionEditorialRun(reverified.run, command('approve', 8), context('publisher'))
+  expect(ready).toMatchObject({ ok: true, run: { version: 9, status: 'ready', round: 2, stepIndex: 2,
+    votes: [
+      { round: 2, stepId: 'verify', userId: 'reviewer-1' },
+      { round: 2, stepId: 'verify', userId: 'reviewer-2' },
+      { round: 2, stepId: 'ready', userId: 'publisher' },
+    ],
+    events: [
+      { action: 'submit', actorId: 'author', round: 1 },
+      { action: 'approve', actorId: 'reviewer-1', stepId: 'verify', round: 1 },
+      { action: 'approve', actorId: 'reviewer-2', stepId: 'verify', round: 1 },
+      { action: 'request-changes', actorId: 'reviewer-1', reason: 'Correct the title.', round: 1 },
+      { action: 'resubmit', actorId: 'author', round: 2 },
+      { action: 'approve', actorId: 'reviewer-1', stepId: 'verify', round: 2 },
+      { action: 'approve', actorId: 'reviewer-2', stepId: 'verify', round: 2 },
+      { action: 'approve', actorId: 'publisher', stepId: 'ready', round: 2 },
+    ] } })
+})
+
 test('requires reasons and returns to the explicit configured step before a new round', () => {
   const submitted = transitionEditorialRun(run, command('submit', 1), context('author'))
   if (!submitted.ok) throw new Error('Expected submission.')

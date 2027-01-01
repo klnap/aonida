@@ -98,6 +98,24 @@ test('campaign source versions remain distinct from revisions and each other', (
     .toEqual({ ok: false, error: 'candidate-mismatch' })
 })
 
+test('restored revisions and independent release copies never inherit a prior run identity', () => {
+  const retained = candidate({ source: { kind: 'revision', id: 'revision-original' } })
+  const restored = candidate({ source: { kind: 'revision', id: 'revision-restored' } })
+  const releaseCopy = candidate({ source: { kind: 'campaign', id: 'release-copy', version: 1 } })
+  for (const reviewed of [retained, releaseCopy]) {
+    const submitted = transition(draftState, 'submit', reviewed)
+    if (!submitted.ok) throw new Error('Expected candidate submission to succeed.')
+    expect(transition(submitted.state, 'approve', reviewed)).toMatchObject({
+      ok: true, state: { status: 'approved', candidate: reviewed },
+    })
+  }
+  expect(sameEditorialCandidate(retained, restored)).toBe(false)
+  expect(sameEditorialCandidate(retained, releaseCopy)).toBe(false)
+  expect(sameEditorialCandidate(releaseCopy, {
+    ...releaseCopy, source: { kind: 'campaign', id: 'another-release', version: 1 },
+  })).toBe(false)
+})
+
 test('pins effective media bytes and distinguishes a replacement from an unresolved dependency', () => {
   const versions = { cover: 'file-A/v1', logo: 'file-B/v2' }
   const submitted = transition(draftState, 'submit', candidate({ mediaVersions: versions }))
