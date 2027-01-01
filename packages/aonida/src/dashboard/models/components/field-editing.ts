@@ -15,18 +15,24 @@ export function patchPaths(fields: readonly DashboardField[], patch: Record<stri
   return paths
 }
 
+// Acknowledgements and background renewals must never extend editing activity.
+const inactivityMs = 120_000
+
 // One serial queue for a document and locale. A failed renewal never silently reacquires.
 export class FieldEditing {
   private readonly clientId = crypto.randomUUID()
   private readonly held = new Map<string, { key: string; fence: string }>()
   private tail = Promise.resolve()
   private timer?: ReturnType<typeof setTimeout> | undefined
+  private activeUntil = 0
+  private suspended = false
   private lost: unknown
   private closed = false
 
   constructor(private client: DashboardClient, private model: string, private id: string, private locale?: string,
     private notify?: (participants: DocumentCoordination['participants']) => void,
-    private failure?: (error: unknown) => void) {}
+    private failure?: (error: unknown) => void,
+    private currentVersion?: () => number | undefined) {}
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
     const next = this.tail.then(operation)
@@ -44,6 +50,9 @@ export class FieldEditing {
     })
     if (!this.closed) this.notify?.(result.participants)
     if (action === 'release') return
+    const expected = this.currentVersion?.()
+    if (action === 'sync' && this.suspended && expected !== undefined && result.version !== expected)
+      throw new DashboardRequestError(409, 'CONCURRENCY_CONFLICT', 'The document changed while editing was paused.')
     const prior = [...this.held.keys()]
     this.held.clear()
     for (const lease of result.leases) if (lease.mine && lease.fence)
@@ -59,19 +68,36 @@ export class FieldEditing {
 
   private renew = () => {
     if (this.closed || this.lost || !this.held.size) return
+    if (Date.now() >= this.activeUntil) {
+      this.suspended = true
+      return
+    }
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      this.suspended = true
       document.addEventListener('visibilitychange', this.renew, { once: true })
       return
     }
     void this.enqueue(async () => {
-      if (!this.closed && this.held.size) await this.exchange('sync')
+      if (!this.closed && this.held.size && Date.now() < this.activeUntil) {
+        await this.exchange('sync')
+        this.suspended = false
+      }
     }).catch(error => { this.lost = error; if (!this.closed) this.failure?.(error) })
   }
 
-  proof(paths: readonly (readonly string[])[]): Promise<DocumentEditProof> {
+  proof(paths: readonly (readonly string[])[], intent = true): Promise<DocumentEditProof> {
     return this.enqueue(async () => {
       if (this.lost) throw this.lost
       if (this.closed) throw new DashboardRequestError(409, 'CONCURRENCY_CONFLICT', 'Editing stopped.')
+      const resume = this.held.size && (this.suspended || Date.now() >= this.activeUntil)
+      if (intent || !this.held.size) this.activeUntil = Date.now() + inactivityMs
+      if (resume) {
+        this.suspended = true
+        try {
+          await this.exchange('sync')
+          this.suspended = false
+        } catch (error) { this.lost = error; throw error }
+      }
       const missing = paths.filter(path => !this.held.has(JSON.stringify(path)))
       if (missing.length) {
         try { await this.exchange('acquire', missing) }
@@ -82,6 +108,7 @@ export class FieldEditing {
   }
 
   committed() {
+    this.suspended = false
     this.held.clear()
     clearTimeout(this.timer)
   }

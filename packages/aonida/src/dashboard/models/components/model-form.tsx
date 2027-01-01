@@ -674,17 +674,17 @@ export function DocumentEditor(props: {
     setState('conflict')
     setMessage({ kind: 'error', error })
   }, [])
-  const editProof = useCallback((patch: EditorData, locale?: string) => {
+  const editProof = useCallback((patch: EditorData, locale?: string, intent = false) => {
     const current = propsRef.current
     if (current.model.upload) return undefined
     const paths = patchPaths(current.model.fields, patch)
     if (!paths.length) return undefined
     let editor = editing.current.get(locale ?? '')
     if (!editor) {
-      editor = new FieldEditing(current.client, current.model.id, current.document.id, locale, setParticipants, leaseFailure)
+      editor = new FieldEditing(current.client, current.model.id, current.document.id, locale, setParticipants, leaseFailure, () => version.current)
       editing.current.set(locale ?? '', editor)
     }
-    return editor.proof(paths)
+    return editor.proof(paths, intent)
   }, [leaseFailure])
 
   const loadRevisionSource = (stage: 'draft' | 'published', signal?: AbortSignal) => {
@@ -1087,7 +1087,7 @@ export function DocumentEditor(props: {
       if (!activeSave.current && !props.model.upload) {
         const demand = (before: EditorData, after: EditorData, localized?: boolean, locale?: string) => {
           const patch = scopePatch(props.model.fields, before, after, localized)
-          void editProof(patch, locale)?.catch(leaseFailure)
+          void editProof(patch, locale, true)?.catch(leaseFailure)
         }
         if (props.workspace) {
           demand(dataAt(acknowledged.current, 'shared'), dataAt(current, 'shared'), false)

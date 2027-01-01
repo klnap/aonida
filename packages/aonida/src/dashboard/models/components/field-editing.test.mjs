@@ -61,3 +61,49 @@ test('groups use child paths, replacement fields stay indivisible', () => {
   { seo: { title: 'Title' }, body: { children: [] }, rows: [{ id: 'x' }] }))
     .toEqual([['seo', 'title'], ['body'], ['rows']])
 })
+
+test('inactivity stops renewals and a failed resume never reacquires or returns a stale proof', async () => {
+  vi.useFakeTimers()
+  const calls = []
+  let expired = false
+  const editing = new FieldEditing({ async coordinateDocument(_model, _id, input) {
+    calls.push(input.action)
+    if (expired && input.action === 'sync') throw new Error('Ownership expired')
+    return { now: new Date().toISOString(), participants: [], leases: [{
+      mine: true, path: ['title'], key: 'title', fence: 'first', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    }] }
+  } }, 'posts', 'doc')
+  await editing.proof([['title']])
+  await vi.advanceTimersByTimeAsync(90_000)
+  await editing.proof([['title']], false)
+  await vi.advanceTimersByTimeAsync(300_000)
+  expect(calls).toEqual(['acquire', 'sync', 'sync', 'sync'])
+  expect(vi.getTimerCount()).toBe(0)
+  expired = true
+  await expect(editing.proof([['title']])).rejects.toThrow('Ownership expired')
+  await expect(editing.proof([['title']])).rejects.toThrow('Ownership expired')
+  expect(calls.slice(4)).toEqual(['sync'])
+  await editing.close()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+test('resuming a suspended edit checks the authoritative version even when the fence survives', async () => {
+  vi.useFakeTimers()
+  const page = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  vi.stubGlobal('document', page)
+  const failure = vi.fn()
+  const editing = new FieldEditing({ async coordinateDocument(_model, _id, input) {
+    return { version: input.action === 'sync' ? 2 : 1, now: new Date().toISOString(), participants: [], leases: [{
+      mine: true, path: ['title'], key: 'title', fence: 'first', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    }] }
+  } }, 'posts', 'doc', undefined, undefined, failure, () => 1)
+  await editing.proof([['title']])
+  page.visibilityState = 'hidden'
+  await vi.advanceTimersByTimeAsync(30_000)
+  page.visibilityState = 'visible'
+  page.dispatchEvent(new Event('visibilitychange'))
+  await vi.advanceTimersByTimeAsync(1)
+  expect(failure).toHaveBeenCalledOnce()
+  await expect(editing.proof([['title']])).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+  await editing.close()
+})

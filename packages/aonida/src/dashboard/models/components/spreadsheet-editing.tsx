@@ -59,7 +59,8 @@ export function useSpreadsheet({ model, client, open, onClose, refresh }: {
     if (!open || model.lifecycle?.actions?.update === false) return Promise.reject(new DashboardMessageError('errors.methodUnavailable'))
     let editor = editors.current.get(cell.key)
     if (!editor) {
-      editor = new FieldEditing(client, model.id, cell.document.id, cell.field.localized ? cell.locale : undefined)
+      editor = new FieldEditing(client, model.id, cell.document.id, cell.field.localized ? cell.locale : undefined,
+        undefined, undefined, () => (values.current.get(scopeKey(cell)) ?? cell.document).version)
       editors.current.set(cell.key, editor)
     }
     return editor.proof([[cell.field.name]])
