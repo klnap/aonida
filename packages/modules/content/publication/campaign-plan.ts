@@ -33,10 +33,25 @@ export async function campaignPlan(database: DatabaseTransaction, release: Store
   for (const checkpoint of ordered) {
     const { model, documentId, locale, scope, snapshot } = checkpoint
     const definition = modelFor(model)
-    if (snapshot.schemaVersion !== campaignDigest(definition.fields) || snapshot.releaseOnly || snapshot.source === 'new' ||
+    if (snapshot.schemaVersion !== campaignDigest(definition.fields) ||
       scope === 'shared' && snapshot.intent !== 'publish' || (definition.localization === 'none') !== (scope === 'document') ||
       (scope === 'locale') !== Boolean(locale) || checkpoint.releaseId !== release.id) conflict()
     const [doc] = await database.getLifecycleSnapshots({ model, ids: [documentId], includeTrash: true })
+    if (snapshot.releaseOnly || snapshot.source === 'new') {
+      const siblings = members.filter(item => item.model === model && item.documentId === documentId)
+      if (doc || snapshot.intent !== 'publish' || snapshot.base !== null ||
+        siblings.some(item => !item.snapshot.releaseOnly || item.snapshot.intent !== 'publish')) conflict()
+      if (scope === 'shared') {
+        if (!siblings.some(item => item.scope === 'locale')) conflict()
+        continue
+      }
+      const shared = siblings.find(item => item.scope === 'shared')
+      if (locale && !shared) conflict()
+      const primary = !locale || siblings.find(item => item.scope === 'locale') === checkpoint
+      entries.push({ model, documentId, checkpoint, expectedVersion: 0, locales: locale ? [locale] : [],
+        includeShared: primary, operation: 'publish', ...(primary && shared ? { sharedCheckpoint: shared } : {}) })
+      continue
+    }
     if (!doc?.working || doc.trashed) conflict()
     const variant = locale ? doc.locales.find(item => item.locale === locale) : undefined
     if (locale && (!variant?.working || !doc.published)) conflict()

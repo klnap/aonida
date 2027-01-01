@@ -89,7 +89,7 @@ export function createContentReleases(options: {
     if (checkpoint && !user?.superAdmin) {
       const grants = user?.permissions ?? []
       if (!grants.includes('documents:write') || !grants.includes('documents:read') ||
-          !grants.includes(`model.${permissionSegment(entry.model)}:update`) ||
+          !grants.includes(`model.${permissionSegment(entry.model)}:${checkpoint.snapshot.releaseOnly ? 'create' : 'update'}`) ||
           (checkpoint.snapshot.source === 'revision' || sharedCheckpointFor(entry)?.snapshot.source === 'revision') && !grants.includes('revisions:read'))
         throw new OperationError('RECORD_ACCESS_DENIED', 'Campaign content is unavailable.')
     }
@@ -188,10 +188,10 @@ export function createContentReleases(options: {
         if (entry.operation !== 'publish') continue
         const model = modelFor(entry.model)
         const [snapshot] = await database.getLifecycleSnapshots({ model: entry.model, ids: [entry.documentId] })
-        if (!snapshot?.working) return 'incomplete' as const
+        if (!snapshot?.working && !checkpointFor(entry)?.snapshot.releaseOnly) return 'incomplete' as const
         const revisions = await Promise.all((entry.revisionIds ?? []).map(revisionId => database.getRevision({ model: entry.model, id: entry.documentId, revisionId })))
         const checkpoint = checkpointFor(entry)
-        const sources = checkpoint ? [checkpoint.snapshot.values] : [...revisions.flatMap(revision => revision?.snapshot ? [revision.snapshot] : []), snapshot.working.data]
+        const sources = checkpoint ? [checkpoint.snapshot.values] : [...revisions.flatMap(revision => revision?.snapshot ? [revision.snapshot] : []), snapshot!.working!.data]
         const sharedCheckpoint = sharedCheckpointFor(entry)
         if (sharedCheckpoint && sharedCheckpoint !== checkpoint) sources.push(sharedCheckpoint.snapshot.values)
         for (const source of sources) {
@@ -260,13 +260,13 @@ export function createContentReleases(options: {
     for (const entry of entries) {
       const model = modelFor(entry.model)
       const selected = snapshots.get(`${entry.model}\0${entry.documentId}`)?.snapshot
-      if (!selected?.working) return 'incomplete' as const
-      const currentPublishedLocales = selected.locales.filter(item => item.published).map(item => item.locale)
+      if (!selected?.working && !checkpointFor(entry)?.snapshot.releaseOnly) return 'incomplete' as const
+      const currentPublishedLocales = (selected?.locales ?? []).filter(item => item.published).map(item => item.locale)
       const rows = siblings(entry)
       const sharedSource = rows.find(item => item.operation === 'publish' && item.includeShared)
         ?? (currentPublishedLocales.length === 0 ? rows.find(item => item.operation === 'publish') : undefined)
       const includeShared = sharedSource !== undefined
-      const workingShared = includeShared ? projectScope(model, selected.working.data, 'document') : selected.published?.data ?? projectScope(model, selected.working.data, 'document')
+      const workingShared = !selected?.working ? {} : includeShared ? projectScope(model, selected.working.data, 'document') : selected.published?.data ?? projectScope(model, selected.working.data, 'document')
       const sharedRevisionId = sharedSource?.revisionIds?.[0]
       const sharedRevision = sharedRevisionId ? await database.getRevision({ model: entry.model, id: entry.documentId, revisionId: sharedRevisionId }) : undefined
       const checkpoint = checkpointFor(entry)
@@ -283,13 +283,13 @@ export function createContentReleases(options: {
         if (selectedRevisionId && !selectedRevision?.snapshot) return 'incomplete' as const
         let localized: Readonly<Record<string, JsonValue>> = {}
         if (locale) {
-          const working = selected.locales.find(item => item.locale === locale)?.working?.data
-          if (!working) return 'incomplete' as const
+          const working = selected?.locales.find(item => item.locale === locale)?.working?.data
+          if (!working && !checkpoint?.snapshot.releaseOnly) return 'incomplete' as const
           if (checkpoint?.scope === 'shared') {
-            const published = selected.locales.find(item => item.locale === locale)?.published
+            const published = selected?.locales.find(item => item.locale === locale)?.published
             if (!published) return 'incomplete' as const
             localized = published.data
-          } else localized = checkpoint?.snapshot.values ?? (selectedRevision?.snapshot ? projectScope(model, selectedRevision.snapshot, 'localized') : working)
+          } else localized = checkpoint?.snapshot.values ?? (selectedRevision?.snapshot ? projectScope(model, selectedRevision.snapshot, 'localized') : working!)
         }
         const values = locale ? overlayFields(shared, localized, model.fields) : shared
         let analysis: ReturnType<typeof inspectReferences>
@@ -305,7 +305,7 @@ export function createContentReleases(options: {
       }
       if (entry === sharedSource && entry.locales.length) {
         const selectedLocales = new Set(rows.flatMap(row => row.locales))
-        for (const variant of selected.locales) {
+        for (const variant of selected?.locales ?? []) {
           if (!variant.published || selectedLocales.has(variant.locale)) continue
           const values = overlayFields(shared, variant.published.data, model.fields)
           let analysis: ReturnType<typeof inspectReferences>
@@ -544,6 +544,7 @@ export function createContentReleases(options: {
         }
         for (const entry of entries) {
           await authorize(actorId, entry)
+          if (checkpointFor(entry)?.snapshot.releaseOnly) continue
           const state = (await tx.getLifecycleMetadata({ model: entry.model, ids: [entry.documentId] }))[0]
           if (!state || state.version !== entry.expectedVersion) throw new JobError(`Content ${entry.model}/${entry.documentId} changed after review.`, { code: 'RELEASE_CONTENT_STALE', retryable: false })
           versions.set(`${entry.model}\0${entry.documentId}`, state.version)
@@ -552,7 +553,27 @@ export function createContentReleases(options: {
         if (graph) throw new JobError(graph === 'missing-target' ? 'The final published release has an unavailable required reference.' : 'The final published reference graph could not be verified.',
           { code: graph === 'missing-target' ? 'RELEASE_REFERENCE_UNAVAILABLE' : 'RELEASE_REFERENCE_UNSUPPORTED', retryable: false })
         const before = await publishedScopes(database, entries)
-        const context = withValidatedReleaseGraph(operationContext, database, validationScopes(entries))
+        const creationChecks: ((database: DatabaseTransaction) => Promise<void>)[] = []
+        const context = withValidatedReleaseGraph(operationContext, database, validationScopes(entries).map(scope =>
+          scope.checkpoint?.snapshot.releaseOnly ? { ...scope, creationChecks } : scope))
+        // Materialize all reserved identities before validating any published edge.
+        for (const entry of entries) {
+          const checkpoint = checkpointFor(entry)
+          if (!checkpoint?.snapshot.releaseOnly) continue
+          signal?.throwIfAborted()
+          const { model, documentId: id } = entry
+          const key = model + '\0' + id
+          const expectedVersion = versions.get(key)
+          const locale = entry.locales[0]
+          const data = checkpoint.snapshot.values
+          const created = expectedVersion === undefined
+            ? await tx.create({ model, id, context, ...(locale ? { locale } : {}),
+              data: locale ? overlayFields(sharedCheckpointFor(entry)!.snapshot.values, data, modelFor(model).fields) : data })
+            : await tx.createLocale({ model, id, context, locale: locale!, data, expectedVersion })
+          if (!created.version) throw new OperationError('CONCURRENCY_CONFLICT', 'Campaign creation failed.')
+          versions.set(key, created.version)
+        }
+        for (const check of creationChecks) await check(database)
         for (const entry of entries) {
           signal?.throwIfAborted()
           const locales = entry.locales.length ? entry.locales : [undefined]

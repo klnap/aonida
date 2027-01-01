@@ -284,6 +284,32 @@ describe('PostgreSQL content releases', () => {
           expectedMemberVersion: linkedEdit.member!.version, expectedVersion: linkedEdit.releaseVersion }, ownerId)
         expect((await linkedImpact()).status).toBe('ready')
 
+        const mutual = await runtime.contentReleases.create({ name: 'Reserved circular references', entries: [] }, ownerId)
+        const reserve = (expectedVersion: number) => runtime.contentReleases.campaign(mutual.id, {
+          action: 'add', expectedVersion, model: 'releasePages', scope: 'document', from: { kind: 'new' },
+        }, ownerId)
+        const left = await reserve(mutual.version)
+        const right = await reserve(left.releaseVersion)
+        const attach = (source: typeof left, target: typeof left, name: string) => runtime.contentReleases.campaign(mutual.id, {
+          action: 'patch', memberId: source.member!.id, expectedMemberVersion: source.member!.version,
+          patch: { name, related: target.member!.documentId },
+        }, ownerId)
+        await attach(left, right, 'Left')
+        const paired = await attach(right, left, 'Right')
+        await runtime.contentReleases.publish(mutual.id, paired.releaseVersion, ownerId)
+        for (const [source, target] of [[left, right], [right, left]] as const) {
+          expect(await runtime.api.findById({ model: 'releasePages', id: source.member!.documentId, stage: 'published' }))
+            .toMatchObject({ related: target.member!.documentId })
+        }
+
+        const privateVersion = targetHead.releaseVersion + 2
+        expect((await runtime.contentReleases.review(privateContent.id, privateVersion, ownerId)).ready).toBe(true)
+        await runtime.contentReleases.publish(privateContent.id, privateVersion, ownerId)
+        expect(await runtime.api.findById({ model: 'categories', id: privatePage.member!.documentId, locale: 'en', stage: 'published' }))
+          .toMatchObject({ name: 'Private page', identifier: 'other-private-page', related: privateTarget.member!.documentId })
+        expect(await runtime.api.findById({ model: 'releaseTargets', id: privateTarget.member!.documentId, stage: 'published' }))
+          .toMatchObject({ name: 'Team edit' })
+
         const ordinaryState = async () => ({
           draft: await runtime.api.findById({ model: 'categories', id: first.id, locale: 'pl', stage: 'draft' }),
           live: await runtime.api.findById({ model: 'categories', id: first.id, locale: 'pl', stage: 'published' }),

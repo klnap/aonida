@@ -676,8 +676,16 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       const old = new Set(analyze(model, before ? contentData(model, before) : {}).references.map(referenceKey))
       const next = analyze(model, contentData(model, afterDocument)).references.filter(ref => !old.has(referenceKey(ref)))
       if (next.length) {
-        if (context.actor?.type === 'user') await assertRelationshipTargetsVisible(db, next, context, locale)
-        await enforceReferences(db, model, resourceId, { references: next, unsupported: [] }, 'draft', locale)
+        const check = async (database: DatabaseTransaction) => {
+          if (context.actor?.type === 'user') await assertRelationshipTargetsVisible(database, next, context, locale)
+          await enforceReferences(database, model, resourceId, { references: next, unsupported: [] }, 'draft', locale)
+        }
+        // New campaign targets can be created later in the same outer transaction.
+        const checks = action === 'content.create' || action === 'content.createLocale'
+          ? validatedScope(context, db, { model: model.id, id: resourceId, locale: locale ?? null, operation: 'publish' })?.creationChecks
+          : undefined
+        if (checks) checks.push(check)
+        else await check(db)
       }
     }
     if (db.integrity) {
@@ -742,7 +750,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     }
     return result
   }, connection, queue, (parent, child) => {
-    const operation = action === 'content.publish' ? 'publish' : action === 'content.unpublish' ? 'unpublish' : undefined
+    const operation = action === 'content.publish' || action === 'content.create' || action === 'content.createLocale' ? 'publish' : action === 'content.unpublish' ? 'unpublish' : undefined
     if (!operation || !input.id) return
     const scope = { model: input.model, id: input.id, locale: input.locale ?? null, operation } as const
     const rebound = bindReleaseGraphScope(input.context, parent, child, scope)
@@ -766,7 +774,8 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (integrity?.permanentDeletion && input.id !== undefined) {
       const identity = { model: model.id, id }
       await integrity.lock(identity, true)
-      if (await connection.contentReleases?.campaign?.reservesIdentity(model.id, id))
+      const reserved = validatedScope(input.context, connection, { model: model.id, id, locale: locale ?? null, operation: 'publish' })
+      if (!reserved?.checkpoint?.snapshot.releaseOnly && await connection.contentReleases?.campaign?.reservesIdentity(model.id, id))
         throw new OperationError('RELATIONSHIP_CONFLICT', 'The document identity is unavailable.')
       if (await integrity.permanentDeletion.wasDeleted(identity)) {
         throw new OperationError('RELATIONSHIP_CONFLICT', 'A permanently deleted document identity cannot be reused.', { errorReason: 'mediaIdentityReserved' })
