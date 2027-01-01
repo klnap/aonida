@@ -323,8 +323,16 @@ export function createContentReleases(options: {
       const completed = await options.api.transaction(async (tx, database) => {
         const entries = resolveEntries(claimed.entries)
         const versions = new Map<string, number>()
-        // Each lifecycle operation uses the authoritative publisher inside this one transaction.
+        // Lock each parent once in a locale-independent order. Keep the reviewed
+        // order for lifecycle writes, including the first shared publication.
+        const parents = new Map(entries.map(entry => [`${entry.model}\0${entry.documentId}`, entry]))
+        if (!database.lockDocument) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Release execution requires document locks.')
+        for (const key of [...parents.keys()].sort()) {
+          const entry = parents.get(key)!
+          await database.lockDocument({ model: entry.model, id: entry.documentId })
+        }
         for (const entry of entries) {
+          await authorize(actorId, entry)
           const state = (await tx.getLifecycleMetadata({ model: entry.model, ids: [entry.documentId] }))[0]
           if (!state || state.version !== entry.expectedVersion) throw new JobError(`Content ${entry.model}/${entry.documentId} changed after review.`, { code: 'RELEASE_CONTENT_STALE', retryable: false })
           versions.set(`${entry.model}\0${entry.documentId}`, state.version)

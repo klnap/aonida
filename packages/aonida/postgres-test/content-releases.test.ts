@@ -485,6 +485,21 @@ describe('PostgreSQL content releases', () => {
             'field.categories.identifier:read', 'field.categories.identifier:write', 'field.categories.related:read', 'field.categories.related:write',
             'model.releasetargets:read', 'field.releasetargets.name:read', 'field.releasetargets.identifier:read'] })
         await runtime.accessManagement.assignRoles({ userId: editorId, roleIds: [editorRole.id, fieldRole.id], actorId: ownerId })
+        // Revoke authority on claim, after the last preflight but before the document transaction.
+        const race = await createScoped()
+        expect((await runtime.contentReleases.review(race.id, race.version, editorId)).ready).toBe(true)
+        await sql.unsafe(`CREATE FUNCTION revoke_on_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            UPDATE public.cms_users SET status='inactive' WHERE user_id=NEW.created_by;
+            RETURN NEW;
+          END $$`)
+        await sql.unsafe(`CREATE TRIGGER revoke_on_claim AFTER UPDATE ON public.cms_content_release
+          FOR EACH ROW WHEN (NEW.status='executing') EXECUTE FUNCTION revoke_on_claim()`)
+        await expect(runtime.contentReleases.publish(race.id, race.version, editorId)).rejects.toThrow()
+        expect(await sql`SELECT status FROM public.cms_users WHERE user_id=${editorId}`).toMatchObject([{ status: 'inactive' }])
+        expect(await runtime.api.findById({ model: 'categories', id: scopedDocument.id, locale: 'en', stage: 'published' })).toBeNull()
+        await sql.unsafe('DROP TRIGGER revoke_on_claim ON public.cms_content_release')
+        await sql`UPDATE public.cms_users SET status='active' WHERE user_id=${editorId}`
         await expect(runtime.contentReleases.create({ name: 'Restricted revision', entries: [{
           model: 'categories', documentId: revisionBound.id, operation: 'publish', locales: ['en'],
           expectedVersion: changed.version!, includeShared: true, revisionIds: [historical.id],
