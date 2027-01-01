@@ -96,7 +96,7 @@ function latch() {
   let resolve
   return { promise: new Promise(done => { resolve = done }), release: (...args) => resolve(...args) }
 }
-async function holdUpdate() {
+async function holdUpdate(matches = match) {
   const arrived = latch()
   const gate = latch()
   let intercepted = false
@@ -105,9 +105,9 @@ async function holdUpdate() {
     intercepted = true
     arrived.release(route.request().postDataJSON())
     await gate.promise
-    try { await route.continue() } finally { await page.unroute(match, handler) }
+    try { await route.continue() } finally { await page.unroute(matches, handler) }
   }
-  await page.route(match, handler)
+  await page.route(matches, handler)
   return { arrived: arrived.promise, release: gate.release }
 }
 async function failUpdates(status = 503) {
@@ -144,6 +144,211 @@ async function contrast(locator) {
     const background = luminance(values(getComputedStyle(container).backgroundColor))
     return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05)
   })
+}
+
+async function observeEdit(field, edit) {
+  await field.evaluate(element => {
+    const started = performance.now()
+    let changed
+    let cloneCalls = 0
+    let cloneMs = 0
+    const nativeClone = globalThis.structuredClone
+    const observer = new MutationObserver(() => { changed ??= performance.now() })
+    observer.observe(element, { attributes: true, childList: true, characterData: true, subtree: true })
+    globalThis.structuredClone = function (...args) {
+      const cloneStarted = performance.now()
+      try { return nativeClone.apply(this, args) }
+      finally { cloneCalls++; cloneMs += performance.now() - cloneStarted }
+    }
+    window.__dashboardEditObservation = {
+      read: () => ({ mutationMs: changed === undefined ? null : changed - started,
+        nextFrameMs: performance.now() - started, cloneCalls, cloneMs }),
+      stop: () => { observer.disconnect(); globalThis.structuredClone = nativeClone },
+    }
+  })
+  try {
+    await edit()
+    return await field.evaluate(() => new Promise(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.__dashboardEditObservation.read())))
+    }))
+  } finally {
+    await field.evaluate(() => {
+      window.__dashboardEditObservation.stop()
+      delete window.__dashboardEditObservation
+    })
+  }
+}
+
+async function sessionRace() {
+  await open()
+  await waitForTitle('Original Polish')
+  const baseline = await read()
+  const committed = latch()
+  const release = latch()
+  const delivered = latch()
+  let writes = 0
+  await page.route(match, async route => {
+    if (route.request().method() !== 'PATCH') return route.continue()
+    writes++
+    if (writes !== 1) return route.continue()
+    const response = await route.fetch()
+    assert(response.ok())
+    committed.release()
+    await release.promise
+    await route.fulfill({ response })
+    delivered.release()
+  })
+  await title.fill('First committed')
+  await timed(committed.promise)
+  await title.fill('First unsaved')
+  await page.waitForFunction(async () => {
+    const name = 'tbd-cms-draft-recovery'
+    if (!(await indexedDB.databases()).some(database => database.name === name)) return false
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open(name)
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        const db = open.result
+        const rows = db.transaction('drafts').objectStore('drafts').getAll()
+        rows.onsuccess = () => resolve(rows.result.some(row => row.entries.some(entry => entry.after === 'First unsaved')))
+        rows.onerror = () => reject(rows.error)
+        db.close()
+      }
+    })
+  })
+  await page.setExtraHTTPHeaders({ 'x-fixture-session': 'expired' })
+  const rejected = page.waitForResponse(response => response.url().endsWith('/api/admin/bootstrap') && response.status() === 401)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await rejected
+  await title.waitFor({ state: 'hidden' })
+  const denied = await context.request.patch(origin + endpoint, {
+    headers: { 'x-fixture-session': 'expired' },
+    data: { locale: 'pl', expectedVersion: baseline.version + 1, data: { title: 'Denied write' } },
+  })
+  assert.equal(denied.status(), 401)
+  await page.setExtraHTTPHeaders({ 'x-fixture-session': 'second' })
+  await page.evaluate(() => window.dispatchEvent(new Event('aonida-auth-required')))
+  const secondTitle = page.locator('#field-title')
+  await waitForTitle('First committed', secondTitle)
+  assert.equal((await read()).version, baseline.version + 1)
+  await secondTitle.fill('Second account edit')
+  release.release()
+  await timed(delivered.promise)
+  await saved()
+  assert.equal(await secondTitle.inputValue(), 'Second account edit')
+  const persisted = await read()
+  assert.equal(persisted.title, 'Second account edit')
+  assert.equal(persisted.version, baseline.version + 2)
+  assert.equal(writes, 2)
+  assert.equal((await read('pl', 'published')).title, 'Original Polish')
+  assert.equal(await page.getByText('First unsaved').count(), 0)
+  assert.equal(await button('Review recovered changes').count(), 0)
+  await page.setExtraHTTPHeaders({})
+  await page.evaluate(() => window.dispatchEvent(new Event('aonida-auth-required')))
+  await waitForTitle('Second account edit')
+  await button('Review recovered changes').click()
+  await page.getByRole('dialog', { name: 'Review recovered changes' }).waitFor()
+  assert.equal((await read()).version, baseline.version + 2)
+  assert.equal(writes, 2)
+  assert.deepEqual(errors, [])
+  console.log('Passed session handoff with two writes and unchanged publication.')
+}
+
+if (process.env.AONIDA_LOCALE_RACE_ONLY === '1') {
+  try {
+    await page.goto(`${origin}${route}?localeMode=all&stage=draft`)
+    const pl = page.locator('[id="field-translations.l1.title"]')
+    const en = page.locator('[id="field-translations.l0.title"]')
+    await waitForTitle('Original Polish', pl)
+    await waitForTitle('Original English', en)
+    const writes = []
+    page.on('request', request => {
+      if (request.method() === 'PATCH' && match(new URL(request.url()))) writes.push(request.postDataJSON())
+    })
+    const first = await holdUpdate()
+    const idleEdit = await observeEdit(pl, () => pl.fill('Submitted A'))
+    assert.equal((await timed(first.arrived)).locale, 'pl')
+    const inFlightEdit = await observeEdit(pl, () => pl.fill('Pending B'))
+    await en.fill('Pending C')
+    assert.equal(writes.length, 1)
+    first.release()
+    await saved()
+    assert.equal(await pl.inputValue(), 'Pending B')
+    assert.equal(await en.inputValue(), 'Pending C')
+    assert.equal((await read()).title, 'Pending B')
+    assert.equal((await read('en')).title, 'Pending C')
+    assert.equal((await read('pl', 'published')).title, 'Original Polish')
+    assert.equal((await read('en', 'published')).title, 'Original English')
+    assert.deepEqual(writes.map(item => item.data.title).sort((a, b) => a.localeCompare(b)), ['Pending B', 'Pending C', 'Submitted A'])
+    assert.deepEqual(errors, [])
+    console.log(`Article edit observations (ms; no thresholds): ${JSON.stringify({ idle: idleEdit, inFlight: inFlightEdit, writes: writes.length })}`)
+    const tab = name => page.getByRole('tab', { name, exact: true }).click()
+    await tab('Details')
+    const shared = page.locator('[data-editorial-form-path="shared.externalId"]').getByRole('textbox')
+    const sharedSave = await holdUpdate()
+    await shared.fill('shared-submitted')
+    assert.equal((await timed(sharedSave.arrived)).scope, 'shared')
+    await shared.fill('shared-pending')
+    await tab('Story')
+    await en.fill('New English')
+    assert.equal(writes.length, 4)
+    sharedSave.release()
+    await saved()
+    assert.equal(await en.inputValue(), 'New English')
+    assert.equal((await read()).title, 'Pending B')
+    assert.equal((await read('en')).title, 'New English')
+    assert.equal((await read()).externalId, 'shared-pending')
+    assert.equal((await read('en')).externalId, 'shared-pending')
+    assert.equal(writes.length, 6)
+    assert.deepEqual(errors, [])
+    const singleton = '/api/admin/models/site-settings/singleton'
+    const settings = url => url.pathname.startsWith('/api/admin/models/site-settings/documents/')
+    await page.goto(origin + '/dashboard/site-settings?stage=draft')
+    const site = page.locator('#field-siteName')
+    await waitForTitle('Editorial fixture', site)
+    const updates = []
+    page.on('request', request => {
+      if (request.method() === 'PATCH' && settings(new URL(request.url()))) updates.push(request.postDataJSON())
+    })
+    const pending = await holdUpdate(settings)
+    await site.fill('Submitted settings')
+    await timed(pending.arrived)
+    await site.fill('New settings')
+    await page.locator('#field-websiteLocales').fill('en,pl')
+    pending.release()
+    await saved()
+    assert.equal(await site.inputValue(), 'New settings')
+    const stored = (await request(singleton + '?stage=draft')).data.document
+    assert.equal(stored.siteName, 'New settings')
+    assert.equal(stored.websiteLocales, 'en,pl')
+    assert.equal(updates.length, 2)
+    assert.deepEqual(errors, [])
+    const lost = latch()
+    await page.route(settings, async route => {
+      if (route.request().method() !== 'PATCH') return route.continue()
+      const response = await route.fetch()
+      assert(response.ok())
+      await route.abort('failed')
+      lost.release()
+    })
+    await site.fill('Unconfirmed settings')
+    await timed(lost.promise)
+    await button('Resolve conflict').waitFor()
+    const committed = (await request(singleton + '?stage=draft')).data.document
+    assert.equal(committed.version, stored.version + 1)
+    assert.equal(committed.siteName, 'Unconfirmed settings')
+    await button('Resolve conflict').click()
+    await page.getByRole('dialog').waitFor()
+    assert.equal(updates.length, 3)
+    assert.deepEqual(errors, [])
+    console.log('Eight acknowledged writes preserved later edits. One lost singleton response opened reconciliation without replay.')
+  } finally { await browser.close() }
+  process.exit(0)
+}
+
+if (process.env.AONIDA_SESSION_RACE_ONLY === '1') {
+  try { await sessionRace() } finally { await browser.close() }
+  process.exit(0)
 }
 
 try {
