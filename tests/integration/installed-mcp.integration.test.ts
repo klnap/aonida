@@ -1,7 +1,8 @@
+import { installPackedConsumer } from './packed-consumer.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { createServer } from 'node:net'
-import { execFileSync, spawn } from 'node:child_process'
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -233,25 +234,6 @@ async function availablePort(): Promise<number> {
   const port = address.port
   await new Promise<void>((ready, reject) => listener.close(error => error ? reject(error) : ready()))
   return port
-}
-
-async function installPackedConsumer(temp: string): Promise<void> {
-  const archive = join(temp, 'aonida.tgz')
-  const workspace = join(aonidaRepositoryRoot, 'packages/aonida')
-  execFileSync('bun', ['pm', 'pack', '--ignore-scripts', '--filename', archive], {
-    cwd: workspace, stdio: 'pipe', timeout: 30_000,
-  })
-  await writeFile(join(temp, 'package.json'), JSON.stringify({
-    name: 'installed-mcp-consumer', private: true, type: 'module',
-    dependencies: { aonida: 'file:./aonida.tgz' },
-  }))
-  execFileSync('bun', ['install', '--ignore-scripts', '--no-progress'], {
-    cwd: temp, stdio: 'pipe', timeout: 90_000, env: { PATH: process.env.PATH, HOME: temp },
-  })
-  const installed = JSON.parse(await readFile(join(temp, 'node_modules/aonida/package.json'), 'utf8'))
-  const source = JSON.parse(await readFile(join(workspace, 'package.json'), 'utf8'))
-  expect(installed.name).toBe('aonida')
-  expect(installed.version).toBe(source.version)
 }
 
 async function managementGet(origin: string, key: string, path: string): Promise<{

@@ -29,6 +29,8 @@ Keep three [ASVS 5.0.0](https://github.com/OWASP/ASVS/tree/v5.0.0_release) decis
 - **6.2.11** covers the documented context words above. Verify the configured public hostname, case and normalization with synthetic values. Exact digest membership does not add substring rules for custom vocabulary.
 - **6.2.12** requires breached-password screening. Document a maintained offline set with breach provenance or explicitly enable and qualify the range service. A ranked list alone gives no such assurance. Verify service outage behavior before deployment. Review egress and privacy with the operator.
 
+The installed screening test packs and installs the candidate with Bun. It checks all five paths against a disposable database, including reuse of a valid reset proof after a refused password and preservation of an existing session. It also checks that a same-size synthetic replacement lacking baseline membership fails configuration validation. A passing test alone cannot establish ranking or qualify a deployment. Missing source evidence, an unranked set or fewer than 3,000 eligible entries leaves V6.2.4 unmet.
+
 Run the installed CLI's `config:validate --json` with the intended configuration before rollout. A missing option or empty array adds no exclusions. Null, scalar and malformed entries are invalid. Validate a synthetic excluded value and a distinct permitted control in an isolated installation at setup, invitation, password change, email reset where enabled and operator recovery. Keep production combined login and its separate recovery proof intact. Confirm denial preserves the previous credential and account state. Do not retain passwords, membership digests, tokens or email contents in results.
 
 ### Example usage during an upgrade
