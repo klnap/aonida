@@ -1067,10 +1067,14 @@ export function DocumentEditor(props: {
 
   useEffect(() => {
     if (editingDisabled) return
-    const unsubscribe = form.subscribe({ formState: { values: true }, callback: ({ values }) => {
+    const unsubscribe = form.subscribe({ formState: { values: true }, callback: ({ values, name }) => {
       const current = values as EditorData
       if (!mounted.current || conflictDetected.current || applyingIdentity.current) return
-      if (!activeSave.current && !unconfirmed.current && stable(current) === saved.current) {
+      // A changed text field proves the form is dirty. Reverts and unnamed
+      // updates still compare the entire form, including sibling edits.
+      const edited = name && valueAt(current, name)
+      const changedText = name && typeof edited === 'string' && edited !== valueAt(acknowledged.current, name)
+      if (!activeSave.current && !unconfirmed.current && !changedText && stable(current) === saved.current) {
         if (timer.current) window.clearTimeout(timer.current)
         timer.current = undefined
         pending.current = undefined

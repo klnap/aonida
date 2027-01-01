@@ -307,8 +307,14 @@ test('real document saves preserve payload, validation state and write count wit
       const required = field?.getAttribute('aria-required') === 'true'
       if (field) {
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-        setter?.call(field, 'Edited')
-        await act(async () => field.dispatchEvent(new Event('input', { bubbles: true })))
+        for (const value of ['Temporary', 'Ready', 'Edited']) {
+          setter?.call(field, value)
+          await act(async () => field.dispatchEvent(new Event('input', { bubbles: true })))
+          if (value === 'Ready') {
+            await act(async () => { await flush() })
+            expect(writes).toBe(0)
+          }
+        }
       }
       await act(async () => { await flush() })
       return { required, writes, payloads }
