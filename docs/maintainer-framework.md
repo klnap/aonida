@@ -138,8 +138,8 @@ The first match wins independently for shared fields and each translation. Withd
 
 Use one to four distinct versioned layers with retained revision pins for publication. The resolver limits the stack to 500 document and locale pairs, expansion to three levels and 300 relationship edges per root query. Search, policy-dependent models, polymorphic relationships, computed, generated, sensitive and encrypted fields are unsupported. Preview errors return a private response without draft content.
 
-For the opt-in Chromium journey, set the existing Dashboard Playwright module and Chromium executable paths, then run the following from the repository root with Docker available.
+For the opt-in Chromium journey, build the workspace packages with `bun run build:packages` and run `PUBLIC_DASHBOARD_NAVIGATION=automatic bun node_modules/aonida/dist/packages/aonida/src/cli.js build` in `apps/playground`. Automatic navigation uses the fixture models and avoids links to absent Playground collections. Set the existing Dashboard Playwright module and Chromium executable paths, then run the following from the repository root with Docker available.
 
 ```sh
-AONIDA_RELEASE_BROWSER=1 AONIDA_TEST_SERVICES=cache node_modules/.bin/vp test --config coverage.config.ts --maxWorkers=1 packages/aonida/postgres-test/release-perspective.test.mjs -t 'campaign site'
+AONIDA_RELEASE_BROWSER=1 AONIDA_TEST_SERVICES=cache node_modules/.bin/vp test --config coverage.config.ts --maxWorkers=1 --testTimeout=60000 packages/aonida/postgres-test/release-perspective.test.mjs -t 'campaign site'
 ```

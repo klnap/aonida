@@ -1,11 +1,11 @@
 import { serveCampaign } from '../examples/campaign-server.js'
 import assert from 'node:assert/strict'
 
-export async function visitCampaign({ services, authentication, cookie, enter, release, item }) {
+export async function visitCampaign({ services, authentication, dashboardFetch, cookie, enter, release, item }) {
   const { chromium } = await import(process.env.AONIDA_DASHBOARD_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: process.env.AONIDA_DASHBOARD_CHROMIUM })
   let now = Date.now()
-  const { server, origin } = await serveCampaign(services, authentication, () => now)
+  const { server, origin } = await serveCampaign(services, authentication, dashboardFetch, () => now)
   try {
     const page = await browser.newPage()
     const anonymous = await browser.newPage()
@@ -31,6 +31,9 @@ export async function visitCampaign({ services, authentication, cookie, enter, r
     assert.equal(edit.searchParams.get('documentId'), item.id)
     assert.equal(edit.searchParams.get('model'), 'product')
     assert.equal(edit.searchParams.get('locale'), 'pl')
+    await page.locator('header a').first().click()
+    await page.getByText('product · ' + item.id + ' · pl', { exact: true }).first().waitFor({ timeout: 10000 })
+    await page.goBack()
     await page.getByRole('link', { name: 'Linked collection' }).click()
     assert.equal(await page.locator('h1').innerText(), 'Linked collection')
     await anonymous.reload()

@@ -235,7 +235,7 @@ test('stack precedence is independent for a pinned shared source and each transl
 test('campaign site rechecks the signed-in session and never returns a preview to live visitors', () =>
   customScenario([Model({ name: model, lifecycle, localization: 'field', schema: {
     title: text({ required: false, localized: true }), category: reference('category', { required: false }),
-  } }), categories], async ({ services, authentication, owner, password }) => {
+  } }), categories], async ({ services, authentication, dashboardFetch, owner, password }) => {
     const { releaseSite } = await import('../../../apps/playground/examples/release-site.js')
     const { api, contentReleases } = services
     const origin = 'http://127.0.0.1:4178'
@@ -264,7 +264,7 @@ test('campaign site rechecks the signed-in session and never returns a preview t
     const enter = '/preview?locale=pl&layer=' + release.id + '@' + release.version
     if (process.env.AONIDA_RELEASE_BROWSER === '1') {
       const { visitCampaign } = await import('../../../apps/playground/scripts/release-browser.mjs')
-      await visitCampaign({ services, authentication, cookie, enter, release, item })
+      await visitCampaign({ services, authentication, dashboardFetch, cookie, enter, release, item })
     }
     await read(enter, 403, 'POST', cookie, 'https://other.example')
     await read(enter, 303, 'POST')
