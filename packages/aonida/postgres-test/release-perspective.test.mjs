@@ -333,16 +333,20 @@ test('stack pages, relationships and totals match two reviewed publications and 
   }, [], undefined, undefined, undefined, { models: [products, categories], contentAPI: { cursorSecret: crypto.randomUUID() } }), 60000)
 
 test('independent campaign checkpoints override live fields without borrowing the ordinary draft', () =>
-  customScenario([products, categories], async ({ services: { api, contentReleases }, owner }) => {
+  customScenario([Model({ name: model, lifecycle, localization: 'none', content: { public: true },
+    schema: { title: text({ required: false, content: { public: true, sort: true } }) } })],
+  async ({ services: { api, content, contentReleases }, owner }) => {
     const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }
     const row = await api.create({ model, data: { title: 'Published' } })
     const live = await api.publish({ model, id: row.id, expectedVersion: row.version, includeShared: true })
+    const members = new Map()
     const campaign = async (name, documentId) => {
       const release = await contentReleases.create({ name, entries: [] }, owner.id)
       const added = await contentReleases.campaign(release.id, { action: 'add', expectedVersion: release.version,
         model, scope: 'document', ...(documentId ? { documentId } : { from: { kind: 'new' } }) }, owner.id)
       const result = await contentReleases.campaign(release.id, { action: 'patch', memberId: added.member.id,
         expectedMemberVersion: added.member.version, patch: { title: name } }, owner.id)
+      members.set(release.id, added.member.id)
       return { release: release.id, version: result.releaseVersion }
     }
     const a = await campaign('A', row.id)
@@ -353,6 +357,17 @@ test('independent campaign checkpoints override live fields without borrowing th
     expect(await titles([a, b, addition])).toEqual(['A', 'Addition'])
     expect(await titles([b, a])).toEqual(['B'])
     expect((await api.findById({ model, id: row.id, stage: 'published' })).title).toBe('Published')
+    const anonymous = () => content.query({ model, select: { id: true, title: true }, sort: 'title' })
+    expect((await anonymous()).results).toEqual([{ id: row.id, title: 'Published' }])
+    const selected = await api.find({ model, context, sort: 'title', perspective: { layers: [a, addition] } })
+    const expected = selected.results.map(({ id, title }) => ({ id, title }))
+    expect(expected.map(item => item.title)).toEqual(['A', 'Addition'])
+    for (const layer of [a, addition]) await contentReleases.publish(layer.release, layer.version, owner.id)
+    expect((await anonymous()).results).toEqual(expected)
+    expect(await api.count({ model, stage: 'published' })).toBe(expected.length)
+    expect((await api.findById({ model, id: row.id, stage: 'draft' })).title).toBe('Ordinary')
+    const retained = await contentReleases.campaign(b.release, { action: 'read', memberId: members.get(b.release) }, owner.id)
+    expect(retained.member.snapshot.values.title).toBe('B')
   }), 60000)
 
 test('checkpoint layers resolve translations independently and reject changed publication bases', () => {
