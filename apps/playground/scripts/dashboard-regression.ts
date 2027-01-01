@@ -203,7 +203,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     try {
       const job = Bun.spawn([process.execPath, join(import.meta.dir, editorial ? 'dashboard-editorial.mjs' : 'dashboard-regression.mjs')], {
         stdout: 'inherit', stderr: 'inherit',
-        env: { ...process.env, AONIDA_DASHBOARD_FIXTURE_ORIGIN: server.url.origin, AONIDA_DASHBOARD_FIXTURE_IDS: JSON.stringify({ draft: draft.id, story: story.id, other: other.id, category: category.id, keyboardPublish: keyboardPublish.id, media: fixtureMedia.document.id }) },
+        env: { ...process.env, ...(process.env.AONIDA_TAG_DROP_ONLY === '1' ? { AONIDA_TAG_FIXTURE_DATABASE: url } : {}), AONIDA_DASHBOARD_FIXTURE_ORIGIN: server.url.origin, AONIDA_DASHBOARD_FIXTURE_IDS: JSON.stringify({ draft: draft.id, story: story.id, other: other.id, category: category.id, keyboardPublish: keyboardPublish.id, media: fixtureMedia.document.id }) },
       })
       assert.equal(await job.exited, 0, 'Dashboard browser regression scenarios failed.')
     } finally { server.stop(true) }
