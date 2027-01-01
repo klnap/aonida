@@ -28,25 +28,7 @@ export async function campaignPlan(database: DatabaseTransaction, release: Store
       await database.lockDocument({ model: parent.model, id: parent.documentId })
     }
   }
-  const assets = new Map<string, { model: string; id: string; sourceVersion: string }>()
-  for (const { snapshot } of members) {
-    for (const reference of snapshot.references) {
-      if (reference.kind !== 'media' && !modelFor(reference.model).upload) continue
-      const asset = snapshot.mediaSources?.find(item => item.model === reference.model && item.id === reference.id)
-      if (!asset) conflict()
-      const key = asset.model + '\0' + asset.id
-      if (assets.has(key) && assets.get(key)!.sourceVersion !== asset.sourceVersion) conflict()
-      assets.set(key, asset)
-      if (assets.size > 500) conflict()
-    }
-  }
-  if (lock && assets.size) await database.media?.lockIndex()
-  for (const key of [...assets.keys()].sort()) {
-    const asset = assets.get(key)!
-    await checkMediaAccess(asset.model, asset.id)
-    const object = lock ? await database.media?.lockObject(asset) : await database.media?.findObject(asset)
-    if (object?.state !== 'ready' || object.archived || object.file?.inspection?.sourceVersion !== asset.sourceVersion) conflict()
-  }
+  await checkCampaignMedia(database, members, modelFor, lock, checkMediaAccess)
   const entries: CampaignEntry[] = []
   // Compose shared values only after every explicit translation has been checked.
   const ordered = [...members].sort((a, b) => Number(a.scope === 'shared') - Number(b.scope === 'shared'))
@@ -108,4 +90,29 @@ export async function campaignPlan(database: DatabaseTransaction, release: Store
       includeShared: !locale, operation: snapshot.intent === 'withdraw' ? 'unpublish' : 'publish' })
   }
   return entries
+}
+
+
+export async function checkCampaignMedia(database: import('aonida/database').DatabaseOperations,
+  members: readonly CampaignMember[], modelFor: (model: string) => CompiledModel, lock: boolean,
+  checkMediaAccess: (model: string, id: string) => Promise<unknown>) {
+  const assets = new Map<string, { model: string; id: string; sourceVersion: string }>()
+  for (const { snapshot } of members) {
+    for (const reference of snapshot.references) {
+      if (reference.kind !== 'media' && !modelFor(reference.model).upload) continue
+      const asset = snapshot.mediaSources?.find(item => item.model === reference.model && item.id === reference.id)
+      if (!asset) conflict()
+      const key = asset.model + '\0' + asset.id
+      if (assets.has(key) && assets.get(key)!.sourceVersion !== asset.sourceVersion) conflict()
+      assets.set(key, asset)
+      if (assets.size > 500) conflict()
+    }
+  }
+  if (lock && assets.size) await database.media?.lockIndex()
+  for (const key of [...assets.keys()].sort()) {
+    const asset = assets.get(key)!
+    await checkMediaAccess(asset.model, asset.id)
+    const object = lock ? await database.media?.lockObject(asset) : await database.media?.findObject(asset)
+    if (object?.state !== 'ready' || object.archived || object.file?.inspection?.sourceVersion !== asset.sourceVersion) conflict()
+  }
 }

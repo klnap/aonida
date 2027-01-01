@@ -94,9 +94,13 @@ test('campaign publication rejects a replaced source while retaining the selecte
     expect(chosen.member.snapshot.mediaSources).toEqual([{ ...asset, sourceVersion: original.sourceVersion }])
     await api.update({ ...asset, expectedVersion: document.version, data: { title: 'Unrelated title' } })
     const review = () => contentReleases.review(release.id, chosen.releaseVersion, owner.id)
+    const preview = () => api.findById({ ...key, perspective: { layers: [{ release: release.id, version: chosen.releaseVersion }] },
+      context: { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } } })
+    expect(await preview()).toMatchObject({ title: 'Future', hero: { assetId: asset.id } })
     expect((await review()).ready).toBe(true)
     await media.replace({ ...asset, expectedSourceVersion: original.sourceVersion,
       file: new File([png, 'replacement'], 'new.png', { type: 'image/png' }) })
+    await expect(preview()).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     expect((await review()).ready).toBe(false)
     await expect(contentReleases.campaign(release.id, { action: 'patch', memberId: chosen.member.id,
       expectedMemberVersion: chosen.member.version, patch: { title: 'Keep pin' } }, owner.id))

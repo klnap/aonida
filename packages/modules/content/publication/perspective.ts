@@ -1,3 +1,4 @@
+import { checkCampaignMedia } from './campaign-plan.js'
 import { campaignDigest } from './campaign.js'
 import { splitAndValidateDocument } from '../validation.js'
 import { predicateFields } from 'aonida/models/predicate-input'
@@ -112,6 +113,12 @@ async function readCampaignLayer(db: DatabaseOperations, models: readonly Compil
   if (!release.campaignCount || release.campaignCount > remaining) unavailable()
   const members = await db.previewCampaign?.(release.id)
   if (!members || members.length !== release.campaignCount) unavailable()
+  try {
+    await checkCampaignMedia(db, members, id => models.find(model => model.id === id) ?? unavailable(), false, async id => {
+      const target = models.find(model => model.id === id)
+      if (!target?.upload || target.access || !auth.superAdmin && !auth.permissions.includes('model.' + permissionSegment(id) + ':read')) unavailable()
+    })
+  } catch { unavailable() }
   const state = await db.localization?.read()
   const byModel = new Map<string, ReleaseRow[]>()
   for (const id of new Set(members.map(member => member.model))) {
@@ -132,10 +139,10 @@ async function readCampaignLayer(db: DatabaseOperations, models: readonly Compil
           !auth.permissions.includes(prefix + operation) || !auth.permissions.includes(prefix + (fresh ? 'create' : 'update')) ||
           snapshot.source === 'revision' && !auth.permissions.includes('revisions:read'))) unavailable()
       if (snapshot.schemaVersion !== campaignDigest(model.fields) || (model.localization === 'none') !== (scope === 'document') ||
-          (scope === 'locale') !== Boolean(locale) || locale && (!state || !effectiveModelLocales(model, state).includes(locale)) ||
-          snapshot.references.some(reference => reference.kind === 'media')) unavailable()
+          (scope === 'locale') !== Boolean(locale) || locale && (!state || !effectiveModelLocales(model, state).includes(locale))) unavailable()
       const doc = documents.find(item => item.id === documentId)
       if (doc?.trashed || (fresh ? doc?.working : !doc?.working)) unavailable()
+      if (locale && snapshot.sharedBase !== (doc?.published ? campaignDigest(doc.published.data) : null)) unavailable()
       const base = locale ? doc?.locales.find(item => item.locale === locale)?.published : doc?.published
       const fields = base && Object.fromEntries(model.fields.filter(field => Object.hasOwn(base.data, field.name))
         .map(field => [field.name, base.data[field.name]]))
