@@ -1,11 +1,9 @@
 import type { DatabaseTransaction } from 'aonida/database'
 import { OperationError, ValidationError } from 'aonida/errors'
-import { Operation, type AppContext } from 'aonida/internal'
+import { Operation, type AppContext, isRoleSupportedField, permissionSegment, roleCanReadRelationshipTargets, roleHasEveryFieldGrant } from 'aonida/internal'
 import type { CompiledModel } from 'aonida/models/schema'
 import { z } from 'zod'
 import { createHash, randomUUID } from 'node:crypto'
-import { inspectReferences } from '@aonida/modules/content'
-import { isRoleSupportedField, permissionSegment, roleCanReadRelationshipTargets, roleHasEveryFieldGrant } from '@aonida/modules/auth'
 import type { EditorialDefinitionDraft, EditorialValidationIssue } from './definitions.js'
 import { cloneDraft, type EditorialStore, type EditorialWrite } from './persistence.js'
 import type { reviewValidator } from './review-validation.js'
@@ -50,7 +48,8 @@ function conflict(): never {
 }
 
 export function reviewOperations(execution: ReviewExecution, lookup: (connection: object) => EditorialStore | undefined,
-  validateReviewDefinition: ReturnType<typeof reviewValidator>, resolvePool: Parameters<typeof reviewValidator>[0]) {
+  validateReviewDefinition: ReturnType<typeof reviewValidator>, resolvePool: Parameters<typeof reviewValidator>[0],
+  inspectReferences: typeof import('@aonida/modules/content').inspectReferences) {
   const uploads = (models: readonly CompiledModel[]) => new Set(models.filter(model => model.upload).map(model => model.id))
   const referenceFree = new Set(['table', 'taskList', 'media'])
   const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable) : value && typeof value === 'object'

@@ -9,8 +9,9 @@ function denyReviewEdit(): never {
   throw new OperationError('RECORD_ACCESS_DENIED', 'The current review step does not permit this document edit.')
 }
 
-export function createReviewsModule(execution: ReviewExecution, resolve: Parameters<typeof reviewValidator>[0]) {
-  const api = reviewOperations(execution, editorialStore, reviewValidator(resolve), resolve)
+export function createReviewsModule(execution: ReviewExecution, resolve: Parameters<typeof reviewValidator>[0],
+  inspectReferences: Parameters<typeof reviewOperations>[4]) {
+  const api = reviewOperations(execution, editorialStore, reviewValidator(resolve), resolve, inspectReferences)
   return Module({
     name: 'reviews',
     title: 'editorial-workflows',
