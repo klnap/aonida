@@ -1109,10 +1109,9 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     await validatePublicationCandidate(model, input.id, locale, candidateData, effectiveLocalized, publishedShared, policySnapshot,
       await modelLocales(model, connection), validationRuntime(input.context))
     const selfPublished = new Set([locale ?? '', ...(batch?.targets ?? [])])
-    if (!releaseGraphAllows(input.context, connection, { model: model.id, id: input.id, locale: locale ?? null, operation: 'publish' })) {
-      await enforceReferences(connection, model, input.id, analyze(model, publishedShared), 'published', locale, selfPublished, 'shared')
-      await enforceReferences(connection, model, input.id, analyze(model, effectiveLocalized), 'published', locale, selfPublished, 'localized')
-    }
+    const deferPublication = releaseGraphAllows(input.context, connection, { model: model.id, id: input.id, locale: locale ?? null, operation: 'publish' })
+    await enforceReferences(connection, model, input.id, analyze(model, publishedShared), 'published', locale, selfPublished, 'shared', deferPublication)
+    await enforceReferences(connection, model, input.id, analyze(model, effectiveLocalized), 'published', locale, selfPublished, 'localized', deferPublication)
 
     const sharedChanged = includeShared && (!previousShared || !equalContent(previousShared.data, workingShared))
     const publishedLocalizedBefore = new Map<string, Readonly<Record<string, JsonValue>>>()
@@ -1125,10 +1124,9 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
         const combined = composeWithData(model, workingShared, publishedOther.localeDocument?.data ?? {}, input.id, otherLocale)
         requireRecordAccess(model, 'publish', input.context, contentData(model, combined), undefined, otherLocale, 'published')
         await validatePublication(model, contentData(model, combined), richText, validateCustomField, input.id, otherLocale, model.publicationCompleteness !== undefined, validationRuntime(input.context))
-        if (!releaseGraphAllows(input.context, connection, { model: model.id, id: input.id, locale: otherLocale, operation: 'publish' })) {
-          await enforceReferences(connection, model, input.id, analyze(model, workingShared), 'published', otherLocale, selfPublished, 'shared')
-          await enforceReferences(connection, model, input.id, analyze(model, publishedOther.localeDocument?.data), 'published', otherLocale, selfPublished, 'localized')
-        }
+        const deferOtherPublication = releaseGraphAllows(input.context, connection, { model: model.id, id: input.id, locale: otherLocale, operation: 'publish' })
+        await enforceReferences(connection, model, input.id, analyze(model, workingShared), 'published', otherLocale, selfPublished, 'shared', deferOtherPublication)
+        await enforceReferences(connection, model, input.id, analyze(model, publishedOther.localeDocument?.data), 'published', otherLocale, selfPublished, 'localized', deferOtherPublication)
       }
     }
     if (input.impactToken) assertImpact(await previewImpact({ model: model.id, id: input.id, operation: 'publish',
@@ -2375,11 +2373,13 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
   }
 
   async function enforceReferences(db: DatabaseTransaction, model: CompiledModel, id: string, analysis: Parameters<typeof referenceIssues>[4],
-    stage: 'draft' | 'published', locale?: string, selfPublished?: ReadonlySet<string>, scope?: 'shared' | 'localized'): Promise<void> {
-    const issues = await referenceIssues(db, schema, model, id, analysis, { stage, lock: true,
+    stage: 'draft' | 'published', locale?: string, selfPublished?: ReadonlySet<string>, scope?: 'shared' | 'localized', deferPublication = false): Promise<void> {
+    const findings = await referenceIssues(db, schema, model, id, analysis, { stage, lock: true,
       // Draft enforcement receives only newly attached references. Existing uses remain readable and publishable.
       ...(stage === 'draft' && { verifyMedia: async (_ref, object) => !object.archived }),
       ...(locale ? { locale } : {}), ...(selfPublished ? { selfPublished } : {}), ...(scope ? { scope } : {}) })
+    // Only publication order is provisional. Media readiness, target existence and shape are mandatory.
+    const issues = deferPublication ? findings.filter(issue => issue.code !== 'REFERENCE_NOT_PUBLISHED') : findings
     if (issues.length) throw new OperationError(stage === 'published' ? 'PUBLICATION_VALIDATION_ERROR' : 'RELATIONSHIP_CONFLICT', issues[0]!.message, { issues, errorReason: stage === 'published' ? 'publicationValidation' : 'referenceIntegrityBlocked' })
   }
 

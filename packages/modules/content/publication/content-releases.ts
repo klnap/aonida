@@ -533,6 +533,9 @@ export function createContentReleases(options: {
             }
           }
         }
+        // Validate persisted projections after lifecycle hooks and before committing the claim.
+        if (await validateFinalGraph(database, [])) throw new JobError('The written release graph is invalid.',
+          { code: 'RELEASE_REFERENCE_UNAVAILABLE', retryable: false })
         if (!database.contentReleases) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter cannot coordinate content release state with publication transactions.')
         const completedAt = new Date().toISOString()
         const completedHistory = (claimed.history ?? history).map(item => item.id === activeExecutionId ? { ...item, status: 'succeeded' as const, completedAt } : item)

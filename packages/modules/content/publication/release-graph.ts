@@ -77,7 +77,7 @@ export function releaseReferenceBlocker(
     remaining -= source.references.length
     if (remaining < 0) return 'incomplete'
     for (const target of source.references) {
-      if (!target.weak && !final.has(key(target))) missing = true
+      if (!final.has(key(target))) missing = true
     }
   }
   return missing ? 'missing-target' : undefined

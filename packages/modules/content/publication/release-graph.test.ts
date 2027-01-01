@@ -15,6 +15,8 @@ test('a release can introduce mutually dependent pages in either order, but cann
   expect(releaseReferenceBlocker(empty, [a, b])).toBeUndefined()
   expect(releaseReferenceBlocker(empty, [b, a])).toBeUndefined()
   expect(releaseReferenceBlocker(empty, [a])).toBe('missing-target')
+  const legacy = { ...link('missing'), weak: true }
+  expect(releaseReferenceBlocker(empty, [publish(page('a', legacy))])).toBe('missing-target')
   expect(releaseReferenceBlocker(empty, [a, publish(page('b', link('a', 'en')))])).toBe('missing-target')
 })
 
