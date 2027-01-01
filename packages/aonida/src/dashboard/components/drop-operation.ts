@@ -17,6 +17,7 @@ export interface DropSource {
   /** Only use text already authorized for this selection. */
   readonly label: string
   readonly preview?: ReactNode
+  readonly restoreFocus?: () => void
   commit(request: DropRequest, signal: AbortSignal): Promise<void> | void
 }
 export interface DropTarget {

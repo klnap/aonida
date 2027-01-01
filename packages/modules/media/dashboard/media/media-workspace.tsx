@@ -247,7 +247,7 @@ export function MediaWorkspace(props: Props) {
       <div className="absolute start-2 top-2 rounded-sm bg-ui-bg-base p-0.5">
         <Checkbox aria-label={t('media.selectAsset', { filename: asset.filename })} disabled={!selectable(asset)} checked={selection.has(mediaKey(asset))} onCheckedChange={value => toggle(asset, value === true)} />
       </div>
-      {library && <div className="absolute start-2 bottom-2 rounded-sm bg-ui-bg-base p-0.5">
+      {library && rowsCurrent && <div className="absolute start-2 bottom-2 rounded-sm bg-ui-bg-base p-0.5">
         <TagDropHandle resources={selection.has(mediaKey(asset))
           ? [...selection.values()].map(item => ({ model: item.model, id: item.id }))
           : [{ model: asset.model, id: asset.id }]} preview={<div className="size-12 overflow-hidden rounded"><MediaThumbnail asset={asset} client={client} fill /></div>} />
@@ -428,7 +428,7 @@ function useMediaTable({ docs, client, models, state, selection, activate, toggl
     helper.accessor('filename', { header: t('media.filename'), enableSorting: true, cell: ({ row }) =>
       <div className="flex min-w-0 items-center gap-1"><TruncatedText text={row.original.filename} className="block max-w-56 text-start hover:text-ui-fg-base hover:underline focus-visible:ring-3 focus-visible:ring-ui-border-interactive/30"
         render={props => <button {...props} type="button" data-table-row-link disabled={!rowsCurrent} onClick={() => activate(row.original)} />} />
-        {library && <TagDropHandle resources={selection.has(mediaKey(row.original))
+        {library && rowsCurrent && <TagDropHandle resources={selection.has(mediaKey(row.original))
           ? [...selection.values()].map(item => ({ model: item.model, id: item.id }))
           : [{ model: row.original.model, id: row.original.id }]} preview={<div className="size-12 overflow-hidden rounded"><MediaThumbnail asset={row.original} client={client} fill /></div>} />}
       </div> }),

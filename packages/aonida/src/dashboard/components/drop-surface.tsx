@@ -122,8 +122,12 @@ export function DropSurface({ scope, children }: { scope: string; children: Reac
     const finish = (message: string) => {
       if (current.current !== session) return
       clear(session)
-      session.handle.focus({ preventScroll: true })
+      if (session.handle.isConnected) session.handle.focus({ preventScroll: true })
       update(null, message)
+      // A settled query can remove the focused row in React's next commit.
+      requestAnimationFrame(() => {
+        if (!session.handle.isConnected && document.activeElement === document.body) session.source().restoreFocus?.()
+      })
     }
     void session.operation.finish(session.source(), target, session.key).then(ok =>
       finish(ok ? t('drop.done') : t('drop.denied')), () => finish(t('drop.failed')))
@@ -168,7 +172,14 @@ export function DropHandle({ source }: { source: DropSource }) {
   const key = JSON.stringify([selectionKey(source.items), source.intents, source.label, source.revision])
   useLayoutEffect(() => {
     const handle = ref.current
-    return () => { if (handle) surface.cancel(handle) }
+    return () => {
+      if (!handle) return
+      surface.cancel(handle)
+      if (document.activeElement !== handle || !latest.current.restoreFocus) return
+      requestAnimationFrame(() => {
+        if (!handle.isConnected && document.activeElement === document.body) latest.current.restoreFocus?.()
+      })
+    }
   }, [key])
   const picked = Boolean(surface.active && surface.active.handle === ref.current)
   return <button type="button" ref={ref} data-drop-handle aria-pressed={picked} aria-busy={picked && surface.active?.pending}

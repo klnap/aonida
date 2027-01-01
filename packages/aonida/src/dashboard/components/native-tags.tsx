@@ -21,6 +21,7 @@ import { DropHandle, DropZone, useDropIntent } from './drop-surface.js'
 import type { DropRequest, DropTarget } from './drop-operation.js'
 
 const tagKey = ['dashboard','native-tags'] as const
+const newAssignmentRequestId = () => `${Date.now()}:${crypto.randomUUID()}`
 const control = 'w-full rounded-md border border-ui-border-base bg-ui-bg-base p-2 text-sm'
 type Scope = { model: string; documentIds: string[]; locale?: string | undefined }
 
@@ -102,7 +103,7 @@ function useChange(snapshot?: Tag) {
   })
 }
 
-function useTagDropAssignment() {
+function useSingleTagAssignment(locale?: string) {
   const client = useDashboardClient()
   const cache = useQueryClient()
   const toast = useDashboardToast()
@@ -117,46 +118,63 @@ function useTagDropAssignment() {
       (key[1] === 'collection' && Boolean(key[13]) || key[1] === 'media' && Boolean((key[2] as { tags?: unknown })?.tags)) })
   }
 
-  return async function assign(model: string, documentIds: readonly string[], tagId: string) {
-    const key = JSON.stringify([model, documentIds, tagId])
-    const requestId = requests.current.get(key) ?? crypto.randomUUID()
-    requests.current.set(key, requestId)
-    const result = await client.tags({ action: 'assign', model, documentIds, ids: [tagId], requestId })
+  return async function assign(model: string, documentIds: readonly string[], tagId: string, { signal, tracked = true }: { signal?: AbortSignal; tracked?: boolean } = {}) {
+    const key = JSON.stringify([model, locale, [...documentIds].sort(), tagId])
+    const requestId = tracked ? requests.current.get(key) ?? newAssignmentRequestId() : undefined
+    if (requestId) requests.current.set(key, requestId)
+    const command = { action: 'assign' as const, model, ...(locale ? { locale } : {}), documentIds, ids: [tagId], ...(requestId ? { requestId } : {}) }
+    signal?.throwIfAborted()
+    const result = await client.tags(command).catch(async (error: unknown) => {
+      if (!requestId || !(error instanceof DashboardRequestError && (error.outcome === 'unknown' || error.outcome === 'committed'))) {
+        requests.current.delete(key)
+        throw error
+      }
+      signal?.throwIfAborted()
+      return client.tags(command).catch(async (retryError: unknown) => {
+        await refreshAssignments(model)
+        throw retryError
+      })
+    })
     requests.current.delete(key)
     await refreshAssignments(model)
-    const canUndo = Boolean(result.undo && latestAccess.current.write('assign') && latestAccess.current.write('remove') &&
-      (documentIds.length === 1 || latestAccess.current.write('bulk')))
-    const contextAction = canUndo && result.undo ? {
+    const receipt = result.undo
+    const canUndo = receipt && Date.parse(receipt.expiresAt) > Date.now() &&
+      latestAccess.current.write('assign') && latestAccess.current.write('remove') &&
+      (documentIds.length === 1 || latestAccess.current.write('bulk'))
+    const contextAction = canUndo ? {
       label: message('common.actions.undo'), success: message('nativeTags.undone'), error: message('nativeTags.undoUnavailable'),
       run: async () => {
         const current = latestAccess.current
-        if (!current.write('assign') || !current.write('remove') || documentIds.length > 1 && !current.write('bulk')) return false
-        await client.tags({ action: 'undo', receipt: result.undo!.receipt })
+        if (Date.parse(receipt.expiresAt) <= Date.now() || !current.write('assign') || !current.write('remove') || documentIds.length > 1 && !current.write('bulk')) return false
+        await client.tags({ action: 'undo', receipt: receipt.receipt })
         await refreshAssignments(model)
       },
     } : undefined
     const summary = message('nativeTags.assignmentSummary', { added: result.added ?? 0, unchanged: result.unchanged ?? documentIds.length })
     if (result.added) toast.success(summary, contextAction ? { contextAction } : undefined)
     else toast.info(summary)
+    return result
   }
 }
 
-export function TagDropHandle({ resources, preview }: {
+export function TagDropHandle({ resources, preview, locale }: {
   resources: readonly { readonly model: string; readonly id: string }[]
   preview?: React.ReactNode
+  locale?: string | undefined
 }) {
   const { t } = useTranslation('dashboard')
   const access = useTagAccess()
-  const assign = useTagDropAssignment()
+  const assign = useSingleTagAssignment(locale)
   const items = [...new Map(resources.map(resource => [JSON.stringify(resource), resource])).values()]
   const source = {
     items: items.map(item => ({ kind: item.model, id: item.id })), intents: ['assign'] as const,
     label: t('nativeTags.selection', { count: items.length }),
     ...(items.length === 1 && preview ? { preview } : {}),
-    commit: async (request: DropRequest) => {
+    restoreFocus: () => document.querySelector<HTMLElement>('[data-dashboard-shell] main')?.focus({ preventScroll: true }),
+    commit: async (request: DropRequest, signal: AbortSignal) => {
       const selectedModel = request.items[0]?.kind
       if (!selectedModel || request.items.length > 100 || request.items.some(item => item.kind !== selectedModel)) throw new Error('Invalid tag assignment selection.')
-      await assign(selectedModel, request.items.map(item => item.id), request.target.id)
+      await assign(selectedModel, request.items.map(item => item.id), request.target.id, { signal })
     },
   }
   return access.assignments && access.write('assign')
@@ -181,10 +199,10 @@ function TagAssignmentDropZone({ tag, expand, children }: { tag: Item; expand?: 
   </DropZone>
 }
 
-function Feedback({ change }: { change: ReturnType<typeof useChange> }) {
+function Feedback({ change }: { change: Pick<ReturnType<typeof useChange>, 'error' | 'data' | 'isSuccess' | 'isError'> }) {
   const { t } = useTranslation('dashboard')
   if (change.error instanceof StaleTag) return <p role="alert">{t('nativeTags.stale')}</p>
-  if (change.isSuccess && 'added' in change.data && change.data.added !== undefined && change.data.unchanged !== undefined)
+  if (change.isSuccess && change.data && 'added' in change.data && change.data.added !== undefined && change.data.unchanged !== undefined)
     return <p role="status">{t('nativeTags.assignmentSummary', { added:change.data.added, unchanged:change.data.unchanged })}</p>
   const code = change.error instanceof DashboardRequestError ? change.error.code : undefined
   return change.isError ? <p role="alert" className="text-ui-fg-error">{code === 'UNIQUE_CONFLICT' ? t('nativeTags.conflict') :
@@ -240,7 +258,6 @@ export function TagFilterButton({ value, onChange }: { value?: TagFilter | undef
 export function ResourceTags({ model, documentIds, locale, initialOpen, onClose }: Scope & { initialOpen?: boolean; onClose?(): void }) {
   const { t } = useTranslation('dashboard')
   const [open,setOpen] = useState(Boolean(initialOpen))
-  const requestIds = useRef(new Map<string, string>())
   const access = useTagAccess()
   if (!access.assignments || !documentIds.length || documentIds.length > 1 && !access.write('bulk')) return null
   const title = documentIds.length === 1 ? t('nativeTags.single') : t('nativeTags.selection', { count:documentIds.length })
@@ -249,7 +266,7 @@ export function ResourceTags({ model, documentIds, locale, initialOpen, onClose 
     <Dialog open={open} onOpenChange={next => { setOpen(next); if (!next) onClose?.() }}>
       <DialogContent><DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
         <DialogBody>{open && (documentIds.length > 100 ? t('nativeTags.limit') :
-          <Assignments model={model} documentIds={documentIds} locale={locale} requestIds={requestIds.current} />)}</DialogBody>
+          <Assignments model={model} documentIds={documentIds} locale={locale} />)}</DialogBody>
       </DialogContent>
     </Dialog>
   </div>
@@ -273,58 +290,47 @@ export function useTagColumn({ model,documentIds,locale }: Scope, visible: boole
   },[query.data,query.error,t])
 }
 
-function Assignments({ model, documentIds, locale, requestIds }: Scope & { requestIds: Map<string, string> }) {
+function Assignments({ model, documentIds, locale }: Scope) {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
-  const toast = useDashboardToast()
   const catalog = useCatalog(true)
   const change = useChange()
+  const assign = useSingleTagAssignment(locale)
   const access = useTagAccess()
   const [creating, setCreating] = useState(false)
   const [ids,set] = useState<string[]>([])
   const scope = { model,documentIds,...(locale ? { locale } : {}) }
   const query = useQuery({ queryKey:[...tagKey,'assigned',model,locale,documentIds], queryFn:() => client.tags({ action:'assigned',...scope }) })
+  const singleAssignment = useMutation({
+    mutationFn: (id: string) => assign(model, documentIds, id, { tracked: query.data?.tracksAssignments === true }),
+    onSuccess: () => set([]),
+  })
+  const pending = change.isPending || singleAssignment.isPending
   if (query.error || catalog.error) return <p role="alert">{t('nativeTags.failed')}</p>
   if (!query.data || !catalog.data) return <p role="status">{t('nativeTags.loading')}</p>
   const assigned = [...new Set(Object.values(query.data.assignments).flat())]
   const run = (action:'assign'|'remove', selected = ids) => {
-    const requestKey = JSON.stringify([model,locale ?? null,[...documentIds].sort(),[...selected].sort()])
-    const requestId = action === 'assign' && selected.length === 1
-      ? requestIds.get(requestKey) ?? (query.data?.tracksAssignments ? `${Date.now()}:${crypto.randomUUID()}` : undefined)
-      : undefined
-    if (requestId) requestIds.set(requestKey, requestId)
-    const command: TagCommand = {
-      action, ...scope, ids:selected,
-      ...(requestId ? { requestId } : {}),
-    }
-    change.mutate(command, { onSuccess:result => {
-      if (requestId) requestIds.delete(requestKey)
-      set([])
-      if (command.action !== 'assign' || !('undo' in result) || !result.undo) return
-      const receipt = result.undo.receipt
-      toast.success(message('nativeTags.changed'), { contextAction: {
-        label:message('common.actions.undo'), success:message('nativeTags.undone'),
-        error:message('nativeTags.undoUnavailable'),
-        run:async () => { await change.mutateAsync({ action:'undo', receipt }) },
-      } })
-    } })
+    singleAssignment.reset()
+    change.reset()
+    if (action === 'assign' && selected.length === 1) singleAssignment.mutate(selected[0]!)
+    else change.mutate({ action, ...scope, ids: selected }, { onSuccess: () => set([]) })
   }
   return <div className="grid gap-3">
     <strong>{assigned.length ? t('nativeTags.selected') : t('nativeTags.noSelection')}</strong>
     <div className="flex flex-wrap gap-1">{catalog.data.filter(tag => assigned.includes(tag.id)).map(tag =>
-      <Button key={tag.id} variant="secondary" size="sm" title={tag.path} disabled={change.isPending || !access.write('remove')} onClick={() => run('remove',[tag.id])}>
+      <Button key={tag.id} variant="secondary" size="sm" title={tag.path} disabled={pending || !access.write('remove')} onClick={() => run('remove',[tag.id])}>
         <Swatch tag={tag}/><span className="max-w-48 truncate">{tag.path}</span>{access.write('remove') && ' ×'}
       </Button>)}</div>
     <Choices tags={catalog.data} ids={ids} set={set} assigned={assigned} />
     <div className="flex flex-wrap gap-2">
-      {access.write('assign') && <Button disabled={!ids.length || change.isPending} onClick={() => run('assign')}>{t('nativeTags.assign')}</Button>}
-      {access.write('remove') && <Button variant="secondary" disabled={!ids.length || change.isPending} onClick={() => run('remove')}>{t('nativeTags.remove')}</Button>}
+      {access.write('assign') && <Button disabled={!ids.length || pending} onClick={() => run('assign')}>{t('nativeTags.assign')}</Button>}
+      {access.write('remove') && <Button variant="secondary" disabled={!ids.length || pending} onClick={() => run('remove')}>{t('nativeTags.remove')}</Button>}
     </div>
     {access.write('create') && <div>
       <Button variant="secondary" aria-expanded={creating} onClick={() => setCreating(!creating)}>{t('nativeTags.create')}</Button>
       {creating && <Manage tag={undefined} tags={catalog.data} close={() => setCreating(false)} />}
     </div>}
-    <Feedback change={change} />
+    <Feedback change={singleAssignment.isIdle ? change : singleAssignment} />
   </div>
 }
 
@@ -350,12 +356,30 @@ export function TagNavigation({children,expanded,onToggle}: NavigationProps) {
   </Tabs>
 }
 
+export function TagDropDock(props: Omit<NavigationProps, 'children'>) {
+  const sidebar = useSidebar()
+  const assigning = useDropIntent('assign')
+  const sidebarVisible = sidebar.isMobile ? sidebar.openMobile : sidebar.state !== 'collapsed'
+  return assigning && !sidebarVisible ? <ActiveTagDropDock {...props} /> : null
+}
+
+function ActiveTagDropDock({ expanded }: Omit<NavigationProps, 'children'>) {
+  const [branches, setBranches] = useState(expanded)
+  const { t } = useTranslation('dashboard')
+  const access = useTagAccess()
+  if (!access.assignments) return null
+  return <aside aria-label={t('nativeTags.title')}
+    className="fixed inset-x-3 bottom-16 z-[55] max-h-[50dvh] max-w-80 overflow-y-auto rounded-lg border bg-ui-bg-base p-3 shadow-lg">
+    <TagTree expanded={branches} onToggle={(key, open) => setBranches(previous => ({ ...previous, [key]: open }))} assignmentOnly />
+  </aside>
+}
+
 function preview(color:string) {
   // The illustration has two solid blue fills underneath its gradient layers.
   return <TagIllustration aria-hidden className="size-5 shrink-0 [&_g>path:first-child]:fill-current [&>path]:stroke-ui-fg-base [&>path]:stroke-opacity-40" style={{color}} />
 }
 
-function TagTree({expanded,onToggle}: Omit<NavigationProps,'children'>) {
+function TagTree({ expanded, onToggle, assignmentOnly = false }: Omit<NavigationProps, 'children'> & { assignmentOnly?: boolean }) {
   const { t } = useTranslation('dashboard')
   const access = useTagAccess()
   const client = useDashboardClient()
@@ -446,7 +470,7 @@ function TagTree({expanded,onToggle}: Omit<NavigationProps,'children'>) {
     const branch = !search && groups.has(tag.id)
     const open = !!expanded[key] || dropExpanded.includes(key)
     const Chevron = open ? ChevronDownMini : ChevronRightMini
-    const menu = actions.filter(([permission,mode]) => access.write(permission) && !(mode === 'target' && groups.has(tag.id)))
+    const menu = assignmentOnly ? [] : actions.filter(([permission,mode]) => access.write(permission) && !(mode === 'target' && groups.has(tag.id)))
     return <li key={tag.id} ref={node => {
       if (node) rows.current.set(tag.id, node)
       else rows.current.delete(tag.id)
@@ -457,7 +481,7 @@ function TagTree({expanded,onToggle}: Omit<NavigationProps,'children'>) {
           aria-expanded={open} onClick={() => onToggle(key,!open)}><Chevron /></Button> : !search && <span className="w-6 shrink-0" />}
         <Button variant="ghost" size="sm" className="min-w-0 flex-1 justify-start px-1 aria-pressed:font-semibold" aria-pressed={selected === tag.id}
           onClick={event => {returnTo.current = event.currentTarget; select(tag.id); show({tag,mode:'browse'})}}>{preview(tag.color)}<span className="truncate" title={tag.path}>{search ? tag.path : tag.name}</span></Button>
-        {access.write('move') && <DropHandle source={{ items:[{kind:'tag',id:tag.id}], intents:['reparent'], revision:tag.updatedAt, label:t('hierarchy.drag',{title:tag.path}), commit:commitMove }} />}
+        {!assignmentOnly && access.write('move') && <DropHandle source={{ items:[{kind:'tag',id:tag.id}], intents:['reparent'], revision:tag.updatedAt, label:t('hierarchy.drag',{title:tag.path}), commit:commitMove }} />}
         {!!menu.length && <DropdownMenu>
           <DropdownMenu.Trigger asChild><Button onFocus={event => { returnTo.current = event.currentTarget }} size="sm" variant="ghost" className="w-7 px-0" aria-label={t('nativeTags.actions',{name:tag.name})}><EllipsisHorizontal /></Button></DropdownMenu.Trigger>
           <DropdownMenu.Content align="start">
@@ -473,9 +497,9 @@ function TagTree({expanded,onToggle}: Omit<NavigationProps,'children'>) {
   return <section className="grid min-w-0 grid-cols-1 gap-1 overflow-x-auto">
     <Input aria-label={t('nativeTags.search')} placeholder={t('nativeTags.search')} value={search} onChange={event => find(event.target.value)} />
     <div className="flex items-center justify-between text-xs font-medium text-ui-fg-subtle">{t('nativeTags.title')}
-      {access.write('create') && <Button variant="ghost" size="sm" aria-label={t('nativeTags.create')} onClick={event => {returnTo.current=event.currentTarget; show({mode:'create'})}}><Plus /></Button>}
+      {!assignmentOnly && access.write('create') && <Button variant="ghost" size="sm" aria-label={t('nativeTags.create')} onClick={event => {returnTo.current=event.currentTarget; show({mode:'create'})}}><Plus /></Button>}
     </div>
-    {access.write('move') && <DropZone target={moveTarget('root',t('nativeTags.root'))}>
+    {!assignmentOnly && access.write('move') && <DropZone target={moveTarget('root',t('nativeTags.root'))}>
       <div className="rounded border border-dashed px-2 py-1 text-xs text-ui-fg-subtle">{t('nativeTags.root')}</div>
     </DropZone>}
     {catalog.error ? <p role="alert">{t('nativeTags.failed')}</p> : !catalog.data ? <p role="status">{t('nativeTags.loading')}</p>

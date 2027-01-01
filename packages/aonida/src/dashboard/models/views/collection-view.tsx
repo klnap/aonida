@@ -518,7 +518,7 @@ function CollectionTable({ setPageSize, refetchList, showHeading, allLocales, mo
         : undefined
       if (renderer && field) return <renderer.component model={model.id} field={field.name} value={document[field.name]} documentId={document.id} />
       if (spreadsheet || !title) return formatCell(title ? getDocumentTitle(model, document) ?? document.id : field ? document[field.name] : undefined, t, i18n.language, field, !spreadsheet && field?.type === 'number')
-      const handle = canTag && !spreadsheet ? <TagDropHandle resources={(selection[document.id]
+      const handle = canTag && !refreshing && !staleRows && !listError ? <TagDropHandle locale={locale} resources={(selection[document.id]
         ? selectedIds.map(id => ({ model: model.id, id })) : [{ model: model.id, id: document.id }])} /> : null
       return handle ? <div className="flex min-w-0 items-center gap-1"><TruncatedText text={getDocumentTitle(model, document) ?? document.id} className="block max-w-64" />{handle}</div>
         : <TruncatedText text={getDocumentTitle(model, document) ?? document.id} className="block max-w-64" />

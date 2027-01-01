@@ -145,6 +145,13 @@ async function contrast(locator) {
 
 try {
   await open()
+  if (process.env.AONIDA_TAG_DROP_ONLY === '1') {
+    const { verifyTagAssignment } = await import('./dashboard-tag-assignment.mjs')
+    await verifyTagAssignment({ page, origin, ids, request })
+    assert.deepEqual(errors, [])
+    await browser.close()
+    process.exit(0)
+  }
   if (process.env.AONIDA_LEASE_LIFECYCLE_ONLY === '1') {
     await waitForTitle('Original Polish')
     const baseline = await read()
