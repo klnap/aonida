@@ -106,7 +106,12 @@ export function transitionEditorialRun(run: EditorialReviewRun, command: Editori
       const source = command.candidate.source
       const priorSource = run.candidate.source
       let sameSource = source.kind === 'draft' && priorSource.kind === 'draft'
-      if (source.kind === 'revision' && priorSource.kind === 'revision') sameSource = source.id === priorSource.id
+      if (source.kind === 'revision' && priorSource.kind === 'revision') {
+        const sourceIds = source.ids ?? {}, priorIds = priorSource.ids ?? {}
+        const locales = Object.keys(sourceIds).sort()
+        sameSource = source.id === priorSource.id && locales.length === Object.keys(priorIds).length &&
+          locales.every(locale => sourceIds[locale] === priorIds[locale])
+      }
       if (source.kind === 'campaign' && priorSource.kind === 'campaign')
         sameSource = source.id === priorSource.id && source.version === priorSource.version
       if (command.candidate.model !== run.candidate.model || command.candidate.documentId !== run.candidate.documentId ||

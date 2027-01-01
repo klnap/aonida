@@ -481,6 +481,16 @@ test('review runs keep their original definition version while an unbound defini
 
       const polish = await host.app.api.createLocale({ model: 'categories', id: created.id, locale: 'pl',
         expectedVersion: created.version, data: { name: 'Polish review item' } }, { actor })
+      const retainedEn = (await host.services.api.findRevisions({ model: 'categories', id: created.id, locale: 'en' })).results[0]
+      const retainedPl = (await host.services.api.findRevisions({ model: 'categories', id: created.id, locale: 'pl' })).results[0]
+      const jointRetained = await start({ id: 'review-joint-retained', definitionId: 'run-contract', model: 'categories', documentId: created.id,
+        locale: null, locales: ['en', 'pl'], source: { kind: 'revision', ids: { en: retainedEn.id, pl: retainedPl.id } } })
+      expect(jointRetained.candidate).toMatchObject({ locales: ['en', 'pl'], source: { kind: 'revision', ids: { en: retainedEn.id, pl: retainedPl.id } } })
+      expect(await host.app.api.execute('reviews.getRun', { id: jointRetained.id }, { actor }))
+        .toMatchObject({ candidateCurrent: true, candidateStatus: 'current' })
+      await expect(start({ id: 'review-joint-missing-revision', definitionId: 'run-contract', model: 'categories', documentId: created.id,
+        locale: null, locales: ['en', 'pl'], source: { kind: 'revision', ids: { en: retainedEn.id } } }))
+        .rejects.toMatchObject({ code: 'INVALID_LOCALIZATION' })
       const independentDefinition = { ...definition(1), id: 'independent-review', name: 'Independent review', languageReview: 'independent' }
       await store.write({ action: 'create', draft: independentDefinition }, actor.id)
       await store.write({ action: 'activate', id: independentDefinition.id, expectedVersion: 1 }, actor.id)

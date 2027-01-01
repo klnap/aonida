@@ -75,9 +75,14 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
     const model = candidateModel(ctx, models, input)
     if (input.source.kind === 'campaign')
       throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Campaign review sources are unavailable until the source resolver is active.')
+    const revisionSource = input.source.kind === 'revision' ? input.source : undefined
     const scopes = input.locales ?? [input.locale]
-    if (input.source.kind === 'revision' && scopes.length > 1)
-      throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Joint reviews of retained revisions need explicit per-locale revision identities.')
+    const revisionIds = revisionSource?.ids
+    if (revisionIds && (scopes.length < 2 || scopes.some(locale => locale === null || !revisionIds[locale]) ||
+      Object.keys(revisionIds).length !== scopes.length))
+      throw new OperationError('INVALID_LOCALIZATION', 'Joint retained revisions require one revision ID for each selected locale.')
+    if (input.source.kind === 'revision' && scopes.length > 1 && !revisionIds)
+      throw new OperationError('INVALID_LOCALIZATION', 'Joint retained revisions require explicit per-locale revision IDs.')
     const valuesByLocale: { locale: string | null; values: Readonly<Record<string, unknown>> }[] = []
     const mediaVersions: Record<string, string | null> = {}
     let version = 0
@@ -91,7 +96,8 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
           ...(locale ? { locale } : {}), stage: 'draft' })
         if (current) { data = current; candidateVersion = current.version }
       } else if (input.source.kind === 'revision') {
-        const revision = await ctx.documents.findRevision({ model: input.model, id: input.documentId, revisionId: input.source.id })
+        const revisionId = revisionSource?.ids?.[locale ?? ''] ?? revisionSource?.id
+        const revision = revisionId && await ctx.documents.findRevision({ model: input.model, id: input.documentId, revisionId })
         if (revision && revision.documentId === input.documentId && (revision.locale ?? null) === locale) {
           data = revision.snapshot; candidateVersion = revision.version
         }
@@ -105,7 +111,8 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
         throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Review candidate references cannot be verified.')
       for (const reference of analysis.references.filter(item => item.kind === 'media')) {
         mediaVersions[`${locale ?? ''}:${reference.path}`] = await reviewMediaVersion(ctx.app.media, reference,
-          input.source.kind === 'revision' ? { model: input.model, documentId: input.documentId, locale, id: input.source.id } : undefined)
+          revisionSource ? { model: input.model, documentId: input.documentId, locale,
+            id: revisionSource.ids?.[locale ?? ''] ?? revisionSource.id! } : undefined)
       }
       valuesByLocale.push({ locale, values: Object.fromEntries(scopedModel.fields.map(field => [field.name, data[field.name]])) })
     }
@@ -117,7 +124,11 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
       version,
       locale: input.locale,
       ...(input.locales ? { locales: [...input.locales] } : {}),
-      source: input.source.kind === 'draft' ? { kind: 'draft' } : { kind: 'revision', id: input.source.id },
+      source: revisionSource
+        ? revisionSource.ids
+          ? { kind: 'revision', ids: Object.fromEntries(scopes.map(locale => [locale!, revisionSource.ids![locale!]!])) }
+          : { kind: 'revision', id: revisionSource.id! }
+        : { kind: 'draft' },
       contentDigest,
       mediaVersions,
     }
@@ -227,7 +238,8 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
             ...(locale ? { locale } : {}), stage: 'draft' })
           if (!current) return false
         } else if (candidate.source.kind === 'revision') {
-          const revision = await ctx.documents.findRevision({ model: candidate.model, id: candidate.documentId, revisionId: candidate.source.id })
+          const revisionId = candidate.source.ids?.[locale ?? ''] ?? candidate.source.id
+          const revision = revisionId && await ctx.documents.findRevision({ model: candidate.model, id: candidate.documentId, revisionId })
           if (!revision || revision.documentId !== candidate.documentId || (revision.locale ?? null) !== locale) return false
         } else return false
       }
@@ -342,8 +354,9 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
     startRun: Operation.mutation({ access: { permission: 'editorial:participate', humanOnly: true },
       input: z.strictObject({ id: z.string().min(1).max(120), model: z.string().min(1).max(120), documentId: z.string().min(1).max(160),
         definitionId: z.string().min(1).max(80).optional(), definitionVersion: z.number().int().positive().optional(),
-        locale: z.string().min(1).max(80).nullable(), locales: z.array(z.string().min(1).max(80)).min(1).max(32).optional(), source: z.discriminatedUnion('kind', [
+        locale: z.string().min(1).max(80).nullable(), locales: z.array(z.string().min(1).max(80)).min(1).max(32).optional(), source: z.union([
           z.strictObject({ kind: z.literal('draft') }), z.strictObject({ kind: z.literal('revision'), id: z.string().min(1).max(160) }),
+          z.strictObject({ kind: z.literal('revision'), ids: z.record(z.string().min(1).max(80), z.string().min(1).max(160)) }),
         ]) }), async run({ ctx, input }) {
         const api = runService(ctx, 'startRun')
         if (input.definitionVersion !== undefined && !input.definitionId)

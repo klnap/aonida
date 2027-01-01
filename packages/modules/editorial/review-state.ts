@@ -2,7 +2,8 @@ import type { EditorialStepDefinition } from './definitions.js'
 
 export type EditorialReviewSource =
   | { readonly kind: 'draft' }
-  | { readonly kind: 'revision'; readonly id: string }
+  | { readonly kind: 'revision'; readonly id: string; readonly ids?: never }
+  | { readonly kind: 'revision'; readonly id?: never; readonly ids: Readonly<Record<string, string>> }
   | { readonly kind: 'campaign'; readonly id: string; readonly version: number }
 
 export interface EditorialReviewCandidate {
@@ -67,7 +68,11 @@ function validCandidate(candidate: EditorialReviewCandidate): boolean {
       new Set(candidate.locales).size === candidate.locales.length &&
       candidate.locales.every((locale, index) => index === 0 || candidate.locales![index - 1]! < locale)) &&
     (candidate.source.kind === 'draft' || candidate.source.kind === 'revision' &&
-      typeof candidate.source.id === 'string' && candidate.source.id.trim() ||
+      (typeof candidate.source.id === 'string' && candidate.source.id.trim() && candidate.source.ids === undefined ||
+        candidate.source.id === undefined && Boolean(candidate.source.ids) && Object.keys(candidate.source.ids!).length > 0 &&
+        Object.entries(candidate.source.ids!).every(([locale, id]) => locale.trim() && typeof id === 'string' && id.trim()) &&
+        candidate.locales !== undefined && Object.keys(candidate.source.ids!).length === candidate.locales.length &&
+        candidate.locales.every(locale => Object.hasOwn(candidate.source.kind === 'revision' ? candidate.source.ids! : {}, locale))) ||
       candidate.source.kind === 'campaign' && typeof candidate.source.id === 'string' && candidate.source.id.trim() &&
       Number.isSafeInteger(candidate.source.version) && candidate.source.version > 0))
 }
@@ -86,6 +91,12 @@ export function sameEditorialCandidate(left: EditorialReviewCandidate, right: Ed
     versions.some(([path, version]) => !Object.hasOwn(right.mediaVersions ?? {}, path) ||
       right.mediaVersions?.[path] !== version)) return false
   if (left.source.kind === 'draft') return true
+  if (left.source.kind === 'revision' && right.source.kind === 'revision') {
+    if (left.source.id !== right.source.id) return false
+    const leftIds = left.source.ids ?? {}, rightIds = right.source.ids ?? {}
+    const locales = Object.keys(leftIds).sort()
+    return locales.length === Object.keys(rightIds).length && locales.every(locale => leftIds[locale] === rightIds[locale])
+  }
   return left.source.kind === right.source.kind && left.source.id === right.source.id &&
     (left.source.kind !== 'campaign' || right.source.kind === 'campaign' && left.source.version === right.source.version)
 }

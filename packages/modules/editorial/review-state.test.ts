@@ -88,6 +88,20 @@ test('retained revisions remain distinct candidates even when they share a versi
   }))).toEqual({ ok: false, error: 'candidate-mismatch' })
 })
 
+test('joint retained revision identities cover the complete locale set', () => {
+  const joint = candidate({ locale: null, locales: ['en', 'pl'],
+    source: { kind: 'revision', ids: { en: 'revision-en', pl: 'revision-pl' } } })
+  const submitted = transition(draftState, 'submit', joint)
+  if (!submitted.ok) throw new Error('Expected joint retained revisions to submit.')
+  expect(transition(submitted.state, 'approve', joint)).toMatchObject({ ok: true, state: { status: 'approved' } })
+  expect(transition(submitted.state, 'approve', candidate({ ...joint,
+    source: { kind: 'revision', ids: { pl: 'revision-pl', en: 'revision-en' } } }))).toMatchObject({ ok: true })
+  expect(transition(submitted.state, 'approve', candidate({ ...joint, source: { kind: 'revision',
+    ids: { en: 'revision-en', pl: 'revision-other' } } }))).toEqual({ ok: false, error: 'candidate-mismatch' })
+  expect(transition(draftState, 'submit', candidate({ ...joint, source: { kind: 'revision', ids: { en: 'revision-en' } } })))
+    .toEqual({ ok: false, error: 'invalid-candidate' })
+})
+
 test('campaign source versions remain distinct from revisions and each other', () => {
   const first = candidate({ source: { kind: 'campaign', id: 'release-1', version: 1 } })
   const second = candidate({ source: { kind: 'campaign', id: 'release-1', version: 2 } })
