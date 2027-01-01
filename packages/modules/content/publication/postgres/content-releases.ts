@@ -98,10 +98,11 @@ function map(row: Record<string, unknown>): StoredContentRelease {
 }
 
 // One row per pinned revision, even if several active releases select it.
-export function activeReleasePins(owner: string): SQL {
+export function activeReleasePins(owner?: string): SQL {
   return sql`SELECT DISTINCT jsonb_array_elements_text(item -> 'revisionIds') AS revision_id
     FROM public.cms_content_release r CROSS JOIN LATERAL jsonb_array_elements(r.entries) item
-    WHERE r.created_by=${owner} AND r.status NOT IN ('completed','cancelled','archived')
+    WHERE (${owner ?? null}::text IS NULL OR r.created_by=${owner ?? null})
+      AND r.status NOT IN ('completed','cancelled','archived')
       AND jsonb_typeof(item -> 'revisionIds') = 'array'`
 }
 

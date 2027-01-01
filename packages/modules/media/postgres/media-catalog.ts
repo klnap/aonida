@@ -11,6 +11,7 @@ import type { PhysicalTable, PostgresModelSchema } from 'aonida/database/postgre
 import { databaseWindow } from 'aonida/database/postgres/pagination'
 import type { KeyColumn } from 'aonida/database/postgres/pagination'
 import { publicMediaFile } from '../metadata.js'
+import type { MediaUsagePage } from '../catalog.js'
 
 type CatalogInput = Parameters<DatabaseMediaOperations['listCatalog']>[0]
 type UsageInput = Parameters<DatabaseMediaOperations['listUsage']>[0]
@@ -25,7 +26,7 @@ export function metadataSearch(table: PhysicalTable, paths: readonly string[], q
 }
 
 export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, fingerprint: string,
-  tagPredicate: (filter: NonNullable<CatalogInput['tags']>, model: string, document: SQL) => SQL, releasePins: (owner: string) => SQL, strongUses: SQL) {
+  tagPredicate: (filter: NonNullable<CatalogInput['tags']>, model: string, document: SQL) => SQL, releasePins: (owner?: string) => SQL, strongUses: SQL) {
   return {
     async listCatalog(input: CatalogInput) {
       const { plan } = input
@@ -108,7 +109,10 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
       const assetPoster = uploadModels.length
         ? sql`(path = 'poster' AND owner_model IN (${sql.join(uploadModels, sql`, `)}))`
         : sql`false`
-      const ownerAccess: SQL[] = []
+      // Disabled owners still protect their files, but no current schema can
+      // authorize their locations or establish that a revision is passive.
+      const knownOwner = sql`owner_model IN (SELECT jsonb_array_elements_text(${JSON.stringify([...models.keys()])}::jsonb))`
+      const ownerAccess: SQL[] = [knownOwner]
       if (input.locales) ownerAccess.push(sql`(locale = '' OR locale IN (
         SELECT jsonb_array_elements_text(${JSON.stringify(input.locales)}::jsonb)))`)
       if (input.hideWorking) ownerAccess.push(sql`scope <> 'working'`)
@@ -157,7 +161,11 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
       }
       const titles = titleBranches.length ? sql.join(titleBranches, sql` UNION ALL `) : sql`SELECT NULL::bigint AS page_ordinal, NULL::text AS title WHERE false`
       const result = rows(await db.execute(sql`
-        WITH pins AS (${input.releaseOwner ? releasePins(input.releaseOwner) : sql`SELECT NULL::text AS revision_id WHERE false`}),
+        WITH all_pins AS (${releasePins()}),
+        pins AS (${input.releaseOwner ? releasePins(input.releaseOwner) : sql`SELECT NULL::text AS revision_id WHERE false`}),
+        global_refs AS (
+          SELECT * FROM public.media_reference WHERE asset_model = ${input.model} AND asset_id = ${input.id} ${strongUses}
+        ),
         refs AS (
           SELECT *, (scope='revision' AND record_id IN (SELECT revision_id FROM pins)) AS pinned,
             (path LIKE '%.poster' OR ${assetPoster}) AS poster
@@ -170,6 +178,17 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
           LIMIT ${input.limit} OFFSET ${input.offset}
         ), titles AS (${titles})
         SELECT EXISTS (SELECT 1 FROM public.media_index_state WHERE id = 'references' AND schema = ${fingerprint}) AS ready,
+          CASE
+            WHEN NOT EXISTS (SELECT 1 FROM public.media_index_state WHERE id = 'references' AND schema = ${fingerprint}) THEN 'incomplete'
+            WHEN EXISTS (SELECT 1 FROM global_refs WHERE NOT (${knownOwner})) THEN 'incomplete'
+            WHEN EXISTS (SELECT 1 FROM global_refs WHERE scope <> 'revision'
+              OR record_id IN (SELECT revision_id FROM all_pins)) THEN
+              CASE WHEN EXISTS (SELECT 1 FROM refs WHERE scope <> 'revision' OR pinned) THEN 'blocked' ELSE 'incomplete' END
+            WHEN EXISTS (SELECT 1 FROM global_refs WHERE scope = 'revision' AND source_version IS NULL) THEN 'incomplete'
+            WHEN EXISTS (SELECT 1 FROM global_refs WHERE scope = 'revision') THEN
+              CASE WHEN EXISTS (SELECT 1 FROM refs WHERE scope = 'revision') THEN 'history-only' ELSE 'incomplete' END
+            ELSE 'unused'
+          END AS retirement,
           count(*) AS total,
           count(DISTINCT (owner_model, owner_id)) AS documents,
           count(*) FILTER (WHERE scope = 'working') AS working,
@@ -182,7 +201,8 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
         FROM refs
       `))[0]!
       return {
-        ready: result.ready === true, total: Number(result.total), documents: Number(result.documents),
+        ready: result.ready === true, retirement: result.retirement as NonNullable<MediaUsagePage['retirement']>,
+        total: Number(result.total), documents: Number(result.documents),
         working: Number(result.working), published: Number(result.published),
         historical: Number(result.historical), ...(input.releaseOwner && { pinned:Number(result.pinned) }), posters: Number(result.posters),
         docs: (result.docs as Row[]).map(referenceEntry),

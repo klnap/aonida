@@ -7938,6 +7938,254 @@
         "x-mutates": false
       }
     },
+    "/api/admin/management/v1/media/{model}/{id}/retirement": {
+      "get": {
+        "operationId": "previewMediaRetirement",
+        "summary": "Read-only, actor-bound permanent-deletion impact review with exact source evidence.",
+        "description": "Read-only. The opaque token is a change detector, not authority to delete. Credential or grant permission: media:delete; the model must be included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "media:delete",
+        "tags": [
+          "media"
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Model ID from GET /models."
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaRetirementResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      }
+    },
+    "/api/admin/management/v1/media/{model}/{id}/retirement/revalidate": {
+      "post": {
+        "operationId": "revalidateMediaRetirement",
+        "summary": "Recheck the current permanent-deletion impact review.",
+        "description": "Read-only. Recomputes actor, scope, asset version, source version, references, release pins and storage evidence; a write must recheck inside its own boundary. Credential or grant permission: media:delete; the model must be included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "media:delete",
+        "tags": [
+          "media"
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Model ID from GET /models."
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaRetirementRevalidateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaRetirementRevalidationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      }
+    },
+    "/api/admin/management/v1/media/{model}/{id}/retirement/confirm": {
+      "post": {
+        "operationId": "confirmMediaRetirement",
+        "summary": "Confirm the reviewed impact while it remains current.",
+        "description": "Read-only. Revalidates exact actor, scope, versions and impact, then permits the caller to proceed to the separate deletion action. Credential or grant permission: media:delete; the model must be included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "media:delete",
+        "tags": [
+          "media"
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Model ID from GET /models."
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaRetirementConfirmInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaRetirementConfirmationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      }
+    },
     "/api/admin/management/v1/media/{model}/{id}/renditions": {
       "get": {
         "operationId": "listMediaRenditions",
@@ -11575,12 +11823,6 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
-          "413": {
-            "$ref": "#/components/responses/Error413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Error415"
-          },
           "429": {
             "$ref": "#/components/responses/Error429"
           },
@@ -11591,7 +11833,7 @@
             "$ref": "#/components/responses/Error503"
           }
         },
-        "x-mutates": true
+        "x-mutates": false
       }
     },
     "/api/admin/management/v1/models/{model}/collection-changes/execute": {
@@ -16028,6 +16270,191 @@
         ],
         "additionalProperties": false
       },
+      "MediaRetirementReview": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "enum": [
+                  "user",
+                  "system",
+                  "integration"
+                ]
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          "scope": {
+            "const": "media.permanent-delete"
+          },
+          "expectedVersion": {
+            "type": "integer"
+          },
+          "expectedSourceVersion": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "status": {
+            "enum": [
+              "blocked",
+              "incomplete",
+              "history-only",
+              "unused"
+            ]
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "referenceIndex": {
+                "enum": [
+                  "complete",
+                  "incomplete"
+                ]
+              },
+              "assetVersion": {
+                "enum": [
+                  "verified",
+                  "incomplete"
+                ]
+              },
+              "currentSource": {
+                "enum": [
+                  "verified",
+                  "incomplete"
+                ]
+              },
+              "retainedSources": {
+                "enum": [
+                  "none",
+                  "verified",
+                  "incomplete"
+                ]
+              }
+            },
+            "required": [
+              "referenceIndex",
+              "assetVersion",
+              "currentSource",
+              "retainedSources"
+            ],
+            "additionalProperties": false
+          },
+          "impactToken": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "model",
+          "id",
+          "actor",
+          "scope",
+          "expectedVersion",
+          "status",
+          "evidence",
+          "impactToken"
+        ],
+        "additionalProperties": false
+      },
+      "MediaRetirementConfirmation": {
+        "type": "object",
+        "properties": {
+          "confirmed": {
+            "type": "boolean"
+          },
+          "current": {
+            "$ref": "#/components/schemas/MediaRetirementReview"
+          },
+          "reason": {
+            "enum": [
+              "changed",
+              "blocked",
+              "incomplete"
+            ]
+          }
+        },
+        "required": [
+          "confirmed",
+          "current"
+        ],
+        "additionalProperties": false
+      },
+      "MediaRetirementResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "review": {
+            "$ref": "#/components/schemas/MediaRetirementReview"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "review"
+        ],
+        "additionalProperties": false
+      },
+      "MediaRetirementRevalidationResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "unchanged": {
+                "type": "boolean"
+              },
+              "current": {
+                "$ref": "#/components/schemas/MediaRetirementReview"
+              }
+            },
+            "required": [
+              "unchanged",
+              "current"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "contractVersion",
+          "result"
+        ],
+        "additionalProperties": false
+      },
+      "MediaRetirementConfirmationResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "result": {
+            "$ref": "#/components/schemas/MediaRetirementConfirmation"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "result"
+        ],
+        "additionalProperties": false
+      },
       "MediaUploadResponse": {
         "type": "object",
         "properties": {
@@ -18335,6 +18762,62 @@
         "required": [
           "data",
           "expectedUpdatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "MediaRetirementRevalidateInput": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "const": "media.permanent-delete"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "expectedSourceVersion": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "impactToken": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "scope",
+          "expectedVersion",
+          "impactToken"
+        ],
+        "additionalProperties": false
+      },
+      "MediaRetirementConfirmInput": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "const": "media.permanent-delete"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "expectedSourceVersion": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "impactToken": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "confirm": {
+            "const": true
+          }
+        },
+        "required": [
+          "scope",
+          "expectedVersion",
+          "impactToken",
+          "confirm"
         ],
         "additionalProperties": false
       },
