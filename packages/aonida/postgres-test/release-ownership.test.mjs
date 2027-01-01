@@ -227,3 +227,48 @@ test(
     }),
   60000,
 )
+
+test(
+  'a lost job acknowledgement returns the committed result without publishing again',
+  () =>
+    scenario(async ({ dashboard, services, sql }) => {
+      const client = await dashboard()
+      const { release, document } = await scheduledRelease(client)
+      await sql.unsafe(`
+        CREATE FUNCTION interrupt_ack() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NEW.status = 'completed' THEN
+            UPDATE public.cms_job_execution SET lease_owner = gen_random_uuid()
+              WHERE id = NEW.execution_id;
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER interrupt_ack AFTER UPDATE ON public.cms_content_release
+          FOR EACH ROW EXECUTE FUNCTION interrupt_ack()`)
+      await sql`UPDATE public.cms_content_release SET scheduled_at=clock_timestamp() WHERE id=${release.id}`
+      await sql`UPDATE public.cms_job_execution SET scheduled_at=clock_timestamp() WHERE id=${release.executionId}`
+      await services.jobs.processBatch({ limit: 10 })
+      const committed = await client.getContentRelease(release.id)
+      expect(committed).toMatchObject({
+        status: 'completed',
+        history: [{ id: release.executionId, status: 'succeeded' }],
+        execution: { status: 'running' },
+      })
+      const revisions = () =>
+        sql`SELECT id, version FROM public.categories_revisions WHERE document_id=${document.id} AND operation='publish' ORDER BY version`
+      const before = await revisions()
+      expect(before).toHaveLength(1)
+      await sql`UPDATE public.cms_job_execution SET lease_until=clock_timestamp()-interval '1 second' WHERE id=${release.executionId}`
+      await services.jobs.processBatch({ limit: 10 })
+      expect(await services.jobs.get(release.executionId)).toMatchObject({
+        status: 'succeeded',
+        attempts: 2,
+        result: { outcome: 'published', entries: 1 },
+      })
+      expect(await revisions()).toEqual(before)
+      const recovered = await client.getContentRelease(release.id)
+      expect(recovered.version).toBe(committed.version)
+      expect(recovered.history).toEqual(committed.history)
+    }),
+  60000,
+)

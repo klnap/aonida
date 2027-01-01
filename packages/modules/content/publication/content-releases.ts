@@ -574,6 +574,9 @@ export function createContentReleases(options: {
     const record = await store().get(data.releaseId)
     if (!record) return { outcome: 'missing' }
     if (record.executionId !== executionId) return { outcome: 'superseded' }
+    // A worker can lose its lease after committing the release but before acknowledging the job.
+    if (record.status === 'completed' && record.history?.some(item => item.id === executionId && item.status === 'succeeded'))
+      return record.result ?? { outcome: 'completed' }
     // Jobs queued before publisher binding ran as the release creator.
     const result = await run(data.releaseId, data.version, data.publisherId ?? record.createdBy, executionId, signal)
     return ('id' in result ? result.result ?? { outcome: result.status } : { outcome: result.outcome }) as JsonValue
