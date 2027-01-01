@@ -172,6 +172,32 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
   const actorIds = (pools: readonly Awaited<ReturnType<typeof resolvePool>>[]) =>
     pools.flatMap(pool => pool?.principalKeys.map(userId => `user:${userId}`) ?? [])
 
+  // The submitter controls correction and cancellation. Contributors only affect voting eligibility.
+  async function excludeContributors(database: DatabaseTransaction, candidate: EditorialReviewCandidate, pool: Set<string>) {
+    const locales = new Set(candidate.locales ?? [candidate.locale])
+    const paths = new Set<string>()
+    for (let offset = 0; pool.size; offset += 100) {
+      const history = await database.listOperationRecords({ resourceType: 'document', resourceModel: candidate.model,
+        resourceId: candidate.documentId, limit: 100, offset })
+      for (const record of history.docs) {
+        if (!record.versionAfter || record.versionAfter > candidate.version) continue
+        for (const change of record.changes) {
+          if (!change || typeof change !== 'object' || !('path' in change) || !('scope' in change) || !Array.isArray(change.path)) continue
+          const scope = change.scope
+          if (!scope || typeof scope !== 'object' || !('stage' in scope) || !('shared' in scope) || scope.stage !== 'draft') continue
+          if (!scope.shared && !locales.has(record.locale ?? null)) continue
+          const key = JSON.stringify([scope.shared ? null : record.locale, change.path])
+          if (paths.has(key)) continue
+          paths.add(key)
+          if (record.actorType === 'user' && record.actorId) pool.delete(`user:${record.actorId.replace(/^user:/, '')}`)
+        }
+      }
+      if (offset + history.docs.length >= history.totalDocs) break
+      if (history.docs.length !== 100) return new Set<string>()
+    }
+    return pool
+  }
+
   function runService(ctx: AppContext, method: string) {
     const { database, models, options } = execution(ctx, 'reviews', `reviews.${method}`)
     const actor = ctx.actor
@@ -183,7 +209,8 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
       const step = run.definition.steps[run.stepIndex]
       if (!step) return new Set<string>()
       const users = await Promise.all(step.reviewers.map(selector => resolvePool(database.accessControl as Parameters<typeof resolvePool>[0], selector, 'editorial:participate')))
-      return new Set(actorIds(users))
+      const pool = new Set(actorIds(users))
+      return step.authorMayApprove ? pool : excludeContributors(database, run.candidate, pool)
     }
     const allowed = options?.allowedModelIds
     const accepts = (id: string) => allowed === undefined || Array.isArray(allowed) && allowed.includes(id)
@@ -409,8 +436,8 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
           : input.action === 'reassign' ? { ...command, targetUserId: `user:${input.targetUserId.replace(/^user:/, '')}` }
           : command) as EditorialRunCommand
         const result = transitionEditorialRun(current, effectiveCommand, { actor: api.actor,
-          eligibleUserIds: await api.eligible(input.action === 'resubmit' && current.status === 'ready'
-            ? { ...current, stepIndex: 0 } : current), requestId: randomUUID(), now: new Date().toISOString() })
+          eligibleUserIds: await api.eligible(input.action === 'resubmit'
+            ? { ...current, candidate: latestCandidate, stepIndex: current.status === 'changes-requested' ? current.stepIndex : 0 } : current), requestId: randomUUID(), now: new Date().toISOString() })
         if (!result.ok) throw new OperationError(result.error === 'stale' ? 'CONCURRENCY_CONFLICT'
           : result.error === 'ineligible' ? 'RECORD_ACCESS_DENIED' : 'BUSINESS_CONFLICT',
         result.error === 'unstaffed' ? 'This review step needs more eligible reviewers.' : 'Review action unavailable.')

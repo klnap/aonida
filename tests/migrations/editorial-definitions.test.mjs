@@ -339,7 +339,7 @@ test('review runs keep their original definition version while an unbound defini
           { id: version === 1 ? 'verify-v1' : 'verify-v2', name: 'Verify', reviewers: [{ type: 'user', id: reviewer.id }],
             approvalThreshold: 1, editPolicy: 'any-reviewer', authorMayApprove: true, returnTo: 'draft', rejectionReason: 'required',
             tasks: { enabled: false, notifications: false } },
-          { id: version === 1 ? 'ready-v1' : 'ready-v2', name: 'Ready', reviewers: [{ type: 'user', id: reviewer.id }],
+          { id: version === 1 ? 'ready-v1' : 'ready-v2', name: 'Ready', reviewers: [{ type: 'role', id: role.id }],
             approvalThreshold: 1, editPolicy: 'any-reviewer', authorMayApprove: false,
             returnTo: version === 1 ? 'verify-v1' : 'verify-v2', rejectionReason: 'required',
             tasks: { enabled: false, notifications: false } },
@@ -405,6 +405,23 @@ test('review runs keep their original definition version while an unbound defini
       const peer = await login(host, peerEmail, peerPassword)
       const sharedStep = { ...definition(1).steps[0], reviewers: [{ type: 'role', id: role.id }, { type: 'user', id: reviewer.id }],
         approvalThreshold: 2, authorMayApprove: false }
+      const coauthored = await host.app.api.create({ model: 'categories', locale: 'en', data: {
+        name: 'Before review', slug: 'coauthored', identifier: 'coauthored',
+      } }, { actor })
+      await host.app.api.update({ model: 'categories', id: coauthored.id, locale: 'en', scope: 'localized',
+        expectedVersion: coauthored.version, data: { name: 'Reviewer contribution' } }, { actor: reviewer })
+      const coauthorDefinition = { ...definition(1), id: 'coauthor-rule', steps: [{ ...sharedStep, approvalThreshold: 1 }] }
+      await store.write({ action: 'create', draft: coauthorDefinition }, actor.id)
+      await host.app.api.execute('reviews.activate', { id: coauthorDefinition.id, expectedVersion: 1 }, { actor })
+      const coauthorRun = await start({ id: 'coauthor-review', definitionId: coauthorDefinition.id, model: 'categories',
+        documentId: coauthored.id, locale: null, locales: ['en'], source: { kind: 'draft' } })
+      const coauthorVote = { action: 'approve', id: coauthorRun.id, expectedVersion: 1 }
+      await expect(host.app.api.execute('reviews.actOnRun', coauthorVote, { actor: reviewer }))
+        .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      expect(await store.readRun(coauthorRun.id)).toMatchObject({ version: 1, votes: [], authors: [actor.id] })
+      await expect(host.app.api.execute('reviews.actOnRun', coauthorVote, { actor: peer }))
+        .resolves.toMatchObject({ status: 'ready' })
+
       const sharedDefinition = { ...definition(1), id: 'overlapping-pool', steps: [sharedStep] }
       await store.write({ action: 'create', draft: sharedDefinition }, actor.id)
       await store.write({ action: 'activate', id: sharedDefinition.id, expectedVersion: 1 }, actor.id)
@@ -539,7 +556,12 @@ test('review runs keep their original definition version while an unbound defini
       expect(await store.readRun(first.id)).toMatchObject({
         version: 3, status: 'in-review', stepIndex: 1, votes: [{ userId: reviewer.id, round: 2, stepId: 'verify-v1' }],
       })
-      const requested = await decide({ action: 'request-changes', id: first.id, expectedVersion: 3, reason: 'Correct the title.' })
+      await expect(decide({ action: 'approve', id: first.id, expectedVersion: 3 }))
+        .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      const currentPeer = await login(host, peerEmail, peerPassword)
+      const requested = await host.app.api.execute('reviews.actOnRun', {
+        action: 'request-changes', id: first.id, expectedVersion: 3, reason: 'Correct the title.',
+      }, { actor: currentPeer })
       expect(requested).toMatchObject({ version: 4, status: 'changes-requested', stepIndex: 0,
         events: [{ action: 'submit' }, { action: 'resubmit' }, { action: 'approve', stepId: 'verify-v1' },
           { action: 'request-changes', stepId: 'ready-v1', reason: 'Correct the title.' }] })
