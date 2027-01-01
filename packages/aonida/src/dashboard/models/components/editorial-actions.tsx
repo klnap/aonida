@@ -21,6 +21,10 @@ type State = { submit: boolean; joint: boolean; run?: {
   stepUnstaffed: boolean; permittedActions: Action[]
 } }
 type Toolbar = { name: 'reviews.toolbar'; input: { _input: Scope }; output: { _output: State } }
+type ReviewEvent = { requestId: string; action: Action; round: number; at: string; stepId?: string; reason?: string }
+type ReviewRun = { name: 'reviews.getRun'; input: { _input: { id: string } }; output: { _output: {
+  events: ReviewEvent[]; definition: { steps: { id: string; name: string }[] }
+} } }
 
 export function EditorialActions({ client, scope, revision, disabled, locales }: {
   client: DashboardClient; scope: Scope; revision: number; disabled: boolean; locales: string[]
@@ -33,6 +37,11 @@ export function EditorialActions({ client, scope, revision, disabled, locales }:
     queryKey: ['dashboard', 'editorial-workflows', bootstrap?.sessionRow, bootstrap?.accessScope, scope, revision],
     queryFn: ({ signal }) => client.execute<Toolbar>('reviews.toolbar', scope, { signal }),
     enabled: !!allowed, retry: false, gcTime: 0,
+  })
+  const history = useQuery({
+    queryKey: ['dashboard', 'editorial-workflow-history', bootstrap?.sessionRow, bootstrap?.accessScope, state.data?.run?.id, state.data?.run?.version],
+    queryFn: ({ signal }) => client.execute<ReviewRun>('reviews.getRun', { id: state.data!.run!.id }, { signal }),
+    enabled: !!allowed && !!state.data?.run?.id, retry: false, gcTime: 0,
   })
   const [dialog, setDialog] = useState<{ action: Action; state: State }>()
   const [detail, setDetail] = useState('')
@@ -64,6 +73,20 @@ export function EditorialActions({ client, scope, revision, disabled, locales }:
     }
   }
   return <>
+    {view.run && !history.isError && history.data && history.data.events.length > 0 && <details className="basis-full text-sm">
+      <summary className="cursor-pointer">{t('editor.document.workflow.timeline')}</summary>
+      <ol aria-label={t('editor.document.workflow.timeline')} className="mt-2 grid gap-2">
+        {history.data.events.map((event, index) => {
+          const step = event.stepId && history.data.definition.steps.find(item => item.id === event.stepId)
+          return <li key={event.requestId ?? index} className="grid gap-1">
+            <span>{t('editor.document.workflow.timelineItem', { action: t(`editor.document.workflow.events.${event.action}`), round: event.round })}</span>
+            {step && <span>{step.name}</span>}
+            {event.reason && <span>{t('editor.document.workflow.reason')}: {event.reason}</span>}
+            <time dateTime={event.at}>{new Date(event.at).toLocaleString()}</time>
+          </li>
+        })}
+      </ol>
+    </details>}
     {view.run?.stepUnstaffed && <span role="status">{t('editor.document.workflow.unstaffed')}</span>}
     {view.run?.candidateStatus === 'unavailable' && <span role="status">{t('editor.document.workflow.unavailable')}</span>}
     {failed && <span role="alert">{t('editor.document.workflow.failed')}</span>}

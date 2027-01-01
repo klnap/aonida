@@ -1977,6 +1977,9 @@ export const en = {
       sharedPublishTitle: 'Publish shared field changes?',
       editorUnavailable: 'The editor is unavailable.',
       workflow: {
+        timeline: 'Review history', timelineItem: '{{action}} · Round {{round}}',
+        events: { submit: 'Submitted', approve: 'Approved', 'request-changes': 'Changes requested',
+          resubmit: 'Resubmitted', reassign: 'Reassigned', cancel: 'Cancelled' },
         submit: 'Submit for approval', approve: 'Approve this step', 'request-changes': 'Request changes',
         resubmit: 'Resubmit for approval', reassign: 'Reassign this step', cancel: 'Cancel approval',
         confirm: 'This action applies to saved version {{revision}} ({{scope}}).',
