@@ -26,11 +26,12 @@ Partial work never qualifies for In Review or Done. Never return unfinished work
 
 ## Thread state
 
-- At task start, create thread-instructions.md (scope, Done criteria, rules) and thread-state.md (max 10 lines) in the worktree root. Never commit these files; add them to .gitignore if missing.
-- Before ending any work session, rewrite thread-state.md completely: done, next step, blockers. Delete stale facts, never append.
-- On resume, read only thread-instructions.md, thread-state.md, and git status. Do not load past conversation history.
+- At task start, create thread-instructions.md (scope, Done criteria, rules) and thread-state.md (max 10 lines) in the worktree root. Never commit these files.
+- Before ending any work session, rewrite thread-state.md completely: done, next step, blockers, exact cause of any bug, fixes ruled out, and the test that proves the fix. Delete stale facts, never append.
+- On resume, read only thread-instructions.md, thread-state.md, and git status. Do not load past conversation history. Fetch older details only if needed.
 - Never repeat an irreversible action without checking whether it already took effect.
-- Scheduled loop runs start fresh and read only these two files.
+- Long-running loops run as scheduled tasks with a fresh session each run, reading only these two files. Short loops watching one PR keep the conversation. Everyday coding keeps defaults.
+- Do not set a low global auto-compact limit. Compaction is for finishing a debugging session, not for loops.
 
 ## Engineering
 
