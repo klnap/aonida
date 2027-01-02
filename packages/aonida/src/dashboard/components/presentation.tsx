@@ -71,30 +71,40 @@ export function isPresentationShare(value: unknown): value is PresentationShare 
 
 const inspectorWidthKey = 'aonida.presentation.inspectorWidth'
 const defaultInspectorWidth = 400
-const minInspectorWidth = 280
-const maxInspectorWidth = 720
-
-function clampInspectorWidth(width: number) {
-  return Math.max(minInspectorWidth, Math.min(maxInspectorWidth, Math.round(width)))
-}
+const minPaneWidth = 280
 
 function ResizableInspector({ children, hidden }: { children: ReactNode; hidden: boolean }) {
   const { t } = useTranslation('dashboard')
-  const [width, setWidth] = useState(() => {
+  const panel = useRef<HTMLElement>(null)
+  const [availableWidth, setAvailableWidth] = useState<number>()
+  useEffect(() => {
+    const body = panel.current?.parentElement
+    if (!body) return
+    const observer = new ResizeObserver(() => setAvailableWidth(body.clientWidth))
+    observer.observe(body)
+    return () => observer.disconnect()
+  }, [])
+
+  const [preferredWidth, setWidth] = useState(() => {
     try {
       const saved = Number(localStorage.getItem(inspectorWidthKey))
-      if (Number.isFinite(saved) && saved > 0) return clampInspectorWidth(saved)
+      if (Number.isFinite(saved) && saved > 0) return Math.max(minPaneWidth, Math.round(saved))
     } catch { /* Storage is optional. */ }
     return defaultInspectorWidth
   })
+  const totalWidth = availableWidth ?? preferredWidth + minPaneWidth
+  const minInspectorWidth = Math.min(minPaneWidth, Math.floor(totalWidth / 2))
+  const maxInspectorWidth = totalWidth - minInspectorWidth
+  const clampInspectorWidth = (size: number) => Math.max(minInspectorWidth, Math.min(maxInspectorWidth, Math.round(size)))
+  const width = clampInspectorWidth(preferredWidth)
   const [drag, setDrag] = useState<{ pointerId: number; x: number; width: number } | null>(null)
 
   useEffect(() => {
     if (drag) return
-    try { localStorage.setItem(inspectorWidthKey, String(width)) } catch { /* Storage is optional. */ }
-  }, [drag, width])
+    try { localStorage.setItem(inspectorWidthKey, String(preferredWidth)) } catch { /* Storage is optional. */ }
+  }, [drag, preferredWidth])
 
-  return <aside hidden={hidden} className="relative flex hidden:hidden min-h-0 min-w-0 max-w-full shrink-0 flex-col border-r border-ui-border-base ps-6 pt-4" style={{ width }}>
+  return <aside ref={panel} hidden={hidden} className="relative flex hidden:hidden min-h-0 min-w-0 max-w-full shrink-0 flex-col border-r border-ui-border-base ps-6 pt-4" style={{ width }}>
     {drag && <div aria-hidden="true" className="fixed inset-0 z-40 cursor-col-resize select-none" />}
     <div role="separator" aria-orientation="vertical" aria-label={t('developer.presentation.inspector')}
       aria-valuemin={minInspectorWidth} aria-valuemax={maxInspectorWidth} aria-valuenow={width} tabIndex={0}
