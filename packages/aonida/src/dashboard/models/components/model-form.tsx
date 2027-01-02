@@ -340,6 +340,29 @@ function SchemaTabs({ model, tabs, active, onChange, errors, renderField }: {
   </div>
 }
 
+// Keep the editor's unsaved values intact if the server rejects an optimistic preview.
+function DraftPreview({ state, acknowledged, children }: {
+  state: EditorState
+  acknowledged: { current: EditorData }
+  children: ReactNode
+}) {
+  const preview = useContext(PreviewText)
+  const pending = useRef(new Map<string, string>())
+  useEffect(() => {
+    if (!preview || (state !== 'saved' && state !== 'failed' && state !== 'conflict')) return
+    for (const [field, path] of pending.current) {
+      const confirmed = valueAt(acknowledged.current, path)
+      preview(field, typeof confirmed === 'string' ? confirmed : '', true)
+    }
+    if (state === 'saved') pending.current.clear()
+  }, [state, acknowledged])
+
+  return <PreviewText.Provider value={(field, value, _, path) => {
+    pending.current.set(field, path ?? field)
+    preview?.(field, value)
+  }}>{children}</PreviewText.Provider>
+}
+
 export function DocumentEditor(props: {
   readonly model: DashboardModel
   readonly client: DashboardClient
@@ -1595,7 +1618,7 @@ export function DocumentEditor(props: {
       </form>
   )
   const renderForm = (release: string | undefined, refresh: () => void) => {
-    if (release === undefined) return documentForm
+    if (release === undefined) return <DraftPreview state={state} acknowledged={acknowledged}>{documentForm}</DraftPreview>
     const scopes = props.workspace ? ['shared', 'locale'] as const : ['document'] as const
     return scopes.map(scope => {
       const fields = props.model.fields.filter(field => scope === 'document' || Boolean(field.localized) === (scope === 'locale'))
@@ -3275,7 +3298,7 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
   const previewText = useContext(PreviewText)
   const onPreviewInput = previewText && !field.sensitive && !field.encrypted && historyPath !== 'slug' &&
     (field.type === 'text' || field.type === 'textarea')
-    ? (event: React.FormEvent<HTMLInputElement | HTMLTextAreaElement>) => previewText(historyPath, event.currentTarget.value)
+    ? (event: React.FormEvent<HTMLInputElement | HTMLTextAreaElement>) => previewText(historyPath, event.currentTarget.value, false, field.name)
     : undefined
   const { control, getValues, getFieldState, register, setValue } = useFormContext<FieldValues>()
   const extensions = useContext(DashboardExtensionsContext)

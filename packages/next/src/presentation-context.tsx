@@ -131,7 +131,8 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children,
         if (!matches) return
         // Keep the source marker even when the editor clears the input.
         const encoded = encodeSource(text || '\u200b', { model, documentId, field })
-        pendingText.current.set(id, encoded)
+        if (message.settled === true) pendingText.current.delete(id)
+        else pendingText.current.set(id, encoded)
         for (const node of matches) writeText(node, encoded)
       }
       if (message.type === 'document-changed' && typeof message.model === 'string' && typeof message.documentId === 'string') refresh()

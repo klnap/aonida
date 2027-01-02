@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { FormProvider, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
+import { PreviewText } from './presentation.js'
 import { Button } from './ui/button.js'
 
 type Member = { id: string; version: number; snapshot: { values: Record<string, unknown> } }
@@ -22,6 +23,8 @@ export function PresentationRelease({ endpoint, release, model, documentId, loca
 }) {
   const { t } = useTranslation('dashboard')
   const form = useForm()
+  const preview = useContext(PreviewText)
+  const optimistic = useRef(new Set<string>())
   const member = useRef<Member | null>(null)
   const [status, setStatus] = useState<'loading' | 'missing' | 'ready' | 'error'>('loading')
   const url = endpoint + '/management/v1/content-releases/' + encodeURIComponent(release)
@@ -69,8 +72,21 @@ export function PresentationRelease({ endpoint, release, model, documentId, loca
         })
         if (!result.member) throw new Error('Missing checkpoint')
         member.current = result.member
+        for (const field of Object.keys(patch)) {
+          if (!optimistic.current.has(field) || form.getValues(field) !== patch[field]) continue
+          const confirmed = result.member.snapshot.values[field]
+          preview?.(field, typeof confirmed === 'string' ? confirmed : '', true)
+          optimistic.current.delete(field)
+        }
         refresh()
-      }).catch(() => { failed = true; setStatus('error') })
+      }).catch(() => {
+        failed = true
+        for (const field of optimistic.current) {
+          const confirmed = member.current?.snapshot.values[field]
+          preview?.(field, typeof confirmed === 'string' ? confirmed : '', true)
+        }
+        setStatus('error')
+      })
     }
     const subscription = form.watch((_, change) => {
       const field = change.name?.split('.')[0]
@@ -89,5 +105,10 @@ export function PresentationRelease({ endpoint, release, model, documentId, loca
     {scope !== 'document' && <span>{scope === 'shared' ? t('common.status.shared') : locale}</span>}
     <Button type="button" onClick={() => void add()}>{t('developer.presentation.addMember')}</Button>
   </div>
-  return status === 'ready' ? <FormProvider {...form}>{children}</FormProvider> : null
+  return status === 'ready' ? <FormProvider {...form}>
+    <PreviewText.Provider value={(field, value) => {
+      optimistic.current.add(field)
+      preview?.(field, value)
+    }}>{children}</PreviewText.Provider>
+  </FormProvider> : null
 }

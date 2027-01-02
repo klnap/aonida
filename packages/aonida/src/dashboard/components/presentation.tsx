@@ -15,7 +15,7 @@ export type PresentationPerspective = 'draft' | 'published' | { release: string 
 
 type PageDocument = { model: string; documentId: string }
 const EmbeddedDocument = lazy(async () => ({ default: (await import('../models/views/document-view.js')).DocumentView }))
-export const PreviewText = createContext<((field: string, value: string) => void) | null>(null)
+export const PreviewText = createContext<((field: string, value: string, settled?: boolean, path?: string) => void) | null>(null)
 export const PresentationInspector = createContext<{
   toolbar: HTMLDivElement
   field: string | undefined
@@ -356,11 +356,11 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
     finally { setShareBusy(false) }
   }
 
-  const previewText = (field: string, value: string) => {
+  const previewText = (field: string, value: string, settled = false) => {
     const target = inspected ?? { model, documentId }
     if (!target.model || !target.documentId || perspective === 'published' || (perspective === 'release' && !writeRelease)) return
     frame.current?.contentWindow?.postMessage({
-      type: 'preview-text', model: target.model, documentId: target.documentId, field, value,
+      type: 'preview-text', model: target.model, documentId: target.documentId, field, value, settled,
     }, origin)
   }
 
@@ -380,8 +380,8 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
         if (perspective === 'release' && !releaseId) setPerspective('draft')
       }
     }}>
-      <FocusModal.Content className="fixed inset-0 h-dvh w-screen max-w-none rounded-none">
-        <FocusModal.Header className="min-h-12 py-2">
+      <FocusModal.Content>
+        <FocusModal.Header>
           <FocusModal.Title className="sr-only">{t('developer.presentation.open')}</FocusModal.Title>
           <div className="@container flex min-w-0 flex-wrap items-center gap-2">
             <Select value={perspective} onValueChange={value => void changePerspective(value)} aria-label={t('developer.presentation.perspective')}>
@@ -406,16 +406,16 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
         </FocusModal.Header>
         {issueFailed && <span role="alert">{t('developer.presentation.issueFailed')}</span>}
         {warnings.map(warning => <div key={warning} role="status" className="px-4 py-1 text-ui-fg-subtle">{warning}</div>)}
-        <div className="flex min-h-0 min-w-0 flex-1 rtl:flex-row-reverse">
+        <FocusModal.Body scrollArea={false} className="flex px-6 py-4 rtl:flex-row-reverse">
             <ResizableInspector>
               {participants?.length ? <div role="status" className="flex items-center gap-1 px-3 py-2"><Icon icon={Users} />{participants.map(person => person.name).join(', ')}</div> : null}
               {locked && <div role="status" className="flex items-center gap-1 px-3 py-2"><Icon icon={LockClosedSolid} />{t('editor.document.resolveConflict')}</div>}
               <Tabs className="min-h-0 flex-1 flex-col" value={tab} onValueChange={setTab}>
-                <Tabs.List className="mx-3 mt-3 shrink-0" aria-label={t('developer.presentation.inspector')}>
+                <Tabs.List className="me-4 shrink-0" aria-label={t('developer.presentation.inspector')}>
                   <Tabs.Trigger value="edit"><Icon icon={PencilSquare} />{t('developer.presentation.edit')}</Tabs.Trigger>
                   <Tabs.Trigger value="documents"><Icon icon={DocumentText} />{t('developer.presentation.onPage')}</Tabs.Trigger>
                 </Tabs.List>
-                <Tabs.Content value="edit" keepMounted className="@container min-h-0 min-w-0 overflow-x-hidden overflow-y-auto px-4 pb-4">
+                <Tabs.Content value="edit" keepMounted className="@container min-h-0 min-w-0 overflow-x-hidden overflow-y-auto pe-4 pb-4">
                   <PreviewText.Provider value={previewText}>
                   {inspected && toolbar ? <PresentationInspector.Provider value={{
                     toolbar, field: selectedField, locale, release: writeRelease ? releaseId : undefined,
@@ -427,7 +427,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
                   }) : <p>{t('developer.presentation.noDocuments')}</p>}
                   </PreviewText.Provider>
                 </Tabs.Content>
-                <Tabs.Content value="documents" className="min-h-0 overflow-y-auto px-3">
+                <Tabs.Content value="documents" className="min-h-0 overflow-y-auto pe-4">
                   {!items.length && <p>{t('developer.presentation.noDocuments')}</p>}
                   <ul>{items.map(item => <li key={JSON.stringify([item.model, item.documentId])}>
                     <Button type="button" variant="ghost" className="h-auto w-full justify-start whitespace-normal text-start" onClick={() => {
@@ -447,7 +447,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
               <iframe ref={frame} name="presentation-preview" title={t('developer.presentation.frameTitle')} className="h-full border-0 bg-white"
                 style={{ width: width === 'full' ? '100%' : `${width}px`, flexShrink: 0 }} />
             </div>
-        </div>
+        </FocusModal.Body>
       </FocusModal.Content>
     </FocusModal>}
     <span className="sr-only" aria-live="polite" />
