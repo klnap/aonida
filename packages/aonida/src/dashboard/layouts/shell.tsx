@@ -237,13 +237,13 @@ function Header({ children }: PropsWithChildren) {
   const { t } = useTranslation('dashboard')
   const { mobileTrigger, hasSidebar } = useFrame()
   const { isMobile, openMobile } = useSidebar()
-  const { published, breadcrumbs, children: actions } = useHost()
+  const { published, breadcrumbs, children: actions, presentationAllowed, presentationUrl } = useHost()
   const label = isMobile && !openMobile ? t('navigation.openNavigation') : t('navigation.toggleSidebar')
   return <ExtensionPoint name="shell.header"><Topbar sticky published={published} navigation={<>
     {hasSidebar && <SidebarTrigger ref={mobileTrigger} label={label} className="-ml-1"
       aria-label={label} data-dashboard-mobile-navigation={isMobile ? '' : undefined} />}
     {children ?? <>{breadcrumbs}<InjectionZone name="shell.header.start" /></>}
-  </>}>{<><SitePresentation />{children === undefined ? <ExtensionPoint name="shell.header.actions">{actions}</ExtensionPoint> : null}</>}</Topbar></ExtensionPoint>
+  </>}>{presentationAllowed && presentationUrl && <SitePresentation />}{children === undefined ? <ExtensionPoint name="shell.header.actions">{actions}</ExtensionPoint> : null}</Topbar></ExtensionPoint>
 }
 
 function Content({ children }: PropsWithChildren) {
