@@ -9,13 +9,18 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { Job, JobError } from '../../jobs/jobs.js'
 import type { JobDefinition, JobExecution, JobsAPI } from '../../jobs/jobs.js'
-import type { AccessManagementAPI } from "../../auth/access-management.js"
+import { activeUserOperationContext, type AccessManagementAPI } from "../../auth/access-management.js"
 import type { ContentReleaseDatabaseOperations, ContentReleaseExecutionRecord, StoredContentRelease, StoredContentReleaseEntry } from './persistence.js'
 import type { CompiledModel } from "aonida/models/schema"
 import type { LocalAPI } from '../types.js'
 import { OperationError } from "aonida/errors"
 import type { JsonValue } from 'aonida/models'
+import { campaignPlan, type CampaignEntry } from './campaign-plan.js'
+import { publishedScopes } from './release-evidence.js'
 import { campaignVersions } from './campaign.js'
+import { overlayFields } from '../localization.js'
+import { releaseReferenceBlocker, withValidatedReleaseGraph } from './release-graph.js'
+import type { ValidatedReleaseScope } from './release-graph.js'
 
 const jobName = 'cms.content-release.execute'
 const input = z.object({ releaseId: z.string().uuid(), version: z.number().int().positive(), publisherId: z.string().min(1).optional() })
@@ -53,6 +58,7 @@ export interface ContentReleaseAPI {
 }
 
 export function createContentReleases(options: {
+  readonly assertCampaignReviews?: (database: DatabaseTransaction, release: StoredContentRelease, entries: readonly StoredContentReleaseEntry[]) => Promise<void>
   readonly allowsRecord: Parameters<typeof campaignVersions>[0]['allowsRecord']
   readonly locales: (model: CompiledModel) => Promise<readonly string[]>
   readonly canonicalLocaleCode: (input: unknown) => string
@@ -72,14 +78,24 @@ export function createContentReleases(options: {
     if (!model?.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${id}" does not support publication.`)
     return model
   }
-  const authorize = async (actor: string, entry: StoredContentReleaseEntry) => {
+  const authorize = async (actor: string, entry: StoredContentReleaseEntry,
+    locked?: NonNullable<Awaited<ReturnType<AccessManagementAPI['resolveUser']>>>) => {
+    const user = locked ?? await options.accessManagement.resolveUser(actor)
+    const allowed = (permission: string) => user?.status === 'active' && user.permissions.includes(permission)
     const permission = `model.${entry.model.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')}:${entry.operation}`
-    if (!await options.accessManagement.canUser(actor, permission)) throw new OperationError('INVALID_OPERATION', `The current user does not have ${permission}.`)
-    if (entry.operation === 'publish' && !await options.accessManagement.canUser(actor, 'publication:publish')) throw new OperationError('INVALID_OPERATION', 'The current user does not have publication:publish.')
-    if (entry.operation === 'unpublish' && !await options.accessManagement.canUser(actor, 'publication:unpublish')) throw new OperationError('INVALID_OPERATION', 'The current user does not have publication:unpublish.')
-    if (entry.revisionIds?.length && !await options.accessManagement.canUser(actor, 'revisions:restore'))
+    if (!allowed(permission)) throw new OperationError('INVALID_OPERATION', `The current user does not have ${permission}.`)
+    if (entry.operation === 'publish' && !allowed('publication:publish')) throw new OperationError('INVALID_OPERATION', 'The current user does not have publication:publish.')
+    if (entry.operation === 'unpublish' && !allowed('publication:unpublish')) throw new OperationError('INVALID_OPERATION', 'The current user does not have publication:unpublish.')
+    if (entry.revisionIds?.length && !allowed('revisions:restore'))
       throw new OperationError('RECORD_ACCESS_DENIED', 'Selected revisions require restore access.')
-    const user = await options.accessManagement.resolveUser(actor)
+    const checkpoint = checkpointFor(entry)
+    if (checkpoint && !user?.superAdmin) {
+      const grants = user?.permissions ?? []
+      if (!grants.includes('documents:write') || !grants.includes('documents:read') ||
+          !grants.includes(`model.${permissionSegment(entry.model)}:${checkpoint.snapshot.releaseOnly ? 'create' : 'update'}`) ||
+          (checkpoint.snapshot.source === 'revision' || sharedCheckpointFor(entry)?.snapshot.source === 'revision') && !grants.includes('revisions:read'))
+        throw new OperationError('RECORD_ACCESS_DENIED', 'Campaign content is unavailable.')
+    }
     if (user?.status !== 'active' || !user.superAdmin && !canManagePublication(modelFor(entry.model), options.models, user.permissions))
       throw new OperationError('RECORD_ACCESS_DENIED', 'Publication access is no longer available.')
   }
@@ -109,7 +125,7 @@ export function createContentReleases(options: {
     const sharedSources = new Set<string>()
     let pairs = 0
     for (const entry of entries) {
-      if ('source' in entry || !['publish', 'unpublish'].includes(entry.operation))
+      if ('source' in entry || 'checkpoint' in entry || 'sharedCheckpoint' in entry || !['publish', 'unpublish'].includes(entry.operation))
         throw new OperationError('INVALID_OPERATION', 'Unsupported release source or operation.')
       const model = modelFor(entry.model)
       if (entry.revisionIds && !model.lifecycle.revisions) throw new OperationError('INVALID_REVISION', 'This model has no historical revisions.')
@@ -149,6 +165,184 @@ export function createContentReleases(options: {
     return resolved
   }
   const uploads = new Set(options.models.filter(model => model.upload).map(model => model.id))
+  const referenceFreeFeatures = new Set(['table', 'taskList', 'media'])
+  const projectFields = (fields: CompiledModel['fields'], source: Readonly<Record<string, JsonValue>>, scope: 'document' | 'localized'): Record<string, JsonValue> => {
+    const result: Record<string, JsonValue> = {}
+    for (const field of fields) {
+      const value = source[field.name]
+      if (field.type === 'group' && value && typeof value === 'object' && !Array.isArray(value)) {
+        const nested = projectFields(field.fields ?? [], value as Record<string, JsonValue>, scope)
+        if (Object.keys(nested).length) result[field.name] = nested
+      } else if (field.localized === (scope === 'localized') && value !== undefined) result[field.name] = value
+    }
+    return result
+  }
+  const projectScope = (model: CompiledModel, source: Readonly<Record<string, JsonValue>>, scope: 'document' | 'localized') => projectFields(model.fields, source, scope)
+  const checkpointFor = (entry: StoredContentReleaseEntry) => (entry as Partial<CampaignEntry>).checkpoint
+  const sharedCheckpointFor = (entry: StoredContentReleaseEntry) => (entry as Partial<CampaignEntry>).sharedCheckpoint
+  const validateFinalGraph = async (database: DatabaseTransaction, entries: readonly StoredContentReleaseEntry[], lock = false) => {
+    const integrity = database.integrity
+    if (!integrity) return 'incomplete' as const
+    const locales = (await database.localization?.read())?.locales.map(item => item.code) ?? []
+    if (lock) {
+      const locks = new Map<string, { model: string; id: string }>()
+      for (const entry of entries) {
+        locks.set(`${entry.model}\0${entry.documentId}`, { model: entry.model, id: entry.documentId })
+        if (entry.operation !== 'publish') continue
+        const model = modelFor(entry.model)
+        const [snapshot] = await database.getLifecycleSnapshots({ model: entry.model, ids: [entry.documentId] })
+        if (!snapshot?.working && !checkpointFor(entry)?.snapshot.releaseOnly) return 'incomplete' as const
+        const revisions = await Promise.all((entry.revisionIds ?? []).map(revisionId => database.getRevision({ model: entry.model, id: entry.documentId, revisionId })))
+        const checkpoint = checkpointFor(entry)
+        const sources = checkpoint ? [checkpoint.snapshot.values] : [...revisions.flatMap(revision => revision?.snapshot ? [revision.snapshot] : []), snapshot!.working!.data]
+        const sharedCheckpoint = sharedCheckpointFor(entry)
+        if (sharedCheckpoint && sharedCheckpoint !== checkpoint) sources.push(sharedCheckpoint.snapshot.values)
+        for (const source of sources) {
+          let analysis: ReturnType<typeof inspectReferences>
+          try { analysis = inspectReferences(model, source, uploads, referenceFreeFeatures) }
+          catch { return 'incomplete' as const }
+          if (analysis.invalid.length || analysis.unsupported.length) return 'incomplete' as const
+          for (const reference of analysis.references) locks.set(`${reference.model}\0${reference.id}`, { model: reference.model, id: reference.id })
+        }
+      }
+      for (const target of [...locks.values()].sort((a, b) => `${a.model}\0${a.id}`.localeCompare(`${b.model}\0${b.id}`)))
+        await integrity.lock(target, true)
+    }
+    const snapshots = new Map<string, { model: CompiledModel; snapshot: import('../persistence.js').LifecycleDocumentSnapshot }>()
+    let remaining = 2000
+    for (const model of options.models) {
+      let after: string | undefined
+      while (true) {
+        const size = Math.min(100, remaining + 1)
+        const ids = await integrity.pageIds({ model: model.id, ...(after ? { after } : {}), limit: size })
+        if (ids.length > remaining) return 'incomplete' as const
+        remaining -= ids.length
+        for (const snapshot of await database.getLifecycleSnapshots({ model: model.id, ids })) snapshots.set(`${model.id}\0${snapshot.id}`, { model, snapshot })
+        if (ids.length < size) break
+        after = ids.at(-1)
+        if (!after || remaining <= 0) return 'incomplete' as const
+      }
+    }
+    type Scope = { model: string; id: string; locale: string | null }
+    type Projection = Scope & { references: ({ model: string; id: string; path: string; kind: 'relationship' | 'link' | 'media'; weak?: boolean; mediaKind?: 'visual' | 'image' | 'video' } & Scope)[] }
+    let complete = true
+    const current: Projection[] = []
+    const addProjection = (model: CompiledModel, snapshot: import('../persistence.js').LifecycleDocumentSnapshot, locale: string | null,
+      data: Readonly<Record<string, JsonValue>> | undefined, targetOnly = false) => {
+      if (!data) return
+      let analysis: ReturnType<typeof inspectReferences> | undefined
+      try { analysis = targetOnly ? undefined : inspectReferences(model, data, uploads, referenceFreeFeatures) }
+      catch { complete = false }
+      if (analysis && (analysis.invalid.length || analysis.unsupported.length)) { complete = false; return }
+      const references = (analysis?.references ?? []).flatMap(reference => {
+        const target = options.models.find(item => item.id === reference.model)
+        if (!target) return [{ ...reference, locale: null }]
+        const targetLocales = target.localization === 'none' ? [null] : locale ? [locale] : locales
+        return targetLocales.map(targetLocale => ({ ...reference, model: reference.model, id: reference.id, locale: targetLocale }))
+      })
+      current.push({ model: model.id, id: snapshot.id, locale, references: references.map(reference => ({ ...reference,
+        model: reference.model, id: reference.id, locale: reference.locale })) as Projection['references'] })
+    }
+    for (const { model, snapshot } of snapshots.values()) {
+      if (!model.publishing) {
+        if (!snapshot.working) continue
+        if (model.localization === 'none') addProjection(model, snapshot, null, {}, true)
+        else for (const variant of snapshot.locales) if (variant.working) addProjection(model, snapshot, variant.locale, {}, true)
+        continue
+      }
+      if (!snapshot.published) continue
+      if (model.localization === 'none') addProjection(model, snapshot, null, snapshot.published.data)
+      else for (const variant of snapshot.locales) if (variant.published) {
+        addProjection(model, snapshot, variant.locale, overlayFields(snapshot.published.data, variant.published.data, model.fields))
+      }
+    }
+    if (!complete) return 'incomplete' as const
+    const siblings = (entry: StoredContentReleaseEntry) => entries.filter(item =>
+      item.model === entry.model && item.documentId === entry.documentId)
+    const changes: ({ action: 'publish'; source: Projection } | { action: 'withdraw'; source: Scope })[] = []
+    for (const entry of entries) {
+      const model = modelFor(entry.model)
+      const selected = snapshots.get(`${entry.model}\0${entry.documentId}`)?.snapshot
+      if (!selected?.working && !checkpointFor(entry)?.snapshot.releaseOnly) return 'incomplete' as const
+      const currentPublishedLocales = (selected?.locales ?? []).filter(item => item.published).map(item => item.locale)
+      const rows = siblings(entry)
+      const sharedSource = rows.find(item => item.operation === 'publish' && item.includeShared)
+        ?? (currentPublishedLocales.length === 0 ? rows.find(item => item.operation === 'publish') : undefined)
+      const includeShared = sharedSource !== undefined
+      const workingShared = !selected?.working ? {} : includeShared ? projectScope(model, selected.working.data, 'document') : selected.published?.data ?? projectScope(model, selected.working.data, 'document')
+      const sharedRevisionId = sharedSource?.revisionIds?.[0]
+      const sharedRevision = sharedRevisionId ? await database.getRevision({ model: entry.model, id: entry.documentId, revisionId: sharedRevisionId }) : undefined
+      const checkpoint = checkpointFor(entry)
+      const sharedCheckpoint = sharedSource && sharedCheckpointFor(sharedSource)
+      const shared = sharedCheckpoint?.snapshot.values ?? (checkpoint?.scope === 'document' ? checkpoint.snapshot.values
+        : sharedRevision?.snapshot ? projectScope(model, sharedRevision.snapshot, 'document') : workingShared)
+      const targetLocales = entry.locales.length ? entry.locales : [undefined]
+      for (let index = 0; index < targetLocales.length; index++) {
+        const locale = targetLocales[index]
+        const scope: Scope = { model: entry.model, id: entry.documentId, locale: locale ?? null }
+        if (entry.operation === 'unpublish') { changes.push({ action: 'withdraw', source: scope }); continue }
+        const selectedRevisionId = entry.revisionIds?.[index]
+        const selectedRevision = selectedRevisionId ? await database.getRevision({ model: entry.model, id: entry.documentId, revisionId: selectedRevisionId }) : undefined
+        if (selectedRevisionId && !selectedRevision?.snapshot) return 'incomplete' as const
+        let localized: Readonly<Record<string, JsonValue>> = {}
+        if (locale) {
+          const working = selected?.locales.find(item => item.locale === locale)?.working?.data
+          if (!working && !checkpoint?.snapshot.releaseOnly) return 'incomplete' as const
+          if (checkpoint?.scope === 'shared') {
+            const published = selected?.locales.find(item => item.locale === locale)?.published
+            if (!published) return 'incomplete' as const
+            localized = published.data
+          } else localized = checkpoint?.snapshot.values ?? (selectedRevision?.snapshot ? projectScope(model, selectedRevision.snapshot, 'localized') : working!)
+        }
+        const values = locale ? overlayFields(shared, localized, model.fields) : shared
+        let analysis: ReturnType<typeof inspectReferences>
+        try { analysis = inspectReferences(model, values, uploads, referenceFreeFeatures) }
+        catch { return 'incomplete' as const }
+        if (analysis.invalid.length || analysis.unsupported.length) return 'incomplete' as const
+        const references = analysis.references.flatMap(reference => {
+          const target = options.models.find(item => item.id === reference.model)
+          const targetLocales = !target || target.localization === 'none' ? [null] : locale ? [locale] : locales
+          return targetLocales.map(targetLocale => ({ ...reference, model: reference.model, id: reference.id, locale: targetLocale }))
+        }) as Projection['references']
+        changes.push({ action: 'publish', source: { ...scope, references } })
+      }
+      if (entry === sharedSource && entry.locales.length) {
+        const selectedLocales = new Set(rows.flatMap(row => row.locales))
+        for (const variant of selected?.locales ?? []) {
+          if (!variant.published || selectedLocales.has(variant.locale)) continue
+          const values = overlayFields(shared, variant.published.data, model.fields)
+          let analysis: ReturnType<typeof inspectReferences>
+          try { analysis = inspectReferences(model, values, uploads, referenceFreeFeatures) }
+          catch { return 'incomplete' as const }
+          if (analysis.invalid.length || analysis.unsupported.length) return 'incomplete' as const
+          const references = analysis.references.flatMap(reference => {
+            const target = options.models.find(item => item.id === reference.model)
+            const targetLocales = !target || target.localization === 'none' ? [null] : [variant.locale]
+            return targetLocales.map(targetLocale => ({ ...reference, model: reference.model, id: reference.id, locale: targetLocale }))
+          }) as Projection['references']
+          changes.push({ action: 'publish', source: { model: entry.model, id: entry.documentId, locale: variant.locale, references } })
+        }
+      }
+    }
+    return releaseReferenceBlocker({ complete: true, sources: current }, changes)
+  }
+  const validationScopes = (entries: readonly StoredContentReleaseEntry[]): ValidatedReleaseScope[] => {
+    const scopes: ValidatedReleaseScope[] = []
+    for (const entry of entries) {
+      const operation = entry.operation
+      const locales: (string | null)[] = entry.locales.length ? [...entry.locales] : [null]
+      const checkpoint = checkpointFor(entry)
+      const sharedCheckpoint = sharedCheckpointFor(entry)
+      const translations = checkpoint ? new Map(entries.flatMap(other => {
+        const member = checkpointFor(other)
+        return member?.scope === 'locale' && other.model === entry.model && other.documentId === entry.documentId
+          ? [[member.locale, member] as const] : []
+      })) : undefined
+      for (const locale of locales) scopes.push({ model: entry.model, id: entry.documentId, locale, operation,
+        ...(translations ? { translations } : {}), ...(checkpoint ? { checkpoint } : {}), ...(sharedCheckpoint ? { sharedCheckpoint } : {}) })
+    }
+    return scopes
+  }
   const lockNewPins = async (database: DatabaseTransaction, entries: readonly Pick<StoredContentReleaseEntry, 'model' | 'documentId' | 'revisionIds'>[]) => {
     const integrity = database.integrity
     const permanentDeletion = integrity?.permanentDeletion
@@ -195,6 +389,25 @@ export function createContentReleases(options: {
     await lockAndCheck()
   }
   const review = async (record: StoredContentRelease, actor: string) => {
+    if (record.campaignCount) {
+      try {
+        const context = await options.accessManagement.operationContext(actor, `content-release:${record.id}`)
+        return await options.api.transaction(async (tx, database) => {
+          const entries = await campaignPlan(database, record, modelFor, false,
+            (model, id) => tx.assertRecordAccess({ operation: 'read', model, id, context }))
+          for (const entry of entries) {
+            requireEntry(entry)
+            await authorize(actor, entry)
+          }
+          await options.assertCampaignReviews?.(database, record, entries)
+          const graph = await validateFinalGraph(database, entries)
+          return { issues: graph ? ['The campaign reference graph is unavailable.'] : [], findings: [] }
+        })
+      } catch (error) {
+        if (!(error instanceof OperationError) || error.code !== 'CONCURRENCY_CONFLICT') throw error
+        return { issues: ['Review the changed campaign sources before publication.'], findings: [] }
+      }
+    }
     const entries = resolveEntries(record.entries)
     if (!entries.length) return { issues: ['Add a content operation before publication.'], findings: [] }
     const context = await options.accessManagement.operationContext(actor, `content-release:${record.id}`)
@@ -227,8 +440,9 @@ export function createContentReleases(options: {
         return
       }
       if (impact.status !== 'blocked' && impact.status !== 'unavailable') return
-      if (!impact.issues.length) addIssue(entry, 'Publication impact could not be verified.', locale ? { locale } : {})
-      for (const issue of impact.issues) addIssue(entry, `${entry.model}/${entry.documentId}${locale ? ` (${locale})` : ''}: ${issue.message}`,
+      const issues = impact.issues.filter(issue => !['REFERENCE_UNAVAILABLE', 'REFERENCE_NOT_PUBLISHED', 'REFERENCE_UNSUPPORTED'].includes(issue.code))
+      if (!issues.length) return
+      for (const issue of issues) addIssue(entry, `${entry.model}/${entry.documentId}${locale ? ` (${locale})` : ''}: ${issue.message}`,
         { scope: issue.scope, ...(issue.locale ? { locale: issue.locale } : locale ? { locale } : {}), field: issue.field, code: issue.code, severity: issue.severity })
     }
     for (const entry of entries) {
@@ -281,6 +495,12 @@ export function createContentReleases(options: {
         }
       }
     }
+    const graph = await options.api.transaction((_tx, database) => validateFinalGraph(database, entries))
+    if (graph) {
+      const entry = entries[0]!
+      addIssue(entry, graph === 'missing-target' ? 'The final published release would leave a required reference unavailable.' : 'The final published reference graph could not be verified.',
+        { code: graph === 'missing-target' ? 'REFERENCE_UNAVAILABLE' : 'REFERENCE_UNSUPPORTED' })
+    }
     return { issues, findings }
   }
   const run = async (id: string, expectedVersion: number, actorId: string, executionId?: string, signal?: AbortSignal): Promise<StoredContentRelease | { readonly outcome: string }> => {
@@ -289,7 +509,7 @@ export function createContentReleases(options: {
     if (!record || record.version !== expectedVersion && !recoveringExecution) throw new JobError('Release definition changed after review.', { code: 'RELEASE_STALE', retryable: false })
     if (!executionId && record.status !== 'draft') throw new OperationError('INVALID_OPERATION', 'Only a draft release can be published immediately.')
     if (record.status !== 'draft' && record.status !== 'scheduled' && record.status !== 'executing') return { outcome: record.status }
-    if (!record.entries.length) throw new OperationError('INVALID_OPERATION', 'An empty release cannot execute.')
+    if (!record.entries.length && !record.campaignCount) throw new OperationError('INVALID_OPERATION', 'An empty release cannot execute.')
     const activeExecutionId = executionId ?? randomUUID()
     const previous = record.history ?? []
     const history: readonly ContentReleaseExecutionRecord[] = previous.some(item => item.id === activeExecutionId)
@@ -302,6 +522,7 @@ export function createContentReleases(options: {
       const reviewResult = await review(record, actorId)
       if (reviewResult.issues.length) throw new JobError(`Release requires review: ${reviewResult.issues.slice(0, 5).join(' ')}`, { code: 'RELEASE_REVIEW_REQUIRED', retryable: false })
     } catch (error) {
+      if (record.campaignCount && !executionId) throw error
       const code = error instanceof JobError ? error.options.code ?? 'RELEASE_CONFLICT' : error instanceof OperationError ? error.code : 'RELEASE_FAILED'
       const message = (error instanceof Error ? error.message : 'Release review failed.').slice(0, 1000)
       const completedAt = new Date().toISOString()
@@ -319,16 +540,60 @@ export function createContentReleases(options: {
     const claimed = executionId ? await store().claim({ id, expectedVersion: claimVersion, executionId }) : await store().update({ id, expectedVersion, status: 'executing', executionId: activeExecutionId, history })
     if (!claimed) throw new JobError('Release changed before execution could claim it.', { code: 'RELEASE_CONFLICT', retryable: false })
     try {
-      const context = await options.accessManagement.operationContext(actorId, `content-release:${id}`)
       const completed = await options.api.transaction(async (tx, database) => {
-        const entries = resolveEntries(claimed.entries)
+        const access = database.accessControl
+        if (!access) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Release execution requires transactional authorization.')
+        const publisher = await options.accessManagement.resolveUser(actorId, {
+          getUserAuthorization: user => access.getUserAuthorization(user, 'share'),
+        })
+        if (publisher?.status !== 'active') throw new OperationError('RECORD_ACCESS_DENIED', 'Publication access is no longer available.')
+        const operationContext = await activeUserOperationContext({ resolveUser: async () => publisher }, actorId, `content-release:${activeExecutionId}`)
+        const entries = claimed.campaignCount
+          ? await campaignPlan(database, claimed, modelFor, true,
+            (model, id) => tx.assertRecordAccess({ operation: 'read', model, id, context: operationContext }))
+          : resolveEntries(claimed.entries)
         const versions = new Map<string, number>()
-        // Each lifecycle operation uses the authoritative publisher inside this one transaction.
+        // Keep editor order in storage. Apply the shared source before dependent translations.
+        entries.sort((a, b) => Number(b.includeShared) - Number(a.includeShared))
+        const parents = new Map(entries.map(entry => [`${entry.model}\0${entry.documentId}`, entry]))
+        if (!database.lockDocument) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Release execution requires document locks.')
+        if (!claimed.campaignCount) for (const key of [...parents.keys()].sort()) {
+          const entry = parents.get(key)!
+          await database.lockDocument({ model: entry.model, id: entry.documentId })
+        }
         for (const entry of entries) {
+          await authorize(actorId, entry, publisher)
+          if (checkpointFor(entry)?.snapshot.releaseOnly) continue
           const state = (await tx.getLifecycleMetadata({ model: entry.model, ids: [entry.documentId] }))[0]
           if (!state || state.version !== entry.expectedVersion) throw new JobError(`Content ${entry.model}/${entry.documentId} changed after review.`, { code: 'RELEASE_CONTENT_STALE', retryable: false })
           versions.set(`${entry.model}\0${entry.documentId}`, state.version)
         }
+        if (claimed.campaignCount) await options.assertCampaignReviews?.(database, claimed, entries)
+        const graph = await validateFinalGraph(database, entries, true)
+        if (graph) throw new JobError(graph === 'missing-target' ? 'The final published release has an unavailable required reference.' : 'The final published reference graph could not be verified.',
+          { code: graph === 'missing-target' ? 'RELEASE_REFERENCE_UNAVAILABLE' : 'RELEASE_REFERENCE_UNSUPPORTED', retryable: false })
+        const before = await publishedScopes(database, entries)
+        const creationChecks: ((database: DatabaseTransaction) => Promise<void>)[] = []
+        const context = withValidatedReleaseGraph(operationContext, database, validationScopes(entries).map(scope =>
+          scope.checkpoint?.snapshot.releaseOnly ? { ...scope, creationChecks } : scope))
+        // Materialize all reserved identities before validating any published edge.
+        for (const entry of entries) {
+          const checkpoint = checkpointFor(entry)
+          if (!checkpoint?.snapshot.releaseOnly) continue
+          signal?.throwIfAborted()
+          const { model, documentId: id } = entry
+          const key = model + '\0' + id
+          const expectedVersion = versions.get(key)
+          const locale = entry.locales[0]
+          const data = checkpoint.snapshot.values
+          const created = expectedVersion === undefined
+            ? await tx.create({ model, id, context, ...(locale ? { locale } : {}),
+              data: locale ? overlayFields(sharedCheckpointFor(entry)!.snapshot.values, data, modelFor(model).fields) : data })
+            : await tx.createLocale({ model, id, context, locale: locale!, data, expectedVersion })
+          if (!created.version) throw new OperationError('CONCURRENCY_CONFLICT', 'Campaign creation failed.')
+          versions.set(key, created.version)
+        }
+        for (const check of creationChecks) await check(database)
         for (const entry of entries) {
           signal?.throwIfAborted()
           const locales = entry.locales.length ? entry.locales : [undefined]
@@ -351,10 +616,15 @@ export function createContentReleases(options: {
             }
           }
         }
+        // Validate persisted projections after lifecycle hooks and before committing the claim.
+        if (await validateFinalGraph(database, [])) throw new JobError('The written release graph is invalid.',
+          { code: 'RELEASE_REFERENCE_UNAVAILABLE', retryable: false })
         if (!database.contentReleases) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter cannot coordinate content release state with publication transactions.')
         const completedAt = new Date().toISOString()
-        const completedHistory = (claimed.history ?? history).map(item => item.id === activeExecutionId ? { ...item, status: 'succeeded' as const, completedAt } : item)
-        const saved = await database.contentReleases.update({ id, expectedVersion: claimed.version, status: 'completed', history: completedHistory, result: { outcome: 'published', entries: claimed.entries.length } })
+        const after = await publishedScopes(database, entries)
+        const scopes = [...before].map(([key, { identity, ...scope }]) => ({ ...scope, before: identity, after: after.get(key)!.identity }))
+        const completedHistory = (claimed.history ?? history).map(item => item.id === activeExecutionId ? { ...item, status: 'succeeded' as const, completedAt, scopes } : item)
+        const saved = await database.contentReleases.update({ id, expectedVersion: claimed.version, status: 'completed', history: completedHistory, result: { outcome: 'published', entries: entries.length } })
         if (!saved) throw new JobError('Release definition changed while publication was being committed.', { code: 'RELEASE_CONFLICT', retryable: false })
         return saved
       })
@@ -386,6 +656,9 @@ export function createContentReleases(options: {
     const record = await store().get(data.releaseId)
     if (!record) return { outcome: 'missing' }
     if (record.executionId !== executionId) return { outcome: 'superseded' }
+    // A worker can lose its lease after committing the release but before acknowledging the job.
+    if (record.status === 'completed' && record.history?.some(item => item.id === executionId && item.status === 'succeeded'))
+      return record.result ?? { outcome: 'completed' }
     // Jobs queued before publisher binding ran as the release creator.
     const result = await run(data.releaseId, data.version, data.publisherId ?? record.createdBy, executionId, signal)
     return ('id' in result ? result.result ?? { outcome: result.status } : { outcome: result.outcome }) as JsonValue

@@ -118,7 +118,7 @@ export function campaignVersions(options: {
         return data && { values: scoped(data), version: workspace?.version ?? 0 }
       }
       const published = await load('published')
-      const lifecycle = published ? (await db.getLifecycleSnapshots({ model: model.id, ids: [documentId] }))[0] : undefined
+      const lifecycle = published || target.scope === 'locale' ? (await db.getLifecycleSnapshots({ model: model.id, ids: [documentId] }))[0] : undefined
       const projection = target.scope === 'locale'
         ? lifecycle?.locales.find(item => item.locale === target.locale)?.published
         : lifecycle?.published
@@ -126,6 +126,10 @@ export function campaignVersions(options: {
       // Ordinary drafts advance the parent version without changing the published scope.
       const baseVersion = current?.snapshot.baseVersion ?? projection?.version
       const base = published ? campaignDigest([projection?.publishedAt, baseVersion, published.values]) : null
+      const sharedBase = target.scope === 'locale' && lifecycle?.published
+        ? campaignDigest(lifecycle.published.data) : null
+      const changed = (snapshot: CampaignMember['snapshot']) => snapshot.base !== base ||
+        target.scope === 'locale' && snapshot.sharedBase !== sharedBase
       if (fresh ? published || await load('draft') : !published && !await load('draft')) denied()
       function checkRecord(operation: 'read' | 'create' | 'update', document: Values, data?: Values) {
         if (!options.allowsRecord({
@@ -152,7 +156,7 @@ export function campaignVersions(options: {
           checkRecord(fresh ? 'create' : 'update', origin.values, origin.values)
       }
       if (command.action === 'history') return { releaseVersion: release.version, history: await store.history(releaseId, command.memberId, command.before) }
-      if (command.action === 'read') return { releaseVersion: release.version, member: current!, baseChanged: current!.snapshot.base !== base }
+      if (command.action === 'read') return { releaseVersion: release.version, member: current!, baseChanged: changed(current!.snapshot) }
       if (command.action !== 'add' && command.expectedMemberVersion !== current!.version)
         throw new OperationError('CONCURRENCY_CONFLICT', 'Reload the campaign version before saving.')
       if (command.action === 'discard') {
@@ -180,24 +184,39 @@ export function campaignVersions(options: {
       checkRecord('read', values)
       checkRecord(fresh ? 'create' : 'update', values, values)
       if (Buffer.byteLength(JSON.stringify(values)) > 262144) throw new OperationError('INVALID_OPERATION', 'Campaign content exceeds 256 KiB.')
-      const analysis = inspectReferences(model, values, new Set(), new Set())
+      const uploads = new Set(options.models.filter(item => item.upload).map(item => item.id))
+      const analysis = inspectReferences(model, values, uploads, new Set())
       if (analysis.invalid.length || analysis.unsupported.length) denied()
       await options.lockNewPins(db, analysis.references.filter(reference => reference.kind !== 'media')
         .map(reference => ({ model: reference.model, documentId: reference.id })))
+      const assets = new Map(analysis.references.filter(ref => ref.kind === 'media').map(ref => [ref.model + '\0' + ref.id, ref]))
+      if (assets.size > 100) denied()
+      const mediaSources = []
+      for (const key of [...assets.keys()].sort()) {
+        const { model, id } = assets.get(key)!
+        await tx.assertRecordAccess({ operation: 'read', model, id, context })
+        const object = await db.media?.findObject({ model, id })
+        const sourceVersion = object?.file?.inspection?.sourceVersion
+        if (!sourceVersion || object?.state !== 'ready' || object.archived) denied()
+        const previous = origin?.mediaSources?.find(asset => asset.model === model && asset.id === id)
+        if (previous && previous.sourceVersion !== sourceVersion) denied()
+        mediaSources.push({ model, id, sourceVersion })
+      }
       const member: CampaignMember = {
         id: current?.id ?? randomUUID(), releaseId, model: model.id, documentId, scope: target.scope, locale: target.locale,
         author: actorId, version: (current?.version ?? 0) + 1,
         snapshot: {
           ...(current?.snapshot ?? { source: from!.kind, sourceVersion, base, schemaVersion, ...(baseVersion !== undefined ? { baseVersion } : {}),
+            ...(target.scope === 'locale' ? { sharedBase } : {}),
             ...(fresh ? { releaseOnly: true } : {}),
             ...(copy ? { sourceId: copy.id, ...(from?.kind === 'checkpoint' ? { sourceReleaseId: from.releaseId } : {}) } : from?.kind === 'revision' ? { sourceId: from.revisionId } : {}) }),
           intent: command.action === 'patch' ? command.intent ?? current!.snapshot.intent : 'publish',
-          values, references: analysis.references,
+          values, references: analysis.references, mediaSources,
         },
       }
       const releaseVersion = await store.save(member, command.action === 'add' ? 'add' : 'edit',
         command.action === 'add' ? command.expectedVersion : undefined)
-      return { releaseVersion, member, baseChanged: member.snapshot.base !== base }
+      return { releaseVersion, member, baseChanged: changed(member.snapshot) }
     })
   }
 }

@@ -61,6 +61,7 @@ import { checkPredicateInput, predicateFields } from '../models/predicate-input.
 import { measurementOutput, compileSort, compileReadWhere, compileWhere, includesMissingLocale, validateFindInput } from '../../../modules/content/query.js'
 import { canQueryRecordField, matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
 import { mergePublication } from '../../../modules/content/snapshot.js'
+import { bindReleaseGraphScope, releaseGraphAllows, validatedScope } from '../../../modules/content/publication/release-graph.js'
 import { enforceControlledWrite, isBusinessActivity } from '../../../modules/content/controlled.js'
 import { diffContent } from '../../../modules/content/diff.js'
 import { translationCoverage, fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from '../../../modules/content/localization.js'
@@ -555,11 +556,12 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     }
   }
 
-  const runMutation = async <T>(work: (connection: DatabaseTransaction, after: AfterCommit[]) => Promise<T>, connection?: DatabaseTransaction, queue?: AfterCommit[]): Promise<T> => {
+  const runMutation = async <T>(work: (connection: DatabaseTransaction, after: AfterCommit[]) => Promise<T>, connection?: DatabaseTransaction, queue?: AfterCommit[],
+    rebind?: (parent: DatabaseTransaction, child: DatabaseTransaction) => void): Promise<T> => {
     if (connection) {
       if (!connection.savepoint) return work(connection, queue!)
       const localAfter: AfterCommit[] = []
-      const result = await connection.savepoint(tx => work(tx, localAfter))
+      const result = await connection.savepoint(tx => { rebind?.(connection, tx); return work(tx, localAfter) })
       acceptSavepoint(queue!, localAfter)
       return result
     }
@@ -674,8 +676,16 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       const old = new Set(analyze(model, before ? contentData(model, before) : {}).references.map(referenceKey))
       const next = analyze(model, contentData(model, afterDocument)).references.filter(ref => !old.has(referenceKey(ref)))
       if (next.length) {
-        if (context.actor?.type === 'user') await assertRelationshipTargetsVisible(db, next, context, locale)
-        await enforceReferences(db, model, resourceId, { references: next, unsupported: [] }, 'draft', locale)
+        const check = async (database: DatabaseTransaction) => {
+          if (context.actor?.type === 'user') await assertRelationshipTargetsVisible(database, next, context, locale)
+          await enforceReferences(database, model, resourceId, { references: next, unsupported: [] }, 'draft', locale)
+        }
+        // New campaign targets can be created later in the same outer transaction.
+        const checks = action === 'content.create' || action === 'content.createLocale'
+          ? validatedScope(context, db, { model: model.id, id: resourceId, locale: locale ?? null, operation: 'publish' })?.creationChecks
+          : undefined
+        if (checks) checks.push(check)
+        else await check(db)
       }
     }
     if (db.integrity) {
@@ -739,7 +749,13 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       })
     }
     return result
-  }, connection, queue)
+  }, connection, queue, (parent, child) => {
+    const operation = action === 'content.publish' || action === 'content.create' || action === 'content.createLocale' ? 'publish' : action === 'content.unpublish' ? 'unpublish' : undefined
+    if (!operation || !input.id) return
+    const scope = { model: input.model, id: input.id, locale: input.locale ?? null, operation } as const
+    const rebound = bindReleaseGraphScope(input.context, parent, child, scope)
+    if (rebound && rebound !== input.context) input = { ...input, context: rebound as I['context'] }
+  })
 
   const createInternal = async (connection: DatabaseTransaction, after: AfterCommit[], input: CreateInput): Promise<LocalDocument> => {
     const model = resolveModel(input.model)
@@ -758,7 +774,8 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (integrity?.permanentDeletion && input.id !== undefined) {
       const identity = { model: model.id, id }
       await integrity.lock(identity, true)
-      if (await connection.contentReleases?.campaign?.reservesIdentity(model.id, id))
+      const reserved = validatedScope(input.context, connection, { model: model.id, id, locale: locale ?? null, operation: 'publish' })
+      if (!reserved?.checkpoint?.snapshot.releaseOnly && await connection.contentReleases?.campaign?.reservesIdentity(model.id, id))
         throw new OperationError('RELATIONSHIP_CONFLICT', 'The document identity is unavailable.')
       if (await integrity.permanentDeletion.wasDeleted(identity)) {
         throw new OperationError('RELATIONSHIP_CONFLICT', 'A permanently deleted document identity cannot be reused.', { errorReason: 'mediaIdentityReserved' })
@@ -1076,8 +1093,16 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       ? (await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale: existingLocale, stage: 'published' }))?.document
       : undefined)
     if (localesBefore.length && !previousShared) throw new OperationError('DATABASE_OPERATION_ERROR', 'Published shared state is unavailable for an existing publication.')
-    const sharedOnly = batch?.targets.size === 0
-    if (previous && (!locale || previous.localeDocument)) {
+    const reviewed = validatedScope(input.context, connection, {
+      model: model.id, id: input.id, locale: locale ?? null, operation: 'publish',
+    })
+    const checkpoint = reviewed?.checkpoint
+    const sharedOnly = batch?.targets.size === 0 || checkpoint?.scope === 'shared'
+    if (checkpoint) {
+      if (reviewed.sharedCheckpoint) workingShared = cloneData(reviewed.sharedCheckpoint.snapshot.values)
+      if (locale && !sharedOnly) localized = cloneData(checkpoint.snapshot.values)
+      else if (!locale) workingShared = cloneData(checkpoint.snapshot.values)
+    } else if (previous && (!locale || previous.localeDocument)) {
       const active = await connection.publicationDraft({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
       if (active) {
         const current = contentData(model, composeDocument(model, previous))
@@ -1100,10 +1125,11 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const policySnapshot = locale && model.publicationCompleteness
       ? (await connection.getLifecycleSnapshots({ model: model.id, ids: [input.id] }))[0] : undefined
     await validatePublicationCandidate(model, input.id, locale, candidateData, effectiveLocalized, publishedShared, policySnapshot,
-      await modelLocales(model, connection), validationRuntime(input.context))
+      await modelLocales(model, connection), validationRuntime(input.context), reviewed?.translations)
     const selfPublished = new Set([locale ?? '', ...(batch?.targets ?? [])])
-    await enforceReferences(connection, model, input.id, analyze(model, publishedShared), 'published', locale, selfPublished, 'shared')
-    await enforceReferences(connection, model, input.id, analyze(model, effectiveLocalized), 'published', locale, selfPublished, 'localized')
+    const deferPublication = releaseGraphAllows(input.context, connection, { model: model.id, id: input.id, locale: locale ?? null, operation: 'publish' })
+    await enforceReferences(connection, model, input.id, analyze(model, publishedShared), 'published', locale, selfPublished, 'shared', deferPublication)
+    await enforceReferences(connection, model, input.id, analyze(model, effectiveLocalized), 'published', locale, selfPublished, 'localized', deferPublication)
 
     const sharedChanged = includeShared && (!previousShared || !equalContent(previousShared.data, workingShared))
     const publishedLocalizedBefore = new Map<string, Readonly<Record<string, JsonValue>>>()
@@ -1116,8 +1142,9 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
         const combined = composeWithData(model, workingShared, publishedOther.localeDocument?.data ?? {}, input.id, otherLocale)
         requireRecordAccess(model, 'publish', input.context, contentData(model, combined), undefined, otherLocale, 'published')
         await validatePublication(model, contentData(model, combined), richText, validateCustomField, input.id, otherLocale, model.publicationCompleteness !== undefined, validationRuntime(input.context))
-        await enforceReferences(connection, model, input.id, analyze(model, workingShared), 'published', otherLocale, selfPublished, 'shared')
-        await enforceReferences(connection, model, input.id, analyze(model, publishedOther.localeDocument?.data), 'published', otherLocale, selfPublished, 'localized')
+        const deferOtherPublication = releaseGraphAllows(input.context, connection, { model: model.id, id: input.id, locale: otherLocale, operation: 'publish' })
+        await enforceReferences(connection, model, input.id, analyze(model, workingShared), 'published', otherLocale, selfPublished, 'shared', deferOtherPublication)
+        await enforceReferences(connection, model, input.id, analyze(model, publishedOther.localeDocument?.data), 'published', otherLocale, selfPublished, 'localized', deferOtherPublication)
       }
     }
     if (input.impactToken) assertImpact(await previewImpact({ model: model.id, id: input.id, operation: 'publish',
@@ -1261,8 +1288,10 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const withdrawn = contentData(model, composeDocument(model, publishedRecord))
     requireRecordAccess(model, 'unpublish', input.context, withdrawn, undefined, locale, 'published')
     if (!Object.keys(withdrawn).length) throw new OperationError('DATABASE_OPERATION_ERROR', 'Cannot record an empty unpublish snapshot.')
-    const impact = await previewImpact({ model: model.id, id: input.id, operation: 'unpublish', ...(locale ? { locale } : {}) }, connection)
-    assertImpact(impact, input.impactToken)
+    if (!releaseGraphAllows(input.context, connection, { model: model.id, id: input.id, locale: locale ?? null, operation: 'unpublish' }) || input.impactToken) {
+      const impact = await previewImpact({ model: model.id, id: input.id, operation: 'unpublish', ...(locale ? { locale } : {}) }, connection)
+      assertImpact(impact, input.impactToken)
+    }
     await hierarchyFor(model, connection)?.unpublish({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
     const deleted = await connection.deletePublishedLocale({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
     if (!deleted) return false
@@ -2219,14 +2248,17 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
 
   async function validatePublicationCandidate(model: CompiledModel, id: string, locale: string | undefined,
     candidateData: Readonly<Record<string, JsonValue>>, localized: Readonly<Record<string, JsonValue>>,
-    publishedShared: Readonly<Record<string, JsonValue>>, snapshot: LifecycleDocumentSnapshot | undefined, locales: readonly string[], runtime = validationRuntime()): Promise<void> {
+    publishedShared: Readonly<Record<string, JsonValue>>, snapshot: LifecycleDocumentSnapshot | undefined, locales: readonly string[], runtime = validationRuntime(),
+    translations?: import('../../../modules/content/publication/release-graph.js').ValidatedReleaseScope['translations']): Promise<void> {
     if (locale && model.publicationCompleteness) {
       const issues = localizationReadiness(model.fields, candidateData, { documentId: id, scope: 'shared', richText, validateCustomField }).issues
       issues.push(...localizationReadiness(model.fields, candidateData, { documentId: id, locale, scope: 'localized', richText, validateCustomField }).issues)
       for (const other of locales) {
         if (other === locale) continue
         const variant = snapshot?.locales.find(item => item.locale === other)
-        const workingValues = variant?.working?.data ?? {}
+        const selected = translations?.get(other)
+        const workingValues = selected ? selected.snapshot.intent === 'publish' ? selected.snapshot.values : {}
+          : (translations ? variant?.published : variant?.working)?.data ?? {}
         if (model.publicationCompleteness === 'started-locales' && !variant?.published && !hasLocalizedContent(model.fields, workingValues)) continue
         const combined = overlayFields(publishedShared, workingValues, model.fields)
         issues.push(...localizationReadiness(model.fields, combined, { documentId: id, locale: other, scope: 'localized', richText, validateCustomField }).issues)
@@ -2362,11 +2394,13 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
   }
 
   async function enforceReferences(db: DatabaseTransaction, model: CompiledModel, id: string, analysis: Parameters<typeof referenceIssues>[4],
-    stage: 'draft' | 'published', locale?: string, selfPublished?: ReadonlySet<string>, scope?: 'shared' | 'localized'): Promise<void> {
-    const issues = await referenceIssues(db, schema, model, id, analysis, { stage, lock: true,
+    stage: 'draft' | 'published', locale?: string, selfPublished?: ReadonlySet<string>, scope?: 'shared' | 'localized', deferPublication = false): Promise<void> {
+    const findings = await referenceIssues(db, schema, model, id, analysis, { stage, lock: true,
       // Draft enforcement receives only newly attached references. Existing uses remain readable and publishable.
       ...(stage === 'draft' && { verifyMedia: async (_ref, object) => !object.archived }),
       ...(locale ? { locale } : {}), ...(selfPublished ? { selfPublished } : {}), ...(scope ? { scope } : {}) })
+    // Only publication order is provisional. Media readiness, target existence and shape are mandatory.
+    const issues = deferPublication ? findings.filter(issue => issue.code !== 'REFERENCE_NOT_PUBLISHED') : findings
     if (issues.length) throw new OperationError(stage === 'published' ? 'PUBLICATION_VALIDATION_ERROR' : 'RELATIONSHIP_CONFLICT', issues[0]!.message, { issues, errorReason: stage === 'published' ? 'publicationValidation' : 'referenceIntegrityBlocked' })
   }
 

@@ -227,3 +227,73 @@ test(
     }),
   60000,
 )
+
+test(
+  'a lost job acknowledgement returns the committed result without publishing again',
+  () =>
+    scenario(async ({ dashboard, services, sql }) => {
+      const client = await dashboard()
+      const { release, document } = await scheduledRelease(client)
+      await sql.unsafe(`
+        CREATE FUNCTION interrupt_ack() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NEW.status = 'completed' THEN
+            UPDATE public.cms_job_execution SET lease_owner = gen_random_uuid()
+              WHERE id = NEW.execution_id;
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER interrupt_ack AFTER UPDATE ON public.cms_content_release
+          FOR EACH ROW EXECUTE FUNCTION interrupt_ack()`)
+      await sql`UPDATE public.cms_content_release SET scheduled_at=clock_timestamp() WHERE id=${release.id}`
+      await sql`UPDATE public.cms_job_execution SET scheduled_at=clock_timestamp() WHERE id=${release.executionId}`
+      await services.jobs.processBatch({ limit: 10 })
+      const committed = await client.getContentRelease(release.id)
+      expect(committed).toMatchObject({
+        status: 'completed',
+        history: [{ id: release.executionId, status: 'succeeded' }],
+        execution: { status: 'running' },
+      })
+      const revisions = () =>
+        sql`SELECT id, version FROM public.categories_revisions WHERE document_id=${document.id} AND operation='publish' ORDER BY version`
+      const before = await revisions()
+      expect(before).toHaveLength(1)
+      await sql`UPDATE public.cms_job_execution SET lease_until=clock_timestamp()-interval '1 second' WHERE id=${release.executionId}`
+      await services.jobs.processBatch({ limit: 10 })
+      expect(await services.jobs.get(release.executionId)).toMatchObject({
+        status: 'succeeded',
+        attempts: 2,
+        result: { outcome: 'published', entries: 1 },
+      })
+      expect(await revisions()).toEqual(before)
+      const recovered = await client.getContentRelease(release.id)
+      expect(recovered.version).toBe(committed.version)
+      expect(recovered.history).toEqual(committed.history)
+    }),
+  60000,
+)
+
+test('the publication transaction protects the current publisher grant until completion', () =>
+  scenario(async ({ services, sql, owner }) => {
+    const document = await services.api.create({ model: 'categories', locale: 'en', data: { name: 'Grant', identifier: 'grant' } })
+    const release = await services.contentReleases.create({ name: 'Grant race', entries: [{
+      model: 'categories', documentId: document.id, operation: 'publish', locales: ['en'],
+      expectedVersion: document.version, includeShared: true,
+    }] }, owner.id)
+    let worker
+    try {
+      await sql.begin(async tx => {
+        await tx`SELECT id FROM public.categories WHERE id=${document.id} FOR UPDATE`
+        worker = services.contentReleases.publish(release.id, release.version, owner.id)
+        const deadline = AbortSignal.timeout(10000)
+        while (!(await tx`SELECT pid FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`).length)
+          deadline.throwIfAborted()
+        await tx`SAVEPOINT probe_grant`
+        await expect(tx`SELECT user_id FROM public.cms_administrators WHERE user_id=${owner.id} FOR UPDATE NOWAIT`)
+          .rejects.toMatchObject({ code: '55P03' })
+        await tx`ROLLBACK TO SAVEPOINT probe_grant`
+      })
+    } finally { await worker }
+    expect(await services.contentReleases.get(release.id)).toMatchObject({ status: 'completed' })
+    expect(await sql`SELECT user_id FROM public.cms_administrators WHERE user_id=${owner.id} FOR UPDATE NOWAIT`).toHaveLength(1)
+  }), 60000)

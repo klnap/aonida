@@ -76,6 +76,14 @@ export interface StoredContentRelease {
   readonly version: number
 }
 export interface ContentReleaseExecutionRecord {
+  readonly scopes?: readonly {
+    readonly model: string
+    readonly documentId: string
+    readonly scope: 'document' | 'shared' | 'locale'
+    readonly locale: string | null
+    readonly before: string | null
+    readonly after: string | null
+  }[]
   readonly id: string
   readonly status: 'running' | 'succeeded' | 'failed' | 'conflict' | 'cancelled'
   readonly startedAt: string
@@ -110,6 +118,8 @@ export interface CampaignMember {
     readonly schemaVersion: string
     readonly base: string | null
     readonly baseVersion?: number
+    readonly sharedBase?: string | null
+    readonly mediaSources?: readonly { model: string; id: string; sourceVersion: string }[]
     readonly intent: 'publish' | 'withdraw'
     readonly values: Readonly<Record<string, JsonValue>>
     readonly references: readonly import('../references.js').ContentReference[]
@@ -120,6 +130,8 @@ export interface CampaignStore {
   reservesIdentity(model: string, documentId: string): Promise<boolean>
   hasDocument(releaseId: string, model: string, documentId: string): Promise<boolean>
   read(releaseId: string, id: string, version?: number): Promise<CampaignMember | null>
+  /** Bind every active head to one checked release version without exposing a partial manifest. */
+  readHeads?(releaseId: string, expectedVersion: number): Promise<readonly CampaignMember[] | null>
   history(releaseId: string, id: string, before?: number): Promise<readonly { version: number; author: string }[]>
   /** Requires the enclosing Local API transaction. */
   save(member: CampaignMember, action: 'add' | 'edit' | 'discard', expectedReleaseVersion?: number): Promise<number>

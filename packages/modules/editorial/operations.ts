@@ -8,6 +8,7 @@ import type { EditorialDefinitionDraft, EditorialValidationIssue } from './defin
 import { cloneDraft, type EditorialStore, type EditorialWrite } from './persistence.js'
 import type { reviewValidator } from './review-validation.js'
 import { canEditEditorialCandidate, transitionEditorialRun, type EditorialReviewRun, type EditorialReviewRunView, type EditorialRunCommand } from './review-run.js'
+import { campaignCandidate } from './release-review.js'
 import { reviewMediaVersion } from './review-media.js'
 import { sameEditorialCandidate, type EditorialReviewCandidate } from './review-state.js'
 
@@ -69,11 +70,32 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
     return model
   }
 
-  async function resolveCandidate(ctx: AppContext, models: readonly CompiledModel[], input: Pick<EditorialReviewCandidate, 'model' | 'documentId' | 'locale' | 'locales' | 'source'>,
+  async function resolveCandidate(ctx: AppContext, database: DatabaseTransaction, models: readonly CompiledModel[], input: Pick<EditorialReviewCandidate, 'model' | 'documentId' | 'locale' | 'locales' | 'source'>,
     requireEditPermission = false): Promise<EditorialReviewCandidate> {
     const model = candidateModel(ctx, models, input)
-    if (input.source.kind === 'campaign')
-      throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Campaign review sources are unavailable until the source resolver is active.')
+    if (input.source.kind === 'campaign') {
+      const deny = (): never => { throw new OperationError('RECORD_ACCESS_DENIED', 'Review candidate unavailable.') }
+      const actor = ctx.actor
+      if (actor.type !== 'user' || !actor.superAdmin && (!actor.permissions.includes('documents:write') ||
+        !actor.permissions.includes('documents:read') || model.access)) return deny()
+      const release = await database.contentReleases?.get(input.source.id)
+      if (!release || release.status !== 'draft') return deny()
+      const members = await database.contentReleases?.campaign?.readHeads?.(release.id, release.version)
+      if (!members) return deny()
+      const selected = members.filter(item => item.model === model.id && item.documentId === input.documentId &&
+        (item.scope === 'shared' || (input.locales ?? [input.locale]).some(language => language === (item.locale || null))))
+      if (!selected.length) return deny()
+      for (const member of selected) {
+        const action = member.snapshot.releaseOnly ? 'create' : 'update'
+        if (!actor.superAdmin && (!actor.permissions.includes(`model.${permissionSegment(model.id)}:${action}`) ||
+          member.snapshot.source === 'revision' && !actor.permissions.includes('revisions:read'))) return deny()
+        for (const media of member.snapshot.mediaSources ?? []) {
+          const info = await ctx.app.media.inspect({ model: media.model, id: media.id })
+          if (!info || info.sourceVersion !== media.sourceVersion || info.warnings.some(w => w.code === 'source-changed')) return deny()
+        }
+      }
+      return campaignCandidate(selected, input.model, input.documentId, input.locale, input.locales)
+    }
     const revisionSource = input.source.kind === 'revision' ? input.source : undefined
     const scopes = input.locales ?? [input.locale]
     const revisionIds = revisionSource?.ids
@@ -184,6 +206,13 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
 
   // The submitter controls correction and cancellation. Contributors only affect voting eligibility.
   async function excludeContributors(database: DatabaseTransaction, candidate: EditorialReviewCandidate, pool: Set<string>) {
+    if (candidate.source.kind === 'campaign') {
+      const release = await database.contentReleases?.get(candidate.source.id)
+      const members = release && await database.contentReleases?.campaign?.readHeads?.(release.id, release.version)
+      if (!members) return new Set<string>()
+      for (const member of members) if (member.model === candidate.model && member.documentId === candidate.documentId)
+        pool.delete('user:' + member.author.replace(/^user:/, ''))
+    }
     const locales = new Set(candidate.locales ?? [candidate.locale])
     const paths = new Set<string>()
     for (let offset = 0; pool.size; offset += 100) {
@@ -227,10 +256,14 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
     return { actor, database, store, models, accessControl: database.accessControl, eligible, accepts }
   }
 
-  async function canReadCandidate(ctx: AppContext, models: readonly CompiledModel[], candidate: EditorialReviewCandidate): Promise<boolean> {
+  async function canReadCandidate(ctx: AppContext, database: DatabaseTransaction, models: readonly CompiledModel[], candidate: EditorialReviewCandidate): Promise<boolean> {
     const locales = candidate.locales ?? [candidate.locale]
     try {
       candidateModel(ctx, models, candidate)
+      if (candidate.source.kind === 'campaign') {
+        await resolveCandidate(ctx, database, models, candidate)
+        return true
+      }
       for (const locale of locales) {
         if (candidate.source.kind === 'draft') {
           const current = await ctx.documents.findById({ model: candidate.model, id: candidate.documentId,
@@ -288,7 +321,7 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
       async run({ ctx, input }) {
         const api = runService(ctx, 'toolbar')
         const hidden = { submit: false, joint: false }
-        if (!api.accepts(input.model) || !await canReadCandidate(ctx, api.models, { ...input, source: { kind: 'draft' }, version: 1 })) return hidden
+        if (!api.accepts(input.model) || !await canReadCandidate(ctx, api.database, api.models, { ...input, source: { kind: 'draft' }, version: 1 })) return hidden
         const bound = await api.store.forModel(input.model)
         const id = await api.store.latestDraftRun(input.model, input.documentId, input.locale)
         const joint = bound?.action === 'activate' && bound.draft.languageReview === 'joint' && input.locale !== null
@@ -324,10 +357,10 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
         const users = await Promise.all(run.definition.steps.map(step => Promise.all(step.reviewers.map(selector =>
           resolvePool(api.accessControl as Parameters<typeof resolvePool>[0], selector, 'editorial:participate')))))
         const canRead = run.authors.includes(api.actor.id) || actorIds(users.flat()).includes(api.actor.id)
-        if (!canRead || !await canReadCandidate(ctx, api.models, run.candidate)) return null
+        if (!canRead || !await canReadCandidate(ctx, api.database, api.models, run.candidate)) return null
         let candidateStatus: EditorialReviewRunView['candidateStatus'] = 'unavailable'
         try {
-          const current = await resolveCandidate(ctx, api.models, run.candidate)
+          const current = await resolveCandidate(ctx, api.database, api.models, run.candidate)
           candidateStatus = Object.values(current.mediaVersions ?? {}).includes(null) ? 'unavailable'
             : sameEditorialCandidate(run.candidate, current) ? 'current' : 'stale'
         }
@@ -354,6 +387,7 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
       input: z.strictObject({ id: z.string().min(1).max(120), model: z.string().min(1).max(120), documentId: z.string().min(1).max(160),
         definitionId: z.string().min(1).max(80).optional(), definitionVersion: z.number().int().positive().optional(),
         locale: z.string().min(1).max(80).nullable(), locales: z.array(z.string().min(1).max(80)).min(1).max(32).optional(), source: z.union([
+          z.strictObject({ kind: z.literal('campaign'), id: z.uuid(), version: z.number().int().positive() }),
           z.strictObject({ kind: z.literal('draft') }), z.strictObject({ kind: z.literal('revision'), id: z.string().min(1).max(160) }),
           z.strictObject({ kind: z.literal('revision'), ids: z.record(z.string().min(1).max(80), z.string().min(1).max(160)) }),
         ]) }), async run({ ctx, input }) {
@@ -383,14 +417,16 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
           [...input.locales].sort().some((locale, index) => locale !== input.locales![index]) ||
           new Set(input.locales).size !== input.locales.length))
           throw new OperationError('INVALID_LOCALIZATION', 'Joint review requires a sorted, distinct locale set and a joint review definition.')
-        if (definition.languageReview === 'joint' && model.localization !== 'none' && !input.locales)
+        const sharedCampaign = input.source.kind === 'campaign' && input.locale === null && !input.locales
+        if (!sharedCampaign && definition.languageReview === 'joint' && model.localization !== 'none' && !input.locales)
           throw new OperationError('INVALID_LOCALIZATION', 'Joint review requires an explicit locale set.')
         if (model.localization === 'none' && (input.locale !== null || input.locales))
           throw new OperationError('INVALID_LOCALIZATION', 'This model has no localized review scope.')
-        if (model.localization !== 'none' && definition.languageReview === 'independent' && (!input.locale || input.locales))
+        if (!sharedCampaign && model.localization !== 'none' && definition.languageReview === 'independent' && (!input.locale || input.locales))
           throw new OperationError('INVALID_LOCALIZATION', 'Independent review requires one explicit locale.')
         const { locales, ...candidateInput } = input
-        const candidate = await resolveCandidate(ctx, api.models, { ...candidateInput, ...(locales ? { locales } : {}) }, true)
+        const candidate = await resolveCandidate(ctx, api.database, api.models, { ...candidateInput, ...(locales ? { locales } : {}) }, true)
+        if (input.source.kind === 'campaign' && input.source.version !== candidate.version) conflict()
         if (Object.values(candidate.mediaVersions ?? {}).includes(null))
           throw new OperationError('BUSINESS_CONFLICT', 'Review dependency unavailable. Retry when the source is available.')
         const base: EditorialReviewRun = { id: input.id, version: 0, definitionId: definition.id,
@@ -437,9 +473,9 @@ export function reviewOperations(execution: ReviewExecution, lookup: (connection
             throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter cannot lock the reviewed document during a decision.')
           await api.database.lockDocument({ model: current.candidate.model, id: current.candidate.documentId })
         }
-        if (!await canReadCandidate(ctx, api.models, current.candidate)) throw new OperationError('RECORD_ACCESS_DENIED', 'Review unavailable.')
+        if (!await canReadCandidate(ctx, api.database, api.models, current.candidate)) throw new OperationError('RECORD_ACCESS_DENIED', 'Review unavailable.')
         const latestCandidate = input.action === 'cancel' ? current.candidate :
-          await resolveCandidate(ctx, api.models, current.candidate, input.action === 'resubmit')
+          await resolveCandidate(ctx, api.database, api.models, current.candidate, input.action === 'resubmit')
         if (Object.values(latestCandidate.mediaVersions ?? {}).includes(null))
           throw new OperationError('BUSINESS_CONFLICT', 'Review dependency unavailable. Retry when the source is available.')
         if (input.action !== 'resubmit' && input.action !== 'cancel' && !sameEditorialCandidate(current.candidate, latestCandidate))

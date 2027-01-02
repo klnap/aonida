@@ -99,7 +99,17 @@ function postgresEditorial(db: Database): EditorialStore {
         WHERE definition_id=${id} AND version=${version}`)
       return row ? change(row) : null
     },
-    async forModel(modelId) {
+    async campaignDecision(releaseId, candidate) {
+      const [row] = await db.execute(sql`SELECT snapshot FROM public.editorial_review_run
+        WHERE model_id=${candidate.model} AND document_id=${candidate.documentId}
+          AND locale IS NOT DISTINCT FROM ${candidate.locale}::text
+          AND candidate->'source'->>'kind'='campaign' AND candidate->'source'->>'id'=${releaseId}
+        ORDER BY updated_at DESC,id DESC LIMIT 1 FOR SHARE`)
+      return row?.snapshot as EditorialReviewRun | undefined ?? null
+    },
+    async forModel(modelId, lock = false) {
+      // Preserve an unbound result against concurrent activation through the publication commit.
+      if (lock) await db.execute(sql`LOCK TABLE public.editorial_binding IN SHARE MODE`)
       const [row] = await db.execute(sql`SELECT c.* FROM public.editorial_binding b
         JOIN public.editorial_definition d ON d.id=b.definition_id
         LEFT JOIN public.editorial_change c ON c.definition_id=d.id AND c.version=d.active_version

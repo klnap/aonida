@@ -303,6 +303,17 @@ nativeMigrations.push({
   },
 })
 
+const campaignExecutionMigration = 'Native0003_publication'
+const campaignExecutionSchema = (schema: 'public' | 'aonida_publication') =>
+  `ALTER TABLE ${schema}.cms_content_release DROP CONSTRAINT campaign_draft,
+    ADD CONSTRAINT campaign_sources CHECK (campaign_count = 0 OR entries = '[]'::jsonb)`
+nativeMigrations.push({
+  name: campaignExecutionMigration,
+  class: class extends Migration {
+    override up(): void { this.addSql(campaignExecutionSchema('aonida_publication')) }
+  },
+})
+
 const notificationDeliveryMigration = 'Native0002_notifications'
 nativeMigrations.push({
   name: notificationDeliveryMigration,
@@ -341,7 +352,7 @@ nativeMigrations.push({
 function historyFor(id: string) {
   if (id === 'media') return ['Native0001_media', sourceMigration, archiveMigration]
   if (id === 'notifications') return ['Native0001_notifications', notificationDeliveryMigration]
-  if (id === 'publication') return ['Native0001_publication', campaignMigration]
+  if (id === 'publication') return ['Native0001_publication', campaignMigration, campaignExecutionMigration]
   if (id === 'jobs') return ['Native0001_jobs', jobsMigration]
   if (id === 'localization') return ['Native0001_localization', routingMigration]
   if (id === 'auth') return ['Native0001_auth', avatarMigration]
@@ -502,10 +513,15 @@ export async function migrateNative(em: EntityManager, migrator: Migrator, hiera
       owners.push({ owner, schema, applied: [routingMigration] })
       continue
     }
-    if (shared && owner === 'native:publication' && count === 1 && migrations.length === 1 && migrations[0] === campaignMigration) {
-      for (const statement of campaignSchema('public')) await db.execute(sql.raw(statement))
-      await db.execute(sql`INSERT INTO public.${sql.identifier(nativeHistory('publication'))} (name) VALUES (${campaignMigration})`)
-      owners.push({ owner, schema, applied: [campaignMigration] })
+    if (shared && owner === 'native:publication' && (count === 1 || count === 2)) {
+      for (const migration of migrations) {
+        if (migration === campaignMigration) {
+          for (const statement of campaignSchema('public')) await db.execute(sql.raw(statement))
+        } else if (migration === campaignExecutionMigration) await db.execute(sql.raw(campaignExecutionSchema('public')))
+        else throw new OwnerMigrationError('Unsupported publication migration.')
+        await db.execute(sql`INSERT INTO public.${sql.identifier(nativeHistory('publication'))} (name) VALUES (${migration})`)
+      }
+      owners.push({ owner, schema, applied: migrations })
       continue
     }
     if (shared && owner === 'native:notifications' && count === 1 && migrations.length === 1 && migrations[0] === notificationDeliveryMigration) {
