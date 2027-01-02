@@ -46,13 +46,15 @@ export function presentation(config: PresentationConfig): PresentationConfig {
   if (typeof config.secret !== 'string' && !Array.isArray(config.secret)) throw new Error('Presentation secret is required')
   const secrets = typeof config.secret === 'string' ? [config.secret] : config.secret
   if (!secrets.length || secrets.length > 2 || secrets.some(secret => typeof secret !== 'string' || secret.length < 24)) throw new Error('Presentation secrets must contain at least 24 characters')
-  if (!config.models || typeof config.models !== 'object') throw new Error('Presentation models are required')
+  if (!config.models || typeof config.models !== 'object' || Array.isArray(config.models)) throw new Error('Presentation models are required')
   const templates: { model: string; locale: string | undefined; segments: string[] }[] = []
   for (const [model, route] of Object.entries(config.models)) {
     if (!model) throw new Error('Presentation model names cannot be empty')
+    if (!route || Array.isArray(route) || !['object', 'string'].includes(typeof route)) throw new Error('Invalid Presentation route')
     const entries = typeof route === 'string' ? [[undefined, route] as const] : Object.entries(route)
     if (entries.length === 0) throw new Error(`Presentation route map for ${model} cannot be empty`)
     for (const [locale, value] of entries) {
+      if (locale === '' || typeof value !== 'string') throw new Error('Invalid Presentation route')
       const { segments } = parseTemplate(value)
       const collision = templates.find(existing => existing.model !== model && existing.segments.length === segments.length && existing.segments.every((segment, index) => segment.startsWith('[') || segments[index]?.startsWith('[') || segment === segments[index]))
       if (collision) throw new Error(`Ambiguous Presentation route ${value}`)
@@ -64,26 +66,7 @@ export function presentation(config: PresentationConfig): PresentationConfig {
   return config
 }
 
-export function recognizePresentationUrl(models: PresentationConfig['models'], url: string, locale?: string) {
-  const pathname = new URL(url, 'https://presentation.invalid').pathname.split('/').slice(1)
-  for (const [model, route] of Object.entries(models)) {
-    const template = typeof route === 'string' ? route : route[locale ?? ''] ?? Object.values(route)[0]
-    if (!template) continue
-    const segments = template.split('/').slice(1)
-    if (segments.length !== pathname.length) continue
-    const params: Record<string, string> = {}
-    let matches = true
-    for (let index = 0; index < segments.length; index += 1) {
-      const segment = segments[index] ?? ''
-      const actual = pathname[index] ?? ''
-      const parameter = /^\[([^\]]+)\]$/.exec(segment)
-      if (parameter) { try { params[parameter[1] ?? ''] = decodeURIComponent(actual) } catch { matches = false; break } }
-      else if (segment !== actual) { matches = false; break }
-    }
-    if (matches) return { model, params }
-  }
-  return undefined
-}
+export { recognizePresentationUrl } from './routes.js'
 
 export async function resolvePresentation(): Promise<PresentationContext> {
   const current = context.getStore()

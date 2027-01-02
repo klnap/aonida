@@ -4,6 +4,7 @@ import { createContext, Fragment, useContext, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import type { ReactNode } from 'react'
 import type { PresentationContext } from './index.js'
+import { recognizePresentationUrl } from './routes.js'
 import { decodeSource } from 'aonida/presentation-stega'
 
 const Context = createContext<PresentationContext>({ perspective: 'published' })
@@ -26,24 +27,8 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children 
     send({ type: 'ready', models: Object.keys(routes),
       locales: [...new Set(Object.values(routes).flatMap(route => typeof route === 'string' ? [] : Object.keys(route)))] })
     const navigate = () => {
-      const pathname = window.location.pathname.split('/').slice(1)
-      for (const [model, route] of Object.entries(routes)) {
-        const template = typeof route === 'string' ? route : route[value.locale ?? ''] ?? Object.values(route)[0]
-        if (!template) continue
-        const parts = template.split('/').slice(1)
-        if (parts.length !== pathname.length) continue
-        const params: Record<string, string> = {}
-        let match = true
-        for (let index = 0; index < parts.length; index += 1) {
-          const part = parts[index] ?? ''
-          const actual = pathname[index] ?? ''
-          const parameter = /^\[([^\]]+)\]$/.exec(part)
-          if (parameter) { try { params[parameter[1] ?? ''] = decodeURIComponent(actual) } catch { match = false; break } }
-          else if (part !== actual) { match = false; break }
-        }
-        if (match) { send({ type: 'navigate', url: window.location.href, model, params }); return }
-      }
-      send({ type: 'navigate', url: window.location.href })
+      const url = window.location.href
+      send({ type: 'navigate', url, ...recognizePresentationUrl(routes, url, value.locale) })
     }
     navigate()
     const refresh = () => {

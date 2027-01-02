@@ -19,3 +19,14 @@ test('reverse recognition matches localized frontend routes and decodes paramete
   expect(recognizePresentationUrl(models, 'https://web.example/shop/food/ice%20cream', 'en')).toEqual({ model: 'product', params: { category: 'food', slug: 'ice cream' } })
   expect(recognizePresentationUrl(models, 'https://web.example/missing', 'en')).toBeUndefined()
 })
+
+test('rejects malformed or ambiguous path segments before startup', () => {
+  for (const route of ['/bad/[', '/bad/slug]', '/[slug]/[slug]', '/foo/../path', '/a?query=[id]', '/[id]#fragment'])
+    expect(() => presentation({ secret, models: { article: route } })).toThrow()
+})
+
+test('recognizes navigation to a translated route while the session retains its locale', () => {
+  const routes = { article: { en: '/articles/[slug]', pl: '/artykuly/[slug]' } }
+  expect(recognizePresentationUrl(routes, '/artykuly/test', 'en')).toEqual({ model: 'article', params: { slug: 'test' } })
+  expect(recognizePresentationUrl(routes, '/articles/%ZZ')).toBeUndefined()
+})
