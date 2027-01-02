@@ -1,3 +1,4 @@
+import { mergeCheckpoint, projectCheckpoint, type Projection } from './presentation-fields.js'
 import { scheduledAction } from './presentation-time.js'
 import { campaignDigest } from './campaign.js'
 import { splitAndValidateDocument } from '../validation.js'
@@ -70,6 +71,8 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
     !auth.permissions.includes('model.' + permissionSegment(model.id) + ':publish'))) unavailable()
   const byModel = new Map<string, ReleaseRow[]>()
   const effective = new Map<string, Set<string>>()
+  const provenance = new Map<string, Projection>()
+  const published = new WeakMap<ReleaseRow, Readonly<Record<string, unknown>>>()
   const versions: number[] = []
   let scopes = 0
   let fallback: Awaited<ReturnType<NonNullable<DatabaseOperations['localization']>['read']>> | undefined
@@ -78,7 +81,7 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
     if (!release || !['draft','scheduled'].includes(release.status) ||
       (release.campaignCount ? layer.version === undefined || release.entries.length || release.campaignCount > 100 : !release.entries.length || release.entries.length > 100) ||
       layer.version !== undefined && layer.version !== release.version) unavailable()
-    const plan = release.campaignCount ? await readCampaignLayer(db, models, input, auth, release, 500 - scopes)
+    const plan = release.campaignCount ? await readCampaignLayer(db, models, input, auth, release, 500 - scopes, published)
       : await readPerspectiveLayer(db, models, input, auth, release, layered, 500 - scopes)
     scopes += plan.scopes
     versions.push(release.version)
@@ -89,6 +92,17 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
       for (const row of rows) {
         const key = JSON.stringify([row.id, row.locale])
         const sharedKey = JSON.stringify([row.id])
+        const base = published.get(row)
+        if (row.checkpoint && row.publish && base) {
+          const identity = JSON.stringify([id, row.id, row.locale])
+          const projection = provenance.get(identity)
+          if (projection) mergeCheckpoint(projection, base, row.checkpoint.values, release.id)
+          else if (!occupied.has(key)) {
+            const first = projectCheckpoint(base, row.checkpoint.values, release.id)
+            provenance.set(identity, first)
+            row.checkpoint = { ...row.checkpoint, values: first.values }
+          }
+        }
         const shared = row.shared && !occupied.has(sharedKey)
         if (shared) occupied.add(sharedKey)
         if (occupied.has(key)) {
@@ -124,7 +138,7 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
     }
   }
   const chains = perspective.fallback && fallback ? localeChains(fallback.locales) : undefined
-  return { byModel, version: layered ? versions : versions[0]!, chain(target: CompiledModel, code: string | undefined) {
+  return { byModel, provenance, version: layered ? versions : versions[0]!, chain(target: CompiledModel, code: string | undefined) {
     if (!chains || !fallback || !code) return []
     const allowed = effectiveModelLocales(target, fallback)
     return (chains.get(code) ?? []).filter(item => allowed.includes(item))
@@ -132,7 +146,8 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
 }
 
 async function readCampaignLayer(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput,
-  auth: ReturnType<typeof previewAccess>, release: import('./persistence.js').StoredContentRelease, remaining: number) {
+  auth: ReturnType<typeof previewAccess>, release: import('./persistence.js').StoredContentRelease, remaining: number,
+  published: WeakMap<ReleaseRow, Readonly<Record<string, unknown>>>) {
   if (!release.campaignCount || release.campaignCount > remaining) unavailable()
   const members = await db.previewCampaign?.(release.id)
   if (!members || members.length !== release.campaignCount) unavailable()
@@ -170,9 +185,11 @@ async function readCampaignLayer(db: DatabaseOperations, models: readonly Compil
         const revision = snapshot.sourceId && await db.getRevision({ model: id, id: documentId, revisionId: snapshot.sourceId })
         if (!revision || !revision.snapshot || revision.operation === 'unpublish') unavailable()
       }
-      rows.push({ id: documentId, locale: locale || null, shared: scope !== 'locale', sharedOnly: scope === 'shared',
+      const row: ReleaseRow = { id: documentId, locale: locale || null, shared: scope !== 'locale', sharedOnly: scope === 'shared',
         pinnedLayer: true, publish: operation === 'publish', revision: member.id,
-        checkpoint: { values: snapshot.values, version: member.version, timestamp: release.updatedAt, member: member.id } })
+        checkpoint: { values: snapshot.values, version: member.version, timestamp: release.updatedAt, member: member.id } }
+      if (split) published.set(row, locale ? split.locale : split.document)
+      rows.push(row)
     }
     byModel.set(id, rows)
   }

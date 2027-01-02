@@ -31,3 +31,13 @@ test('time simulation validates the scheduled version and leaves the published b
   expect((await simulate(startsAt)).byModel.get('article')).toMatchObject([{ id: 'document', publish: true }])
   expect((await simulate(endsAt)).byModel.size).toBe(0)
 })
+
+test('campaign fields compose independently, recording only conflicting changes', async () => {
+  const { projectCheckpoint, mergeCheckpoint } = await import('./presentation-fields.js')
+  const base = { title: 'Published', body: 'Original', link: 'Old' }
+  const projection = projectCheckpoint(base, { title: 'Campaign', body: 'Original' }, 'campaign')
+  mergeCheckpoint(projection, base, { ...base, title: 'Scheduled', body: 'New' }, 'scheduled')
+  expect(projection.values).toEqual({ title: 'Campaign', body: 'New' })
+  expect(Object.fromEntries(projection.sources)).toEqual({ title: 'campaign', link: 'campaign', body: 'scheduled' })
+  expect(Object.fromEntries(projection.conflicts)).toEqual({ title: ['campaign', 'scheduled'] })
+})
