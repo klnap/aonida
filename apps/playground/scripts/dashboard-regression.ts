@@ -33,6 +33,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
   const storage = sanity?.adapter ?? localStorage({ directory: storageDirectory })
   const originalFetch = globalThis.fetch
   let cms: Awaited<ReturnType<typeof createAppServices>> | undefined
+  const leaseLifecycle = process.env.AONIDA_LEASE_LIFECYCLE_ONLY === '1'
   const fixtureConfig = {
     ...config,
     models: config.models.map(model => editorial && model.id === 'site-settings' ? {
@@ -102,9 +103,12 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     })
     if (editorial || process.env.AONIDA_LOCALE_RACE_ONLY === '1') await runtime.api.update({ model: 'site-settings', data: { siteName: 'Editorial fixture' } })
     const category = await runtime.api.create({ model: 'categories', data: { identifier: 'browser' } })
-    await runtime.api.update({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: category.version!, data: { name: 'Browser category' } })
+    const localizedCategory = await runtime.api.update({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: category.version!, data: { name: 'Browser category' } })
+    const englishCategory = await runtime.api.createLocale({ model: 'categories', id: category.id, locale: 'en', expectedVersion: localizedCategory.version!, data: { name: 'Browser category' } })
+    const publishedCategory = await runtime.api.publish({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: englishCategory.version! })
+    await runtime.api.publish({ model: 'categories', id: category.id, locale: 'en', expectedVersion: publishedCategory.version! })
     const other = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Other document' } })
-    const draft = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Original Polish', externalId: 'shared-base', seo: { metaTitle: 'Polish meta', canonicalUrl: 'https://example.test/base' }, illustration: { model: 'assets', assetId: fixtureMedia.document.id, framing: {} } } })
+    const draft = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Original Polish', externalId: 'shared-base', category: category.id, seo: { metaTitle: 'Polish meta', canonicalUrl: 'https://example.test/base' }, illustration: { model: 'assets', assetId: fixtureMedia.document.id, framing: {} } } })
     const keyboardPublish = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Keyboard publish' } })
     const english = await runtime.api.createLocale({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: draft.version!, data: { title: 'Original English', seo: { metaTitle: 'English meta' } } })
     const published = await runtime.api.publish({ model: 'articles', id: draft.id, locale: 'pl', expectedVersion: english.version!, includeShared: true })
@@ -130,7 +134,11 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       if (userId !== 'fixture') {
         const role = await runtime.accessManagement.createRole({ name: 'Session fixture editor', actorId: 'fixture',
           permissions: ['documents:read', 'documents:write', 'model.articles:read', 'model.articles:update',
-            'field.articles.title:read', 'field.articles.title:write'] })
+            'field.articles.title:read', 'field.articles.title:write',
+            ...(leaseLifecycle ? ['field.articles.slug:read', 'field.articles.slug:write',
+              'field.articles.richcontent:read', 'field.articles.richcontent:write',
+              'field.articles.category:read', 'field.articles.category:write',
+              'field.articles.featured:read', 'field.articles.featured:write'] : [])] })
         await runtime.accessManagement.assignRoles({ userId, roleIds: [role.id], actorId: 'fixture' })
       }
       const access = await runtime.accessManagement.resolveUser(userId)
@@ -194,7 +202,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       return app
     }
     let app = await browserApp('fixture')
-    const second = process.env.AONIDA_SESSION_RACE_ONLY === '1' ? await browserApp('other-fixture') : undefined
+    const second = leaseLifecycle || process.env.AONIDA_SESSION_RACE_ONLY === '1' ? await browserApp('other-fixture') : undefined
     let expired = false
     const fetch = async (request: Request) => {
       const session = second && request.headers.get('x-fixture-session')

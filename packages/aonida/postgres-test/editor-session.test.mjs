@@ -498,7 +498,7 @@ test('coordination labels visible lease holders and omits fields outside current
       clientId: crypto.randomUUID(), locale, action: 'sync',
     })
     expect(visible.leases.map(item => item.path)).toEqual([['name']])
-    expect(visible.leases[0]).toMatchObject({ mine: false, holder: { sameAccount: false, name: 'Owner' } })
+    expect(visible.leases[0]).toMatchObject({ mine: false, holder: { sameAccount: false, id: visible.participants[0].id, name: 'Owner' } })
     expect(visible.leases[0]).not.toHaveProperty('fence')
     expect(visible.participants).toEqual([{ id: expect.any(String), name: 'Owner' }])
     expect(visible.leases.some(item => item.key === acquired.leases.find(lease => lease.path[0] === 'slug').key)).toBe(false)

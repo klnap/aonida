@@ -5,7 +5,9 @@ import { Composer, FieldContent } from "../composer.js"
 import { EditorState as FormScope, FieldState } from "../view-state.js"
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { GlossaryHints } from './glossary-hints.js'
-import { FieldEditing, patchPaths } from './field-editing.js'
+import { FieldLocks, fieldLockKey, useFieldLocks } from './field-locks.js'
+import { Avatar } from '../../components/ui/avatar.js'
+import { applyFieldPatch, FieldEditOwnershipError, FieldEditing, omitFieldPaths, patchPaths, pendingAfterFieldDiscard } from './field-editing.js'
 import { bindAutosaveSession, EditorRuleInspector, EditorRuleTrace, EditorSaveInspector, advanceOptionRequest, isCurrentOptionRequest, ruleObservations, saveObservations, autosaveInterval as intervalFor, refreshCommittedLocale, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
 import { useModelContributions, useOptionalModelContributions } from '../../extensions/model-contributions.js'
@@ -62,7 +64,7 @@ import type { AssetChoice } from '@aonida/modules/media/dashboard/media/media-pi
 import type { AssetUsage, UploadTransfer } from '@aonida/modules/browser'
 import { ListMoveItems, moveListItem, moveListSelection, ReferenceGalleries, useListHistory, useListSelection } from '../../components/list-item-actions.js'
 import type { ReferenceGallery } from '../../components/list-item-actions.js'
-import type { DashboardClient } from '../../api/client.js'
+import type { DashboardClient, DocumentEditProof } from '../../api/client.js'
 import type { DashboardBootstrap, DashboardDocument, DashboardDocumentResult, DashboardField, DashboardModel } from 'aonida/contracts/dashboard'
 import { DashboardRequestError } from 'aonida/contracts/dashboard'
 import type { LocalizationVariant, LocalizationWorkspace, TranslationReviewState } from '@aonida/modules/browser'
@@ -96,6 +98,17 @@ import { RelationshipPicker } from '../fields/relationship-picker.js'
 import { ReorderableList } from '../../components/reorderable.js'
 
 type EditorState = 'saved' | 'dirty' | 'saving' | 'failed' | 'conflict'
+
+async function verifyFieldProofAfterConflict(editors: ReadonlyMap<string, FieldEditing>, locale: string | undefined,
+  proof: DocumentEditProof | undefined, error: unknown): Promise<never> {
+  if (proof && error instanceof DashboardRequestError && error.code === 'CONCURRENCY_CONFLICT') {
+    try { await editors.get(locale ?? '')?.verify(proof.paths) }
+    catch (verificationError) {
+      if (verificationError instanceof FieldEditOwnershipError) throw verificationError
+    }
+  }
+  throw error
+}
 type EditorData = Record<string, unknown>
 type ListRows = EditorData[]
 type GalleryField = {
@@ -653,7 +666,14 @@ export function DocumentEditor(props: {
   const saveSession = useRef<AbortSignal | undefined>(undefined)
 
   const editing = useRef(new Map<string, FieldEditing>())
+  const lockScopes = editingDisabled || props.model.upload ? [] : props.workspace && props.allLocales
+    ? props.workspace.locales.filter(item => item.values !== null).map(item => item.locale) : [props.locale ?? '']
+  const locks = useFieldLocks(props.client, props.model.id, props.document.id, JSON.stringify(lockScopes),
+    editing.current, schema?.sessionRow)
+  const avatars = new Map((schema?.teamActivity ?? []).flatMap(person => person.avatar ? [[person.id, person.avatar] as const] : []))
   const [participants, setParticipants] = useState<readonly { id: string; name: string }[]>([])
+  const [leaseFailures, setLeaseFailures] = useState<ReadonlyMap<string, FieldEditOwnershipError>>(new Map())
+  useEffect(() => { setLeaseFailures(new Map()) }, [props.client, props.model.id, props.document.id, props.resetKey, schema?.sessionRow])
   const releaseEditing = useCallback(async () => {
     const active = [...editing.current.values()]
     editing.current.clear()
@@ -668,11 +688,13 @@ export function DocumentEditor(props: {
       leave()
     }
   }, [releaseEditing, props.document.id, props.resetKey])
-  const leaseFailure = useCallback((error: unknown) => {
-    if (!mounted.current || activeSave.current) return
-    conflictDetected.current = true
-    setState('conflict')
-    setMessage({ kind: 'error', error })
+  const leaseFailure = useCallback((error: FieldEditOwnershipError, locale?: string) => {
+    if (!mounted.current) return
+    setLeaseFailures(previous => {
+      const next = new Map(previous)
+      for (const path of error.paths) next.set(fieldLockKey(locale, path), error)
+      return next
+    })
   }, [])
   const editProof = useCallback((patch: EditorData, locale?: string, intent = false) => {
     const current = propsRef.current
@@ -681,10 +703,18 @@ export function DocumentEditor(props: {
     if (!paths.length) return undefined
     let editor = editing.current.get(locale ?? '')
     if (!editor) {
-      editor = new FieldEditing(current.client, current.model.id, current.document.id, locale, setParticipants, leaseFailure, () => version.current)
+      editor = new FieldEditing(current.client, current.model.id, current.document.id, locale, setParticipants,
+        error => leaseFailure(error, locale), () => version.current)
       editing.current.set(locale ?? '', editor)
     }
-    return editor.proof(paths, intent)
+    return editor.proof(paths, intent).then(proof => {
+      setLeaseFailures(previous => {
+        const next = new Map(previous)
+        for (const path of paths) next.delete(fieldLockKey(locale, path))
+        return next
+      })
+      return proof
+    })
   }, [leaseFailure])
 
   const loadRevisionSource = (stage: 'draft' | 'published', signal?: AbortSignal) => {
@@ -844,7 +874,7 @@ export function DocumentEditor(props: {
           for (const scope of scopes) {
             const before = dataAt(acknowledged.current, scope.key)
             const next = dataAt(snapshot, scope.key)
-            const patch = scopePatch(currentProps.model.fields, before, next, scope.localized)
+            let patch = scopePatch(currentProps.model.fields, before, next, scope.localized)
             if (!Object.keys(patch).length) {
               writeAt(acknowledged.current, scope.key, structuredClone(next))
               saved.current = stable(acknowledged.current)
@@ -857,25 +887,39 @@ export function DocumentEditor(props: {
               saved.current = stable(acknowledged.current)
               continue
             }
-            const data = persistedStructureData(currentProps.model.fields, patch)
             const expected = { expectedVersion: version.current }
             submitted = next
             failedScope = scope
             if (creating) await releaseEditing()
-            const edit = creating ? undefined : await editProof(patch, scope.locale)
+            let edit = undefined as Awaited<ReturnType<typeof editProof>>
+            if (!creating) {
+              try { edit = await editProof(patch, scope.locale) }
+              catch (error) {
+                if (!(error instanceof FieldEditOwnershipError)) throw error
+                patch = omitFieldPaths(currentProps.model.fields, patch, error.paths)
+                if (!Object.keys(patch).length) throw error
+                edit = await editProof(patch, scope.locale)
+              }
+            }
             session.throwIfAborted()
+            const data = persistedStructureData(currentProps.model.fields, patch)
             trace?.record('sending', version.current)
-            const response = creating && scope.locale ? await currentProps.client.createLocale(currentProps.model.id, workspace.id, {
-              locale: scope.locale, data, explicitOnly: true, ...expected,
-            }) : await currentProps.client.updateDocument(currentProps.model.id, workspace.id, {
-              ...(scope.locale ? { locale: scope.locale } : {}), scope: scope.localized ? 'localized' : 'shared', data, ...expected,
-              ...(edit && { edit: autosave ? edit : { ...edit, releaseOnSave: true } }),
-              ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
-              ...discussionMappingPatch(mappingsSnapshot, patch, revisionValue, scope.localized ? scope.locale : undefined),
-            })
+            let response: Awaited<ReturnType<DashboardClient['updateDocument']>> | undefined
+            try {
+              response = creating && scope.locale ? await currentProps.client.createLocale(currentProps.model.id, workspace.id, {
+                locale: scope.locale, data, explicitOnly: true, ...expected,
+              }) : await currentProps.client.updateDocument(currentProps.model.id, workspace.id, {
+                ...(scope.locale ? { locale: scope.locale } : {}), scope: scope.localized ? 'localized' : 'shared', data, ...expected,
+                ...(edit && { edit: autosave ? edit : { ...edit, releaseOnSave: true } }),
+                ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
+                ...discussionMappingPatch(mappingsSnapshot, patch, revisionValue, scope.localized ? scope.locale : undefined),
+              })
+            } catch (error) {
+              await verifyFieldProofAfterConflict(editing.current, scope.locale, edit, error)
+            }
             session.throwIfAborted()
+            if (!response?.document?.version) throw new DashboardMessageError('editor.document.scopeReloadFailed')
             if (edit && !autosave) editing.current.get(scope.locale ?? '')?.committed()
-            if (!response.document?.version) throw new DashboardMessageError('editor.document.scopeReloadFailed')
             trace?.record('acknowledged', version.current)
             if (creating && scope.locale) createdTranslationLocale = scope.locale
             if (scope.locale) existingLocales.current.add(scope.locale)
@@ -901,7 +945,7 @@ export function DocumentEditor(props: {
             }
             version.current = document.version ?? version.current
             latestDocument.current = document
-            writeAt(acknowledged.current, scope.key, structuredClone(next))
+            writeAt(acknowledged.current, scope.key, applyFieldPatch(currentProps.model.fields, before, patch))
             saved.current = stable(acknowledged.current)
             failedScope = undefined
             workspaceChanged = true
@@ -912,7 +956,7 @@ export function DocumentEditor(props: {
         const shared = currentProps.locale ? scopePatch(fields, acknowledged.current, snapshot, false) : undefined
         const local = scopePatch(fields, acknowledged.current, snapshot, currentProps.locale ? true : undefined)
         const saveShared = shared && Object.keys(shared).length > 0
-        const patch = saveShared ? shared : local
+        let patch = saveShared ? shared : local
         if (!Object.keys(patch).length) {
           acknowledged.current = snapshot
           saved.current = stable(snapshot)
@@ -925,18 +969,31 @@ export function DocumentEditor(props: {
           snapshot = localizedDocumentValues(fields, snapshot, acknowledged.current)
         }
         submitted = snapshot
-        const edit = await editProof(patch, saveShared ? undefined : currentProps.locale)
+        let edit: Awaited<ReturnType<typeof editProof>>
+        try { edit = await editProof(patch, saveShared ? undefined : currentProps.locale) }
+        catch (error) {
+          if (!(error instanceof FieldEditOwnershipError)) throw error
+          patch = omitFieldPaths(fields, patch, error.paths)
+          if (!Object.keys(patch).length) throw error
+          edit = await editProof(patch, saveShared ? undefined : currentProps.locale)
+        }
         session.throwIfAborted()
         trace?.record('sending', version.current)
-        const response = await currentProps.client.updateDocument(currentProps.model.id, currentProps.document.id, {
-          ...(saveShared ? { scope: 'shared' as const }
-            : currentProps.locale ? { scope: 'localized' as const, locale: currentProps.locale } : {}),
-          data: persistedStructureData(fields, patch), ...(edit && { edit: autosave ? edit : { ...edit, releaseOnSave: true } }),
-          expectedVersion: version.current,
-          ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
-          ...discussionMappingPatch(mappingsSnapshot, patch, revisionValue, saveShared ? undefined : currentProps.locale),
-        })
+        let response: Awaited<ReturnType<DashboardClient['updateDocument']>> | undefined
+        try {
+          response = await currentProps.client.updateDocument(currentProps.model.id, currentProps.document.id, {
+            ...(saveShared ? { scope: 'shared' as const }
+              : currentProps.locale ? { scope: 'localized' as const, locale: currentProps.locale } : {}),
+            data: persistedStructureData(fields, patch), ...(edit && { edit: autosave ? edit : { ...edit, releaseOnSave: true } }),
+            expectedVersion: version.current,
+            ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
+            ...discussionMappingPatch(mappingsSnapshot, patch, revisionValue, saveShared ? undefined : currentProps.locale),
+          })
+        } catch (error) {
+          await verifyFieldProofAfterConflict(editing.current, saveShared ? undefined : currentProps.locale, edit, error)
+        }
         session.throwIfAborted()
+        if (!response) throw new DashboardMessageError('editor.document.reloadAfterSaveFailed')
         if (edit && !autosave) editing.current.get(saveShared ? '' : currentProps.locale ?? '')?.committed()
         const committed = response.document
         if (!committed?.version || committed.id !== currentProps.document.id)
@@ -967,8 +1024,8 @@ export function DocumentEditor(props: {
           }
         }
         version.current = committed.version
-        acknowledged.current = snapshot
-        saved.current = stable(snapshot)
+        acknowledged.current = applyFieldPatch(fields, acknowledged.current, patch)
+        saved.current = stable(acknowledged.current)
         unconfirmed.current = false
         // Acknowledge the submitted scope before any fallible follow-up read.
         const locale = currentProps.locale
@@ -1026,6 +1083,17 @@ export function DocumentEditor(props: {
       return result
     } catch (error) {
       session.throwIfAborted()
+      if (error instanceof FieldEditOwnershipError) {
+        retryAutosave.current = false
+        pending.current ??= data
+        unconfirmed.current = false
+        conflictDetected.current = false
+        if (mounted.current) {
+          setState('dirty')
+          setMessage(undefined)
+        }
+        return latestDocument.current
+      }
       retryAutosave.current = autosave
       const uncertain = error instanceof DashboardRequestError && (error.outcome === 'unknown' || error.outcome === 'committed')
       const conflict = uncertain || error instanceof DashboardRequestError && error.code === 'CONCURRENCY_CONFLICT'
@@ -1087,7 +1155,7 @@ export function DocumentEditor(props: {
       if (!activeSave.current && !props.model.upload) {
         const demand = (before: EditorData, after: EditorData, localized?: boolean, locale?: string) => {
           const patch = scopePatch(props.model.fields, before, after, localized)
-          void editProof(patch, locale, true)?.catch(leaseFailure)
+          void editProof(patch, locale, true)?.catch(() => undefined)
         }
         if (props.workspace) {
           demand(dataAt(acknowledged.current, 'shared'), dataAt(current, 'shared'), false)
@@ -1213,6 +1281,36 @@ export function DocumentEditor(props: {
     }
     return save(form.getValues() as EditorData, autosave)
   }, [form, save])
+
+  const retryFieldAccess = useCallback(async (locale: string | undefined, path: readonly string[]) => {
+    const key = fieldLockKey(locale, path)
+    const failure = leaseFailures.get(key)
+    const editor = editing.current.get(locale ?? '')
+    if (!failure || !editor) { locks.refresh(); return }
+    try {
+      await editor.reacquire(failure.paths)
+      setLeaseFailures(previous => {
+        const next = new Map(previous)
+        for (const failedPath of failure.paths) next.delete(fieldLockKey(locale, failedPath))
+        return next
+      })
+    } catch (error) {
+      if (error instanceof FieldEditOwnershipError) leaseFailure(error, locale)
+      locks.refresh()
+      return
+    }
+    await flush().catch(() => undefined)
+  }, [flush, leaseFailure, leaseFailures, locks.refresh])
+  const discardFieldAccess = useCallback((locale: string | undefined, path: readonly string[]) => {
+    pending.current = pendingAfterFieldDiscard(pending.current, form.getValues() as EditorData)
+    if (!pending.current) pendingSelectionMappings.current = undefined
+    setLeaseFailures(previous => {
+      const next = new Map(previous)
+      next.delete(fieldLockKey(locale, path))
+      return next
+    })
+  }, [form])
+  const compareFieldAccess = () => openConflict()
 
   useEffect(() => { props.onFlushReady?.(flush); return () => props.onFlushReady?.(async () => latestDocument.current) }, [props.onFlushReady, flush])
   const adoptVersion = useCallback((nextVersion: number, document?: DashboardDocument): void => {
@@ -1577,7 +1675,7 @@ export function DocumentEditor(props: {
     if (target === 'editor.save') return reviewOpen && !props.model.publishing ? null : saveAction
     return null
   }}>
-  <FormProvider {...form}><FormScope.Provider value={{ model: props.model, dirty: pendingEdits || unparsed || state === "failed" || state === "conflict", readOnly: !!editingDisabled || props.model.lifecycle?.actions?.update === false, locked: publishing || conflictDetected.current, submit: async () => { if (!editingDisabled && !publishing && !conflictDetected.current) await flush() } }}><GalleryFields.Provider value={galleries}><ReferenceGalleries.Provider value={referenceGalleries}><FieldFailures.Provider value={fieldFailures}>
+  <FormProvider {...form}><FormScope.Provider value={{ model: props.model, dirty: pendingEdits || unparsed || state === "failed" || state === "conflict", readOnly: !!editingDisabled || props.model.lifecycle?.actions?.update === false, locked: publishing || conflictDetected.current, submit: async () => { if (!editingDisabled && !publishing && !conflictDetected.current) await flush() } }}><GalleryFields.Provider value={galleries}><ReferenceGalleries.Provider value={referenceGalleries}><FieldFailures.Provider value={fieldFailures}><FieldLocks.Provider value={{ ...locks, avatars, failures: leaseFailures, retry: retryFieldAccess, discard: discardFieldAccess, compare: compareFieldAccess }}>
     <Page.Header>
     <ViewRegion name="header">
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1">
@@ -1884,7 +1982,7 @@ export function DocumentEditor(props: {
         else if (props.locale) url.searchParams.set('locale', props.locale)
         return url
       }} />}
-  </FieldFailures.Provider></ReferenceGalleries.Provider></GalleryFields.Provider></FormScope.Provider></FormProvider>
+  </FieldLocks.Provider></FieldFailures.Provider></ReferenceGalleries.Provider></GalleryFields.Provider></FormScope.Provider></FormProvider>
   </TargetRendererContext.Provider>
   </ExtensionScope>
   </EditorTitleScope></EditorProvider></EditorRuleTrace.Provider>
@@ -2922,6 +3020,7 @@ type FieldRendererProps = {
   comments?: FieldComments | undefined
   commentLabel?: string | undefined
   copyFieldLink?: (() => void) | undefined
+  lockDescription?: string | undefined
 }
 
 export function FieldRenderer(input: FieldRendererProps) {
@@ -2969,7 +3068,18 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
   const dashboardToast = useDashboardToast()
   const activeTab = useContext(ActiveEditorTab)
   const { field, editorial } = props
-  const { control, getValues } = useFormContext<FieldValues>()
+  const locks = useContext(FieldLocks)
+  const { t } = useTranslation('dashboard')
+  const description = useId()
+  const lockPath = (props.historyPath ?? field.path).split('.')
+  const lockLocale = field.localized ? props.locale : undefined
+  const lockKey = fieldLockKey(lockLocale, lockPath)
+  const lease = locks?.leases.get(lockKey)
+  const failure = locks?.failures.get(lockKey)
+  const unavailable = lease || failure
+  const holder = lease?.holder
+  const avatar = holder?.id && locks?.avatars.get(holder.id)
+  const { control, getValues, setValue } = useFormContext<FieldValues>()
   const name = field.name as Path<FieldValues>
   const media = useOptionalModelContributions('media')
   const watchValue = field.type === 'assetUsage' || ['empty', 'modified', 'unsaved'].includes(editorial.filter)
@@ -2997,7 +3107,26 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
     data-editorial-search={[label, field.name, props.historyPath, field.description].filter(Boolean).join(' ')}
     tabIndex={key ? -1 : undefined} hidden={!visible || field.admin?.hidden === true}>
     <ActiveEditorTab.Provider value={activeTab && visible}>
-      <FieldAvailability {...props} onFieldHistory={props.onFieldHistory && isStable ? (canonical, localized, locale, identity) =>
+      {unavailable && <div id={description} className="flex flex-wrap items-center gap-2 text-sm">
+        {lease && avatar && <Avatar size="sm" src={props.client.avatarURL(avatar)} fallback={holder?.name?.slice(0, 2) ?? ''} />}
+        <span role="status">{lease ? holder?.sameAccount ? t('editor.document.presence.anotherTab') :
+          holder?.name ? t('editor.document.presence.locked', { name: holder.name }) : t('editor.document.presence.occupied')
+          : t('editor.document.presence.accessLost')}</span>
+        {lease && <Button type="button" size="sm" variant="secondary" onClick={locks?.refresh}>
+          {t('editor.document.presence.refresh')}
+        </Button>}
+        {failure && !lease && <Button type="button" size="sm" variant="secondary" onClick={() => locks?.retry(lockLocale, lockPath)}>
+          {t('editor.document.presence.retry')}
+        </Button>}
+        {failure && <Button type="button" size="sm" variant="ghost" onClick={locks?.compare}>
+          {t('editor.document.presence.compare')}
+        </Button>}
+        {failure && <Button type="button" size="sm" variant="ghost" onClick={() => {
+          setValue(name, structuredClone(editorial.acknowledged(name)), { shouldDirty: true, shouldTouch: true, shouldValidate: true })
+          locks?.discard(lockLocale, lockPath)
+        }}>{t('editor.document.presence.discard')}</Button>}
+      </div>}
+      <FieldAvailability {...props} disabled={props.disabled || !!unavailable} lockDescription={unavailable ? description : undefined} onFieldHistory={props.onFieldHistory && isStable ? (canonical, localized, locale, identity) =>
         props.onFieldHistory?.(canonical, localized, locale ?? props.locale, identity ?? path.filter((part): part is string => part !== null)) : undefined} copyFieldLink={key && isStable ? () => {
         void editorial.link(key).catch(() => dashboardToast.error(uiMessage('editor.document.copyFieldLinkFailed')))
       } : undefined} />
@@ -3155,7 +3284,7 @@ function TemporalRangeInput({ value, type, disabled, inputProps, inputRef, onCha
   </div>
 }
 
-function FieldControl({ field, disabled: inheritedDisabled, modelId, client, locale, localeMetadata, onFieldHistory, historyPath = field.path, headerStatus, showOptional = true, actionOptions, comments, commentLabel, copyFieldLink }: FieldRendererProps) {
+function FieldControl({ field, disabled: inheritedDisabled, modelId, client, locale, localeMetadata, onFieldHistory, historyPath = field.path, headerStatus, showOptional = true, actionOptions, comments, commentLabel, copyFieldLink, lockDescription }: FieldRendererProps) {
   const ruleTrace = use(EditorRuleTrace)
   const { commentAnchorKey } = useModelContributions('comments')
   const { RichTextFieldEditor } = useModelContributions('content')
@@ -3305,7 +3434,7 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
     id: controlId,
     'aria-invalid': error ? true : undefined,
     'aria-labelledby': `${controlId}-label`,
-    'aria-describedby': [field.description && `${controlId}-description`, error && `${controlId}-error`].filter(Boolean).join(' ') || undefined,
+    'aria-describedby': [lockDescription, field.description && `${controlId}-description`, error && `${controlId}-error`].filter(Boolean).join(' ') || undefined,
   }
   const a11y = { ...controlAssociation, 'aria-required': !disabled && field.required || undefined }
   if (field.type === 'group') return renderInFocus(<div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 border-t border-ui-border-base py-1.5">
@@ -3383,6 +3512,7 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
     </div>
   }} />))
   const numeric = ['number', 'integer', 'percentage'].includes(field.type)
+  const lockableText = ['text', 'number', 'integer', 'percentage', 'email', 'telephone', 'url', 'externalReference'].includes(field.type)
   const scalarInputProps = {
     ...a11y,
     lang: field.type === 'text' && textDirection ? locale : undefined,
@@ -3391,7 +3521,8 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
     type: numeric ? 'number' : field.type === 'date' ? 'date' : field.type === 'email' ? 'email' : field.type === 'telephone' ? 'tel' : field.type === 'url' || field.type === 'externalReference' ? 'url' : 'text',
     step: ['integer', 'rating'].includes(field.type) ? 1 : 'step' in field ? field.step : 'precision' in field && field.precision !== undefined ? 10 ** -field.precision : field.type === 'number' ? 'any' : undefined,
     inputMode: numeric ? 'decimal' as const : undefined,
-    disabled,
+    disabled: disabled && !(lockDescription && lockableText),
+    readOnly: !!lockDescription && lockableText,
     min: field.type === 'percentage' ? field.min ?? 0 : field.min,
     max: field.type === 'percentage' ? field.max ?? 100 : field.max,
     maxLength: field.maxLength,
@@ -3422,7 +3553,8 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
         focusLabel={focusLabel} describedBy={a11y['aria-describedby']} invalid={Boolean(error)}
         onCloseFocus={() => setFocused(false)} restoreFieldFocus={restoreFocus} />
     </Suspense> : field.type === 'textarea' ? <Textarea {...a11y} lang={textDirection ? locale : undefined} dir={textDirection}
-      rows={field.minRows ?? 4} maxLength={field.maxLength} disabled={disabled} {...register(name)} />
+      rows={field.minRows ?? 4} maxLength={field.maxLength} disabled={disabled && !lockDescription}
+      readOnly={!!lockDescription} {...register(name)} />
     : field.type === 'icon' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
       <Controller control={control} name={name} render={({ field: input }) => <IconFieldControl field={field} disabled={disabled} value={input.value}
         inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur} onChange={input.onChange} />} />

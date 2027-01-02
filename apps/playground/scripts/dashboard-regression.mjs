@@ -470,7 +470,16 @@ try {
     const baseline = await read()
     const clientId = crypto.randomUUID()
     const path = `${endpoint}/coordination`
-    const coordinate = (action, extra = {}) => request(path, 'POST', { action, clientId, locale: 'pl', ...extra })
+    const coordinate = (action, extra = {}, locale = 'pl') => request(path, 'POST', { action, clientId, locale, ...extra })
+    const acquire = async (leasePaths, locale = 'pl') => {
+      let result
+      for (let attempt = 0; attempt < 5; attempt++) {
+        result = await coordinate('acquire', { paths: leasePaths }, locale)
+        if (result.status !== 409 || result.data.error?.code !== 'REFERENCE_BUSY') return result
+        await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 100))
+      }
+      return result
+    }
     const paths = [['title']]
     const writes = []
     page.on('request', request => {
@@ -489,20 +498,102 @@ try {
         [{ path: ['title'], mine: false, sameAccount: true, fence: undefined }])
       assert.equal((await coordinate('acquire', { paths })).status, 409)
     }
-    assert.equal(writes.length, 2)
+    const richInput = page.locator('.tiptap[contenteditable="true"]').first()
+    await richInput.waitFor()
+    const richSave = patchResponse(true)
+    await richInput.fill('Rich owner content')
+    await richSave
+    await saved()
+    assert.equal(writes.length, 3)
     assert.deepEqual(writes[1].edit, writes[0].edit)
     assert.equal(writes[0].edit.releaseOnSave, undefined)
+    const tab = await context.newPage()
+    tab.setDefaultTimeout(10000)
+    await tab.goto(page.url())
+    await tab.getByText('You are editing this field in another tab.', { exact: true }).first().waitFor()
+    await tab.close()
+    const other = await browser.newContext({ viewport: { width: 390, height: 900 },
+      extraHTTPHeaders: { 'x-fixture-session': 'second' } })
+    const peer = await other.newPage()
+    peer.setDefaultTimeout(10000)
+    await peer.goto(page.url())
+    await peer.getByText('Fixture is editing this field.', { exact: true }).first().waitFor()
+    const locked = peer.locator('#field-title')
+    assert.equal(await locked.isEditable(), false)
+    assert.equal(await locked.inputValue(), 'Second held edit')
+    await locked.focus()
+    await peer.keyboard.press('Control+a')
+    assert.equal(await locked.evaluate(input => input.selectionEnd - input.selectionStart), 'Second held edit'.length)
+    const peerWrite = peer.waitForResponse(response => response.request().method() === 'PATCH' && response.url().includes(endpoint))
+    await peer.locator('#field-slug').fill('peer-slug')
+    assert.equal((await peerWrite).status(), 200)
+    assert.equal((await read()).slug, 'peer-slug')
+    assert.equal((await read()).title, 'Second held edit')
+    assert.equal((await coordinate('acquire', { paths })).status, 409)
     const release = page.waitForResponse(response => new URL(response.url()).pathname === path &&
       response.request().postDataJSON()?.action === 'release' && response.ok())
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Articles', exact: true }).click()
     await release
-    const acquired = await coordinate('acquire', { paths })
+    const refresh = peer.getByRole('button', { name: 'Check field access again' }).first()
+    await refresh.focus()
+    await peer.keyboard.press('Enter')
+    await peer.waitForFunction(() => !document.querySelector('#field-title')?.readOnly)
+    assert.equal(await locked.isEditable(), true)
+    const slugLease = (await coordinate('sync')).data.leases.find(lease => lease.path.join('.') === 'slug')
+    assert(slugLease?.expiresAt)
+    await other.close()
+    const afterClose = (await coordinate('sync')).data.leases.find(lease => lease.path.join('.') === 'slug')
+    assert(!afterClose || Date.parse(afterClose.expiresAt) <= Date.parse(slugLease.expiresAt))
+    const slugExpiry = slugLease.expiresAt
+    const additionalPaths = [['richContent'], ['category'], ['featured'], ['seo', 'metaTitle']]
+    const acquired = await acquire([...paths, ...additionalPaths])
     assert.equal(acquired.status, 200)
-    assert(acquired.data.leases[0].fence)
-    assert(!Object.values(writes[0].edit.fences).includes(acquired.data.leases[0].fence))
+    const acquiredTitle = acquired.data.leases.find(lease => JSON.stringify(lease.path) === JSON.stringify(['title']))
+    assert(acquiredTitle?.fence)
+    assert(!Object.values(writes[0].edit.fences).includes(acquiredTitle.fence))
+    const matrix = await browser.newContext({ viewport: { width: 390, height: 900 },
+      extraHTTPHeaders: { 'x-fixture-session': 'second' } })
+    const matrixPage = await matrix.newPage()
+    matrixPage.setDefaultTimeout(10000)
+    await matrixPage.goto(`${origin}/dashboard/articles/${ids.draft}?locale=all&stage=draft`)
+    await matrixPage.getByText('Title', { exact: true }).waitFor()
+    const localeTitles = matrixPage.locator('input[id^="field-translations."][id$=".title"]')
+    await matrixPage.waitForFunction(() => document.querySelectorAll('input[id^="field-translations."][id$=".title"]').length === 2)
+    const titles = new Map()
+    for (const control of await localeTitles.all()) {
+      const value = await control.inputValue()
+      titles.set(value, await control.isEditable())
+    }
+    assert.equal(titles.get('Second held edit'), false)
+    assert.equal(titles.get('Original English'), true)
+    await matrix.close()
+    await page.goto(`${origin}/dashboard/articles/${ids.draft}?locale=pl&stage=draft`)
+    await page.locator('input[id="field-translations.l1.title"]').waitFor()
+    await page.getByRole('tab', { name: 'Story', exact: true }).click()
+    const lockedRichText = page.locator('.tiptap[contenteditable="false"]')
+    await lockedRichText.waitFor()
+    assert.match(await lockedRichText.innerText(), /Rich owner content/)
+    assert.equal(await page.locator('[data-slot="rich-text-field"][data-readonly="true"] [contenteditable="true"]').count(), 0)
+    await page.getByRole('tab', { name: 'Details', exact: true }).click()
+    const sharedSwitch = page.locator('[id="field-shared.featured"]')
+    await sharedSwitch.waitFor({ state: 'attached' })
+    assert.equal(await sharedSwitch.isDisabled(), true)
+    const categoryControl = page.locator('[id="field-shared.category"]')
+    await categoryControl.waitFor({ state: 'attached' })
+    assert.equal(await categoryControl.locator('button:enabled, input:enabled').count(), 0)
+    const nestedLocked = page.locator('[id="field-translations.l1.seo.metaTitle"]')
+    const nestedOpen = page.locator('[id="field-shared.seo.canonicalUrl"]')
+    assert.equal(await nestedLocked.isEditable(), false)
+    assert.equal(await nestedOpen.isEditable(), true)
+    const releaseLocks = await coordinate('release', { paths: [...paths, ...additionalPaths],
+      fences: Object.fromEntries(acquired.data.leases.map(lease => [lease.key, lease.fence]).filter(([, fence]) => fence)) })
+    assert.equal(releaseLocks.status, 200)
+    const remaining = (await coordinate('sync')).data.leases.filter(lease => !lease.mine)
+    assert(remaining.every(lease => lease.path.join('.') === 'slug'))
+    assert(remaining.every(lease => Date.parse(lease.expiresAt) <= Date.parse(slugExpiry)))
     assert.equal((await read('pl', 'published')).title, 'Original Polish')
     assert.deepEqual(errors, [])
-    console.log('Passed two compiled Dashboard autosaves with one retained field lease and release on route exit.')
+    console.log('Passed autosave retention, PL/EN lease scopes, Rich Text, reference and shared switch lock controls.')
     await browser.close()
     process.exit(0)
   }

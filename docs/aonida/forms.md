@@ -47,3 +47,9 @@ For a generated Management mutation, supply the descriptor and initial values. F
 ```
 
 Generated operation controls support string, number and boolean editor hints. Complex inputs require custom controls. The Management endpoint validates submissions. Mutation errors appear in the form. Use `Form.Errors` for an explicit summary in model layouts and `Form.Reset` to restore form defaults.
+
+## Field editing leases
+
+The Dashboard acquires a field lease when an editor changes a value. Moving focus through a field, its toolbar, a picker or a menu does not reserve the field. Autosaves keep the lease so continued typing stays authorized. A manual save releases the leases for the completed save.
+
+Lease renewal ends after two minutes without a new edit. Autosave acknowledgements and background renewals do not extend that window. A hidden tab stops renewal. When the editor resumes after inactivity or tab suspension, the Dashboard confirms ownership and checks the current document version before writing. If access was lost or the document changed, local edits stay available for comparison, deliberate reacquisition and retry, or discard. Manual-save forms never save or discard those edits automatically.

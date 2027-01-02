@@ -1694,6 +1694,14 @@ export const en = {
     },
     document: {
       presence: {
+        locked: '{{name}} is editing this field.',
+        anotherTab: 'You are editing this field in another tab.',
+        occupied: 'Another editor is editing this field.',
+        refresh: 'Check field access again',
+        accessLost: 'Your edit is saved locally, but field access could not be confirmed.',
+        retry: 'Retry field access and save',
+        compare: 'Compare with the latest draft',
+        discard: 'Discard local edit',
         editing: '{{name}} is editing this document{{locale}}',
       },
       translationMissingTitle: 'No {{locale}} translation',
