@@ -463,8 +463,8 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
           </Select>
           {perspective === 'release' && <><Input className="w-40" aria-label={t('developer.presentation.releaseId')} value={pendingRelease} onChange={event => setPendingRelease(event.target.value)} /><Button type="button" size="sm" onClick={() => void applyPerspective()}>{t('developer.presentation.apply')}</Button></>}
           <Select value={String(width)} onValueChange={value => setWidth(value === 'full' ? 'full' : Number(value))} aria-label={t('developer.presentation.viewport')}>
-            <Select.Trigger className="w-32"><Select.Value>{width === 'full' ? t('developer.presentation.responsive') : width + 'px'}</Select.Value></Select.Trigger>
-            <Select.Content><Select.Item value="full"><Icon icon={ComputerDesktop} />{t('developer.presentation.responsive')}</Select.Item>{breakpoints.map((value, index) => <Select.Item key={value} value={String(value)}><Icon icon={index === 0 ? ComputerDesktop : index === 1 ? Tablet : Phone} />{value}px</Select.Item>)}</Select.Content>
+            <Select.Trigger className="w-32"><Select.Value>{width === 'full' ? t('developer.presentation.responsive') : t('developer.presentation.viewportWidth', { width })}</Select.Value></Select.Trigger>
+            <Select.Content><Select.Item value="full"><Icon icon={ComputerDesktop} />{t('developer.presentation.responsive')}</Select.Item>{breakpoints.map((value, index) => <Select.Item key={value} value={String(value)}><Icon icon={index === 0 ? ComputerDesktop : index === 1 ? Tablet : Phone} />{t('developer.presentation.viewportWidth', { width: value })}</Select.Item>)}</Select.Content>
           </Select>
           {perspective === 'release' && releaseId && (model || inspected) && <label className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs">{t('developer.presentation.target')}
             <select value={writeRelease ? 'release' : 'draft'} onChange={event => setWriteRelease(event.target.value === 'release')}>
