@@ -11,6 +11,10 @@
     "dist"
   ],
   "exports": {
+    "./presentation-protocol": {
+      "types": "./dist/packages/aonida/src/presentation/protocol.d.ts",
+      "import": "./dist/packages/aonida/src/presentation/protocol.js"
+    },
     ".": {
       "types": "./dist/packages/aonida/src/index.d.ts",
       "import": "./dist/packages/aonida/src/index.js"

@@ -16,10 +16,10 @@ const bootstrap = binding.extend({
 const session = binding.extend({
   mode: z.enum(['live', 'share']), writeTarget: target.nullable(),
 })
-type Token = z.infer<typeof bootstrap>
-type Session = z.infer<typeof session>
-type Keys = readonly [string, string?]
-type Scope = Pick<Token, 'iss' | 'aud'>
+export type Token = z.infer<typeof bootstrap>
+export type Session = z.infer<typeof session>
+export type Keys = readonly [string, string?]
+type Scope = { aud: string; iss?: string }
 
 function key(secret: string, purpose: string) {
   if (secret.length < 24) throw new Error('Invalid Presentation secret')
@@ -65,14 +65,14 @@ export async function exchange(wire: string, keys: Keys, scope: Scope, now: numb
   if (!decoded) return null
   try {
     const claims = bootstrap.parse(JSON.parse(decoded.bytes.toString()))
-    if (claims.iss !== scope.iss || claims.aud !== scope.aud || claims.iat > now || claims.exp <= now ||
+    if ((scope.iss !== undefined && claims.iss !== scope.iss) || claims.aud !== scope.aud || claims.iat > now || claims.exp <= now ||
       (claims.mode !== 'share' && claims.exp - claims.iat !== 60)) return null
     if (!(await consume(claims))) return null
     const { mode, model, documentId, locale, perspective, jti } = claims
     if (mode === 'published') return { claims, cookie: null }
     const writeTarget = mode === 'share' || (typeof perspective === 'object' && 'at' in perspective)
       ? null : typeof perspective === 'object' ? perspective : 'draft'
-    const payload = session.parse({ ...scope, mode, model, documentId, locale, perspective, jti, writeTarget,
+    const payload = session.parse({ ...scope, iss: claims.iss, mode, model, documentId, locale, perspective, jti, writeTarget,
       exp: mode === 'share' ? claims.exp : now + 3600 })
     const iv = randomBytes(12)
     const cipher = createCipheriv('aes-256-gcm', key(keys[0], 'NDS2 encryption'), iv)
@@ -93,9 +93,24 @@ export async function readSession(wire: string, keys: Keys, scope: Scope, now: n
     cipher.setAuthTag(bytes.subarray(-16))
     const plain = Buffer.concat([cipher.update(bytes.subarray(12, -16)), cipher.final()])
     const claims = session.parse(JSON.parse(plain.toString()))
-    if (claims.iss !== scope.iss || claims.aud !== scope.aud || claims.exp <= now || !(await active(claims))) return null
+    if ((scope.iss !== undefined && claims.iss !== scope.iss) || claims.aud !== scope.aud || claims.exp <= now || !(await active(claims))) return null
     return claims
   } catch {
     return null
   }
+}
+
+export function keys(secret: string | readonly [string, string]): Keys {
+  const values = typeof secret === 'string' ? [secret] as const : secret
+  for (const value of values) key(value, 'Presentation signing')
+  return values
+}
+
+export function signCheck(secret: string, body: string) {
+  return createHmac('sha256', key(secret, 'Presentation authorization')).update(body).digest('hex')
+}
+
+export function verifyCheck(secrets: Keys, body: string, mac: string) {
+  return /^[a-f0-9]{64}$/.test(mac) && secrets.some(secret => secret !== undefined &&
+    timingSafeEqual(Buffer.from(mac), Buffer.from(signCheck(secret, body))))
 }

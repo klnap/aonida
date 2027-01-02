@@ -47,3 +47,30 @@ test('published redirect has no cookie and time simulation has no write target',
   const cookie = (await exchange(simulation.token, [secret], scope, 100, allow))?.cookie ?? ''
   expect((await readSession(cookie, [secret], scope, 101, allow))?.writeTarget).toBeNull()
 })
+
+test('issuer serializes concurrent exchanges, rejects revoked sessions and limits issuance', async () => {
+  const { PresentationLedger } = await import('./ledger.js')
+  let now = 100
+  const ledger = new PresentationLedger(() => now)
+  const { claims } = issue(secret, input, now, 24)
+  let permitted = true
+  ledger.record(claims, 'editor', {}, async () => permitted)
+  expect(await Promise.all([ledger.consume(claims.jti), ledger.consume(claims.jti)])).toEqual([true, false])
+  now += 61
+  expect(await ledger.active(claims.jti)).toBe(true)
+  permitted = false
+  expect(await ledger.active(claims.jti)).toBe(false)
+  const share = issue(secret, { ...input, mode: 'share' }, now, 24).claims
+  ledger.record(share, 'editor', { limit: 1, password: 'pass' }, allow)
+  expect(await ledger.consume(share.jti, 'wrong')).toBe(false)
+  expect(await ledger.consume(share.jti, 'pass')).toBe(true)
+  expect(await ledger.consume(share.jti, 'pass')).toBe(false)
+  expect(ledger.list('editor')).toMatchObject([{ uses: 1 }])
+  expect(ledger.revoke(share.jti, 'other')).toBe(false)
+  expect(ledger.revoke(share.jti, 'editor')).toBe(true)
+  expect(await ledger.active(share.jti)).toBe(false)
+  for (let i = 0; i < 30; i++) expect(ledger.allow('editor')).toBe(true)
+  expect(ledger.allow('editor')).toBe(false)
+  now += 60
+  expect(ledger.allow('editor')).toBe(true)
+})
