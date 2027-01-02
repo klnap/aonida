@@ -50,7 +50,7 @@ export async function presentationQuery<T extends { model: string; locale?: stri
   if (scheduled.length === 1000) throw new OperationError('QUERY_VALIDATION_ERROR', 'Presentation schedule exceeds the preview limit.')
   const layers = scheduled.filter(entry => entry.status === 'scheduled' &&
     (!entry.scheduledAt || Date.parse(entry.scheduledAt) <= instant)).reverse().map(({ id: release, version }) => ({ release, version }))
-  return layers.length ? { ...scope, perspective: { layers } } : { ...scope, stage: 'published' as const }
+  return { ...scope, perspective: { layers, at: new Date(instant).toISOString() } }
 }
 
 async function viewContext(value?: PresentationInput): Promise<Context | undefined> {

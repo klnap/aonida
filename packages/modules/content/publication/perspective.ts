@@ -1,3 +1,4 @@
+import { scheduledAction } from './presentation-time.js'
 import { campaignDigest } from './campaign.js'
 import { splitAndValidateDocument } from '../validation.js'
 import { predicateFields } from 'aonida/models/predicate-input'
@@ -48,15 +49,17 @@ const releaseIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 export async function previewPlan(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput, model: CompiledModel) {
   const perspective = input.perspective!
   const layered = perspective?.layers !== undefined
+  const at = layered && 'at' in perspective ? perspective.at : undefined
+  if (at !== undefined && (typeof at !== 'string' || !Number.isFinite(Date.parse(at)))) unavailable()
   if (!perspective || Object.keys(perspective).some(key => !(layered
-    ? ['layers', 'depth', 'fallback'] : ['release', 'version', 'depth', 'fallback']).includes(key)) ||
+    ? ['layers', 'depth', 'fallback', 'at'] : ['release', 'version', 'depth', 'fallback']).includes(key)) ||
     perspective.fallback !== undefined && typeof perspective.fallback !== 'boolean' ||
     !Number.isInteger(perspective.depth ?? 0) || (perspective.depth ?? 0) < 0 || (perspective.depth ?? 0) > 3 ||
     input.search !== undefined || input.stage === 'draft' || input.publication || input.translation || input.allLocales ||
     hasStatus(model, input.where) || !model.publishing)
     throw new OperationError('QUERY_VALIDATION_ERROR', 'Unsupported release perspective query.')
   const layers = layered ? perspective.layers : [{ release: perspective.release, version: perspective.version }]
-  if (!Array.isArray(layers) || !layers.length || layers.length > 4 || layers.some(layer =>
+  if (!Array.isArray(layers) || (!layers.length && !at) || layers.length > 4 || layers.some(layer =>
     !layer || typeof layer !== 'object' || Object.keys(layer).some(key => !['release', 'version'].includes(key)) ||
     typeof layer.release !== 'string' || !releaseIdPattern.test(layer.release) ||
     (layered || layer.version !== undefined) && (!Number.isSafeInteger(layer.version) || layer.version! < 1)) ||
@@ -97,6 +100,27 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
       }
       byModel.set(id, current)
       effective.set(id, occupied)
+    }
+  }
+  if (at) {
+    const schedules = await db.previewSchedules?.(at)
+    if (!schedules || schedules.length >= 1000) unavailable()
+    for (const schedule of [...schedules].reverse()) {
+      if (schedule.model !== model.id) continue
+      const operation = scheduledAction(schedule, Date.parse(at))
+      if (!operation) continue
+      const plan = await readPerspectiveLayer(db, models, input, auth, {
+        entries: [{ model: schedule.model, documentId: schedule.documentId, operation, locales: schedule.locales,
+          expectedVersion: schedule.expectedVersion, includeShared: schedule.includeShared }],
+      }, false, 500 - scopes)
+      scopes += plan.scopes
+      versions.push(schedule.version)
+      const rows = byModel.get(model.id) ?? []
+      for (const row of plan.byModel.get(model.id) ?? []) {
+        if (rows.some(prior => prior.id === row.id && prior.locale === row.locale)) continue
+        rows.push({ ...row, pinnedLayer: true, shared: row.shared && !rows.some(prior => prior.id === row.id && prior.shared) })
+      }
+      byModel.set(model.id, rows)
     }
   }
   const chains = perspective.fallback && fallback ? localeChains(fallback.locales) : undefined
@@ -156,7 +180,7 @@ async function readCampaignLayer(db: DatabaseOperations, models: readonly Compil
 }
 
 async function readPerspectiveLayer(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput,
-  auth: ReturnType<typeof previewAccess>, release: import('./persistence.js').StoredContentRelease, layered: boolean, remaining: number) {
+  auth: ReturnType<typeof previewAccess>, release: Pick<import('./persistence.js').StoredContentRelease, 'entries'>, layered: boolean, remaining: number) {
   const byModel = new Map<string, ReleaseRow[]>()
   const visited = new Set<string>()
   const parents = new Set<string>()
