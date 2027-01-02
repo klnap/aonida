@@ -14,6 +14,7 @@ export const permissions = [
   'references:read', 'trash:read', 'trash:write', 'media:read', 'media:write', 'media:delete',
   'translation:generate', 'configuration:read', 'configuration:write', 'content:read', 'content:draft',
   'teams:read', 'teams:write', 'scheduling-settings:read', 'scheduling-settings:write',
+  'presentation:use', 'presentation:share',
   'redirects:read', 'redirects:create', 'redirects:update', 'redirects:delete', 'redirects:resolve',
   'redirects:scopes-read', 'redirects:scopes-create', 'redirects:scopes-update', 'redirects:scopes-delete',
   'transfer:import', 'transfer:export',
