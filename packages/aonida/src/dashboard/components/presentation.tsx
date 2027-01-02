@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 import {
   ArrowUpRightOnBox, ComputerDesktop, DocumentText, Link, LockClosedSolid, PencilSquare, Phone, Tablet, Users, Window,
 } from '../../icons.js'
+import { Toolbar } from './toolbar.js'
+import { Heading } from './ui/typography.js'
 import { FocusModal } from './ui/focus-modal.js'
 import { Icon } from './ui/icon.js'
 import { Button, IconButton } from './ui/button.js'
@@ -397,28 +399,28 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
     }}>
       <FocusModal.Content>
         <FocusModal.Header>
-          <FocusModal.Title className="sr-only">{t('developer.presentation.open')}</FocusModal.Title>
-          <div className="@container flex min-w-0 flex-wrap items-center gap-2">
-            <Select value={perspective} onValueChange={value => void changePerspective(value)} aria-label={t('developer.presentation.perspective')}>
-              <Select.Trigger className="w-32"><Select.Value>{perspective === 'published' ? t('common.status.published') : perspective === 'draft' ? t('developer.presentation.draft') : t('developer.presentation.release')}</Select.Value></Select.Trigger>
-              <Select.Content><Select.Item value="published">{t('common.status.published')}</Select.Item><Select.Item value="draft">{t('developer.presentation.draft')}</Select.Item><Select.Item value="release">{t('developer.presentation.release')}</Select.Item></Select.Content>
-            </Select>
-            {perspective === 'release' && <><Input className="w-40" aria-label={t('developer.presentation.releaseId')} value={pendingRelease} onChange={event => setPendingRelease(event.target.value)} /><Button type="button" size="sm" onClick={() => void applyPerspective()}>{t('developer.presentation.apply')}</Button></>}
-            <Select value={String(width)} onValueChange={value => setWidth(value === 'full' ? 'full' : Number(value))} aria-label={t('developer.presentation.viewport')}>
-              <Select.Trigger className="w-32"><Select.Value>{width === 'full' ? t('developer.presentation.responsive') : width + 'px'}</Select.Value></Select.Trigger>
-              <Select.Content><Select.Item value="full"><Icon icon={ComputerDesktop} />{t('developer.presentation.responsive')}</Select.Item>{breakpoints.map((value, index) => <Select.Item key={value} value={String(value)}><Icon icon={index === 0 ? ComputerDesktop : index === 1 ? Tablet : Phone} />{value}px</Select.Item>)}</Select.Content>
-            </Select>
-            {perspective === 'release' && releaseId && (model || inspected) && <label className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs">{t('developer.presentation.target')}
-              <select value={writeRelease ? 'release' : 'draft'} onChange={event => setWriteRelease(event.target.value === 'release')}>
-                <option value="draft">{t('developer.presentation.draft')}</option>
-                {perspective === 'release' && <option value="release">{t('developer.presentation.release')}</option>}
-              </select>
-            </label>}
-            <details className="relative" onToggle={event => { if (event.currentTarget.open && onListShares) void onListShares().then(setShares).catch(() => setIssueFailed(true)) }}><summary className="flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-sm"><Icon icon={Link} />{t('developer.presentation.share')}</summary><div className="absolute end-0 top-full z-10 grid w-72 gap-2 rounded-md border bg-ui-bg-base p-3 shadow-elevation-modal"><label className="grid gap-1">{t('developer.presentation.sharePassword')}<Input type="password" autoComplete="new-password" value={sharePassword} onChange={event => setSharePassword(event.target.value)} /></label><label className="grid gap-1">{t('developer.presentation.shareUseLimit')}<Input type="number" min={1} value={shareUseLimit} onChange={event => setShareUseLimit(event.target.value)} /></label><Button type="button" size="sm" loading={shareBusy} onClick={() => void createShare()}>{t('developer.presentation.createShare')}</Button>{shareUrl && <a className="break-all text-ui-fg-interactive underline" href={shareUrl}>{shareUrl}</a>}{shares.map(share => <div key={share.jti} className="flex items-center justify-between gap-2 text-xs"><span>{share.model} · {share.uses}/{share.limit}</span><Button type="button" variant="secondary" size="sm" disabled={shareBusy} onClick={() => void revokeShare(share.jti)}>{t('developer.presentation.revokeShare')}</Button></div>)}</div></details>
-            <IconButton type="button" variant="ghost" size="small" aria-label={t('developer.presentation.openNewTab')} onClick={() => { if (currentUrl) window.open(currentUrl, '_blank', 'noopener,noreferrer') }}><Icon icon={ArrowUpRightOnBox} /></IconButton>
-            <div className="min-w-0 flex-[1_1_28rem]" ref={setToolbar}>{!inspected && renderToolbar?.(undefined, writeRelease)}</div>
-          </div>
+          <FocusModal.Title asChild><Heading level="h2">{t('developer.presentation.open')}</Heading></FocusModal.Title>
         </FocusModal.Header>
+        <Toolbar className="@container sticky top-0 z-20 shrink-0 border-b border-ui-border-base bg-ui-bg-base px-6 py-2">
+          <Select value={perspective} onValueChange={value => void changePerspective(value)} aria-label={t('developer.presentation.perspective')}>
+            <Select.Trigger className="w-32"><Select.Value>{perspective === 'published' ? t('common.status.published') : perspective === 'draft' ? t('developer.presentation.draft') : t('developer.presentation.release')}</Select.Value></Select.Trigger>
+            <Select.Content><Select.Item value="published">{t('common.status.published')}</Select.Item><Select.Item value="draft">{t('developer.presentation.draft')}</Select.Item><Select.Item value="release">{t('developer.presentation.release')}</Select.Item></Select.Content>
+          </Select>
+          {perspective === 'release' && <><Input className="w-40" aria-label={t('developer.presentation.releaseId')} value={pendingRelease} onChange={event => setPendingRelease(event.target.value)} /><Button type="button" size="sm" onClick={() => void applyPerspective()}>{t('developer.presentation.apply')}</Button></>}
+          <Select value={String(width)} onValueChange={value => setWidth(value === 'full' ? 'full' : Number(value))} aria-label={t('developer.presentation.viewport')}>
+            <Select.Trigger className="w-32"><Select.Value>{width === 'full' ? t('developer.presentation.responsive') : width + 'px'}</Select.Value></Select.Trigger>
+            <Select.Content><Select.Item value="full"><Icon icon={ComputerDesktop} />{t('developer.presentation.responsive')}</Select.Item>{breakpoints.map((value, index) => <Select.Item key={value} value={String(value)}><Icon icon={index === 0 ? ComputerDesktop : index === 1 ? Tablet : Phone} />{value}px</Select.Item>)}</Select.Content>
+          </Select>
+          {perspective === 'release' && releaseId && (model || inspected) && <label className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs">{t('developer.presentation.target')}
+            <select value={writeRelease ? 'release' : 'draft'} onChange={event => setWriteRelease(event.target.value === 'release')}>
+              <option value="draft">{t('developer.presentation.draft')}</option>
+              {perspective === 'release' && <option value="release">{t('developer.presentation.release')}</option>}
+            </select>
+          </label>}
+          <details className="relative" onToggle={event => { if (event.currentTarget.open && onListShares) void onListShares().then(setShares).catch(() => setIssueFailed(true)) }}><summary className="flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-sm"><Icon icon={Link} />{t('developer.presentation.share')}</summary><div className="absolute end-0 top-full z-10 grid w-72 gap-2 rounded-md border bg-ui-bg-base p-3 shadow-elevation-modal"><label className="grid gap-1">{t('developer.presentation.sharePassword')}<Input type="password" autoComplete="new-password" value={sharePassword} onChange={event => setSharePassword(event.target.value)} /></label><label className="grid gap-1">{t('developer.presentation.shareUseLimit')}<Input type="number" min={1} value={shareUseLimit} onChange={event => setShareUseLimit(event.target.value)} /></label><Button type="button" size="sm" loading={shareBusy} onClick={() => void createShare()}>{t('developer.presentation.createShare')}</Button>{shareUrl && <a className="break-all text-ui-fg-interactive underline" href={shareUrl}>{shareUrl}</a>}{shares.map(share => <div key={share.jti} className="flex items-center justify-between gap-2 text-xs"><span>{share.model} · {share.uses}/{share.limit}</span><Button type="button" variant="secondary" size="sm" disabled={shareBusy} onClick={() => void revokeShare(share.jti)}>{t('developer.presentation.revokeShare')}</Button></div>)}</div></details>
+          <IconButton type="button" variant="ghost" size="small" aria-label={t('developer.presentation.openNewTab')} onClick={() => { if (currentUrl) window.open(currentUrl, '_blank', 'noopener,noreferrer') }}><Icon icon={ArrowUpRightOnBox} /></IconButton>
+          <div className="min-w-0 flex-[1_1_28rem]" ref={setToolbar}>{!inspected && renderToolbar?.(undefined, writeRelease)}</div>
+        </Toolbar>
         {issueFailed && <span role="alert">{t('developer.presentation.issueFailed')}</span>}
         {warnings.map(warning => <div key={warning} role="status" className="px-4 py-1 text-ui-fg-subtle">{warning}</div>)}
         <FocusModal.Body scrollArea={false} className="flex px-6 py-4 rtl:flex-row-reverse">
