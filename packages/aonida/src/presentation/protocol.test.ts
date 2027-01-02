@@ -74,3 +74,11 @@ test('issuer serializes concurrent exchanges, rejects revoked sessions and limit
   now += 60
   expect(ledger.allow('editor')).toBe(true)
 })
+
+test('reads fixed NDM1 and NDS2 wire vectors across versions', async () => {
+  const token = 'NDM1.eyJtb2RlIjoibGl2ZSIsIm1vZGVsIjoiYXJ0aWNsZSIsImRvY3VtZW50SWQiOiI0MiIsImxvY2FsZSI6InBsIiwicGVyc3BlY3RpdmUiOiJkcmFmdCIsImlzcyI6Imh0dHBzOi8vY21zLmV4YW1wbGUiLCJhdWQiOiJodHRwczovL3dlYi5leGFtcGxlIiwianRpIjoiMjQxYzNkNTctYjFkMS00MjZhLThiYWEtZmEwNTZjNWJmNDg5IiwiZXhwIjoxNjAsInYiOjEsImlhdCI6MTAwLCJwYXJhbXMiOnsic2x1ZyI6ImZpcnN0In19.sFhy9ba-BpjzRB1YrMoKm8qnKekitQwXlWV35Hc5Hnw'
+  const cookie = 'NDS2.YYnHZazfUQfOveBuXUU3WphY6elUzMbvNzG9S9vIQi5qYvdLidMy3dhsudW0GBmZmdEXQwAiZ541Rmo-c4R01LMprpEVPReJ_a-yrPbipNvga784Kw80_lDISj25wctHNg6pbgmJv9PyFxHO0tnjcA5xjLjfiHvpw15943uBncxKW7lU-ToU2ygqIbHqxhb8vselhnw_Iy_-lWi25ZOZNDsykXNKNrG4w97zpA7IdNGOjdtbWdbOcEp1_o_atZRcMSXFYXThUGz2VAlhH8gWFDxUzg3zPBd2zF7_LOONBB4N8zcAWUCdNtiV84UKLFl3RkUS3E_9gJQ8.SZQd_Ee-ZaR-Z2m1m5-iPahNeTRLvJD2-_jF-I4raO4'
+  expect((await exchange(token, [secret], scope, 100, allow))?.claims).toMatchObject(input)
+  expect(await readSession(cookie, [secret], scope, 101, allow)).toMatchObject({ model: 'article', locale: 'pl', documentId: '42', exp: 3700 })
+  expect(await readSession(cookie.slice(0, -4) + 'AAAA', [secret], scope, 101, allow)).toBeNull()
+})
