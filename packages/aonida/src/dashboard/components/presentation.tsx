@@ -92,7 +92,7 @@ function ResizableInspector({ children }: { children: ReactNode }) {
     try { localStorage.setItem(inspectorWidthKey, String(width)) } catch { /* Storage is optional. */ }
   }, [drag, width])
 
-  return <aside className="relative flex min-h-0 min-w-0 max-w-full shrink-0 flex-col border-r border-ui-border-base" style={{ width }}>
+  return <aside className="relative flex min-h-0 min-w-0 max-w-full shrink-0 flex-col border-r border-ui-border-base ps-6 pt-4" style={{ width }}>
     {drag && <div aria-hidden="true" className="fixed inset-0 z-40 cursor-col-resize select-none" />}
     <div role="separator" aria-orientation="vertical" aria-label={t('developer.presentation.inspector')}
       aria-valuemin={minInspectorWidth} aria-valuemax={maxInspectorWidth} aria-valuenow={width} tabIndex={0}
@@ -423,7 +423,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
         </Toolbar>
         {issueFailed && <span role="alert">{t('developer.presentation.issueFailed')}</span>}
         {warnings.map(warning => <div key={warning} role="status" className="px-4 py-1 text-ui-fg-subtle">{warning}</div>)}
-        <FocusModal.Body scrollArea={false} className="flex px-6 py-4 rtl:flex-row-reverse">
+        <FocusModal.Body scrollArea={false} className="flex overflow-hidden rtl:flex-row-reverse">
             <ResizableInspector>
               {participants?.length ? <div role="status" className="flex items-center gap-1 px-3 py-2"><Icon icon={Users} />{participants.map(person => person.name).join(', ')}</div> : null}
               {locked && <div role="status" className="flex items-center gap-1 px-3 py-2"><Icon icon={LockClosedSolid} />{t('editor.document.resolveConflict')}</div>}
