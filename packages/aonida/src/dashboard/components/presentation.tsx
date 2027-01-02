@@ -2,7 +2,7 @@ import { createContext, lazy, Suspense, useEffect, useMemo, useRef, useState } f
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  ArrowUpRightOnBox, ComputerDesktop, DocumentText, Link, LockClosedSolid, PencilSquare, Phone, Tablet, Users, Window,
+  ArrowUpRightOnBox, ComputerDesktop, DocumentText, Eye, Link, LockClosedSolid, PencilSquare, Phone, Tablet, Users, Window,
 } from '../../icons.js'
 import { Toolbar } from './toolbar.js'
 import { Heading } from './ui/typography.js'
@@ -395,34 +395,27 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
     }, origin)
   }
 
-  const trigger = <Tooltip content={t('developer.presentation.open')}>
-    <IconButton type="button" size="small" variant="ghost" aria-label={t('developer.presentation.open')} onClick={() => void show()}>
-      <Icon icon={Window} />
-    </IconButton>
-  </Tooltip>
-  const toggle = <Tooltip content={t(previewOnly ? 'developer.presentation.showForm' : 'developer.presentation.hideForm')}>
+  function closePresentation() {
+    setOpen(false)
+    onOpenChange?.(false)
+    sessionStorage.removeItem(sessionKey)
+    if (perspective === 'release' && !releaseId) setPerspective('draft')
+  }
+
+  const toggle = <Tooltip content={t('developer.presentation.open')}>
     <IconButton type="button" size="small" variant="ghost" aria-label={t('developer.presentation.open')}
-      aria-pressed={previewOnly} className="aria-pressed:bg-ui-bg-base-pressed"
-      onClick={() => {
-        setPreviewOnly(!previewOnly)
-        sessionStorage.setItem(sessionKey, JSON.stringify({ active: true, previewOnly: !previewOnly, perspective, releaseId }))
-      }}>
+      aria-pressed={open} className="aria-pressed:bg-ui-bg-base-pressed"
+      onClick={() => open ? closePresentation() : void show()}>
       <Icon icon={Window} />
     </IconButton>
   </Tooltip>
+  const formAction = t(previewOnly ? 'developer.presentation.showForm' : 'developer.presentation.hideForm')
   const items = model && documentId && !documents.some(item => item.model === model && item.documentId === documentId)
     ? [{ model, documentId }, ...documents] : documents
   return <>
-    {!open && (renderToolbar ? renderToolbar(trigger) : trigger)}
+    {!open && (renderToolbar ? renderToolbar(toggle) : toggle)}
     {!open && issueFailed && <span role="alert">{t('developer.presentation.issueFailed')}</span>}
-    {open && <FocusModal open onOpenChange={value => {
-      setOpen(value)
-      onOpenChange?.(value)
-      if (!value) {
-        sessionStorage.removeItem(sessionKey)
-        if (perspective === 'release' && !releaseId) setPerspective('draft')
-      }
-    }}>
+    {open && <FocusModal open onOpenChange={value => { if (!value) closePresentation() }}>
       <FocusModal.Content>
         <FocusModal.Header>
           <FocusModal.Title asChild><Heading level="h2">{t('developer.presentation.open')}</Heading></FocusModal.Title>
@@ -443,6 +436,16 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
               {perspective === 'release' && <option value="release">{t('developer.presentation.release')}</option>}
             </select>
           </label>}
+          <Tooltip content={formAction}>
+            <IconButton type="button" size="small" variant="ghost" aria-label={formAction}
+              aria-pressed={previewOnly} className="aria-pressed:bg-ui-bg-base-pressed"
+              onClick={() => {
+                setPreviewOnly(!previewOnly)
+                sessionStorage.setItem(sessionKey, JSON.stringify({ active: true, previewOnly: !previewOnly, perspective, releaseId }))
+              }}>
+              <Icon icon={Eye} />
+            </IconButton>
+          </Tooltip>
           <details className="relative" onToggle={event => { if (event.currentTarget.open && onListShares) void onListShares().then(setShares).catch(() => setIssueFailed(true)) }}><summary className="flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-sm"><Icon icon={Link} />{t('developer.presentation.share')}</summary><div className="absolute end-0 top-full z-10 grid w-72 gap-2 rounded-md border bg-ui-bg-base p-3 shadow-elevation-modal"><label className="grid gap-1">{t('developer.presentation.sharePassword')}<Input type="password" autoComplete="new-password" value={sharePassword} onChange={event => setSharePassword(event.target.value)} /></label><label className="grid gap-1">{t('developer.presentation.shareUseLimit')}<Input type="number" min={1} value={shareUseLimit} onChange={event => setShareUseLimit(event.target.value)} /></label><Button type="button" size="sm" loading={shareBusy} onClick={() => void createShare()}>{t('developer.presentation.createShare')}</Button>{shareUrl && <a className="break-all text-ui-fg-interactive underline" href={shareUrl}>{shareUrl}</a>}{shares.map(share => <div key={share.jti} className="flex items-center justify-between gap-2 text-xs"><span>{share.model} · {share.uses}/{share.limit}</span><Button type="button" variant="secondary" size="sm" disabled={shareBusy} onClick={() => void revokeShare(share.jti)}>{t('developer.presentation.revokeShare')}</Button></div>)}</div></details>
           <IconButton type="button" variant="ghost" size="small" aria-label={t('developer.presentation.openNewTab')} onClick={() => { if (currentUrl) window.open(currentUrl, '_blank', 'noopener,noreferrer') }}><Icon icon={ArrowUpRightOnBox} /></IconButton>
           <div className="min-w-0 flex-[1_1_28rem]" ref={setToolbar}>{!inspected && (renderToolbar ? renderToolbar(toggle, writeRelease) : toggle)}</div>
