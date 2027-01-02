@@ -2,11 +2,12 @@ import { ExtensionPoint, InjectionZone } from '../extensions/injection-zone.js'
 import { useTranslation } from 'react-i18next'
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, ComponentType, PropsWithChildren, ReactNode, Ref, RefObject } from 'react'
-import { Link, Outlet, useRouterState } from '@tanstack/react-router'
+import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from '../components/ui/sidebar.js'
 import { TagDropDock } from '../components/native-tags.js'
 import { ScrollArea } from '../components/ui/scroll-area.js'
 import { NavigationFeedback } from './navigation-progress.js'
+import { Presentation, isPresentationShare } from '../components/presentation.js'
 
 import { Sidebar as Panel, SidebarContent, SidebarFooter, SidebarHeader, SidebarSeparator, SidebarGroup, SidebarGroupLabel } from '../components/ui/sidebar.js'
 import { IconButton } from '../components/ui/button.js'
@@ -33,6 +34,10 @@ type Host = PropsWithChildren<{
   breadcrumbs: ReactNode
   search?: CommandEntry
   published: boolean
+  presentationUrl?: string | undefined
+  presentationPanel?: import('../../contracts/dashboard/types.js').DashboardBootstrap | undefined
+  presentationDefaultLocale?: string | undefined
+  presentationAllowed?: boolean | undefined
 }>
 const HostContext = createContext<Host | null>(null)
 const Frame = createContext<{
@@ -168,17 +173,76 @@ function HeaderActions({ children }: PropsWithChildren) {
   return <div className="ms-auto flex min-w-0 items-center gap-2 empty:hidden sm:gap-3">{children}</div>
 }
 
+function SitePresentation() {
+  const host = useHost()
+  const navigate = useNavigate()
+  const panel = host.presentationPanel
+  if (!host.presentationUrl || !host.presentationAllowed || !panel) return null
+  const locale = host.presentationDefaultLocale ?? 'en'
+  function openDocument(model: string, id: string) {
+    if (!panel?.models.some(item => item.id === model && item.presentation)) return
+    const site = sessionStorage.getItem('aonida.presentation.site')
+    if (site) sessionStorage.setItem('aonida.presentation.session', site)
+    sessionStorage.removeItem('aonida.presentation.site')
+    window.dispatchEvent(new Event('aonida:open-presentation-document'))
+    void navigate({ to: dashboardRoutes.document, params: { model, id }, search: { locale, stage: 'draft' } })
+  }
+  return <Presentation
+    endpoint={new URL('/api/presentation', host.presentationUrl).toString()}
+    breakpoints={panel.presentationBreakpoints} panel={panel.administrator ? panel : undefined}
+    locale={locale}
+    onMessage={message => {
+      if (message.type !== 'navigate' || !message.model || !message.params || !Object.keys(message.params).length) return
+      const model = message.model
+      void fetch('/api/admin/presentation', {
+        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'resolve', model, params: message.params, locale }),
+      }).then(async response => {
+        if (!response.ok) return
+        const data: unknown = await response.json()
+        if (data && typeof data === 'object' && 'documentId' in data && typeof data.documentId === 'string') openDocument(model, data.documentId)
+      }).catch(() => undefined)
+    }}
+    onIssueToken={async (perspective, surface, shareOptions) => {
+      const response = await fetch('/api/admin/presentation', {
+        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'site', mode: surface, locale: host.presentationDefaultLocale ?? 'en', perspective,
+          ...(shareOptions?.password ? { password: shareOptions.password } : {}),
+          ...(shareOptions?.useLimit ? { useLimit: shareOptions.useLimit } : {}) }),
+      })
+      if (!response.ok) throw new Error('Unable to issue a site Presentation token')
+      const result: unknown = await response.json()
+      if (!result || typeof result !== 'object' || !('token' in result) || typeof result.token !== 'string') {
+        throw new Error('Invalid Presentation token response')
+      }
+      return result.token
+    }}
+    onListShares={async () => {
+      const response = await fetch('/api/admin/presentation', { method: 'POST', credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'list' }) })
+      if (!response.ok) throw new Error('Unable to list Presentation shares')
+      const result: unknown = await response.json()
+      if (!result || typeof result !== 'object' || !('shares' in result) || !Array.isArray(result.shares)) throw new Error('Invalid Presentation share response')
+      return result.shares.filter(isPresentationShare)
+    }}
+    onRevokeShare={async jti => {
+      const response = await fetch('/api/admin/presentation', { method: 'POST', credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'revoke', jti }) })
+      if (!response.ok) throw new Error('Unable to revoke Presentation share')
+    }} />
+}
+
 function Header({ children }: PropsWithChildren) {
   const { t } = useTranslation('dashboard')
   const { mobileTrigger, hasSidebar } = useFrame()
   const { isMobile, openMobile } = useSidebar()
-  const { published, breadcrumbs, children: actions } = useHost()
+  const { published, breadcrumbs, children: actions, presentationAllowed, presentationUrl } = useHost()
   const label = isMobile && !openMobile ? t('navigation.openNavigation') : t('navigation.toggleSidebar')
   return <ExtensionPoint name="shell.header"><Topbar sticky published={published} navigation={<>
     {hasSidebar && <SidebarTrigger ref={mobileTrigger} label={label} className="-ml-1"
       aria-label={label} data-dashboard-mobile-navigation={isMobile ? '' : undefined} />}
     {children ?? <>{breadcrumbs}<InjectionZone name="shell.header.start" /></>}
-  </>}>{children === undefined ? <ExtensionPoint name="shell.header.actions">{actions}</ExtensionPoint> : null}</Topbar></ExtensionPoint>
+  </>}>{presentationAllowed && presentationUrl && <SitePresentation />}{children === undefined ? <ExtensionPoint name="shell.header.actions">{actions}</ExtensionPoint> : null}</Topbar></ExtensionPoint>
 }
 
 function Content({ children }: PropsWithChildren) {

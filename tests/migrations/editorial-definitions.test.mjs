@@ -1,11 +1,17 @@
+import { Model, text, media as mediaField } from '../../packages/aonida/src/models/declarations.js'
+import { fakeStorage } from '../../packages/aonida/src/testing/fakes.js'
+import { diffSchema } from '../../packages/aonida/src/database/postgres/migrations.js'
 import { expect, test } from 'vite-plus/test'
+import { normalizePagination } from 'aonida/internal'
+import { Client } from 'pg'
 import { createAppHost } from '../../packages/aonida/src/application/instance.js'
 import { login } from '../../packages/aonida/postgres-test/testing/workflows.js'
 import { editorialStore } from '../../packages/modules/editorial/postgres/definitions.js'
 import { validateEditorialDraft } from '../../packages/modules/editorial/validation.js'
 import { config as playground } from '../../apps/playground/config.js'
-import { authorizeModuleAccess, editorialModule, reviewsModule, PermissionRegistry, Workflow } from '../../packages/aonida/src/index.js'
+import { authorizeModuleAccess, editorialModule, editorialWorkflowsModule, reviewsModule, PermissionRegistry, Workflow } from '../../packages/aonida/src/index.js'
 import { migrateRegisteredOwners, moduleOwner } from '../../packages/aonida/src/database/postgres/registered-owners.js'
+import { compilePostgresSchema } from '../../packages/aonida/src/database/postgres/schema.js'
 import { migrate, postgres } from '../../packages/aonida/src/database/postgres/index.js'
 import { compileAppSchema, createAppServices } from '../../packages/aonida/src/application/app-services.js'
 import Categories from '../../apps/playground/models/categories.js'
@@ -21,7 +27,7 @@ const draft = {
 }
 const connect = (url, modules = [reviewsModule]) => postgres({ url }).initialize(compileAppSchema({ models: [], modules }))
 
-test('omitting Reviews registers no migration owner or review permissions', () => {
+test('omitting editorial-workflows registers no migration owner or review permissions', () => {
   const schema = compileAppSchema({ models: [] })
   expect(schema.owners).toBeUndefined()
   expect(schema.retainedOwners).toBeUndefined()
@@ -32,8 +38,10 @@ test('omitting Reviews registers no migration owner or review permissions', () =
   }
 })
 
-test('Reviews keeps one migration history and both issued permission identifiers', () => {
-  expect(reviewsModule.name).toBe('reviews')
+test('editorial-workflows keeps one migration history and both issued permission identifiers', () => {
+  expect(editorialWorkflowsModule).toBe(reviewsModule)
+  expect(editorialWorkflowsModule.name).toBe('reviews')
+  expect(editorialWorkflowsModule.title).toBe('editorial-workflows')
   expect(editorialModule).toBe(reviewsModule)
   const schema = compileAppSchema({ models: [], modules: [reviewsModule] })
   expect(schema.owners?.map(entry => entry.owner)).toEqual(['module:editorial'])
@@ -77,7 +85,7 @@ test('Reviews keeps one migration history and both issued permission identifiers
   expect(new PermissionRegistry([{ ...custom, migrations: directory }]).has('editorial:administer')).toBe(false)
 })
 
-test('Reviews reopens the editorial ledger without rewriting grants, bindings or history', () =>
+test('editorial-workflows reopens the editorial ledger without rewriting grants, bindings or history', () =>
   withDatabase(async (url, sql) => {
     await migrate({ url, folder })
     const legacy = {
@@ -228,7 +236,7 @@ test('editorial owner preserves the active snapshot across restart, stale edits 
     } finally { await database.close() }
   }), 30000)
 
-test('registered review commands edit drafts but even a super admin cannot activate them', () =>
+test('registered review commands keep publication bindings disabled even for administrators', () =>
   withDatabase(async (url, sql) => {
     await migrate({ url, folder })
     const config = {
@@ -244,6 +252,7 @@ test('registered review commands edit drafts but even a super admin cannot activ
       const actor = await login(host, credentials.email, credentials.password)
       const access = host.services.accessManagement
       const [owner] = await access.lookupActiveUsers({ query: credentials.email, limit: 1 })
+      if (!owner?.id) throw new Error('Expected the provisioned reviewer identity.')
       const actorId = owner.id
       async function invite(permission) {
         const role = await access.createRole({ name: permission, actorId, permissions: [`editorial:${permission}`] })
@@ -290,7 +299,313 @@ test('registered review commands edit drafts but even a super admin cannot activ
     } finally { await host.close() }
   }), 30000)
 
-test('registering Reviews preserves published content and leaves an unbound model publishable', () =>
+test('review runs keep their original definition version while an unbound definition advances', () =>
+  withDatabase(async url => {
+    await migrate({ url, folder })
+    const config = {
+      models: [Categories], modules: [reviewsModule], database: { url, migrations: folder },
+      authentication: { baseURL: 'http://127.0.0.1:4178', secret: crypto.randomUUID() },
+    }
+    await migrateRegisteredOwners(compileAppSchema(config), { url, folder })
+    const host = await createAppHost(config, { production: false })
+    const database = await connect(url)
+    const client = new Client({ connectionString: url })
+    await client.connect()
+    const store = editorialStore(database)
+    try {
+      const credentials = { name: 'Owner', email: 'review-run@example.test', password: crypto.randomUUID() }
+      await host.authentication.provisionSuperAdmin(credentials)
+      const actor = await login(host, credentials.email, credentials.password)
+      const access = host.services.accessManagement
+      const [owner] = await access.lookupActiveUsers({ query: credentials.email, limit: 1 })
+      const categoryModel = compileAppSchema(config).models.find(model => model.id === 'categories')
+      if (!categoryModel) throw new Error('Expected the category model.')
+      const permissions = ['editorial:participate', 'documents:read', 'documents:write', 'model.categories:read', 'model.categories:update',
+        ...categoryModel.fields.flatMap(field => [`field.categories.${field.name}:read`, `field.categories.${field.name}:write`])]
+      const role = await access.createRole({ name: 'reviewer', actorId: owner.id, permissions })
+      const restricted = await access.createRole({ name: 'limited-reviewer', actorId: owner.id,
+        permissions: permissions.filter(grant => grant !== 'field.categories.slug:read') })
+      const email = 'reviewer-run@example.test', password = crypto.randomUUID()
+      const invitation = await access.createInvitation({ email, roleIds: [role.id], expiresInDays: 2, actorId: owner.id })
+      const names = { firstName: 'Test', lastName: 'Reviewer' }
+      const reviewerId = await host.authentication.establishInvitedAccount({ email, password, ...names })
+      await access.acceptInvitation({ token: invitation.token, userId: reviewerId, ...names })
+      const reviewer = await login(host, email, password)
+      await host.app.locale.initialize({ projectName: 'Editorial run', locale: { code: 'en' } })
+      const created = await host.app.api.create({ model: 'categories', locale: 'en', data: {
+        name: 'Review item', slug: 'review-item', identifier: 'review-item',
+      } }, { actor })
+      const definition = version => ({ id: 'run-contract', name: 'Run contract', expectedVersion: version, modelIds: [],
+        languageReview: 'joint',
+        steps: [
+          { id: version === 1 ? 'verify-v1' : 'verify-v2', name: 'Verify', reviewers: [{ type: 'user', id: reviewer.id }],
+            approvalThreshold: 1, editPolicy: 'any-reviewer', authorMayApprove: true, returnTo: 'draft', rejectionReason: 'required',
+            tasks: { enabled: false, notifications: false } },
+          { id: version === 1 ? 'ready-v1' : 'ready-v2', name: 'Ready', reviewers: [{ type: 'role', id: role.id }],
+            approvalThreshold: 1, editPolicy: 'any-reviewer', authorMayApprove: false,
+            returnTo: version === 1 ? 'verify-v1' : 'verify-v2', rejectionReason: 'required',
+            tasks: { enabled: false, notifications: false } },
+        ] })
+      await store.write({ action: 'create', draft: definition(1) }, actor.id)
+      await host.app.api.execute('reviews.activate', { id: 'run-contract', expectedVersion: 1 }, { actor })
+      const start = input => host.app.api.execute('reviews.startRun', input, { actor })
+      const noEditDefinition = { ...definition(1), id: 'no-edit-contract', steps: definition(1).steps.map(step => ({ ...step, editPolicy: 'no-edit' })) }
+      await store.write({ action: 'create', draft: noEditDefinition }, actor.id)
+      await store.write({ action: 'activate', id: noEditDefinition.id, expectedVersion: 1 }, actor.id)
+      const noEditRun = await start({ id: 'review-no-edit', definitionId: noEditDefinition.id, model: 'categories', documentId: created.id,
+        locale: null, locales: ['en'], source: { kind: 'draft' } })
+      await expect(start({ id: 'review-missing-locale', definitionId: 'run-contract', model: 'categories', documentId: created.id,
+        locale: null, locales: ['en', 'pl'], source: { kind: 'draft' } })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      const first = await start({ id: 'review-v1', definitionId: 'run-contract', model: 'categories', documentId: created.id,
+        locale: null, locales: ['en'], source: { kind: 'draft' } })
+      expect(first).toMatchObject({ definitionVersion: 2, status: 'in-review', definition: { steps: [{ id: 'verify-v1' }, { id: 'ready-v1' }] } })
+      expect(await host.app.api.execute('reviews.getRun', { id: first.id }, { actor }))
+        .toMatchObject({ candidateCurrent: true, candidateStatus: 'current', stepUnstaffed: false, permittedActions: ['cancel'] })
+
+      await expect(host.app.api.update({ model: 'categories', id: created.id, locale: 'en', scope: 'localized', expectedVersion: created.version,
+        data: { name: 'Blocked while review is active' } }, { actor }))
+        .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(host.app.api.update({ model: 'categories', id: created.id, scope: 'shared', expectedVersion: created.version,
+        data: { identifier: 'Blocked shared edit' } }, { actor: reviewer }))
+        .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      expect((await host.app.api.findById({ model: 'categories', id: created.id, locale: 'en' }, { actor })).name).toBe('Review item')
+      await host.app.api.execute('reviews.actOnRun', { action: 'cancel', id: noEditRun.id, expectedVersion: noEditRun.version }, { actor })
+
+      const toolbar = () => host.app.api.execute('reviews.toolbar', {
+        model: 'categories', documentId: created.id, locale: 'en',
+      }, { actor })
+      expect(await toolbar()).toEqual({ submit: false, joint: false, run: {
+        id: first.id, version: 1, status: 'in-review', round: 1, step: 'Verify',
+        candidateStatus: 'current', stepUnstaffed: false, permittedActions: ['cancel'],
+      } })
+      await store.write({ action: 'save', draft: definition(2) }, actor.id)
+      await host.app.api.execute('reviews.activate', { id: 'run-contract', expectedVersion: 3 }, { actor })
+      const second = await start({ id: 'review-v2', definitionId: 'run-contract', model: 'categories', documentId: created.id,
+        locale: null, locales: ['en'], source: { kind: 'draft' } })
+      expect(second).toMatchObject({ definitionVersion: 4, definition: { steps: [{ id: 'verify-v2' }, { id: 'ready-v2' }] } })
+      await expect(start({ id: 'review-old-definition', definitionId: 'run-contract', definitionVersion: 2,
+        model: 'categories', documentId: created.id, locale: null, locales: ['en'], source: { kind: 'draft' } }))
+        .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      await expect(start({ id: 'review-version-without-definition', definitionVersion: 4,
+        model: 'categories', documentId: created.id, locale: null, locales: ['en'], source: { kind: 'draft' } }))
+        .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      await store.write({ action: 'create', draft: { ...definition(1), id: 'unactivated-review' } }, actor.id)
+      await expect(start({ id: 'review-unactivated-definition', definitionId: 'unactivated-review',
+        model: 'categories', documentId: created.id, locale: null, locales: ['en'], source: { kind: 'draft' } }))
+        .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      await store.write({ action: 'create', draft: { ...definition(1), id: 'other-model-review', modelIds: ['articles'] } }, actor.id)
+      await store.write({ action: 'activate', id: 'other-model-review', expectedVersion: 1 }, actor.id)
+      await expect(start({ id: 'review-unbound-model', definitionId: 'other-model-review',
+        model: 'categories', documentId: created.id, locale: null, locales: ['en'], source: { kind: 'draft' } }))
+        .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+
+      const peerEmail = 'second-reviewer@example.test'
+      const peerPassword = crypto.randomUUID()
+      const peerInvite = await access.createInvitation({ email: peerEmail, roleIds: [role.id], expiresInDays: 2, actorId: owner.id })
+      const peerId = await host.authentication.establishInvitedAccount({ email: peerEmail, password: peerPassword, ...names })
+      await access.acceptInvitation({ token: peerInvite.token, userId: peerId, ...names })
+      const peer = await login(host, peerEmail, peerPassword)
+      const sharedStep = { ...definition(1).steps[0], reviewers: [{ type: 'role', id: role.id }, { type: 'user', id: reviewer.id }],
+        approvalThreshold: 2, authorMayApprove: false }
+      const coauthored = await host.app.api.create({ model: 'categories', locale: 'en', data: {
+        name: 'Before review', slug: 'coauthored', identifier: 'coauthored',
+      } }, { actor })
+      await host.app.api.update({ model: 'categories', id: coauthored.id, locale: 'en', scope: 'localized',
+        expectedVersion: coauthored.version, data: { name: 'Reviewer contribution' } }, { actor: reviewer })
+      const coauthorDefinition = { ...definition(1), id: 'coauthor-rule', steps: [{ ...sharedStep, approvalThreshold: 1 }] }
+      await store.write({ action: 'create', draft: coauthorDefinition }, actor.id)
+      await host.app.api.execute('reviews.activate', { id: coauthorDefinition.id, expectedVersion: 1 }, { actor })
+      const coauthorRun = await start({ id: 'coauthor-review', definitionId: coauthorDefinition.id, model: 'categories',
+        documentId: coauthored.id, locale: null, locales: ['en'], source: { kind: 'draft' } })
+      const coauthorVote = { action: 'approve', id: coauthorRun.id, expectedVersion: 1 }
+      await expect(host.app.api.execute('reviews.actOnRun', coauthorVote, { actor: reviewer }))
+        .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      expect(await store.readRun(coauthorRun.id)).toMatchObject({ version: 1, votes: [], authors: [actor.id] })
+      await expect(host.app.api.execute('reviews.actOnRun', coauthorVote, { actor: peer }))
+        .resolves.toMatchObject({ status: 'ready' })
+
+      const sharedDefinition = { ...definition(1), id: 'overlapping-pool', steps: [sharedStep] }
+      await store.write({ action: 'create', draft: sharedDefinition }, actor.id)
+      await store.write({ action: 'activate', id: sharedDefinition.id, expectedVersion: 1 }, actor.id)
+      const submit = id => start({ id, definitionId: sharedDefinition.id, model: 'categories', documentId: created.id,
+        locale: null, locales: ['en'], source: { kind: 'draft' } })
+      const act = (who, id, expectedVersion, action = 'approve') => host.app.api.execute('reviews.actOnRun',
+        { action, id, expectedVersion, ...(action === 'request-changes' ? { reason: 'Correct the title.' } : {}) }, { actor: who })
+      const sharedRun = await submit('two-reviewers')
+      const simultaneous = await Promise.allSettled([act(reviewer, sharedRun.id, 1), act(peer, sharedRun.id, 1)])
+      expect(simultaneous.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+      const partial = await store.readRun(sharedRun.id)
+      expect(partial).toMatchObject({ version: 2, status: 'in-review', stepIndex: 0 })
+      expect(partial.votes).toHaveLength(1)
+      const remaining = partial.votes[0].userId === reviewer.id ? peer : reviewer
+      const toolbarApproval = { action: 'approve', id: sharedRun.id, expectedVersion: 2 }
+      expect(await host.app.api.execute('reviews.decide', toolbarApproval, { actor: remaining }))
+        .toEqual({ id: sharedRun.id, version: 3 })
+      await expect(host.app.api.execute('reviews.decide', toolbarApproval, { actor: remaining })).rejects.toThrow()
+      const completed = await store.readRun(sharedRun.id)
+      expect(completed).toMatchObject({ version: 3, status: 'ready', stepIndex: 1 })
+      expect(completed.votes.map(vote => vote.userId).sort()).toEqual([reviewer.id, peer.id].sort())
+      expect(completed.events.map(event => event.actorId)).toEqual([actor.id, partial.votes[0].userId, remaining.id])
+      const disputed = await submit('disputed-review')
+      await act(reviewer, disputed.id, 1)
+      const outcomes = await Promise.allSettled([act(peer, disputed.id, 2), act(peer, disputed.id, 2, 'request-changes')])
+      expect(outcomes.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+      const winner = await store.readRun(disputed.id)
+      expect(winner.version).toBe(3)
+      expect(winner.status).toBe(outcomes[0].status === 'fulfilled' ? 'ready' : 'changes-requested')
+      expect(winner.events).toHaveLength(3)
+
+      const reopened = await connect(url)
+      try {
+        expect(await editorialStore(reopened).readRun(disputed.id)).toEqual(winner)
+      } finally { await reopened.close() }
+
+      // A rejection leaves an author-only correction open. Close it before testing unrelated reviewer edits.
+      if (winner.status === 'changes-requested')
+        await host.app.api.execute('reviews.actOnRun', { action: 'cancel', id: winner.id, expectedVersion: winner.version }, { actor })
+
+      const restrictedVote = await submit('human-review-only')
+      await expect(act({ ...peer, type: 'integration' }, restrictedVote.id, 1))
+        .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      const directory = await access.listUsers({ query: peerEmail, window: {
+        plan: normalizePagination({ limit: 10 }), binding: {}, secret: undefined,
+      } })
+      const account = directory.results.find(user => user.userId === peerId)
+      const inactive = await access.setUserStatus({ actorId: owner.id, userId: peerId,
+        expectedVersion: account.version, status: 'inactive' })
+      await expect(act(peer, restrictedVote.id, 1)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      expect(await store.readRun(restrictedVote.id)).toMatchObject({ version: 1, votes: [] })
+      await expect(host.app.api.execute('reviews.getRun', { id: restrictedVote.id }, { actor }))
+        .resolves.toMatchObject({ stepUnstaffed: true })
+      await access.setUserStatus({ actorId: owner.id, userId: peerId, expectedVersion: inactive.version, status: 'active' })
+
+      const polish = await host.app.api.createLocale({ model: 'categories', id: created.id, locale: 'pl',
+        expectedVersion: created.version, data: { name: 'Polish review item' } }, { actor })
+      const retainedEn = (await host.services.api.findRevisions({ model: 'categories', id: created.id, locale: 'en' })).results[0]
+      const retainedPl = (await host.services.api.findRevisions({ model: 'categories', id: created.id, locale: 'pl' })).results[0]
+      const jointRetained = await start({ id: 'review-joint-retained', definitionId: 'run-contract', model: 'categories', documentId: created.id,
+        locale: null, locales: ['en', 'pl'], source: { kind: 'revision', ids: { en: retainedEn.id, pl: retainedPl.id } } })
+      expect(jointRetained.candidate).toMatchObject({ locales: ['en', 'pl'], source: { kind: 'revision', ids: { en: retainedEn.id, pl: retainedPl.id } } })
+      expect(await host.app.api.execute('reviews.getRun', { id: jointRetained.id }, { actor }))
+        .toMatchObject({ candidateCurrent: true, candidateStatus: 'current' })
+      await expect(start({ id: 'review-joint-missing-revision', definitionId: 'run-contract', model: 'categories', documentId: created.id,
+        locale: null, locales: ['en', 'pl'], source: { kind: 'revision', ids: { en: retainedEn.id } } }))
+        .rejects.toMatchObject({ code: 'INVALID_LOCALIZATION' })
+      const independentDefinition = { ...definition(1), id: 'independent-review', name: 'Independent review', languageReview: 'independent' }
+      await store.write({ action: 'create', draft: independentDefinition }, actor.id)
+      await store.write({ action: 'activate', id: independentDefinition.id, expectedVersion: 1 }, actor.id)
+      const polishRun = await start({ id: 'review-polish', definitionId: independentDefinition.id, model: 'categories',
+        documentId: created.id, locale: 'pl', source: { kind: 'draft' } })
+      const englishRun = await start({ id: 'review-english', definitionId: independentDefinition.id, model: 'categories',
+        documentId: created.id, locale: 'en', source: { kind: 'draft' } })
+      const reviewPolish = input => host.app.api.execute('reviews.actOnRun', input, { actor: reviewer })
+      await reviewPolish({ action: 'approve', id: polishRun.id, expectedVersion: 1 })
+      const approvedPolish = await reviewPolish({ action: 'approve', id: polishRun.id, expectedVersion: 2 })
+      expect(approvedPolish).toMatchObject({ status: 'ready', candidate: { locale: 'pl' } })
+      const joint = await start({ id: 'review-both-languages', definitionId: 'run-contract', model: 'categories',
+        documentId: created.id, locale: null, locales: ['en', 'pl'], source: { kind: 'draft' } })
+      await host.app.api.update({ model: 'categories', id: created.id, locale: 'en', scope: 'localized',
+        expectedVersion: polish.version, data: { name: 'Changed English review item' } }, { actor: reviewer })
+      await expect(host.app.api.execute('reviews.getRun', { id: first.id }, { actor }))
+        .resolves.toMatchObject({ candidateCurrent: false })
+      await expect(host.app.api.execute('reviews.getRun', { id: polishRun.id }, { actor }))
+        .resolves.toMatchObject({ candidateCurrent: true, status: 'ready' })
+      await expect(host.app.api.execute('reviews.getRun', { id: englishRun.id }, { actor }))
+        .resolves.toMatchObject({ candidateCurrent: false })
+      await expect(host.app.api.execute('reviews.getRun', { id: joint.id }, { actor }))
+        .resolves.toMatchObject({ candidateCurrent: false })
+
+      await access.assignRoles({ actorId: owner.id, userId: reviewerId, roleIds: [] })
+      await expect(host.app.api.execute('reviews.getRun', { id: first.id }, { actor }))
+        .resolves.toMatchObject({ stepUnstaffed: true })
+      await access.assignRoles({ actorId: owner.id, userId: reviewerId, roleIds: [restricted.id] })
+      const limitedReviewer = await login(host, email, password)
+      await expect(host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'draft' }, { actor: limitedReviewer }))
+        .resolves.toMatchObject({ name: 'Changed English review item' })
+      await expect(host.app.api.execute('reviews.getRun', { id: first.id }, { actor: limitedReviewer })).resolves.toBeNull()
+      await expect(host.app.api.execute('reviews.actOnRun', { action: 'approve', id: first.id, expectedVersion: 1 }, { actor: limitedReviewer }))
+        .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await access.assignRoles({ actorId: owner.id, userId: reviewerId, roleIds: [role.id] })
+
+      await expect(host.app.api.execute('reviews.getRun', { id: first.id }, { actor: reviewer }))
+        .resolves.toMatchObject({ candidateCurrent: false, candidateStatus: 'stale', stepUnstaffed: false, permittedActions: ['cancel'] })
+      const decide = input => host.app.api.execute('reviews.actOnRun', input, { actor: reviewer })
+      let releaseEdit
+      let editLocked
+      const editGate = new Promise(resolve => { releaseEdit = resolve })
+      const locked = new Promise(resolve => { editLocked = resolve })
+      const categoryTables = compilePostgresSchema(compileAppSchema(config)).models.find(model => model.model.id === 'categories')
+      if (!categoryTables?.revisionTable) throw new Error('Expected the category draft revision table.')
+      const edit = (async () => {
+        await client.query('BEGIN')
+        await client.query(`SELECT id FROM "${categoryTables.document.name}" WHERE id=$1 FOR UPDATE`, [created.id])
+        const updated = await client.query(`UPDATE "${categoryTables.revisionTable}"
+          SET snapshot = jsonb_set(snapshot, '{name}', to_jsonb($1::text))
+          WHERE document_id=$2 AND locale=$3 AND status='draft'`, ['Updated review item', created.id, 'en'])
+        if (updated.rowCount !== 1) throw new Error('Expected the English draft to change.')
+        editLocked()
+        await editGate
+        await client.query('COMMIT')
+      })()
+      await locked
+      const staleDecision = decide({ action: 'approve', id: 'review-v1', expectedVersion: 1 })
+      await new Promise(resolve => setTimeout(resolve, 25))
+      releaseEdit()
+      await edit
+      const staleResult = await staleDecision.then(() => undefined, error => error)
+      expect(staleResult).toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      expect(await store.readRun('review-v1')).toMatchObject({ version: 1, votes: [] })
+      expect(await host.app.api.execute('reviews.getRun', { id: first.id }, { actor }))
+        .toMatchObject({ candidateCurrent: false, permittedActions: ['resubmit', 'cancel'] })
+
+      const resubmitted = await host.app.api.execute('reviews.actOnRun', {
+        action: 'resubmit', id: first.id, expectedVersion: 1,
+      }, { actor })
+      expect(resubmitted).toMatchObject({ round: 2, version: 2, definitionVersion: 2, status: 'in-review' })
+      const vote = { action: 'approve', id: first.id, expectedVersion: 2 }
+      const submissions = await Promise.allSettled([decide(vote), decide(vote)])
+      expect(submissions.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+      expect(await store.readRun(first.id)).toMatchObject({
+        version: 3, status: 'in-review', stepIndex: 1, votes: [{ userId: reviewer.id, round: 2, stepId: 'verify-v1' }],
+      })
+      await expect(decide({ action: 'approve', id: first.id, expectedVersion: 3 }))
+        .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      const currentPeer = await login(host, peerEmail, peerPassword)
+      const requested = await host.app.api.execute('reviews.actOnRun', {
+        action: 'request-changes', id: first.id, expectedVersion: 3, reason: 'Correct the title.',
+      }, { actor: currentPeer })
+      expect(requested).toMatchObject({ version: 4, status: 'changes-requested', stepIndex: 0,
+        events: [{ action: 'submit' }, { action: 'resubmit' }, { action: 'approve', stepId: 'verify-v1' },
+          { action: 'request-changes', stepId: 'ready-v1', reason: 'Correct the title.' }] })
+      for (const activeRun of [second, englishRun, joint, restrictedVote])
+        await host.app.api.execute('reviews.actOnRun', { action: 'cancel', id: activeRun.id, expectedVersion: activeRun.version }, { actor })
+      const needsCorrection = await host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'draft' }, { actor })
+      await host.app.api.update({ model: 'categories', id: created.id, locale: 'en', scope: 'localized', expectedVersion: needsCorrection.version,
+        data: { name: 'Corrected review item' } }, { actor })
+      const corrected = await host.app.api.execute('reviews.actOnRun', { action: 'resubmit', id: first.id, expectedVersion: 4 }, { actor })
+      expect(corrected).toMatchObject({ version: 5, round: 3, status: 'in-review', stepIndex: 0,
+        definitionVersion: 2, definition: { steps: [{ id: 'verify-v1' }, { id: 'ready-v1' }] }, votes: [] })
+      const verified = await decide({ action: 'approve', id: first.id, expectedVersion: 5 })
+      expect(verified).toMatchObject({ version: 6, status: 'in-review', stepIndex: 1 })
+      const ready = await decide({ action: 'approve', id: first.id, expectedVersion: 6 })
+      expect(ready).toMatchObject({ version: 7, status: 'ready', stepIndex: 2 })
+      const history = await store.readRun(first.id)
+      expect(history.events.map(event => event.round)).toEqual([1, 2, 2, 2, 3, 3, 3])
+      expect(history.events.filter(event => event.candidate).map(event => event.candidate))
+        .toEqual([first.candidate, resubmitted.candidate, corrected.candidate])
+      expect(await store.readRun(second.id)).toMatchObject({ version: 2, status: 'cancelled', definitionVersion: 4, votes: [] })
+      const current = await host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'draft' }, { actor })
+      await host.app.api.update({ model: 'categories', id: created.id, scope: 'shared',
+        expectedVersion: current.version, data: { identifier: 'changed-shared-identifier' } }, { actor })
+      await expect(host.app.api.execute('reviews.getRun', { id: first.id }, { actor }))
+        .resolves.toMatchObject({ candidateCurrent: false, permittedActions: ['resubmit'] })
+      await expect(host.app.api.execute('reviews.getRun', { id: polishRun.id }, { actor }))
+        .resolves.toMatchObject({ candidateCurrent: false, status: 'ready' })
+      expect(await host.app.api.findById({ model: 'categories', id: created.id, locale: 'en', stage: 'published' }, { actor })).toBeNull()
+    } finally { await client.end(); await database.close(); await host.close() }
+  }), 30000)
+
+test('registering editorial-workflows preserves published content and leaves an unbound model publishable', () =>
   withDatabase(async url => {
     await migrate({ url, folder })
     const config = { models: [Categories], database: postgres({ url, migrations: { folder } }) }
@@ -324,3 +639,69 @@ test('registering Reviews preserves published content and leaves an unbound mode
       expect(await app.api.findById({ ...key, stage: 'published' })).toMatchObject({ name: 'News' })
     } finally { await app.close() }
   }), 30000)
+
+test('reviewing the current asset follows replacement while a retained revision stays pinned', () =>
+  withDatabase(async (url, sql) => {
+    await migrate({ url, folder })
+    const storage = fakeStorage()
+    let unavailable = false
+    const adapter = { ...storage.adapter, get: input => unavailable ? Promise.resolve(null) : storage.adapter.get(input) }
+    const models = [
+      Model({ name: 'asset', localization: 'none', upload: { mimeTypes: ['image/png'] }, schema: { title: text() } }),
+      Model({ name: 'story', localization: 'none', lifecycle: { drafts: true, revisions: true },
+        schema: { cover: mediaField({ required: false, to: 'asset' }) } }),
+    ]
+    const config = { models, modules: [reviewsModule], database: { url, migrations: folder },
+      providers: { storage: { default: adapter } } }
+    const schema = compileAppSchema(config)
+    const plan = await diffSchema({ url, schema: compilePostgresSchema(schema) })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await migrateRegisteredOwners(schema, { url, folder })
+    const host = await createAppHost(config, { production: false })
+    const database = await connect(url)
+    try {
+      const credentials = { name: 'Owner', email: 'pin@example.test', password: crypto.randomUUID() }
+      await host.authentication.provisionSuperAdmin(credentials)
+      const actor = await login(host, credentials.email, credentials.password)
+      const options = { actor }
+      const store = editorialStore(database)
+      const definition = { ...draft, id: 'media-review', modelIds: [], languageReview: 'independent',
+        steps: [{ ...draft.steps[0], reviewers: [{ type: 'user', id: actor.id }], authorMayApprove: true }] }
+      await store.write({ action: 'create', draft: definition }, actor.id)
+      await store.write({ action: 'activate', id: definition.id, expectedVersion: 1 }, actor.id)
+      const { media, api } = host.app
+      const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+      const file = suffix => new File([bytes, suffix], 'cover.png', { type: 'image/png' })
+      const { document } = await media.upload({ file: file(''), data: { title: 'Cover' } }, options)
+      const asset = { model: 'asset', id: document.id }
+      const expectedSourceVersion = (await media.inspect(asset, options)).sourceVersion
+      const story = await api.create({ model: 'story', data: { cover: { model: 'asset', assetId: asset.id } } }, options)
+      const key = { model: 'story', id: story.id }
+      const revision = (await host.services.api.findRevisions(key)).results[0]
+      await media.reconcile({}, options)
+      const submit = (id, source) => api.execute('reviews.startRun', { id, source, model: key.model,
+        documentId: key.id, locale: null, definitionId: definition.id }, options)
+      const view = id => api.execute('reviews.getRun', { id }, options)
+      const current = await submit('working-cover', { kind: 'draft' })
+      const retained = await submit('retained-cover', { kind: 'revision', id: revision.id })
+      for (const run of [current, retained]) {
+        expect(Object.values(run.candidate.mediaVersions)).toEqual([expectedSourceVersion])
+        await api.execute('reviews.actOnRun', { id: run.id, action: 'approve', expectedVersion: 1 }, options)
+        expect(await view(run.id)).toMatchObject({ status: 'ready', candidateStatus: 'current' })
+      }
+      await api.update({ ...asset, expectedVersion: document.version, data: { title: 'Adjusted metadata' } }, options)
+      const thumbnail = () => media.createRendition({ ...asset, recipe: { kind: 'image', output: { format: 'image/png' } },
+        body: file('').stream(), filename: 'thumbnail.png' }, options)
+      await thumbnail()
+      await thumbnail()
+      expect(await view(current.id)).toMatchObject({ candidateStatus: 'current' })
+      expect(await view(retained.id)).toMatchObject({ candidateStatus: 'current' })
+      await media.replace({ ...asset, expectedSourceVersion, file: file('different') }, options)
+      expect(await view(current.id)).toMatchObject({ candidateStatus: 'stale', permittedActions: ['resubmit'] })
+      expect(await view(retained.id)).toMatchObject({ candidateStatus: 'current', permittedActions: [] })
+      unavailable = true
+      expect(await view(retained.id)).toMatchObject({ candidateStatus: 'unavailable', status: 'ready', permittedActions: [] })
+      unavailable = false
+      expect(await view(retained.id)).toMatchObject({ candidateStatus: 'current', status: 'ready' })
+    } finally { await database.close(); await host.close() }
+  }), 60000)

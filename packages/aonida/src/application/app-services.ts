@@ -502,6 +502,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       ...(input.signal ? { signal: input.signal } : {}) })
   }
   const normalized: AppDefinition = {
+    ...(config.presentation && { presentation: structuredClone(config.presentation) }),
     pagination: contentOptions.pagination,
     ...(config.extensions && { extensions: config.extensions }),
     ...(config.defaults && { defaults: structuredClone(config.defaults) }),

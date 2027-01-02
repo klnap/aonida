@@ -254,7 +254,7 @@ type Declaration = {
 export type { ModelDashboardConfig } from './defaults.js'
 
 type ModelOptions = ModelDefaults & Pick<BaseModel,
-  'technical' | 'tableName' | 'idPrefix' | 'migrations' | 'indexes' | 'validate' | 'inheritDefaults'
+  'technical' | 'tableName' | 'idPrefix' | 'migrations' | 'indexes' | 'validate' | 'inheritDefaults' | 'presentation'
 > & {
   readonly name: string
   readonly schema: FieldMap
@@ -292,7 +292,7 @@ export function Model(options: ModelOptions): ModelDeclaration<ModelOptions> {
   if (['id', 'admin', 'fields'].some(key => key in options))
     throw new OperationError('INVALID_MODEL', 'Use name, schema and dashboard in model declarations.')
   if ('rules' in options) throw new OperationError('INVALID_MODEL', 'Replace model rules with validate.')
-  checkKeys<ModelOptions>(options, 'model.' + name, { technical: true, allowExtensions: true, encrypted: true, name: true, upload: true, dashboard: true, schema: true, singleton: true, migrations: true, tableName: true, idPrefix: true, access: true, search: true, indexes: true, validate: true, localization: true, localized: true, system: true, retention: true, inheritDefaults: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
+  checkKeys<ModelOptions>(options, 'model.' + name, { technical: true, allowExtensions: true, encrypted: true, name: true, upload: true, dashboard: true, schema: true, singleton: true, migrations: true, tableName: true, idPrefix: true, access: true, search: true, indexes: true, validate: true, localization: true, localized: true, system: true, retention: true, inheritDefaults: true, presentation: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
   if (localized !== undefined && (typeof localized !== 'boolean' || localization !== undefined))
     throw new OperationError('INVALID_MODEL', 'Use either boolean localized or localization.')
   const mode = localizationMode(localization)

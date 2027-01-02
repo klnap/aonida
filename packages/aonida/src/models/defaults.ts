@@ -25,7 +25,7 @@ export type ModelRetention = { readonly revisions?: { readonly limit?: number; r
 /** Identity, schema, migration ownership and technical designation are declaration-local. */
 export type ModelDefaults = Omit<BaseModel,
   'id' | 'idPrefix' | 'tableName' | 'migrations' | 'fields' | 'indexes' | 'validate' |
-  'technical' | 'inheritDefaults' | 'admin' | 'localization'
+  'technical' | 'inheritDefaults' | 'presentation' | 'admin' | 'localization'
 > & {
   readonly singleton?: boolean
   readonly localization?: boolean | LocalizationMode
@@ -64,17 +64,19 @@ function validateSettings(settings: Pick<ModelDefaults, 'singleton' | 'localized
   }
 }
 
-export function modelDefaults(input?: { readonly models?: ModelDefaults; readonly model?: LegacyModelDefaults }) {
+export function modelDefaults(input?: { readonly models?: ModelDefaults; readonly model?: LegacyModelDefaults; readonly presentation?: boolean }) {
   if (input === undefined) return
-  checkKeys(input, 'defaults', { models: true, model: true })
+  checkKeys(input, 'defaults', { models: true, model: true, presentation: true })
+  if (input.presentation !== undefined && typeof input.presentation !== 'boolean')
+    fail('INVALID_MODEL', 'Expected defaults.presentation to be a boolean.')
   if (input.model !== undefined) {
     if (input.models !== undefined) fail('INVALID_MODEL', 'Use only defaults.models.')
     checkKeys(input.model, 'defaults.model', { localization: true, lifecycle: true })
     if (input.model.lifecycle !== undefined) compileLifecycle(input.model.lifecycle)
-    return { settings: { lifecycle: input.model.lifecycle } as ModelDefaults, mode: localizationMode(input.model.localization) }
+    return { settings: { lifecycle: input.model.lifecycle } as ModelDefaults, mode: localizationMode(input.model.localization), presentation: input.presentation }
   }
   const settings = input.models
-  if (settings === undefined) return
+  if (settings === undefined) return { presentation: input.presentation }
   checkKeys(settings, 'defaults.models', {
     singleton: true, localized: true, localization: true, system: true, lifecycle: true, retention: true,
     upload: true, allowExtensions: true, encrypted: true, access: true, search: true, hierarchy: true,
@@ -88,7 +90,7 @@ export function modelDefaults(input?: { readonly models?: ModelDefaults; readonl
   validateSettings(settings, 'defaults.models')
   if (settings.retention?.revisions && !settings.lifecycle?.revisions)
     fail('INVALID_MODEL', 'Revision retention requires revisions to be enabled.')
-  return { settings, mode: localizationMode(settings.localized ?? settings.localization) }
+  return { settings, mode: localizationMode(settings.localized ?? settings.localization), presentation: input.presentation }
 }
 
 function resolveLifecycle(model: Model, defaults?: ModelDefaults): Lifecycle | undefined {
@@ -119,6 +121,8 @@ export function resolveModel(model: Model, defaults: ReturnType<typeof modelDefa
       fail('INVALID_MODEL', 'Expected a boolean ' + key + ' on ' + model.id)
   }
   validateSettings(model, 'model.' + model.id)
+  if (model.presentation !== undefined && typeof model.presentation !== 'boolean')
+    fail('INVALID_MODEL', 'Expected a boolean presentation flag on ' + model.id)
   const mode = model.localization ?? localizationMode(model.localized)
   if (model.technical) {
     if ((mode && mode !== 'none') || model.lifecycle?.drafts || model.lifecycle?.revisions || model.retention?.revisions)
@@ -135,6 +139,7 @@ export function resolveModel(model: Model, defaults: ReturnType<typeof modelDefa
     ...options,
     ...(dashboard && { admin: normalizeDashboard(dashboard) }),
     ...model,
+    ...(model.presentation === undefined && inherited?.presentation !== undefined && { presentation: inherited.presentation }),
     ...(localization !== undefined && { localization }),
     ...(lifecycle && { lifecycle }),
     ...((base?.system || model.system) && { system: { ...base?.system, ...model.system } }),

@@ -1,3 +1,4 @@
+import { PresentationInspector } from '../../components/presentation.js'
 import { ViewRegion } from '../view-regions.js'
 import { DetailState } from "../view-state.js"
 import { ResourceTags } from '../../components/native-tags.js'
@@ -82,11 +83,12 @@ export function ModelForm({ model: id, id: documentId }: { model: string; id: st
   const { t } = useTranslation('dashboard')
   const queryClient = useQueryClient()
   const dashboardClient = useDashboardClient()
+  const inspector = useContext(PresentationInspector)
   const search = useSearch({ strict: false })
   const bootstrap = useBootstrap()
   const model = bootstrap.data?.models.find(candidate => candidate.id === id)
-  const { activeLocale: locale, selection } = resolveLocaleScope(bootstrap.data, model, search.locale)
-  const stage = search.stage ?? 'draft'
+  const { activeLocale: locale, selection } = resolveLocaleScope(bootstrap.data, model, inspector?.locale ?? search.locale)
+  const stage = inspector ? 'draft' : search.stage ?? 'draft'
   const allLocales = model?.localization !== 'none' && selection === allLocaleOption
   const query = useQuery({ ...documentOptions(dashboardClient, id, documentId, locale, stage, allLocales), enabled: Boolean(model && !model.singleton && modelInPerspective(model, stage) && (model.localization === 'none' || locale || allLocales)) })
   if (!model) return <NotFound title={t('errors.missingModel')} detail={t('errors.unknownModel', { model: id })} />
@@ -347,6 +349,11 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       readOnly={stage === 'published'} canEdit={writable} recoveryIdentity={writable ? bootstrap?.recoveryIdentity : undefined}
       preferenceIdentity={bootstrap?.recoveryIdentity} commentsEnabled={bootstrap?.comments} canPublish={mutable && actions.publish && document?.recordCapabilities?.publish !== false}
       onDocument={onDocument} onPublish={publish} onCloseGuard={onCloseGuard}
+      onOpenPresentationDocument={(targetModel, targetDocumentId, targetLocale) => {
+        if (!bootstrap?.models.some(candidate => candidate.id === targetModel && !candidate.singleton)) return
+        void navigate({ to: dashboardRoutes.document, params: { model: targetModel, id: targetDocumentId },
+          search: { locale: targetLocale, stage }, state: { collectionNavigation } })
+      }}
       onDuplicateDraft={duplicate => {
         void refreshEditorialFeed(queryClient)
         void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model.id] })

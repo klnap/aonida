@@ -130,6 +130,7 @@ export interface CompiledBlock {
 }
 
 export interface CompiledModel {
+  readonly presentation?: boolean
   readonly system?: Model['system']
   readonly encrypted?: boolean
   readonly indexKeyId?: string
@@ -540,6 +541,7 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
     }
     const indexes = compileIndexes(model.id, compiledFields, model.indexes)
     const compiled: CompiledModel = {
+      ...(model.presentation !== undefined && { presentation: model.presentation }),
       ...(model.encrypted !== undefined && { encrypted: model.encrypted }),
       ...(encryptedPaths.length && { encryptedPaths }),
       ...(indexes.length ? { indexes } : {}),

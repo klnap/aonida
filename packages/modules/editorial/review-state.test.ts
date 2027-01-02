@@ -2,6 +2,7 @@ import { expect, test } from 'vite-plus/test'
 import {
   transitionEditorialReview,
   publicationReviewBlocker,
+  sameEditorialCandidate,
   type RequiredPublicationReview,
   type EditorialReviewCandidate,
   type EditorialReviewState,
@@ -87,6 +88,48 @@ test('retained revisions remain distinct candidates even when they share a versi
   }))).toEqual({ ok: false, error: 'candidate-mismatch' })
 })
 
+test('joint retained revision identities cover the complete locale set', () => {
+  const joint = candidate({ locale: null, locales: ['en', 'pl'],
+    source: { kind: 'revision', ids: { en: 'revision-en', pl: 'revision-pl' } } })
+  const submitted = transition(draftState, 'submit', joint)
+  if (!submitted.ok) throw new Error('Expected joint retained revisions to submit.')
+  expect(transition(submitted.state, 'approve', joint)).toMatchObject({ ok: true, state: { status: 'approved' } })
+  expect(transition(submitted.state, 'approve', candidate({ ...joint,
+    source: { kind: 'revision', ids: { pl: 'revision-pl', en: 'revision-en' } } }))).toMatchObject({ ok: true })
+  expect(transition(submitted.state, 'approve', candidate({ ...joint, source: { kind: 'revision',
+    ids: { en: 'revision-en', pl: 'revision-other' } } }))).toEqual({ ok: false, error: 'candidate-mismatch' })
+  expect(transition(draftState, 'submit', candidate({ ...joint, source: { kind: 'revision', ids: { en: 'revision-en' } } })))
+    .toEqual({ ok: false, error: 'invalid-candidate' })
+})
+
+test('campaign source versions remain distinct from revisions and each other', () => {
+  const first = candidate({ source: { kind: 'campaign', id: 'release-1', version: 1 } })
+  const second = candidate({ source: { kind: 'campaign', id: 'release-1', version: 2 } })
+  const submitted = transition(draftState, 'submit', first)
+  if (!submitted.ok) throw new Error('Expected campaign submission to succeed.')
+  expect(transition(submitted.state, 'approve', second)).toEqual({ ok: false, error: 'candidate-mismatch' })
+  expect(transition(submitted.state, 'approve', candidate({ source: { kind: 'revision', id: 'release-1' } })))
+    .toEqual({ ok: false, error: 'candidate-mismatch' })
+})
+
+test('restored revisions and independent release copies never inherit a prior run identity', () => {
+  const retained = candidate({ source: { kind: 'revision', id: 'revision-original' } })
+  const restored = candidate({ source: { kind: 'revision', id: 'revision-restored' } })
+  const releaseCopy = candidate({ source: { kind: 'campaign', id: 'release-copy', version: 1 } })
+  for (const reviewed of [retained, releaseCopy]) {
+    const submitted = transition(draftState, 'submit', reviewed)
+    if (!submitted.ok) throw new Error('Expected candidate submission to succeed.')
+    expect(transition(submitted.state, 'approve', reviewed)).toMatchObject({
+      ok: true, state: { status: 'approved', candidate: reviewed },
+    })
+  }
+  expect(sameEditorialCandidate(retained, restored)).toBe(false)
+  expect(sameEditorialCandidate(retained, releaseCopy)).toBe(false)
+  expect(sameEditorialCandidate(releaseCopy, {
+    ...releaseCopy, source: { kind: 'campaign', id: 'another-release', version: 1 },
+  })).toBe(false)
+})
+
 test('pins effective media bytes and distinguishes a replacement from an unresolved dependency', () => {
   const versions = { cover: 'file-A/v1', logo: 'file-B/v2' }
   const submitted = transition(draftState, 'submit', candidate({ mediaVersions: versions }))
@@ -104,6 +147,13 @@ test('pins effective media bytes and distinguishes a replacement from an unresol
   // Regenerating a thumbnail or editing metadata leaves the pinned bytes unchanged.
   const pinned = candidate({ mediaVersions: { logo: 'file-B/v2', cover: 'file-A/v1' } })
   expect(transition(submitted.state, 'approve', pinned)).toMatchObject({ ok: true, state: { status: 'approved' } })
+})
+
+test('uses scoped content evidence instead of a global row version when available', () => {
+  const pinned = candidate({ version:4, contentDigest:'a'.repeat(64) })
+  expect(sameEditorialCandidate(pinned, { ...pinned, version:5 })).toBe(true)
+  expect(sameEditorialCandidate(pinned, { ...pinned, version:5, contentDigest:'b'.repeat(64) })).toBe(false)
+  expect(sameEditorialCandidate(pinned, { ...pinned, version:5, locale:'en' })).toBe(false)
 })
 
 test('publication requires an exact approval for every governed scope and the pinned definition', () => {

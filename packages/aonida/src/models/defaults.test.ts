@@ -134,3 +134,18 @@ test('model settings stay scoped by owner and explicit denials win across app in
   expect(() => Config({ defaults: { models: { singleton: true, orderable: true } } })).toThrow(/Singleton/)
   expect(() => Config({ defaults: { model: {}, models: {} } })).toThrow(/defaults.models/)
 })
+
+test('Presentation is disabled by default, inherits defaults, and is enabled globally only when configured', () => {
+  const plain = Model({ name: 'plain', schema: fields })
+  const optedOut = Model({ name: 'optedOut', presentation: false, schema: fields })
+  expect(compileAppSchema(Config({ models: [plain] })).models[0]).not.toHaveProperty('presentation')
+  expect(compileAppSchema(Config({ presentation: { url: 'https://web.example', secret: 'a'.repeat(24) }, models: [plain, optedOut] })).models)
+    .toMatchObject([{ presentation: true }, { presentation: false }])
+  expect(compileAppSchema(Config({ defaults: { presentation: true }, models: [plain, optedOut] })).models)
+    .toMatchObject([{ presentation: true }, { presentation: false }])
+  expect(compileAppSchema(Config({ defaults: { presentation: false }, models: [plain] })).models)
+    .toMatchObject([{ presentation: false }])
+  expect(compileAppSchema(Config({ defaults: { presentation: true }, models: [
+    Model({ name: 'isolated', inheritDefaults: false, schema: fields }),
+  ] })).models[0]).not.toHaveProperty('presentation')
+})

@@ -29,10 +29,11 @@ const labels: Readonly<Record<string, string>> = {
   'content:read': 'Read Content API', 'content:draft': 'Read Content API drafts',
   'scheduling-settings:read': 'Read scheduling defaults', 'scheduling-settings:write': 'Manage scheduling defaults',
   'teams:read': 'Read teams', 'teams:write': 'Manage teams',
+  'presentation:use': 'Use Presentation', 'presentation:share': 'Share Presentation previews',
 }
 const groups: Readonly<Record<string, string>> = {
   tags: 'content', schema: 'system', documents: 'content', publication: 'content', revisions: 'content', references: 'content',
-  trash: 'content', media: 'media', translation: 'content', configuration: 'system', teams: 'access', content: 'content', 'scheduling-settings': 'system',
+  trash: 'content', media: 'media', translation: 'content', configuration: 'system', teams: 'access', content: 'content', 'scheduling-settings': 'system', presentation: 'content',
 }
 
 /** Metadata for the existing stable Framework permission identities. */

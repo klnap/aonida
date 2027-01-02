@@ -41,7 +41,7 @@ export function validateOwnership(modules: readonly Module[], permissionOwner: (
     for (const model of module.models ?? []) fields(model.fields, model.id)
     for (const block of module.blocks ?? []) fields(block.fields, block.id)
     for (const extension of module.extensions ?? []) fields(extension.fields, extension.model)
-    for (const hook of module.hooks ?? []) check(models.get(hook.model), hook.model)
+    for (const hook of module.hooks ?? []) if (hook.model !== '*') check(models.get(hook.model), hook.model)
     for (const search of module.searchableFields ?? []) check(models.get(search.model), search.model)
     for (const operation of [...module.operations ?? [], ...module.workflows ?? []]) {
       const grants = [operation.access.permission, ...operation.access.additionalPermissions ?? [],

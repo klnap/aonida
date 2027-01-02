@@ -9,9 +9,9 @@ Follow [continuous improvement](docs/maintenance.md#continuous-improvement). Fix
 ### Continuous Integration & Merge Management
 
 Maximize fully accepted issues verified on main. Own every started issue through Done.
-Never open a PR, including a draft, before [complete issue checks](docs/maintenance.md#complete-issue-checks). Normally one PR per issue.
+Never open a PR, including a draft, before [complete issue checks](docs/maintenance.md#complete-issue-checks). One PR per issue.
 
-[Finish started work first](docs/maintenance.md#parallel-development). Continue during GitHub Actions. Handle Required to update one candidate at a time. See [integration](docs/maintenance.md#private-integration) for native auto-merge and Merge Queue.
+[Finish started work first](docs/maintenance.md#parallel-development). Continue during GitHub Actions. Handle Required to update one candidate at a time. See [integration](docs/maintenance.md#private-integration) for native auto-merge gated by `quality` and cleanup.
 
 - **Backlog** outside the approved queue.
 - **Ready** actionable, awaiting implementation.

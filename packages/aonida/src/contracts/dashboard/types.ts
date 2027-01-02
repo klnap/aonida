@@ -239,6 +239,7 @@ export interface DashboardModelAdmin {
 }
 
 export interface DashboardModel {
+  readonly presentation?: boolean
   readonly coverageSource?: string
   readonly dashboardText?: DashboardDisplayText
   readonly admin?: DashboardModelAdmin
@@ -287,6 +288,8 @@ export interface HierarchySnapshot {
 }
 
 export interface DashboardBootstrap {
+  readonly presentationUrl?: string
+  readonly presentationBreakpoints?: readonly number[]
   readonly avatars?: boolean
   readonly teamActivity?: readonly { id: string; name: string; avatar?: string; lastActive?: string }[]
   readonly dashboardI18n?: DashboardI18nResources

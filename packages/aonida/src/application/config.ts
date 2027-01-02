@@ -125,7 +125,7 @@ export function Config<const Config extends ConfigInput>(
 export function Config(input: ConfigInput) {
   if (!input || typeof input !== 'object') throw new ConfigurationError('app.config.ts requires a default configuration export.')
   checkKeys(input, 'config', {
-    defaults: true, extensions: true, encryption: true, models: true, modules: true, database: true, providers: true,
+    defaults: true, extensions: true, encryption: true, models: true, modules: true, database: true, providers: true, presentation: true,
     media: true, dashboard: true, api: true, accessManagement: true, initialization: true,
     translationDrift: true, localization: true, pagination: true, contentAPI: true, translation: true,
     logger: true, telemetry: true, administration: true, delivery: true, authentication: true,
@@ -134,6 +134,32 @@ export function Config(input: ConfigInput) {
   if (input.telemetry !== undefined && typeof input.telemetry !== 'function')
     throw new ConfigurationError('Configure telemetry as an event export function.')
   if (input.database !== undefined) checkKeys(input.database, 'database', { url: true, migrations: true, maxConnections: true, receiptScope: true })
+  if (input.presentation !== undefined) {
+    checkKeys(input.presentation, 'presentation', { url: true, secret: true, share: true, breakpoints: true })
+    if (typeof input.presentation.url !== 'string') throw new ConfigurationError('presentation.url is required when Presentation is enabled.')
+    let frontend: URL
+    try { frontend = new URL(input.presentation.url) }
+    catch { throw new ConfigurationError('presentation.url must be an absolute HTTP(S) origin.') }
+    if (!['http:', 'https:'].includes(frontend.protocol) || frontend.origin !== input.presentation.url.replace(/\/$/, '') ||
+      frontend.username || frontend.password || frontend.pathname !== '/' || frontend.search || frontend.hash)
+      throw new ConfigurationError('presentation.url must be an absolute HTTP(S) origin.')
+    const presentationSecrets = typeof input.presentation.secret === 'string' ? [input.presentation.secret] : input.presentation.secret
+    if (!Array.isArray(presentationSecrets) || presentationSecrets.length < 1 || presentationSecrets.length > 2 ||
+      presentationSecrets.some(secret => typeof secret !== 'string' || secret.length < 24))
+      throw new ConfigurationError('presentation.secret must contain one or two secrets of at least 24 characters.')
+    if (input.presentation.share !== undefined) {
+      checkKeys(input.presentation.share, 'presentation.share', { ttl: true })
+      if (input.presentation.share.ttl !== undefined && !/^\d+[smhd]$/.test(input.presentation.share.ttl))
+        throw new ConfigurationError('presentation.share.ttl must be a duration such as 24h.')
+    }
+    if (input.presentation.breakpoints !== undefined && (!Array.isArray(input.presentation.breakpoints) ||
+      input.presentation.breakpoints.length === 0 || input.presentation.breakpoints.some(value => !Number.isSafeInteger(value) || value < 1)))
+      throw new ConfigurationError('presentation.breakpoints must contain positive integer widths.')
+  }
+  if (input.defaults !== undefined) {
+    checkKeys(input.defaults, 'defaults', { models: true, model: true, presentation: true })
+    checkFlags(input.defaults, 'defaults', ['presentation'])
+  }
   if (input.authentication !== undefined) checkKeys(input.authentication, 'authentication', {
     baseURL: true, trustedOrigins: true, secret: true, email: true,
     passwordRecovery: true, blockedPasswordSha256: true, passwordBlocklistSha256: true, checkBreachedPasswords: true, legacyPasswordUntil: true,
@@ -187,6 +213,7 @@ export function Config(input: ConfigInput) {
     ? { default: stores as Adapter } : stores as Providers['storage']
   if (input.modules !== undefined && !Array.isArray(input.modules)) throw new ConfigurationError('AppConfig.modules must be an array.')
   const config = { ...rest,
+    ...(input.presentation ? { presentation: { ...input.presentation, url: new URL(input.presentation.url).origin } } : {}),
     api: { path: apiPath }, dashboard: { ...input.dashboard, path: dashboardPath },
     database: input.database ?? (process.env.DATABASE_URL ? { url: process.env.DATABASE_URL } : offlineDatabase),
     ...(input.modules && { modules: input.modules.map(normalizeModule) }), models: input.models === undefined ? [] : input.models,
