@@ -35,3 +35,16 @@ test('a live slug lookup stays on the authorized document after a draft slug edi
   expect(await presentationQuery({ model: 'other', presentation, where })).toMatchObject({ where })
   expect(await presentationQuery({ model: 'article', presentation: 'published', where })).toMatchObject({ where })
 })
+
+test('pins the selected campaign version before entering the release engine', async () => {
+  const at = '2027-01-02T00:00:00.000Z'
+  const get = vi.fn(async (id: string) => ({
+    id, name: id, createdBy: 'editor', version: 7, entries: [], status: 'draft' as const, createdAt: at, updatedAt: at,
+  }))
+  const releases = { get, listScheduledRange: async () => [] }
+  expect(await presentationQuery({ model: 'article', presentation: { release: 'r' } }, releases))
+    .toMatchObject({ perspective: { release: 'r', version: 7 } })
+  expect(await presentationQuery({ model: 'article', presentation: { release: 'r', version: 3 } }, releases))
+    .toMatchObject({ perspective: { release: 'r', version: 3 } })
+  expect(get).toHaveBeenCalledTimes(1)
+})
