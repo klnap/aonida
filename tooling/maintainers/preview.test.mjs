@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { browserInputs, parsePreviewOptions, previewCheckoutFingerprint, previewEvidenceStatus, previewExecutionMode, previewPassed, previewReadyOrigin, runPreview, validatePreviewBrowserEvidence, verifyPreviewCheckout, writePreviewEvidence } from '../testing/playground-preview.mjs'
+import { browserInputs, parsePreviewOptions, previewCheckoutFingerprint, previewEvidenceStatus, previewExecutionMode, previewPassed, previewReadyOrigin, runPreview, samePreviewCheckout, validatePreviewBrowserEvidence, verifyPreviewCheckout, writePreviewEvidence } from '../testing/playground-preview.mjs'
 import { createPreviewSession, listPreviewSessions, recoverPreviewSessions, stopPreviewSession, writePreviewSession } from '../testing/preview-sessions.mjs'
 import { browserDirectory, cleanupPreviewDockerResources, createRunnerContainerArgs, previewDockerAvailable, previewRunnerImage, runIsolatedPreview, trustedHarnessPaths, workspaceDependencyMounts } from '../testing/preview-runner.mjs'
 
@@ -62,6 +62,11 @@ test('host execution requires an explicit trusted-host choice', () => {
   expect(() => parsePreviewOptions(['--scenario', 'editorial', '--scenario', 'editorial'])).toThrow('Usage:')
   expect(() => parsePreviewOptions(['--checkout', '--plan'])).toThrow('Usage:')
   expect(() => previewExecutionMode(['--runner', '--runner'])).toThrow('Usage:')
+})
+
+test('launcher checkout identity ignores trailing separators', () => {
+  expect(samePreviewCheckout('/tmp/aonida-preview/', '/tmp/aonida-preview')).toBe(true)
+  expect(samePreviewCheckout('/tmp/aonida-preview', '/tmp/aonida-task')).toBe(false)
 })
 
 test('Docker cleanup removes only resources with the session label and exact resource name', async () => {

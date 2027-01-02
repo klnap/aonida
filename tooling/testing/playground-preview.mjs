@@ -105,6 +105,10 @@ export function previewExecutionMode(options) {
   return parsePreviewOptions(options).execution
 }
 
+export function samePreviewCheckout(left, right) {
+  return resolve(left) === resolve(right)
+}
+
 export function validatePreviewBrowserEvidence(output, expected) {
   if (typeof output !== 'string' || Buffer.byteLength(output) > browserOutputLimit) return undefined
   const candidates = []
@@ -208,11 +212,12 @@ export async function runPreview([task, revision, ...options], { sessionRoot = d
     return 0
   }
   const { execution, planned, checkout, scenario } = parsePreviewOptions(options)
-  const taskRoot = checkout ? await realpath(checkout) : root
-  if (execution === 'trusted-host' && taskRoot !== await realpath(root)) {
+  const launcherRoot = await realpath(root)
+  const taskRoot = checkout ? await realpath(checkout) : launcherRoot
+  if (execution === 'trusted-host' && !samePreviewCheckout(taskRoot, launcherRoot)) {
     throw new Error('Trusted-host execution must use the launcher checkout. Omit --checkout or use the isolated runner.')
   }
-  if (execution === 'isolated-runner' && taskRoot === await realpath(root)) {
+  if (execution === 'isolated-runner' && samePreviewCheckout(taskRoot, launcherRoot)) {
     const reason = 'Run the launcher from a trusted checkout and pass the task checkout with --checkout PATH.'
     if (planned) {
       console.log(JSON.stringify({ task: Number(task), revision, fixtureVersion, scenario, execution,
@@ -257,7 +262,7 @@ export async function runPreview([task, revision, ...options], { sessionRoot = d
       await writePreviewSession(session, sessionRoot)
     }
     if (execution === 'isolated-runner') {
-      status = await runIsolatedPreview({ session, root: taskRoot, trustedRoot: root, dependencyRoot: taskRoot, browser: found, input, onChildStart,
+      status = await runIsolatedPreview({ session, root: taskRoot, trustedRoot: launcherRoot, dependencyRoot: taskRoot, browser: found, input, onChildStart,
         onChildOutput })
       childExitedAt = performance.now()
       session.child = null
