@@ -64,6 +64,57 @@ export function isPresentationShare(value: unknown): value is PresentationShare 
     typeof share.locale === 'string' && typeof share.exp === 'number' && typeof share.uses === 'number' && typeof share.limit === 'number'
 }
 
+const inspectorWidthKey = 'aonida.presentation.inspectorWidth'
+const defaultInspectorWidth = 400
+const minInspectorWidth = 280
+const maxInspectorWidth = 720
+
+function clampInspectorWidth(width: number) {
+  return Math.max(minInspectorWidth, Math.min(maxInspectorWidth, Math.round(width)))
+}
+
+function ResizableInspector({ children }: { children: ReactNode }) {
+  const { t } = useTranslation('dashboard')
+  const [width, setWidth] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem(inspectorWidthKey))
+      if (Number.isFinite(saved) && saved > 0) return clampInspectorWidth(saved)
+    } catch { /* Storage is optional. */ }
+    return defaultInspectorWidth
+  })
+  const [drag, setDrag] = useState<{ pointerId: number; x: number; width: number } | null>(null)
+
+  useEffect(() => {
+    if (drag) return
+    try { localStorage.setItem(inspectorWidthKey, String(width)) } catch { /* Storage is optional. */ }
+  }, [drag, width])
+
+  return <aside className="relative flex min-h-0 min-w-0 max-w-full shrink-0 flex-col border-s border-ui-border-base" style={{ width }}>
+    {drag && <div aria-hidden="true" className="fixed inset-0 z-40 cursor-col-resize select-none" />}
+    <div role="separator" aria-orientation="vertical" aria-label={t('developer.presentation.inspector')}
+      aria-valuemin={minInspectorWidth} aria-valuemax={maxInspectorWidth} aria-valuenow={width} tabIndex={0}
+      className="absolute inset-y-0 -start-1 z-50 w-2 cursor-col-resize touch-none select-none hover:bg-ui-bg-interactive focus-visible:bg-ui-bg-interactive active:bg-ui-bg-interactive"
+      onPointerDown={event => {
+        if (event.button !== 0 || !event.isPrimary) return
+        event.currentTarget.setPointerCapture(event.pointerId)
+        setDrag({ pointerId: event.pointerId, x: event.clientX, width })
+      }}
+      onPointerMove={event => {
+        if (drag?.pointerId === event.pointerId) setWidth(clampInspectorWidth(drag.width + drag.x - event.clientX))
+      }}
+      onLostPointerCapture={event => {
+        if (drag?.pointerId === event.pointerId) setDrag(null)
+      }}
+      onDoubleClick={() => setWidth(defaultInspectorWidth)}
+      onKeyDown={event => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+        event.preventDefault()
+        setWidth(clampInspectorWidth(width + (event.key === 'ArrowLeft' ? 10 : -10)))
+      }} />
+    {children}
+  </aside>
+}
+
 export function Presentation({ endpoint, token, panel, participants, locked, breakpoints = [1440, 768, 390], model, documentId, revision, onMessage, onIssueToken, onListShares, onRevokeShare, onOpenChange, renderToolbar, renderForm, onFocusField, locale }: {
   panel?: { locales: readonly string[]; models: readonly { id: string; presentation?: boolean }[] } | undefined
   participants?: readonly { id: string; name: string }[]
@@ -355,7 +406,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
               <iframe ref={frame} name="presentation-preview" title={t('developer.presentation.frameTitle')} className="h-full border-0 bg-white"
                 style={{ width: width === 'full' ? '100%' : `${width}px`, flexShrink: 0 }} />
             </div>
-            <aside className="flex min-h-0 w-96 max-w-full shrink-0 flex-col border-s border-ui-border-base">
+            <ResizableInspector>
               {participants?.length ? <div role="status" className="flex items-center gap-1 px-3 py-2"><Icon icon={Users} />{participants.map(person => person.name).join(', ')}</div> : null}
               {locked && <div role="status" className="flex items-center gap-1 px-3 py-2"><Icon icon={LockClosedSolid} />{t('editor.document.resolveConflict')}</div>}
               <Tabs className="min-h-0 flex-1 flex-col" value={tab} onValueChange={setTab}>
@@ -384,7 +435,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
                   </li>)}</ul>
                 </Tabs.Content>
               </Tabs>
-            </aside>
+            </ResizableInspector>
         </div>
       </FocusModal.Content>
     </FocusModal>}
