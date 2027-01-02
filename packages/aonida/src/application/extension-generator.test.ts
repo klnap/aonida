@@ -7,7 +7,8 @@ import { expect, test } from 'vite-plus/test'
 import { generateDashboardMember, generateModuleMember, generateModuleTest, generateProvider } from './extension-generator.js'
 import { generateOperation } from './operation-generator.js'
 
-test('previews and applies jobs, workflows and field types with explicit module registration', async () => {
+// Generated entries load the built package on their first import.
+test('previews and applies jobs, workflows and field types with explicit module registration', { timeout: 30_000 }, async () => {
   const root = await mkdtemp(join(import.meta.dirname, '.aonida-module-members-'))
   const module = join(root, 'modules/orders')
   const index = join(module, 'index.ts')
