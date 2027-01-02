@@ -395,9 +395,11 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
     }, origin)
   }
 
-  const trigger = <IconButton type="button" size="small" variant="ghost" aria-label={t('developer.presentation.open')} onClick={() => void show()}>
-    <Icon icon={Window} />
-  </IconButton>
+  const trigger = <Tooltip content={t('developer.presentation.open')}>
+    <IconButton type="button" size="small" variant="ghost" aria-label={t('developer.presentation.open')} onClick={() => void show()}>
+      <Icon icon={Window} />
+    </IconButton>
+  </Tooltip>
   const toggle = <Tooltip content={t(previewOnly ? 'developer.presentation.showForm' : 'developer.presentation.hideForm')}>
     <IconButton type="button" size="small" variant="ghost" aria-label={t('developer.presentation.open')}
       aria-pressed={previewOnly} className="aria-pressed:bg-ui-bg-base-pressed"
