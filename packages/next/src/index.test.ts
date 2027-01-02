@@ -1,7 +1,7 @@
 import { expect, test } from 'vite-plus/test'
 import { presentation, recognizePresentationUrl } from './index.js'
 
-const secret = 'presentation-secret-0123456789'
+const secret = 'x'.repeat(32)
 
 test('validates frontend secret and route maps at declaration time', () => {
   expect(() => presentation({ secret, models: { article: { en: '/articles/[slug]', pl: '/artykuly/[slug]' } } })).not.toThrow()
