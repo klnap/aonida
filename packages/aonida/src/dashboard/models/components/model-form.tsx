@@ -3123,7 +3123,7 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
       { [field.name]: value } as Record<string, import('@aonida/modules/browser').JsonValue>, { stage: 'draft' },
     ).changes.length > 0) ||
     filter === 'shared' && !field.localized || filter === 'localized' && field.localized
-  return <div data-editorial-field={key} data-editorial-label={label} data-editorial-form-path={field.name} data-editorial-invalid={hasError || undefined}
+  return <div data-editorial-field={key} data-editorial-label={label} data-editorial-form-path={field.name} data-editorial-schema-path={props.historyPath ?? field.path} data-editorial-invalid={hasError || undefined}
     data-editorial-media-model={mediaUsage?.model} data-editorial-media-id={mediaUsage?.assetId}
     data-editorial-poster-model={mediaUsage?.poster?.model} data-editorial-poster-id={mediaUsage?.poster?.assetId}
     data-editorial-search={[label, field.name, props.historyPath, field.description].filter(Boolean).join(' ')}

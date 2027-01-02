@@ -55,6 +55,14 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children,
       if (highlighted) highlighted.style.outline = previousOutline
       highlighted = undefined
     }
+    const highlight = (element: HTMLElement | null) => {
+      if (highlighted === element) return
+      clearHighlight()
+      if (!element) return
+      highlighted = element
+      previousOutline = element.style.outline
+      element.style.outline = `2px solid ${highlightColor}`
+    }
     const textNodes = new Map<string, Text[]>()
     const localWrites = new WeakMap<Text, string>()
     const fieldKey = (model: string, id: string, field: string) => JSON.stringify([model, id, field])
@@ -123,6 +131,15 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children,
     const onMessage = (event: MessageEvent<unknown>) => {
       if (event.origin !== dashboardOrigin || event.source !== window.parent || !event.data || typeof event.data !== 'object') return
       const message = event.data as Record<string, unknown>
+      if (message.type === 'highlight-field' && value.mode === 'live') {
+        const { model, documentId, field } = message
+        if (field === null) clearHighlight()
+        else if (typeof model === 'string' && typeof documentId === 'string' && typeof field === 'string') {
+          const matches = textNodes.get(fieldKey(model, documentId, field))
+          const selected = matches?.find(node => highlighted?.contains(node)) ?? matches?.[0]
+          highlight(selected?.parentElement ?? null)
+        }
+      }
       if (message.type === 'highlight-color' && typeof message.color === 'string' && CSS.supports('color', message.color)) {
         highlightColor = message.color
         if (highlighted) highlighted.style.outlineColor = highlightColor
@@ -151,17 +168,13 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children,
         const source = decodeSource(element.textContent ?? '')
         if (source) {
           event.preventDefault()
-          clearHighlight()
-          if (element instanceof HTMLElement) {
-            highlighted = element
-            previousOutline = element.style.outline
-            element.style.outline = `2px solid ${highlightColor}`
-          }
+          highlight(element instanceof HTMLElement ? element : null)
           send({ type: 'focus-field', ...source })
           return
         }
         element = element.parentElement
       }
+      clearHighlight()
     }
     const pushState = history.pushState.bind(history)
     const replaceState = history.replaceState.bind(history)

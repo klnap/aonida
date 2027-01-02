@@ -227,6 +227,15 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
     return () => window.removeEventListener('aonida:open-presentation-document', close)
   }, [open, model])
 
+  const editPanel = useRef<HTMLDivElement>(null)
+  function syncHighlight(target: Element | null) {
+    const field = target?.closest<HTMLElement>('[data-editorial-schema-path]')?.dataset.editorialSchemaPath
+    const document = inspected ?? { model, documentId }
+    frame.current?.contentWindow?.postMessage({
+      type: 'highlight-field', model: document.model, documentId: document.documentId, field: field ?? null,
+    }, origin)
+  }
+
   const previousRevision = useRef(revision)
   useEffect(() => {
     if (!open || revision === undefined || previousRevision.current === revision || !model || !documentId) return
@@ -260,6 +269,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
         if (message.type === 'documents') {
           if (next.href !== pageUrl.current) return
           setDocuments(message.documents)
+          if (editPanel.current?.contains(document.activeElement)) syncHighlight(document.activeElement)
           if (!model) setInspected(current => message.documents.find(item => item.model === current?.model && item.documentId === current.documentId) ?? message.documents[0])
           return
         }
@@ -281,7 +291,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
     }
     window.addEventListener('message', listener)
     return () => window.removeEventListener('message', listener)
-  }, [open, origin, onMessage, model, documentId, panel, t])
+  }, [open, origin, onMessage, model, documentId, inspected, panel, t])
 
   useEffect(() => {
     if (inspected || !selectedField || !open || !onFocusField) return
@@ -420,7 +430,15 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
                   <Tabs.Trigger value="edit"><Icon icon={PencilSquare} />{t('developer.presentation.edit')}</Tabs.Trigger>
                   <Tabs.Trigger value="documents"><Icon icon={DocumentText} />{t('developer.presentation.onPage')}</Tabs.Trigger>
                 </Tabs.List>
-                <Tabs.Content value="edit" keepMounted className="@container min-h-0 min-w-0 overflow-x-hidden overflow-y-auto pe-4 pb-4">
+                <Tabs.Content value="edit" keepMounted ref={editPanel}
+                  onFocusCapture={event => {
+                    setSelectedField(undefined)
+                    syncHighlight(event.target)
+                  }}
+                  onBlurCapture={event => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) syncHighlight(null)
+                  }}
+                  className="@container min-h-0 min-w-0 overflow-x-hidden overflow-y-auto pe-4 pb-4">
                   <PreviewText.Provider value={previewText}>
                   {inspected && toolbar ? <PresentationInspector.Provider value={{
                     toolbar, field: selectedField, locale, release: writeRelease ? releaseId : undefined,
