@@ -1,3 +1,4 @@
+import type { PresentationInput, PublicRead } from './presentation-query.js'
 import type { PaginationInput, Paginated } from '@aonida/sdk/contracts'
 import type { UpdateInput, SingletonUpdateInput, FindByIdInput, CreateInput, FieldCondition, FindInput, FindResult, LocalDocument, AggregateInput, AggregateResult } from '../../../modules/content/types.js'
 import type { JsonValue } from '../models/types.js'
@@ -195,7 +196,7 @@ type ReadFilter<C, N> = Omit<FindInput, 'context' | 'model' | 'pagination' | 'so
   readonly model: N
   readonly where?: Filter<C, ModelOf<C, NoInfer<N>>>
 }
-type AggregateScope<C, N> = Omit<AggregateInput, 'context' | 'model' | 'where' | 'field' | 'dimension'> & {
+type AggregateScope<C, N> = Omit<PublicRead<AggregateInput>, 'context' | 'model' | 'where' | 'field' | 'dimension'> & {
   readonly context?: never
   readonly model: N
   readonly where?: Filter<C, ModelOf<C, NoInfer<N>>>
@@ -207,13 +208,13 @@ type ConfiguredAggregateInput<C, N> =
 type AggregateOutput<I> = I extends { readonly dimension: string }
   ? Extract<AggregateResult, readonly unknown[]>
   : 'dimension' extends keyof I ? AggregateResult : Exclude<AggregateResult, readonly unknown[]>
-type Perspective<D extends number> = { readonly perspective?: FindInput['perspective'] & { readonly depth?: D } }
-type UniqueRead<N, D extends number> = { readonly model: N } & Pick<FindInput, 'locale' | 'stage'> & Perspective<D>
+type Presentation<D extends number> = { readonly presentation?: PresentationInput | (FindInput['perspective'] & { readonly depth?: D }) }
+type UniqueRead<N, D extends number> = { readonly model: N } & Pick<FindInput, 'locale' | 'stage'> & Presentation<D>
 export type ConfiguredDocuments<C> = {
-  count<const N extends Names<C>>(input: ReadFilter<C, N> & Pick<FindInput, 'perspective'>, options?: Options): Promise<number>
+  count<const N extends Names<C>>(input: ReadFilter<C, N> & Presentation<number>, options?: Options): Promise<number>
   aggregate<const N extends Names<C>, const I extends ConfiguredAggregateInput<C, N>>(input: I, options?: Options): Promise<AggregateOutput<I>>
   findOne<const N extends Names<C>, const D extends number = 0>(
-    input: ReadFilter<C, N> & Perspective<D> & {
+    input: ReadFilter<C, N> & Presentation<D> & {
       readonly sort?: Ordering<C, ModelOf<C, NoInfer<N>>> | readonly Ordering<C, ModelOf<C, NoInfer<N>>>[]
     }, options?: Options,
   ): Promise<QueryDocument<C, N, D> | null>
@@ -237,7 +238,7 @@ export type ConfiguredDocuments<C> = {
     options?: Options): Promise<import('../../../modules/content/search.js').ApplicationSearchResult<N, P>>
   find<const N extends Names<C>, const S extends Selection<DocumentOf<C, N>> = {}, const P extends PaginationInput | undefined = undefined, const D extends number = 0>(
     input: Omit<FindInput, 'context' | 'model' | 'where' | 'sort' | 'pagination' | 'perspective'> & {
-      readonly perspective: FindInput['perspective'] & { readonly depth: D }
+      readonly presentation: FindInput['perspective'] & { readonly depth: D }
       readonly pagination?: P
       readonly model: N
       readonly where?: Filter<C, ModelOf<C, NoInfer<N>>>
@@ -246,7 +247,7 @@ export type ConfiguredDocuments<C> = {
     }, options?: Options,
   ): Promise<Paginated<Selected<QueryDocument<C, N, D>, S>, P>>
   find<const N extends Names<C>, const S extends Selection<DocumentOf<C, N>> = {}, const P extends PaginationInput | undefined = undefined>(
-    input: Omit<FindInput, 'context' | 'model' | 'where' | 'sort' | 'pagination'> & {
+    input: Omit<PublicRead<FindInput>, 'context' | 'model' | 'where' | 'sort' | 'pagination'> & {
       readonly pagination?: P
       readonly model: N
       readonly where?: Filter<C, ModelOf<C, NoInfer<N>>>
@@ -256,7 +257,7 @@ export type ConfiguredDocuments<C> = {
   ): Promise<Paginated<Selected<DocumentOf<C, N>, S>, P>>
   paginate<const N extends Names<C>, const S extends Selection<DocumentOf<C, N>> = {}, const P extends PaginationInput | undefined = undefined, const D extends number = 0>(
     input: Omit<FindInput, 'context' | 'model' | 'where' | 'sort' | 'pagination' | 'perspective'> & {
-      readonly perspective: FindInput['perspective'] & { readonly depth: D }
+      readonly presentation: FindInput['perspective'] & { readonly depth: D }
       readonly pagination?: P
       readonly model: N
       readonly where?: Filter<C, ModelOf<C, NoInfer<N>>>
@@ -265,7 +266,7 @@ export type ConfiguredDocuments<C> = {
     }, options?: Options & import('@aonida/sdk').PaginationIterationOptions,
   ): import('@aonida/sdk').PaginationIterator<Selected<QueryDocument<C, N, D>, S>, import('@aonida/sdk').IterationMode<P>>
   paginate<const N extends Names<C>, const S extends Selection<DocumentOf<C, N>> = {}, const P extends PaginationInput | undefined = undefined>(
-    input: Omit<FindInput, 'context' | 'model' | 'where' | 'sort' | 'pagination'> & {
+    input: Omit<PublicRead<FindInput>, 'context' | 'model' | 'where' | 'sort' | 'pagination'> & {
       readonly pagination?: P
       readonly model: N
       readonly where?: Filter<C, ModelOf<C, NoInfer<N>>>
