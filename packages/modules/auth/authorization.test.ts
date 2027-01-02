@@ -98,8 +98,13 @@ test('scoped secrets and delegated clients need independent model, locale and dr
   const target = { model: 'article', locale: 'en', stage: 'published' } as const
   for (const actor of [secret, delegated]) {
     expect(authorizeAccess(actor, rule, target).allowed).toBe(true)
-    for (const change of [{ model: undefined }, { model: 'page' }, { locale: undefined }, { locale: 'fr' }]) {
-      expect(authorizeAccess(actor, rule, { ...target, ...change }).allowed).toBe(false)
+    for (const denied of [
+      { locale: target.locale, stage: target.stage },
+      { ...target, model: 'page' },
+      { model: target.model, stage: target.stage },
+      { ...target, locale: 'fr' },
+    ]) {
+      expect(authorizeAccess(actor, rule, denied).allowed).toBe(false)
     }
     const draft = { ...target, stage: 'draft' } as const
     expect(authorizeAccess(actor, rule, draft).allowed).toBe(false)

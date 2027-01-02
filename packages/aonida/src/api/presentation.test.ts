@@ -32,7 +32,7 @@ function fixture(presentation: boolean, grants: readonly string[] = ['presentati
     status: async () => ({ schema: 'available', superAdmin: 'provisioned' }),
   }
   const api = createAdminAPI(runtime, { authentication: authentication as never, origin, production: false,
-    allowLocalMutations: true, runRequest: async (_actor, _surface, work) => work() })
+    allowLocalMutations: true, runRequest: async (principal, _surface, work) => work(principal) })
   return { api, logged, runtime, sessions }
 }
 
