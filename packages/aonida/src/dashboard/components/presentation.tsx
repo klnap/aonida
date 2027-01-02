@@ -1,5 +1,5 @@
-import { createContext, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import { createContext, useContext, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   ArrowUpRightOnBox, ComputerDesktop, DocumentText, Eye, Link, LockClosedSolid, PencilSquare, Phone, Tablet, Users, Window,
@@ -18,7 +18,7 @@ import { Tabs } from './ui/tabs.js'
 export type PresentationPerspective = 'draft' | 'published' | { release: string } | { at: string }
 
 type PageDocument = { model: string; documentId: string }
-const EmbeddedDocument = lazy(async () => ({ default: (await import('../models/views/document-view.js')).DocumentView }))
+export const PresentationDocumentView = createContext<ComponentType<{ model: string; id: string }> | null>(null)
 export const PreviewText = createContext<((field: string, value: string, settled?: boolean, path?: string) => void) | null>(null)
 export const PresentationInspector = createContext<{
   toggle: ReactNode
@@ -153,6 +153,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
   locale?: string | undefined
 }) {
   const { t } = useTranslation('dashboard')
+  const EmbeddedDocument = useContext(PresentationDocumentView)
   const frame = useRef<HTMLIFrameElement>(null)
   const bootstrapForm = useRef<HTMLFormElement>(null)
   const submittedToken = useRef<string | undefined>(undefined)
@@ -510,7 +511,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
                   }}
                   className="@container -ms-6 min-h-0 min-w-0 overflow-x-hidden overflow-y-auto ps-6 pe-4 pb-4">
                   <PreviewText.Provider value={previewText}>
-                  {inspected && toolbar ? <PresentationInspector.Provider value={{
+                  {inspected && toolbar && EmbeddedDocument ? <PresentationInspector.Provider value={{
                     toolbar, toggle, field: selectedField, locale, release: writeRelease ? releaseId : undefined,
                     refresh: () => frame.current?.contentWindow?.postMessage({ type: 'document-changed', model: inspected.model, documentId: inspected.documentId }, origin),
                   }}>
