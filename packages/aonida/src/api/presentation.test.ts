@@ -121,3 +121,18 @@ test('iframe navigation resolves only an accessible Presentation document from r
   expect(await response.json()).toEqual({ documentId: 'doc_1' })
   expect(runtime.api.findOne).toHaveBeenCalledWith(expect.objectContaining({ model: 'article', stage: 'draft', where: { slug: { eq: 'correct-slug' } } }))
 })
+
+test('release member access requires Presentation permission and the existing campaign read check', async () => {
+  const request = { action: 'member', release: '01234567-1234-4234-8234-0123456789ab' }
+  expect((await issue(fixture(true, []).api, request)).response.status).toBe(403)
+  const { api, runtime } = fixture(true)
+  const member = { model: 'article', documentId: 'doc_1', locale: 'en', id: 'm' }
+  const campaign = vi.fn(async () => ({ member }))
+  Object.assign(runtime, {
+    readDocuments: (read: (api: object, db: object) => Promise<unknown>) => read({}, { previewCampaign: async () => [{ ...member, locale: 'pl', id: 'other' }, member] }),
+    contentReleases: { campaign },
+  })
+  const { response } = await issue(api, request)
+  expect(response.status).toBe(200)
+  expect(campaign).toHaveBeenCalledWith(request.release, { action: 'read', memberId: 'm' }, expect.any(String))
+})

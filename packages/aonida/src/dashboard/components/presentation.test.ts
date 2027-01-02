@@ -24,3 +24,9 @@ test('accepts postMessage only from the frontend origin and iframe window', asyn
   expect(verifiedPresentationMessage({ origin: 'https://attacker.test', source: frame, data: message }, frame, 'https://frontend.test')).toBeNull()
   expect(verifiedPresentationMessage({ origin: 'https://frontend.test', source: {} as Window, data: message }, frame, 'https://frontend.test')).toBeNull()
 })
+
+test('validates frontend route diagnostics and navigation parameters', () => {
+  expect(isPresentationMessage({ type: 'ready', models: ['article'], locales: ['pl', 'en'] })).toBe(true)
+  expect(isPresentationMessage({ type: 'ready', locales: [{}] })).toBe(false)
+  expect(isPresentationMessage({ type: 'navigate', url: '/', params: { slug: ['untrusted'] } })).toBe(false)
+})

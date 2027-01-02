@@ -1,5 +1,6 @@
 import { SlugControl } from './slug-control.js'
 import { EditorialActions } from './editorial-actions.js'
+import { PresentationRelease } from '../../components/presentation-release.js'
 import { Presentation, isPresentationShare } from '../../components/presentation.js'
 import { EditorTitle, EditorTitleScope } from './editor-title.js'
 import { ViewRegion } from '../view-regions.js'
@@ -1625,9 +1626,16 @@ export function DocumentEditor(props: {
           renderInspectorHistory={props.renderHistory?.(publishing)}
           renderInspectorConflicts={(close) => state === 'conflict' || conflictOpen || recoveryRecord ? <div className="grid gap-2"><p>{recoveryRecord ? t('editor.document.recoveryReviewTitle') : t('editor.document.resolveConflict')}</p><Button type="button" variant="secondary" onClick={() => { close(); openConflict() }}>{t('editor.document.resolveConflict')}</Button></div> : <p>{t('developer.presentation.conflictsEmpty')}</p>}
           publishAction={publishAction}
-          renderInspectorField={path => {
+          renderInspectorField={(path, release, refresh) => {
             const field = props.model.fields.find(candidate => candidate.path === path || candidate.name === path)
             if (!field) return null
+            if (release !== undefined) return <PresentationRelease key={JSON.stringify([release, field.path, props.document.id, props.locale])}
+              endpoint={props.client.recoveryEndpoint} release={release} model={props.model.id} documentId={props.document.id}
+              scope={!props.workspace ? 'document' : field.localized ? 'locale' : 'shared'} field={field.name}
+              locale={field.localized ? props.locale ?? '' : ''} refresh={refresh}>
+              <FieldRenderer field={field} disabled={editingDisabled || publishing} modelId={props.model.id} client={props.client}
+                locale={props.locale} localeMetadata={props.localeMetadata} />
+            </PresentationRelease>
             const localeIndex = props.workspace?.locales.findIndex(item => item.locale === props.locale) ?? -1
             if (props.workspace && field.localized && localeIndex < 0) return null
             const name = !props.workspace ? field.path : field.localized

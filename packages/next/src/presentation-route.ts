@@ -99,7 +99,7 @@ export async function POST(request: Request) {
   if (!modelRoute) console.warn('Presentation model has no frontend route', { model: claims.model })
   const route = routePath(modelRoute, claims.locale, claims.params)
   const base = requestOrigin(request)
-  const target = new URL(route.path, base)
+  const target = new URL(form.get('site') === '1' && claims.mode === 'live' ? '/' : route.path, base)
   if (target.origin !== base.origin) return response()
   const reply = NextResponse.redirect(target, { status: 303 })
   reply.headers.set('Referrer-Policy', 'no-referrer')

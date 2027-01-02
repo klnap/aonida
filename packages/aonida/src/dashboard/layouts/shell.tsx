@@ -2,7 +2,7 @@ import { ExtensionPoint, InjectionZone } from '../extensions/injection-zone.js'
 import { useTranslation } from 'react-i18next'
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, ComponentType, PropsWithChildren, ReactNode, Ref, RefObject } from 'react'
-import { Link, Outlet, useRouterState } from '@tanstack/react-router'
+import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from '../components/ui/sidebar.js'
 import { TagDropDock } from '../components/native-tags.js'
 import { ScrollArea } from '../components/ui/scroll-area.js'
@@ -35,6 +35,7 @@ type Host = PropsWithChildren<{
   search?: CommandEntry
   published: boolean
   presentationUrl?: string | undefined
+  presentationPanel?: import('../../contracts/dashboard/types.js').DashboardBootstrap | undefined
   presentationDefaultLocale?: string | undefined
   presentationAllowed?: boolean | undefined
 }>
@@ -174,9 +175,35 @@ function HeaderActions({ children }: PropsWithChildren) {
 
 function SitePresentation() {
   const host = useHost()
-  if (!host.presentationUrl || !host.presentationAllowed) return null
+  const navigate = useNavigate()
+  const panel = host.presentationPanel
+  if (!host.presentationUrl || !host.presentationAllowed || !panel) return null
+  const locale = host.presentationDefaultLocale ?? 'en'
+  function openDocument(model: string, id: string, field?: string) {
+    if (!panel?.models.some(item => item.id === model && item.presentation)) return
+    const site = localStorage.getItem('aonida.presentation.site')
+    if (site) localStorage.setItem('aonida.presentation.session', site)
+    localStorage.removeItem('aonida.presentation.site')
+    window.dispatchEvent(new Event('aonida:open-presentation-document'))
+    if (field) sessionStorage.setItem('aonida.presentation.field', field)
+    void navigate({ to: dashboardRoutes.document, params: { model, id }, search: { locale, stage: 'draft' } })
+  }
   return <Presentation
     endpoint={new URL('/api/presentation', host.presentationUrl).toString()}
+    breakpoints={panel.presentationBreakpoints} panel={panel.administrator ? panel : undefined}
+    onMessage={message => {
+      if (message.type === 'focus-field') openDocument(message.model, message.documentId, message.field)
+      if (message.type !== 'navigate' || !message.model || !message.params || !Object.keys(message.params).length) return
+      const model = message.model
+      void fetch('/api/admin/presentation', {
+        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'resolve', model, params: message.params, locale }),
+      }).then(async response => {
+        if (!response.ok) return
+        const data: unknown = await response.json()
+        if (data && typeof data === 'object' && 'documentId' in data && typeof data.documentId === 'string') openDocument(model, data.documentId)
+      }).catch(() => undefined)
+    }}
     onIssueToken={async (perspective, surface, shareOptions) => {
       const response = await fetch('/api/admin/presentation', {
         method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },

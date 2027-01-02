@@ -3729,6 +3729,7 @@ export const en = {
     },
     menu: 'Developer',
     presentation: {
+      expand: 'Full width', target: 'Write to', addMember: 'Add draft to release', releaseError: 'Could not load or save this release. Check its status and your access.',
       missingRoute: 'No frontend route for {{model}}.', disabledRoute: 'Frontend route for disabled model {{model}}.', unknownLocale: 'Unknown frontend locale {{locale}}.',
       open: 'Presentation', mode: 'Mode', edit: 'Edit', preview: 'Preview', perspective: 'Perspective', draft: 'Draft', release: 'Release', releaseId: 'Release ID', time: 'Simulate time', apply: 'Apply', issueFailed: 'Could not open Presentation. Check your access and try again.', share: 'Share', sharePassword: 'Password (optional)', shareUseLimit: 'Use limit (optional)', createShare: 'Create share link', revokeShare: 'Revoke', viewport: 'Viewport', responsive: 'Responsive',
       openNewTab: 'Open in new tab', refresh: 'Refresh preview', openPublished: 'Open published', detach: 'Detach preview', frameTitle: 'Presentation preview', inspector: 'Inspector', fields: 'Fields', history: 'History', conflicts: 'Conflicts',

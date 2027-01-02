@@ -871,7 +871,7 @@ function RootRoute(): UI {
     <ShellControlsContext.Provider value={{ developerUI, openQueries: playgroundScope ? () => changePlayground(true) : undefined,
       shortcuts: productivity.shortcuts, theme, onThemeChange: setTheme }}>
     <ShellHost component={shell} search={productivity.palette} rows={navigationRows(currentItems)} expanded={nav.expanded} onToggle={nav.setExpanded}
-      {...(data.presentationUrl ? { presentationUrl: data.presentationUrl, presentationDefaultLocale: data.defaultLocale,
+      {...(data.presentationUrl ? { presentationUrl: data.presentationUrl, presentationDefaultLocale: data.defaultLocale, presentationPanel: data,
         presentationAllowed: data.administrator || data.permissions?.includes('presentation:use') } : {})}
       modelRow={model => {
         const entry = workspace.entries.get('model:' + model)

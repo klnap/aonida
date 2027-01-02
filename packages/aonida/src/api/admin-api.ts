@@ -506,6 +506,21 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       let body: Record<string, unknown> = parsedBody
       const secrets = presentationKeys(config.secret)
       const permission = (name: string) => actor.superAdmin || actor.permissions.includes(name)
+      if (body.action === 'member') {
+        if (!permission('presentation:use') || typeof body.release !== 'string' ||
+          typeof body.documentId !== 'string' || typeof body.model !== 'string' || typeof body.locale !== 'string' ||
+          !runtime.schema.models.some(model => model.id === body.model && model.presentation))
+          return errorResponse(context, 403, 'FORBIDDEN', 'Presentation member unavailable.')
+        try {
+          const release = requireJobId(body.release)
+          const member = await runtime.readDocuments(async (_api, db) =>
+            (await db.previewCampaign?.(release))?.find(item => item.model === body.model &&
+              item.documentId === body.documentId && item.locale === body.locale))
+          if (!member) return context.json({ member: null })
+          const result = await runtime.contentReleases.campaign(release, { action: 'read', memberId: member.id }, humanIssuer())
+          return context.json({ member: result.member })
+        } catch (error) { return handleError(context, error) }
+      }
       if (body.action === 'site') {
         if (!permission('presentation:use')) return errorResponse(context, 403, 'FORBIDDEN', 'Presentation permission is required.')
         const current = runtime.execution.current()
@@ -516,7 +531,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         let selected: { model: string; documentId: string } | undefined
         for (const candidate of runtime.schema.models) {
           if (candidate.presentation !== true || !authorizeHumanPermissions(actor, ['documents:read', `model.${permissionSegment(candidate.id)}:read`]).allowed) continue
-          const document = await runtime.api.findOne({ model: candidate.id, locale, stage: 'draft', context: current.context })
+          const document = await runtime.api.findOne({ model: candidate.id,
+            ...(candidate.localization !== 'none' && { locale }), ...(candidate.publishing && { stage: 'draft' }), context: current.context })
           if (document) { selected = { model: candidate.id, documentId: document.id }; break }
         }
         if (!selected) return errorResponse(context, 404, 'NOT_FOUND', 'No accessible Presentation document is available.')
