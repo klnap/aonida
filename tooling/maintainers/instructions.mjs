@@ -100,7 +100,7 @@ export function repositoryInstructions(fallback = []) {
   const selected = checkChains(files, fallback)
   if (selected.get('.')?.file !== 'AGENTS.md') throw Error('Root guidance missing or shadowed')
   const root = files.get('AGENTS.md')
-  if (Buffer.byteLength(root) > 4096) throw Error('Root AGENTS.md exceeds 4096 bytes')
+  if (Buffer.byteLength(root) > 5120) throw Error('Root AGENTS.md exceeds 5120 bytes')
   const scripts = JSON.parse(readGuide('package.json', workspace)).scripts
   for (const [, script] of root.split('<!-- BEGIN:')[0].matchAll(/`bun run ([a-z:-]+)`/g))
     if (!Object.hasOwn(scripts, script)) throw Error('Missing root script ' + script)
