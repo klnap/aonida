@@ -230,11 +230,11 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
   }, [open, model])
 
   const editPanel = useRef<HTMLDivElement>(null)
-  function syncHighlight(target: Element | null) {
+  function syncHighlight(target: Element | null, reveal = false) {
     const field = target?.closest<HTMLElement>('[data-editorial-schema-path]')?.dataset.editorialSchemaPath
     const document = inspected ?? { model, documentId }
     frame.current?.contentWindow?.postMessage({
-      type: 'highlight-field', model: document.model, documentId: document.documentId, field: field ?? null,
+      type: 'highlight-field', model: document.model, documentId: document.documentId, field: field ?? null, reveal,
     }, origin)
   }
 
@@ -435,12 +435,15 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
                 <Tabs.Content value="edit" keepMounted ref={editPanel}
                   onFocusCapture={event => {
                     setSelectedField(undefined)
-                    syncHighlight(event.target)
+                    syncHighlight(event.target, true)
+                  }}
+                  onClickCapture={event => {
+                    if (event.target instanceof Element && event.target === document.activeElement) syncHighlight(event.target, true)
                   }}
                   onBlurCapture={event => {
                     if (!event.currentTarget.contains(event.relatedTarget)) syncHighlight(null)
                   }}
-                  className="@container min-h-0 min-w-0 overflow-x-hidden overflow-y-auto pe-4 pb-4">
+                  className="@container -ms-6 min-h-0 min-w-0 overflow-x-hidden overflow-y-auto ps-6 pe-4 pb-4">
                   <PreviewText.Provider value={previewText}>
                   {inspected && toolbar ? <PresentationInspector.Provider value={{
                     toolbar, field: selectedField, locale, release: writeRelease ? releaseId : undefined,

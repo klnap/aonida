@@ -137,7 +137,14 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children,
         else if (typeof model === 'string' && typeof documentId === 'string' && typeof field === 'string') {
           const matches = textNodes.get(fieldKey(model, documentId, field))
           const selected = matches?.find(node => highlighted?.contains(node)) ?? matches?.[0]
-          highlight(selected?.parentElement ?? null)
+          const element = selected?.parentElement
+          highlight(element ?? null)
+          if (element && message.reveal === true) {
+            const rect = element.getBoundingClientRect()
+            if (rect.top < 0 || rect.bottom > window.innerHeight) {
+              element.scrollIntoView({ block: 'center', inline: 'nearest' })
+            }
+          }
         }
       }
       if (message.type === 'highlight-color' && typeof message.color === 'string' && CSS.supports('color', message.color)) {
