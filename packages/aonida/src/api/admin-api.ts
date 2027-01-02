@@ -1,3 +1,4 @@
+import { shareLanding } from '../presentation/share.js'
 import { isNotificationTransport } from '@aonida/modules/browser'
 import { collectCommittedModels } from 'aonida/execution/transaction'
 import { matchGlossary } from '@aonida/modules/localization'
@@ -46,6 +47,8 @@ import type { ContentLocaleInput, ImpactInput, CompiledField, CompiledModel, Com
 import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference, HierarchyPlacement, HierarchySnapshot } from 'aonida/contracts/dashboard'
 import { isNumericCollectionField, isTableIdentity, layoutScopePattern, parseLayoutPreference, parseTablePerspectives, readNumericCollectionFilter } from 'aonida/contracts/dashboard'
 import type { LayoutPreference } from 'aonida/contracts/dashboard'
+import { issue as issuePresentation, keys as presentationKeys, verifyCheck } from '../presentation/protocol.js'
+import { PresentationLedger } from '../presentation/ledger.js'
 import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from 'aonida/database'
 import type { EditorialFeedGrant, ModelLocalePolicy } from 'aonida/database'
 
@@ -83,6 +86,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   type TransferAPI = NonNullable<typeof runtime.importExport>
   type Review = NonNullable<Parameters<TransferAPI['importFile']>[0]['review']>
   const reviews = new Map<string, { actor: string; expires: number; review: Review }>()
+  const presentationLedger = new PresentationLedger()
   const thumbnailCache = new Map<string, Blob>()
   const thumbnailJobs = new Map<string, Promise<Blob>>()
   const getCachedThumbnail = async (key: string, create: () => Promise<Blob>): Promise<Blob> => {
@@ -359,8 +363,9 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const paletteRequest = context.req.method === 'GET' && requestUrl.pathname === '/api/admin/search'
     const fieldOptionsRequest = context.req.method === 'POST' && /^\/api\/admin\/models\/[^/]+\/field-options$/.test(requestUrl.pathname)
     const presenceRequest = /^(GET|POST|DELETE)$/.test(context.req.method) && /^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/(?:presence|coordination)$/.test(requestUrl.pathname)
+    const presentationRequest = context.req.method === 'POST' && requestUrl.pathname === '/api/admin/presentation'
     if (resolved.status === 'forbidden' && !context.req.raw.headers.has('x-api-key') &&
-      (personalTablePreference || teamRequest || avatarRequest || ownNotifications || commentRequest || presenceRequest || paletteRequest || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
+      (personalTablePreference || teamRequest || avatarRequest || ownNotifications || commentRequest || presenceRequest || presentationRequest || paletteRequest || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
         requestUrl.pathname.startsWith('/api/admin/media/') || requestUrl.pathname === '/api/admin/media' || requestUrl.pathname === '/api/admin/trash') && authentication.sessionIdentity) {
       const roleResolution = authentication.roleActor
         ? authentication.roleActor(context.req.raw)
@@ -419,7 +424,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           const roleContext = requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname.startsWith('/api/admin/media') || requestUrl.pathname === '/api/admin/trash'
             ? { req: { raw: new Request(new URL(`${rolePath}${requestUrl.search}`, requestUrl), context.req.raw.clone()), method: roleMethod } }
             : context
-          const decision = business || personalTablePreference || teamRequest || avatarRequest || ownNotifications || commentRequest || presenceRequest || fieldOptionsRequest || paletteRequest ? { allowed: true as const } : await managementPolicy.authorizeRoleManagement(roleContext.req.raw, roleContext.req.method, roleActor)
+          const decision = business || personalTablePreference || teamRequest || avatarRequest || ownNotifications || commentRequest || presenceRequest || presentationRequest || fieldOptionsRequest || paletteRequest ? { allowed: true as const } : await managementPolicy.authorizeRoleManagement(roleContext.req.raw, roleContext.req.method, roleActor)
           if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
           resolved = { status: 'ok', actor: roleActor, setCookies: sessionActor.setCookies }
       }
@@ -431,7 +436,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     if (resolved.status === 'unavailable') return errorResponse(context, 503, 'AUTHENTICATION_UNAVAILABLE', 'Authentication is unavailable. Check that the authentication migrations have been applied.')
     if (business && resolved.actor.type !== 'user' && (resolved.actor.type !== 'machine' || resolved.actor.kind !== 'secret'))
       return errorResponse(context, 403, 'FORBIDDEN', 'This credential cannot execute business operations.')
-    if (!business && resolved.actor.type !== 'user') {
+    if (!business && resolved.actor.type !== 'user' && !presentationRequest) {
       const decision = await managementPolicy.authorizeRestricted(context.req.raw, context.req.method, resolved.actor)
       if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
     }
@@ -486,6 +491,179 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
 
   const privateStorage = runtime.config.providers?.storage?.private
   const avatars = privateStorage?.durable === true && privateStorage.capabilities.publiclyReadable === false ? privateStorage : undefined
+
+  if (runtime.config.presentation) {
+    const frontend = runtime.config.presentation.url
+    app.get('/api/presentation/share', () => shareLanding(frontend))
+    app.post('/api/admin/presentation', async context => {
+      context.header('Cache-Control', 'private, no-store')
+      const config = runtime.config.presentation
+      const actor = currentActor()
+      if (!config || !actor || actor.type !== 'user') return errorResponse(context, 403, 'FORBIDDEN', 'Presentation requires an authenticated human.')
+      if (!presentationLedger.allow(actor.id)) return errorResponse(context, 429, 'RATE_LIMITED', 'Presentation issuance is temporarily rate limited.')
+      const parsedBody: unknown = await readBoundedJson(context.req.raw, 16_384)
+      if (!isRecord(parsedBody) || typeof parsedBody.action !== 'string') return errorResponse(context, 400, 'INVALID_INPUT', 'Invalid Presentation request.')
+      let body: Record<string, unknown> = parsedBody
+      const secrets = presentationKeys(config.secret)
+      const permission = (name: string) => actor.superAdmin || actor.permissions.includes(name)
+      if (body.action === 'member') {
+        if (!permission('presentation:use') || typeof body.release !== 'string' ||
+          typeof body.documentId !== 'string' || typeof body.model !== 'string' || typeof body.locale !== 'string' ||
+          !runtime.schema.models.some(model => model.id === body.model && model.presentation))
+          return errorResponse(context, 403, 'FORBIDDEN', 'Presentation member unavailable.')
+        try {
+          const release = requireJobId(body.release)
+          const member = await runtime.readDocuments(async (_api, db) =>
+            (await db.previewCampaign?.(release))?.find(item => item.model === body.model &&
+              item.documentId === body.documentId && item.locale === body.locale))
+          if (!member) return context.json({ member: null })
+          const result = await runtime.contentReleases.campaign(release, { action: 'read', memberId: member.id }, humanIssuer())
+          return context.json({ member: result.member })
+        } catch (error) { return handleError(context, error) }
+      }
+      if (body.action === 'site') {
+        if (!permission('presentation:use')) return errorResponse(context, 403, 'FORBIDDEN', 'Presentation permission is required.')
+        const current = runtime.execution.current()
+        if (!current) return errorResponse(context, 403, 'FORBIDDEN', 'Presentation requires an active authenticated request.')
+        const project = await runtime.project.get()
+        const locale = project.defaultLocale ?? project.locales[0]?.code
+        if (!locale) return errorResponse(context, 503, 'CONFIGURATION_UNAVAILABLE', 'No default locale is configured.')
+        let selected: { model: string; documentId: string } | undefined
+        for (const candidate of runtime.schema.models) {
+          if (candidate.presentation !== true || !authorizeHumanPermissions(actor, ['documents:read', `model.${permissionSegment(candidate.id)}:read`]).allowed) continue
+          const document = await runtime.api.findOne({ model: candidate.id,
+            ...(candidate.localization !== 'none' && { locale }), ...(candidate.publishing && { stage: 'draft' }), context: current.context })
+          if (document) { selected = { model: candidate.id, documentId: document.id }; break }
+        }
+        if (!selected) return errorResponse(context, 404, 'NOT_FOUND', 'No accessible Presentation document is available.')
+        body = { ...body, action: 'issue', ...selected, locale, mode: body.mode ?? 'live', perspective: body.perspective ?? 'draft' }
+      }
+      if (body.action === 'resolve') {
+        if (!permission('presentation:use') || typeof body.model !== 'string' || typeof body.locale !== 'string' ||
+          !isRecord(body.params) || Object.entries(body.params).length === 0 || Object.entries(body.params).length > 16)
+          return errorResponse(context, 400, 'INVALID_INPUT', 'Invalid Presentation navigation request.')
+        const model = runtime.schema.models.find(item => item.id === body.model && item.presentation === true)
+        if (!model || !authorizeHumanPermissions(actor, ['documents:read', `model.${permissionSegment(model.id)}:read`]).allowed)
+          return errorResponse(context, 403, 'FORBIDDEN', 'Presentation document read permission is required.')
+        const project = await runtime.project.get()
+        if (!project.locales.some(locale => locale.code === body.locale))
+          return errorResponse(context, 400, 'INVALID_INPUT', 'Presentation locale is not registered.')
+        const conditions: Record<string, { eq: string }> = Object.create(null)
+        for (const [fieldName, value] of Object.entries(body.params)) {
+          const field = model.fields.find(candidate => candidate.name === fieldName && candidate.type === 'text' && !candidate.encrypted && !candidate.sensitive)
+          if (!field || typeof value !== 'string' || value.length > 2048 ||
+            !authorizeHumanPermissions(actor, [fieldPermissionId(model.id, fieldName, 'read')]).allowed)
+            return errorResponse(context, 400, 'INVALID_INPUT', 'Presentation navigation parameters must match readable text fields.')
+          conditions[fieldName] = { eq: value }
+        }
+        const current = runtime.execution.current()
+        if (!current) return errorResponse(context, 403, 'FORBIDDEN', 'Presentation requires an active authenticated request.')
+        const document = await runtime.api.findOne({ model: model.id, locale: body.locale, stage: 'draft',
+          where: conditions, context: current.context })
+        return document ? context.json({ documentId: document.id })
+          : errorResponse(context, 404, 'NOT_FOUND', 'No accessible Presentation document matches this route.')
+      }
+      if (body.action === 'list') {
+        if (!permission('presentation:share')) return errorResponse(context, 403, 'FORBIDDEN', 'Presentation share permission is required.')
+        return context.json({ shares: presentationLedger.list(actor.id) })
+      }
+      if (body.action === 'revoke') {
+        if (!permission('presentation:share') || typeof body.jti !== 'string' || !presentationLedger.revoke(body.jti, actor.id))
+          return errorResponse(context, 404, 'NOT_FOUND', 'Share link not found.')
+        return context.json({ ok: true })
+      }
+      if (body.action !== 'issue' || typeof body.model !== 'string' || typeof body.documentId !== 'string' ||
+        typeof body.locale !== 'string' || !['live', 'share', 'published'].includes(String(body.mode)))
+        return errorResponse(context, 400, 'INVALID_INPUT', 'Invalid Presentation request.')
+      const mode = body.mode as 'live' | 'share' | 'published'
+      const model = runtime.schema.models.find(item => item.id === body.model)
+      if (!model || model.presentation !== true) return errorResponse(context, 404, 'NOT_FOUND', 'Presentation is not enabled for this model.')
+      if (!permission('presentation:use') || mode === 'share' && !permission('presentation:share'))
+        return errorResponse(context, 403, 'FORBIDDEN', 'Presentation permission is required.')
+      const project = await runtime.project.get()
+      if (!project.locales.some(locale => locale.code === body.locale))
+        return errorResponse(context, 400, 'INVALID_INPUT', 'Presentation locale is not registered.')
+      if (!authorizeHumanPermissions(actor, ['documents:read', 'model.' + permissionSegment(model.id) + ':read']).allowed)
+        return errorResponse(context, 403, 'FORBIDDEN', 'Document read permission is required.')
+      const execution = runtime.execution.current()
+      if (!execution) return errorResponse(context, 403, 'FORBIDDEN', 'Presentation requires an active authenticated request.')
+      const document = await runtime.api.findById({ model: model.id, id: body.documentId,
+        ...(model.localization !== 'none' && { locale: body.locale }),
+        ...(model.publishing && { stage: mode === 'published' ? 'published' : 'draft' }), context: execution.context })
+      if (!document) return errorResponse(context, 404, 'NOT_FOUND', 'Presentation document not found.')
+      const params: Record<string, string> = {}
+      let parameterCount = 0
+      for (const field of model.fields) {
+        if (field.encrypted || field.sensitive || (field.type !== 'text' && field.type !== 'relationship') ||
+          !authorizeHumanPermissions(actor, [fieldPermissionId(model.id, field.name, 'read')]).allowed) continue
+        if (++parameterCount > 32) break
+        if (field.type === 'text') {
+          const value = document[field.name]
+          if (typeof value === 'string' && value.length <= 2048) params[field.name] = value
+          continue
+        }
+        const targetId = document[field.name]
+        const target = typeof targetId === 'string' && field.relationTo
+          ? runtime.schema.models.find(candidate => candidate.id === field.relationTo) : undefined
+        const slug = target?.fields.find(candidate => candidate.type === 'text' && candidate.name === 'slug' && !candidate.encrypted && !candidate.sensitive)
+        if (typeof targetId !== 'string' || !field.relationTo || !target || !slug ||
+          !authorizeHumanPermissions(actor, ['model.' + permissionSegment(target.id) + ':read']).allowed ||
+          !authorizeHumanPermissions(actor, [fieldPermissionId(field.relationTo, 'slug', 'read')]).allowed) continue
+        const related = await runtime.api.findById({ model: field.relationTo, id: targetId,
+          ...(target.localization !== 'none' && { locale: body.locale }),
+          ...(target.publishing && { stage: mode === 'published' ? 'published' : 'draft' }), context: execution.context })
+        const value = related?.[slug.name]
+        if (typeof value === 'string' && value.length <= 2048) params[field.name] = value
+      }
+      try {
+        const dashboardSessionId = authentication.sessionId(actor) ?? (mode === 'live' && authentication.sessionIdentity
+          ? await authentication.sessionIdentity(context.req.raw).then(identity => identity.status === 'ok' && 'user:' + identity.user.id === actor.id ? identity.sessionId : undefined) : undefined)
+        const perspective = parsePresentationPerspective(body.perspective, mode)
+        if (!perspective) return errorResponse(context, 400, 'INVALID_INPUT', 'Invalid Presentation perspective.')
+        const { claims, token } = issuePresentation(secrets[0]!, {
+          mode, model: model.id, documentId: body.documentId, locale: body.locale,
+          perspective, params,
+          iss: options.origin ?? new URL(context.req.url).origin, aud: config.url,
+        }, Math.floor(Date.now() / 1000), parsePresentationTTL(config.share?.ttl ?? '24h'))
+        const liveAuthorize = async () => {
+          if (mode === 'share') return true
+          const userId = actor.id.replace(/^user:/, '')
+          const effective = await runtime.accessManagement.resolveUser(userId)
+          const sessionActive = mode !== 'live' || dashboardSessionId !== undefined &&
+            (await authentication.listUserSessions(userId)).some(session => session.id === dashboardSessionId && Date.parse(session.expiresAt) > Date.now())
+          return sessionActive && effective?.status === 'active' && (effective.superAdmin || effective.permissions.includes('presentation:use'))
+        }
+        presentationLedger.record(claims, actor.id, {
+          ...(typeof body.password === 'string' ? { password: body.password } : {}),
+          ...(Number.isSafeInteger(body.useLimit) ? { limit: body.useLimit as number } : {}),
+        }, liveAuthorize)
+        runtime.logger({ level: 'info', component: 'presentation', event: 'token.issued', actor: actor.id,
+          model: model.id, documentId: body.documentId, surface: mode,
+          perspective: JSON.stringify(body.perspective ?? (mode === 'published' ? 'published' : 'draft')),
+          time: new Date().toISOString() })
+        return context.json({ token, jti: claims.jti, frontendUrl: new URL('/api/presentation', config.url).toString() }, 201)
+      } catch { return errorResponse(context, 400, 'INVALID_INPUT', 'Invalid Presentation request.') }
+    })
+
+    app.post('/api/presentation/check', async context => {
+      context.header('Cache-Control', 'private, no-store')
+      const config = runtime.config.presentation
+      if (!config) return context.json({ ok: false }, 403)
+      const raw = await readBoundedText(context.req.raw, 2048)
+      if (raw === null) return context.json({ ok: false }, 403)
+      const mac = context.req.header('x-aonida-signature') ?? ''
+      if (raw.length > 2048 || !verifyCheck(presentationKeys(config.secret), raw, mac)) return context.json({ ok: false }, 403)
+      try {
+        const body: unknown = JSON.parse(raw)
+        if (!isRecord(body) || typeof body.jti !== 'string' || !['consume', 'active'].includes(String(body.action)) ||
+          (body.action === 'consume' && !presentationLedger.allow('check:' + body.jti))) return context.json({ ok: false }, 403)
+        const ok = body.action === 'consume'
+          ? await presentationLedger.consume(body.jti, typeof body.password === 'string' ? body.password : '')
+          : await presentationLedger.active(body.jti)
+        return context.json({ ok })
+      } catch { return context.json({ ok: false }, 403) }
+    })
+  }
 
   app.get('/api/admin/bootstrap', async context => {
     context.header('Cache-Control', 'private, no-store')
@@ -546,7 +724,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const defaultDestination = destinations.find(name => storage[name]?.id === upload.storage)
       return { ...model, upload: { ...model.upload, destinations, ...(defaultDestination && { defaultDestination }) } }
     })
-    return context.json({ ...schema, models: dashboardModels, project, projectInitialized: project.initialized,
+    return context.json({ ...schema, ...(runtime.config.presentation && (actor.superAdmin || actor.permissions.includes('presentation:use')) && { presentationUrl: runtime.config.presentation.url,
+      presentationBreakpoints: runtime.config.presentation.breakpoints ?? [1440, 768, 390] }), models: dashboardModels, project, projectInitialized: project.initialized,
       authentication: authenticationState, administrator, dashboardI18n,
       ...(avatars && runtime.database?.accessControl?.replaceAvatar ? { avatars: true } : {}),
       teamActivity: await runtime.database?.accessControl?.teamActivity?.(actor.id.replace(/^user:/, '')) ?? [],
@@ -4268,6 +4447,7 @@ function projectModel(model: CompiledModel, models: readonly CompiledModel[], pr
       plural: resolveDashboardText(model.labels.plural, 'en') ?? humanize(model.id) } } : {}),
     ...projectDisplayText({ label: model.label, description: model.description, singular: model.labels?.singular, plural: model.labels?.plural }),
     singleton: model.singleton,
+    ...(model.presentation !== undefined && { presentation: model.presentation }),
     localization: model.localization,
     ...(model.localization !== 'none' && project ? {
       localePolicy: modelLocalePolicy(model.id, project),
@@ -5112,4 +5292,46 @@ async function readBoundedJson(request: Request, maxBytes: number): Promise<unkn
   } finally {
     reader.releaseLock()
   }
+}
+
+async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
+  const declaredLength = request.headers.get('content-length')
+  if (declaredLength && (!/^\d+$/.test(declaredLength) || Number(declaredLength) > maxBytes)) return null
+  const reader = request.clone().body?.getReader()
+  if (!reader) return null
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) { await reader.cancel(); return null }
+      chunks.push(value)
+    }
+    const body = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.byteLength }
+    return new TextDecoder('utf-8', { fatal: true }).decode(body)
+  } catch { return null }
+  finally { reader.releaseLock() }
+}
+
+function parsePresentationTTL(value: string): number {
+  const match = /^(\d+)([smhd])$/.exec(value)
+  if (!match) throw new Error('Invalid Presentation share lifetime')
+  const unit = { s: 1, m: 60, h: 3600, d: 86400 }[match[2] as 's' | 'm' | 'h' | 'd']
+  const seconds = Number(match[1]) * unit
+  if (!Number.isSafeInteger(seconds) || seconds < 1) throw new Error('Invalid Presentation share lifetime')
+  return seconds
+}
+
+function parsePresentationPerspective(value: unknown, mode: 'live' | 'share' | 'published'):
+  'published' | 'draft' | { release: string } | { at: string } | null {
+  if (value === undefined) return mode === 'published' ? 'published' : 'draft'
+  if (value === 'published' || value === 'draft') return value
+  if (!isRecord(value) || Object.keys(value).length !== 1) return null
+  if (typeof value.release === 'string' && value.release.length > 0) return { release: value.release }
+  if (typeof value.at === 'string' && !Number.isNaN(Date.parse(value.at))) return { at: new Date(value.at).toISOString() }
+  return null
 }

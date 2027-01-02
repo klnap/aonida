@@ -1,3 +1,5 @@
+import { mergeCheckpoint, projectCheckpoint, type Projection } from './presentation-fields.js'
+import { scheduledAction } from './presentation-time.js'
 import { campaignDigest } from './campaign.js'
 import { splitAndValidateDocument } from '../validation.js'
 import { predicateFields } from 'aonida/models/predicate-input'
@@ -48,15 +50,17 @@ const releaseIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 export async function previewPlan(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput, model: CompiledModel) {
   const perspective = input.perspective!
   const layered = perspective?.layers !== undefined
+  const at = layered && 'at' in perspective ? perspective.at : undefined
+  if (at !== undefined && (typeof at !== 'string' || !Number.isFinite(Date.parse(at)))) unavailable()
   if (!perspective || Object.keys(perspective).some(key => !(layered
-    ? ['layers', 'depth', 'fallback'] : ['release', 'version', 'depth', 'fallback']).includes(key)) ||
+    ? ['layers', 'depth', 'fallback', 'at'] : ['release', 'version', 'depth', 'fallback']).includes(key)) ||
     perspective.fallback !== undefined && typeof perspective.fallback !== 'boolean' ||
     !Number.isInteger(perspective.depth ?? 0) || (perspective.depth ?? 0) < 0 || (perspective.depth ?? 0) > 3 ||
     input.search !== undefined || input.stage === 'draft' || input.publication || input.translation || input.allLocales ||
     hasStatus(model, input.where) || !model.publishing)
     throw new OperationError('QUERY_VALIDATION_ERROR', 'Unsupported release perspective query.')
   const layers = layered ? perspective.layers : [{ release: perspective.release, version: perspective.version }]
-  if (!Array.isArray(layers) || !layers.length || layers.length > 4 || layers.some(layer =>
+  if (!Array.isArray(layers) || (!layers.length && !at) || layers.length > 4 || layers.some(layer =>
     !layer || typeof layer !== 'object' || Object.keys(layer).some(key => !['release', 'version'].includes(key)) ||
     typeof layer.release !== 'string' || !releaseIdPattern.test(layer.release) ||
     (layered || layer.version !== undefined) && (!Number.isSafeInteger(layer.version) || layer.version! < 1)) ||
@@ -67,6 +71,8 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
     !auth.permissions.includes('model.' + permissionSegment(model.id) + ':publish'))) unavailable()
   const byModel = new Map<string, ReleaseRow[]>()
   const effective = new Map<string, Set<string>>()
+  const provenance = new Map<string, Projection>()
+  const published = new WeakMap<ReleaseRow, Readonly<Record<string, unknown>>>()
   const versions: number[] = []
   let scopes = 0
   let fallback: Awaited<ReturnType<NonNullable<DatabaseOperations['localization']>['read']>> | undefined
@@ -75,7 +81,7 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
     if (!release || !['draft','scheduled'].includes(release.status) ||
       (release.campaignCount ? layer.version === undefined || release.entries.length || release.campaignCount > 100 : !release.entries.length || release.entries.length > 100) ||
       layer.version !== undefined && layer.version !== release.version) unavailable()
-    const plan = release.campaignCount ? await readCampaignLayer(db, models, input, auth, release, 500 - scopes)
+    const plan = release.campaignCount ? await readCampaignLayer(db, models, input, auth, release, 500 - scopes, published)
       : await readPerspectiveLayer(db, models, input, auth, release, layered, 500 - scopes)
     scopes += plan.scopes
     versions.push(release.version)
@@ -86,6 +92,17 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
       for (const row of rows) {
         const key = JSON.stringify([row.id, row.locale])
         const sharedKey = JSON.stringify([row.id])
+        const base = published.get(row)
+        if (row.checkpoint && row.publish && base) {
+          const identity = JSON.stringify([id, row.id, row.locale])
+          const projection = provenance.get(identity)
+          if (projection) mergeCheckpoint(projection, base, row.checkpoint.values, release.id)
+          else if (!occupied.has(key)) {
+            const first = projectCheckpoint(base, row.checkpoint.values, release.id)
+            provenance.set(identity, first)
+            row.checkpoint = { ...row.checkpoint, values: first.values }
+          }
+        }
         const shared = row.shared && !occupied.has(sharedKey)
         if (shared) occupied.add(sharedKey)
         if (occupied.has(key)) {
@@ -99,8 +116,29 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
       effective.set(id, occupied)
     }
   }
+  if (at) {
+    const schedules = await db.previewSchedules?.(at)
+    if (!schedules || schedules.length >= 1000) unavailable()
+    for (const schedule of [...schedules].reverse()) {
+      if (schedule.model !== model.id) continue
+      const operation = scheduledAction(schedule, Date.parse(at))
+      if (!operation) continue
+      const plan = await readPerspectiveLayer(db, models, input, auth, {
+        entries: [{ model: schedule.model, documentId: schedule.documentId, operation, locales: schedule.locales,
+          expectedVersion: schedule.expectedVersion, includeShared: schedule.includeShared }],
+      }, false, 500 - scopes)
+      scopes += plan.scopes
+      versions.push(schedule.version)
+      const rows = byModel.get(model.id) ?? []
+      for (const row of plan.byModel.get(model.id) ?? []) {
+        if (rows.some(prior => prior.id === row.id && prior.locale === row.locale)) continue
+        rows.push({ ...row, pinnedLayer: true, shared: row.shared && !rows.some(prior => prior.id === row.id && prior.shared) })
+      }
+      byModel.set(model.id, rows)
+    }
+  }
   const chains = perspective.fallback && fallback ? localeChains(fallback.locales) : undefined
-  return { byModel, version: layered ? versions : versions[0]!, chain(target: CompiledModel, code: string | undefined) {
+  return { byModel, provenance, version: layered ? versions : versions[0]!, chain(target: CompiledModel, code: string | undefined) {
     if (!chains || !fallback || !code) return []
     const allowed = effectiveModelLocales(target, fallback)
     return (chains.get(code) ?? []).filter(item => allowed.includes(item))
@@ -108,7 +146,8 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
 }
 
 async function readCampaignLayer(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput,
-  auth: ReturnType<typeof previewAccess>, release: import('./persistence.js').StoredContentRelease, remaining: number) {
+  auth: ReturnType<typeof previewAccess>, release: import('./persistence.js').StoredContentRelease, remaining: number,
+  published: WeakMap<ReleaseRow, Readonly<Record<string, unknown>>>) {
   if (!release.campaignCount || release.campaignCount > remaining) unavailable()
   const members = await db.previewCampaign?.(release.id)
   if (!members || members.length !== release.campaignCount) unavailable()
@@ -146,9 +185,11 @@ async function readCampaignLayer(db: DatabaseOperations, models: readonly Compil
         const revision = snapshot.sourceId && await db.getRevision({ model: id, id: documentId, revisionId: snapshot.sourceId })
         if (!revision || !revision.snapshot || revision.operation === 'unpublish') unavailable()
       }
-      rows.push({ id: documentId, locale: locale || null, shared: scope !== 'locale', sharedOnly: scope === 'shared',
+      const row: ReleaseRow = { id: documentId, locale: locale || null, shared: scope !== 'locale', sharedOnly: scope === 'shared',
         pinnedLayer: true, publish: operation === 'publish', revision: member.id,
-        checkpoint: { values: snapshot.values, version: member.version, timestamp: release.updatedAt, member: member.id } })
+        checkpoint: { values: snapshot.values, version: member.version, timestamp: release.updatedAt, member: member.id } }
+      if (split) published.set(row, locale ? split.locale : split.document)
+      rows.push(row)
     }
     byModel.set(id, rows)
   }
@@ -156,7 +197,7 @@ async function readCampaignLayer(db: DatabaseOperations, models: readonly Compil
 }
 
 async function readPerspectiveLayer(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput,
-  auth: ReturnType<typeof previewAccess>, release: import('./persistence.js').StoredContentRelease, layered: boolean, remaining: number) {
+  auth: ReturnType<typeof previewAccess>, release: Pick<import('./persistence.js').StoredContentRelease, 'entries'>, layered: boolean, remaining: number) {
   const byModel = new Map<string, ReleaseRow[]>()
   const visited = new Set<string>()
   const parents = new Set<string>()

@@ -12,7 +12,8 @@
     "packages/providers/*/*",
     "apps/playground",
     "apps/playground/modules/*",
-    "apps/web"
+    "apps/web",
+    "examples/presentation"
   ],
   "scripts": {
     "dev": "bun run --filter @aonida/playground dev",

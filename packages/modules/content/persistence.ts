@@ -178,6 +178,7 @@ export interface DocumentDatabaseOperations {
   getSingleton(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
   validatePreview?(model: string, rows: readonly (import('aonida/database/postgres/document-source').ReleaseRow & { version: number })[]): Promise<boolean>
   previewCampaign?(id: string): Promise<readonly import('./publication/persistence.js').CampaignMember[]>
+  previewSchedules?(at: string): Promise<readonly import('./publication/persistence.js').StoredPublicationSchedule[]>
   previewManifest?(id: string): Promise<import('./publication/persistence.js').StoredContentRelease | null>
   scheduleFindings?(model: string, ids: readonly string[]): Promise<{ id: string; status: string; locales: string[] }[]>
   /** Serialize competing working-revision keys that have no physical unique column yet. */

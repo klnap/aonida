@@ -2,7 +2,9 @@ import type { EditorialStepDefinition } from './definitions.js'
 
 export type EditorialReviewSource =
   | { readonly kind: 'draft' }
-  | { readonly kind: 'revision'; readonly id: string }
+  | { readonly kind: 'revision'; readonly id: string; readonly ids?: never }
+  | { readonly kind: 'revision'; readonly id?: never; readonly ids: Readonly<Record<string, string>> }
+  | { readonly kind: 'campaign'; readonly id: string; readonly version: number }
 
 export interface EditorialReviewCandidate {
   readonly model: string
@@ -10,7 +12,11 @@ export interface EditorialReviewCandidate {
   readonly version: number
   /** `null` identifies the shared or unlocalized scope. */
   readonly locale: string | null
+  /** Explicit set of localized candidates covered by a joint review. */
+  readonly locales?: readonly string[]
   readonly source: EditorialReviewSource
+  /** Hash of the exact localized/shared candidate data resolved by Content. */
+  readonly contentDigest?: string
   /** Server-resolved effective byte versions by reference path. Null means resolution failed. */
   readonly mediaVersions?: Readonly<Record<string, string | null>>
 }
@@ -54,25 +60,50 @@ function validCandidate(candidate: EditorialReviewCandidate): boolean {
       (version === null || typeof version === 'string' && version.trim())))) return false
   return Boolean(typeof candidate.model === 'string' && candidate.model.trim() &&
     typeof candidate.documentId === 'string' && candidate.documentId.trim() &&
+    (candidate.contentDigest === undefined || /^[a-f0-9]{64}$/.test(candidate.contentDigest)) &&
     Number.isSafeInteger(candidate.version) && candidate.version > 0 &&
     (candidate.locale === null || typeof candidate.locale === 'string' && candidate.locale.trim()) &&
+    (candidate.locales === undefined || candidate.locale === null && candidate.locales.length > 0 &&
+      candidate.locales.every(locale => typeof locale === 'string' && locale.trim()) &&
+      new Set(candidate.locales).size === candidate.locales.length &&
+      candidate.locales.every((locale, index) => index === 0 || candidate.locales![index - 1]! < locale)) &&
     (candidate.source.kind === 'draft' || candidate.source.kind === 'revision' &&
-      typeof candidate.source.id === 'string' && candidate.source.id.trim()))
+      (typeof candidate.source.id === 'string' && candidate.source.id.trim() && candidate.source.ids === undefined ||
+        candidate.source.id === undefined && Boolean(candidate.source.ids) && Object.keys(candidate.source.ids!).length > 0 &&
+        Object.entries(candidate.source.ids!).every(([locale, id]) => locale.trim() && typeof id === 'string' && id.trim()) &&
+        candidate.locales !== undefined && Object.keys(candidate.source.ids!).length === candidate.locales.length &&
+        candidate.locales.every(locale => Object.hasOwn(candidate.source.kind === 'revision' ? candidate.source.ids! : {}, locale))) ||
+      candidate.source.kind === 'campaign' && typeof candidate.source.id === 'string' && candidate.source.id.trim() &&
+      Number.isSafeInteger(candidate.source.version) && candidate.source.version > 0))
 }
 
-function sameCandidate(left: EditorialReviewCandidate, right: EditorialReviewCandidate): boolean {
-  if (left.model !== right.model || left.documentId !== right.documentId ||
-    left.version !== right.version || left.locale !== right.locale ||
+export function sameEditorialCandidate(left: EditorialReviewCandidate, right: EditorialReviewCandidate): boolean {
+  if (left.model !== right.model || left.documentId !== right.documentId || left.locale !== right.locale ||
     left.source.kind !== right.source.kind) return false
+  if (left.contentDigest !== right.contentDigest) return false
+  const leftLocales = left.locales ?? []
+  const rightLocales = right.locales ?? []
+  if (leftLocales.length !== rightLocales.length || leftLocales.some((locale, index) => locale !== rightLocales[index])) return false
+  if (left.contentDigest === undefined && left.version !== right.version) return false
+  if (left.source.kind !== 'draft' && left.version !== right.version) return false
   const versions = Object.entries(left.mediaVersions ?? {})
   if (versions.length !== Object.keys(right.mediaVersions ?? {}).length ||
     versions.some(([path, version]) => !Object.hasOwn(right.mediaVersions ?? {}, path) ||
       right.mediaVersions?.[path] !== version)) return false
-  return left.source.kind === 'draft' || right.source.kind === 'revision' && left.source.id === right.source.id
+  if (left.source.kind === 'draft') return true
+  if (left.source.kind === 'revision' && right.source.kind === 'revision') {
+    if (left.source.id !== right.source.id) return false
+    const leftIds = left.source.ids ?? {}, rightIds = right.source.ids ?? {}
+    const locales = Object.keys(leftIds).sort()
+    return locales.length === Object.keys(rightIds).length && locales.every(locale => leftIds[locale] === rightIds[locale])
+  }
+  return left.source.kind === right.source.kind && left.source.id === right.source.id &&
+    (left.source.kind !== 'campaign' || right.source.kind === 'campaign' && left.source.version === right.source.version)
 }
 
 function sameScope(left: EditorialReviewCandidate, right: EditorialReviewCandidate): boolean {
-  return left.model === right.model && left.documentId === right.documentId && left.locale === right.locale
+  return left.model === right.model && left.documentId === right.documentId && left.locale === right.locale &&
+    JSON.stringify(left.locales ?? []) === JSON.stringify(right.locales ?? [])
 }
 
 function snapshot(candidate: EditorialReviewCandidate): EditorialReviewCandidate {
@@ -103,7 +134,7 @@ export function transitionEditorialReview(
     if (!initial && !returning) return { ok: false, error: 'invalid-transition' }
     if (returning && current.candidate) {
       if (!sameScope(current.candidate, command.candidate)) return { ok: false, error: 'candidate-mismatch' }
-      if (sameCandidate(current.candidate, command.candidate)) return { ok: false, error: 'candidate-unchanged' }
+      if (sameEditorialCandidate(current.candidate, command.candidate)) return { ok: false, error: 'candidate-unchanged' }
     }
     return {
       ok: true,
@@ -119,7 +150,7 @@ export function transitionEditorialReview(
   if (command.action !== 'approve' && command.action !== 'request-changes') return { ok: false, error: 'invalid-transition' }
   if (current.status !== 'in-review' || !current.candidate)
     return { ok: false, error: 'invalid-transition' }
-  if (!sameCandidate(current.candidate, command.candidate))
+  if (!sameEditorialCandidate(current.candidate, command.candidate))
     return { ok: false, error: 'candidate-mismatch' }
   if (command.action === 'request-changes') {
     if (command.reason !== undefined && (typeof command.reason !== 'string' || !command.reason.trim())) return { ok: false, error: 'invalid-reason' }
@@ -164,7 +195,7 @@ export function publicationReviewBlocker(
       return 'review-unavailable'
     if (!decision || decision.definitionId !== definitionId || decision.definitionVersion !== definitionVersion ||
       decision.state.status !== 'approved' || !decision.state.candidate || !validCandidate(decision.state.candidate) ||
-      !sameCandidate(decision.state.candidate, candidate)) return 'review-required'
+      !sameEditorialCandidate(decision.state.candidate, candidate)) return 'review-required'
   }
   return undefined
 }

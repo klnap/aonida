@@ -4,7 +4,7 @@ import { postgresAdministrativeMatches } from './search.js'
 import { tagPredicate } from './tags.js'
 import { fieldLeases } from './leases.js'
 import { postgresContentReleases, releaseHasUnknownRevisionPins, releaseUsesDocument } from '../publication/postgres/content-releases.js'
-import { pendingPublicationUsesDocument } from '../publication/postgres/publication-schedules.js'
+import { pendingPublicationUsesDocument, postgresPublicationSchedules } from '../publication/postgres/publication-schedules.js'
 import { documentSource, localizedSource, relationSource, releaseSource } from 'aonida/database/postgres/document-source'
 import { includesMissingLocale } from '../query.js'
 import { effectiveModelLocales } from '../../localization/localization.js'
@@ -444,6 +444,11 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         documentId: String(row.document_id), scope: row.scope as import('../publication/persistence.js').CampaignMember['scope'],
         locale: String(row.locale), version: Number(row.version), author: String(row.author),
         snapshot: row.snapshot as import('../publication/persistence.js').CampaignMember['snapshot'] }))
+    },
+    async previewSchedules(at) {
+      return postgresPublicationSchedules(query => executor.execute(query)).listRange({
+        from: new Date(0).toISOString(), to: new Date(Date.parse(at) + 1).toISOString(), limit: 1000,
+      })
     },
     async previewManifest(id) {
       return postgresContentReleases(query => executor.execute(query)).get(id)

@@ -2,7 +2,7 @@ import { SQL } from 'bun'
 import { createAppServices, actorOperationContext } from 'aonida/internal'
 import type { LayoutPreference } from 'aonida/dashboard-contract'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { serveStatic } from '@hono/bun'
@@ -17,7 +17,10 @@ import { withIsolatedFixture } from './isolated-fixture.js'
 
 const playwrightModule = process.env.AONIDA_DASHBOARD_PLAYWRIGHT_MODULE
 const executable = process.env.AONIDA_DASHBOARD_CHROMIUM
-if (!playwrightModule || !executable) throw new Error('Set AONIDA_DASHBOARD_PLAYWRIGHT_MODULE and AONIDA_DASHBOARD_CHROMIUM to the existing Playwright module and Chromium executable.')
+const presentation = process.argv.includes('--presentation')
+const secret = process.env.MY_CUSTOM_SECRET
+if (presentation && (!secret || secret.length < 24)) throw new Error('Provide MY_CUSTOM_SECRET for Presentation.')
+if (!presentation && (!playwrightModule || !executable)) throw new Error('Set AONIDA_DASHBOARD_PLAYWRIGHT_MODULE and AONIDA_DASHBOARD_CHROMIUM to the existing Playwright module and Chromium executable.')
 
 const editorial = process.argv.includes('--editorial')
 const preview = process.env.AONIDA_PLAYGROUND_PREVIEW
@@ -50,7 +53,8 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
   let cms: Awaited<ReturnType<typeof createAppServices>> | undefined
   const fixtureConfig = {
     ...config,
-    models: [...config.models.map(model => editorial && model.id === 'site-settings' ? {
+    ...(presentation && { presentation: { url: 'http://127.0.0.1:3144', secret: secret! } }),
+    models: [...config.models.map(model => presentation && model.id === 'categories' ? { ...model, presentation: false } : editorial && model.id === 'site-settings' ? {
       ...model,
       fields: model.fields.map(field => field.name === 'siteName' && field.type === 'text' ? { ...field, minLength: 3 } : field),
       admin: { ...model.admin, layout: [
@@ -144,14 +148,14 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     if (editorial || process.env.AONIDA_LOCALE_RACE_ONLY === '1') await runtime.api.update({ model: 'site-settings', data: { siteName: 'Editorial fixture' } })
     const category = await runtime.api.create({ model: 'categories', data: { identifier: 'browser' } })
     await runtime.api.update({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: category.version!, data: { name: 'Browser category' } })
-    const other = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Other document' } })
-    const draft = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Original Polish', externalId: 'shared-base', seo: { metaTitle: 'Polish meta', canonicalUrl: 'https://example.test/base' }, illustration: { model: 'assets', assetId: fixtureMedia.document.id, framing: {} } } })
+    const other = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Other document', ...(presentation && { slug: 'inny-artykul' }) } })
+    const draft = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Original Polish', ...(presentation && { slug: 'moj-artykul' }), externalId: 'shared-base', seo: { metaTitle: 'Polish meta', canonicalUrl: 'https://example.test/base' }, illustration: { model: 'assets', assetId: fixtureMedia.document.id, framing: {} } } })
     const keyboardData = preview
       ? { title: 'Keyboard publish', externalId: 'task-2026-01-01-' + createHash('sha256').update('aonida-preview-346-seed-1').digest('hex').slice(0, 8) }
       : { title: 'Keyboard publish' }
     const keyboardPublish = await runtime.api.create({ model: 'articles', locale: 'pl', data: keyboardData })
     const approval = preview ? await runtime.api.create({ model: 'articleReview', data: { article: keyboardPublish.id, approved: false } }) : undefined
-    const english = await runtime.api.createLocale({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: draft.version!, data: { title: 'Original English', seo: { metaTitle: 'English meta' } } })
+    const english = await runtime.api.createLocale({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: draft.version!, data: { title: 'Original English', ...(presentation && { slug: 'my-article' }), seo: { metaTitle: 'English meta' } } })
     const published = await runtime.api.publish({ model: 'articles', id: draft.id, locale: 'pl', expectedVersion: english.version!, includeShared: true })
     await runtime.api.publish({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: published.version! })
 
@@ -233,7 +237,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
         provisionSuperAdmin: async () => { throw new Error('Not available in the fixture.') },
         establishInvitedAccount: async () => { throw new Error('Not available in the fixture.') },
         revokeUserSessions: async () => undefined,
-        listUserSessions: async () => [],
+        listUserSessions: async () => presentation ? [{ id: sessionId, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 3600000).toISOString(), ipAddress: null, userAgent: null }] : [],
         revokeUserSession: async () => false,
         resolveClientAddress: (_request: Request, socketAddress: string | undefined) => socketAddress,
         layouts: {
@@ -270,6 +274,17 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     const second = process.env.AONIDA_SESSION_RACE_ONLY === '1' ? await browserApp('other-fixture') : undefined
     let expired = false
     const fetch = async (request: Request) => {
+      if (presentation && new URL(request.url).pathname === '/fixture/article') {
+        // Only the local example server knows the fixture credential.
+        const header = Buffer.from(request.headers.get('authorization') ?? '')
+        const expected = Buffer.from('Bearer ' + secret)
+        if (header.length !== expected.length || !timingSafeEqual(header, expected)) return new Response(null, { status: 403 })
+        const params = new URL(request.url).searchParams
+        const id = params.get('document') === other.id ? other.id : draft.id
+        const doc = await runtime.api.findById({ model: 'articles', id, locale: params.get('locale') === 'pl' ? 'pl' : 'en',
+          stage: params.get('stage') === 'draft' ? 'draft' : 'published' })
+        return Response.json({ id, title: doc?.title }, { headers: { 'cache-control': 'private, no-store' } })
+      }
       const session = second && request.headers.get('x-fixture-session')
       if (session === 'expired' && !expired && new URL(request.url).pathname === '/api/admin/bootstrap') {
         const sql = new SQL(url, { max: 1 })
@@ -287,9 +302,17 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     })
     const publishedBefore = second ? await publicArticle() : undefined
     if (second) assert.deepEqual(publishedBefore, { title: 'Original Polish' })
-    const server = Bun.serve({ fetch, hostname: '127.0.0.1', port: 0 })
+    const server = Bun.serve({ fetch, hostname: '127.0.0.1', port: presentation ? 4144 : 0 })
     if (workerEnvironment) workerEnvironment.CMS_BASE_URL = server.url.origin
     try {
+      if (presentation) {
+        console.log('Presentation fixture', server.url.origin, draft.id, category.id, other.id)
+        await new Promise<void>(resolve => {
+          process.once('SIGINT', () => resolve())
+          process.once('SIGTERM', () => resolve())
+        })
+        return
+      }
       const browserScript = preview ? 'dashboard-task-preview.mjs' : editorial ? 'dashboard-editorial.mjs' : 'dashboard-regression.mjs'
       const job = Bun.spawn([process.execPath, '--no-env-file', join(import.meta.dir, browserScript)], {
         stdout: 'inherit', stderr: 'inherit',

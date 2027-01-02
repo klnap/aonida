@@ -21,7 +21,7 @@ export function guardEffects(app: App): App {
     email: [], notifications: ['list', 'unreadCount'],
     events: [], workflows: ['get', 'wait'],
     tags: ['find', 'assigned'], importExport: ['inspect'],
-    media: ['list', 'listVisual', 'get', 'stat', 'usage', 'renditions'],
+    media: ['list', 'listVisual', 'get', 'stat', 'inspect', 'usage', 'renditions'],
     locale: ['get', 'getModelLocalePolicy', 'listModelLocalePolicies', 'exportConfiguration', 'status', 'eligibleFields'],
   } satisfies Partial<Record<keyof App, string[]>>
   const guarded = { ...app }
