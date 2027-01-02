@@ -94,7 +94,8 @@ function ResizableInspector({ children }: { children: ReactNode }) {
     {drag && <div aria-hidden="true" className="fixed inset-0 z-40 cursor-col-resize select-none" />}
     <div role="separator" aria-orientation="vertical" aria-label={t('developer.presentation.inspector')}
       aria-valuemin={minInspectorWidth} aria-valuemax={maxInspectorWidth} aria-valuenow={width} tabIndex={0}
-      className="absolute inset-y-0 -right-1 z-50 w-2 cursor-col-resize touch-none select-none hover:bg-ui-bg-interactive focus-visible:bg-ui-bg-interactive active:bg-ui-bg-interactive"
+      data-resizing={drag ? '' : undefined}
+      className="absolute inset-y-0 -right-1 z-50 w-2 cursor-col-resize touch-none select-none outline-hidden after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 hover:after:bg-ui-bg-interactive focus-visible:after:bg-ui-bg-interactive data-resizing:after:bg-ui-bg-interactive"
       onPointerDown={event => {
         if (event.button !== 0 || !event.isPrimary) return
         event.currentTarget.setPointerCapture(event.pointerId)
@@ -238,6 +239,10 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
     const listener = (event: MessageEvent<unknown>) => {
       const message = verifiedPresentationMessage(event, frame.current?.contentWindow ?? null, origin)
       if (!message) return
+      if (frame.current && (message.type === 'ready' || message.type === 'focus-field')) {
+        const color = getComputedStyle(frame.current).getPropertyValue('--bg-interactive').trim()
+        frame.current.contentWindow?.postMessage({ type: 'highlight-color', color }, origin)
+      }
       if (message.type === 'ready') {
         if (panel && message.models) setWarnings([
           ...(message.missingParameter ? [t('developer.presentation.missingParameter')] : []),

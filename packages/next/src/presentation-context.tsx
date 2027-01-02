@@ -50,6 +50,7 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children,
       locales: [...new Set(Object.values(routes).flatMap(route => typeof route === 'string' ? [] : Object.keys(route)))] })
     let highlighted: HTMLElement | undefined
     let previousOutline = ''
+    let highlightColor = '#3b82f6'
     const clearHighlight = () => {
       if (highlighted) highlighted.style.outline = previousOutline
       highlighted = undefined
@@ -122,6 +123,10 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children,
     const onMessage = (event: MessageEvent<unknown>) => {
       if (event.origin !== dashboardOrigin || event.source !== window.parent || !event.data || typeof event.data !== 'object') return
       const message = event.data as Record<string, unknown>
+      if (message.type === 'highlight-color' && typeof message.color === 'string' && CSS.supports('color', message.color)) {
+        highlightColor = message.color
+        if (highlighted) highlighted.style.outlineColor = highlightColor
+      }
       if (message.type === 'perspective-changed') edit = message.mode !== 'preview'
       if (message.type === 'preview-text' && value.mode === 'live' && value.perspective !== 'published') {
         const { model, documentId, field, value: text } = message
@@ -150,7 +155,7 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children,
           if (element instanceof HTMLElement) {
             highlighted = element
             previousOutline = element.style.outline
-            element.style.outline = '2px solid #2563eb'
+            element.style.outline = `2px solid ${highlightColor}`
           }
           send({ type: 'focus-field', ...source })
           return
