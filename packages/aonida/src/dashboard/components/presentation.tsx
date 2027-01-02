@@ -11,6 +11,7 @@ import { Icon } from './ui/icon.js'
 import { Button, IconButton } from './ui/button.js'
 import { Input } from './ui/input.js'
 import { Select } from './ui/select.js'
+import { Spinner } from './ui/spinner.js'
 import { Tooltip } from './ui/tooltip.js'
 import { Tabs } from './ui/tabs.js'
 
@@ -160,6 +161,26 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
   const [open, setOpen] = useState(false)
   const [previewOnly, setPreviewOnly] = useState(false)
   const [activeToken, setActiveToken] = useState(token)
+  const [loading, setLoading] = useState(false)
+  const previewRequest = useRef(0)
+  async function loadPreview(view: PresentationPerspective) {
+    const request = ++previewRequest.current
+    setLoading(true)
+    setIssueFailed(false)
+    try {
+      const next = onIssueToken ? await onIssueToken(view, 'live') : token
+      if (request !== previewRequest.current) return false
+      if (!next) throw new Error('Missing Presentation token')
+      setActiveToken(next)
+      return true
+    } catch {
+      if (request === previewRequest.current) {
+        setLoading(false)
+        setIssueFailed(true)
+      }
+      return false
+    }
+  }
   const [width, setWidth] = useState<number | 'full'>('full')
   const [inspected, setInspected] = useState<PageDocument>()
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
@@ -208,7 +229,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
       onOpenChange?.(true)
       const readPerspective: PresentationPerspective = next === 'release' ? { release: state.releaseId ?? '' }
         : next
-      if (onIssueToken) void onIssueToken(readPerspective, 'live').then(setActiveToken).catch(() => setIssueFailed(true))
+      void loadPreview(readPerspective)
     } catch { sessionStorage.removeItem(sessionKey) }
   }, [])
   const origin = useMemo(() => new URL(endpoint, window.location.href).origin, [endpoint])
@@ -225,6 +246,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
         return
       }
       if (++attempts < 30) frameId = requestAnimationFrame(submitWhenMounted)
+      else { setLoading(false); setIssueFailed(true) }
     }
     frameId = requestAnimationFrame(submitWhenMounted)
     return () => cancelAnimationFrame(frameId)
@@ -331,8 +353,9 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
 
   async function show() {
     try {
-      if (onIssueToken) setActiveToken(await onIssueToken(resolvedPerspective(), 'live'))
-      setIssueFailed(false)
+      submittedToken.current = undefined
+      setActiveToken(undefined)
+      void loadPreview(resolvedPerspective())
       setPreviewOnly(false)
       pageUrl.current = ''
       setCurrentUrl('')
@@ -356,18 +379,16 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
       setWriteRelease(true)
     }
     sessionStorage.setItem(sessionKey, JSON.stringify({ active: true, previewOnly, perspective: value, releaseId }))
-    try { if (onIssueToken) setActiveToken(await onIssueToken(value === 'release' ? { release: releaseId } : value, 'live')); setIssueFailed(false) } catch { setIssueFailed(true) }
+    await loadPreview(value === 'release' ? { release: releaseId } : value)
   }
 
   async function applyPerspective() {
     const release = pendingRelease.trim()
     if (!release || !onIssueToken) return
     try {
-      const nextToken = await onIssueToken({ release }, 'live')
+      if (!await loadPreview({ release })) return
       setReleaseId(release)
       setWriteRelease(true)
-      setActiveToken(nextToken)
-      setIssueFailed(false)
       sessionStorage.setItem(sessionKey, JSON.stringify({ active: true, previewOnly, perspective, releaseId: release }))
     } catch { setIssueFailed(true) }
   }
@@ -406,6 +427,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
   }
 
   function closePresentation() {
+    previewRequest.current++
     setOpen(false)
     onOpenChange?.(false)
     sessionStorage.removeItem(sessionKey)
@@ -419,6 +441,10 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
       <Icon icon={Window} />
     </IconButton>
   </Tooltip>
+  const loadingIndicator = <div role="status" aria-label={t('common.status.loading')}
+    className="grid h-full min-h-24 place-items-center text-ui-fg-subtle">
+    <Spinner size={24} />
+  </div>
   const formAction = t(previewOnly ? 'developer.presentation.showForm' : 'developer.presentation.hideForm')
   const items = model && documentId && !documents.some(item => item.model === model && item.documentId === documentId)
     ? [{ model, documentId }, ...documents] : documents
@@ -488,10 +514,10 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
                     toolbar, toggle, field: selectedField, locale, release: writeRelease ? releaseId : undefined,
                     refresh: () => frame.current?.contentWindow?.postMessage({ type: 'document-changed', model: inspected.model, documentId: inspected.documentId }, origin),
                   }}>
-                    <Suspense fallback={null}><EmbeddedDocument model={inspected.model} id={inspected.documentId} /></Suspense>
+                    <Suspense fallback={loadingIndicator}><EmbeddedDocument model={inspected.model} id={inspected.documentId} /></Suspense>
                   </PresentationInspector.Provider> : renderForm ? renderForm(writeRelease ? releaseId : undefined, () => {
                     frame.current?.contentWindow?.postMessage({ type: 'document-changed', model, documentId }, origin)
-                  }) : <p>{t('developer.presentation.noDocuments')}</p>}
+                  }) : loading ? loadingIndicator : <p>{t('developer.presentation.noDocuments')}</p>}
                   </PreviewText.Provider>
                 </Tabs.Content>
                 <Tabs.Content value="documents" className="min-h-0 overflow-y-auto pe-4">
@@ -506,13 +532,20 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
                 </Tabs.Content>
               </Tabs>
             </ResizableInspector>
-            <div className="flex min-h-0 min-w-0 flex-1 justify-center overflow-auto bg-ui-bg-subtle">
-              {activeToken ? <form ref={bootstrapForm} action={endpoint} method="post" target="presentation-preview" className="hidden">
-                <input type="hidden" name="token" value={activeToken} />
-                {!model && <input type="hidden" name="site" value="1" />}
-              </form> : null}
-              <iframe ref={frame} name="presentation-preview" title={t('developer.presentation.frameTitle')} className="h-full border-0 bg-white"
-                style={{ width: width === 'full' ? '100%' : `${width}px`, flexShrink: 0 }} />
+            <div aria-busy={loading} className="relative min-h-0 min-w-0 flex-1 bg-ui-bg-subtle">
+              {loading && <div className="absolute inset-0">{loadingIndicator}</div>}
+              <div className="flex size-full justify-center overflow-auto motion-safe:transition-opacity motion-safe:duration-200"
+                inert={loading} style={{ opacity: loading ? 0 : 1, transitionDuration: loading ? "0s" : undefined }}>
+                {activeToken ? <form ref={bootstrapForm} action={endpoint} method="post" target="presentation-preview" className="hidden">
+                  <input type="hidden" name="token" value={activeToken} />
+                  {!model && <input type="hidden" name="site" value="1" />}
+                </form> : null}
+                <iframe key={activeToken} ref={frame} onLoad={event => {
+                  // The initial about:blank load precedes the token POST.
+                  if (submittedToken.current && event.currentTarget.contentDocument?.URL !== 'about:blank') setLoading(false)
+                }} name="presentation-preview" title={t('developer.presentation.frameTitle')} className="h-full border-0 bg-white"
+                  style={{ width: width === 'full' ? '100%' : `${width}px`, flexShrink: 0 }} />
+              </div>
             </div>
         </FocusModal.Body>
       </FocusModal.Content>
