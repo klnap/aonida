@@ -347,6 +347,11 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       readOnly={stage === 'published'} canEdit={writable} recoveryIdentity={writable ? bootstrap?.recoveryIdentity : undefined}
       preferenceIdentity={bootstrap?.recoveryIdentity} commentsEnabled={bootstrap?.comments} canPublish={mutable && actions.publish && document?.recordCapabilities?.publish !== false}
       onDocument={onDocument} onPublish={publish} onCloseGuard={onCloseGuard}
+      onOpenPresentationDocument={(targetModel, targetDocumentId, targetLocale) => {
+        if (!bootstrap?.models.some(candidate => candidate.id === targetModel && !candidate.singleton)) return
+        void navigate({ to: dashboardRoutes.document, params: { model: targetModel, id: targetDocumentId },
+          search: { locale: targetLocale, stage }, state: { collectionNavigation } })
+      }}
       onDuplicateDraft={duplicate => {
         void refreshEditorialFeed(queryClient)
         void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model.id] })

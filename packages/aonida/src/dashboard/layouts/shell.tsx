@@ -7,6 +7,7 @@ import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from '../co
 import { TagDropDock } from '../components/native-tags.js'
 import { ScrollArea } from '../components/ui/scroll-area.js'
 import { NavigationFeedback } from './navigation-progress.js'
+import { Presentation, isPresentationShare } from '../components/presentation.js'
 
 import { Sidebar as Panel, SidebarContent, SidebarFooter, SidebarHeader, SidebarSeparator, SidebarGroup, SidebarGroupLabel } from '../components/ui/sidebar.js'
 import { IconButton } from '../components/ui/button.js'
@@ -33,6 +34,9 @@ type Host = PropsWithChildren<{
   breadcrumbs: ReactNode
   search?: CommandEntry
   published: boolean
+  presentationUrl?: string | undefined
+  presentationDefaultLocale?: string | undefined
+  presentationAllowed?: boolean | undefined
 }>
 const HostContext = createContext<Host | null>(null)
 const Frame = createContext<{
@@ -168,6 +172,40 @@ function HeaderActions({ children }: PropsWithChildren) {
   return <div className="ms-auto flex min-w-0 items-center gap-2 empty:hidden sm:gap-3">{children}</div>
 }
 
+function SitePresentation() {
+  const host = useHost()
+  if (!host.presentationUrl || !host.presentationAllowed) return null
+  return <Presentation
+    endpoint={new URL('/api/presentation', host.presentationUrl).toString()}
+    onIssueToken={async (perspective, surface, shareOptions) => {
+      const response = await fetch('/api/admin/presentation', {
+        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'site', mode: surface, locale: host.presentationDefaultLocale ?? 'en', perspective,
+          ...(shareOptions?.password ? { password: shareOptions.password } : {}),
+          ...(shareOptions?.useLimit ? { useLimit: shareOptions.useLimit } : {}) }),
+      })
+      if (!response.ok) throw new Error('Unable to issue a site Presentation token')
+      const result: unknown = await response.json()
+      if (!result || typeof result !== 'object' || !('token' in result) || typeof result.token !== 'string') {
+        throw new Error('Invalid Presentation token response')
+      }
+      return result.token
+    }}
+    onListShares={async () => {
+      const response = await fetch('/api/admin/presentation', { method: 'POST', credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'list' }) })
+      if (!response.ok) throw new Error('Unable to list Presentation shares')
+      const result: unknown = await response.json()
+      if (!result || typeof result !== 'object' || !('shares' in result) || !Array.isArray(result.shares)) throw new Error('Invalid Presentation share response')
+      return result.shares.filter(isPresentationShare)
+    }}
+    onRevokeShare={async jti => {
+      const response = await fetch('/api/admin/presentation', { method: 'POST', credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'revoke', jti }) })
+      if (!response.ok) throw new Error('Unable to revoke Presentation share')
+    }} />
+}
+
 function Header({ children }: PropsWithChildren) {
   const { t } = useTranslation('dashboard')
   const { mobileTrigger, hasSidebar } = useFrame()
@@ -178,7 +216,7 @@ function Header({ children }: PropsWithChildren) {
     {hasSidebar && <SidebarTrigger ref={mobileTrigger} label={label} className="-ml-1"
       aria-label={label} data-dashboard-mobile-navigation={isMobile ? '' : undefined} />}
     {children ?? <>{breadcrumbs}<InjectionZone name="shell.header.start" /></>}
-  </>}>{children === undefined ? <ExtensionPoint name="shell.header.actions">{actions}</ExtensionPoint> : null}</Topbar></ExtensionPoint>
+  </>}>{<><SitePresentation />{children === undefined ? <ExtensionPoint name="shell.header.actions">{actions}</ExtensionPoint> : null}</>}</Topbar></ExtensionPoint>
 }
 
 function Content({ children }: PropsWithChildren) {

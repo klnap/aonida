@@ -1,5 +1,6 @@
 import { SlugControl } from './slug-control.js'
 import { EditorialActions } from './editorial-actions.js'
+import { Presentation, isPresentationShare } from '../../components/presentation.js'
 import { EditorTitle, EditorTitleScope } from './editor-title.js'
 import { ViewRegion } from '../view-regions.js'
 import { Composer, FieldContent } from "../composer.js"
@@ -366,6 +367,7 @@ export function DocumentEditor(props: {
   onOpenCreatedTranslation?(locale: string): Promise<void>
   readonly onFieldHistory?: ((path: string, localized: boolean, locale?: string, identity?: readonly string[]) => void) | undefined
   onDocument(document: DashboardDocument): void
+  onOpenPresentationDocument?(model: string, documentId: string, locale: string): void
   onDuplicateDraft?(document: DashboardDocument): void | Promise<void>
   readonly canPublish?: boolean
   readonly onRevisionRestored?: (document?: DashboardDocument) => Promise<void>
@@ -386,6 +388,7 @@ export function DocumentEditor(props: {
   const schema = queryClient.getQueryData<DashboardBootstrap>(bootstrapKey)
   const recoveryModel = schema?.models.find(model => model.id === props.model.id) ?? props.model
   const editingDisabled = props.readOnly || props.canEdit === false
+  const [presentationOpen, setPresentationOpen] = useState(false)
   const initialValues = useMemo(() => props.workspace ? {
     shared: props.workspace.shared ?? {},
     translations: Object.fromEntries(props.workspace.locales.map((item, index) => [`l${index}`, item.values ?? {}])),
@@ -1612,6 +1615,75 @@ export function DocumentEditor(props: {
       </>}
       tools={<>
         <InjectionZone name="document.actions" context={zoneContext} />
+        {props.model.presentation && schema?.presentationUrl && (schema.administrator || schema.permissions?.includes('presentation:use')) && <Presentation
+          panel={schema.administrator ? schema : undefined}
+          endpoint={new URL('/api/presentation', schema.presentationUrl).toString()}
+          model={props.model.id} documentId={props.document.id} revision={version.current}
+          {...(schema.presentationBreakpoints ? { breakpoints: schema.presentationBreakpoints } : {})}
+          onOpenChange={setPresentationOpen}
+          fields={props.model.fields.map(field => ({ path: field.path, label: field.label ?? field.name }))}
+          renderInspectorHistory={props.renderHistory?.(publishing)}
+          renderInspectorConflicts={(close) => state === 'conflict' || conflictOpen || recoveryRecord ? <div className="grid gap-2"><p>{recoveryRecord ? t('editor.document.recoveryReviewTitle') : t('editor.document.resolveConflict')}</p><Button type="button" variant="secondary" onClick={() => { close(); openConflict() }}>{t('editor.document.resolveConflict')}</Button></div> : <p>{t('developer.presentation.conflictsEmpty')}</p>}
+          publishAction={publishAction}
+          renderInspectorField={path => {
+            const field = props.model.fields.find(candidate => candidate.path === path || candidate.name === path)
+            if (!field) return null
+            const localeIndex = props.workspace?.locales.findIndex(item => item.locale === props.locale) ?? -1
+            if (props.workspace && field.localized && localeIndex < 0) return null
+            const name = !props.workspace ? field.path : field.localized
+              ? `translations.l${localeIndex}.${field.path}` : `shared.${field.path}`
+            return <FieldRenderer key={name} field={{ ...field, name, path: name }} historyPath={field.path} disabled={editingDisabled || publishing} modelId={props.model.id} client={props.client} locale={props.locale} localeMetadata={props.localeMetadata} onFieldHistory={props.onFieldHistory} comments={fieldComments} />
+          }}
+          onMessage={message => {
+            if (message.type === 'navigate' && message.model && message.params && props.onOpenPresentationDocument) {
+              const params = Object.fromEntries(Object.entries(message.params).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+              void fetch(props.client.recoveryEndpoint + '/presentation', {
+                method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ action: 'resolve', model: message.model, params,
+                  locale: props.locale ?? props.document.locale ?? schema.defaultLocale ?? 'en' }),
+              }).then(async response => {
+                if (!response.ok) return
+                const result: unknown = await response.json()
+                if (result && typeof result === 'object' && 'documentId' in result && typeof result.documentId === 'string') {
+                  if (message.model === props.model.id && result.documentId === props.document.id) return
+                  props.onOpenPresentationDocument?.(message.model!, result.documentId,
+                    props.locale ?? props.document.locale ?? schema.defaultLocale ?? 'en')
+                }
+              }).catch(() => undefined)
+            }
+          }}
+          onIssueToken={async (perspective, surface, shareOptions) => {
+            const response = await fetch(props.client.recoveryEndpoint + '/presentation', {
+              method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ action: 'issue', mode: surface, model: props.model.id,
+                documentId: props.document.id, locale: props.locale ?? props.document.locale ?? schema.defaultLocale ?? 'en',
+                perspective, ...(shareOptions?.password ? { password: shareOptions.password } : {}),
+                ...(shareOptions?.useLimit ? { useLimit: shareOptions.useLimit } : {}) }),
+            })
+            if (!response.ok) throw new Error('Unable to issue a Presentation token')
+            const result: unknown = await response.json()
+            if (!result || typeof result !== 'object' || !('token' in result) || typeof result.token !== 'string') {
+              throw new Error('Invalid Presentation token response')
+            }
+            return result.token
+          }}
+          onListShares={async () => {
+            const response = await fetch(props.client.recoveryEndpoint + '/presentation', {
+              method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ action: 'list' }),
+            })
+            if (!response.ok) throw new Error('Unable to list Presentation shares')
+            const result: unknown = await response.json()
+            if (!result || typeof result !== 'object' || !('shares' in result) || !Array.isArray(result.shares)) throw new Error('Invalid Presentation share response')
+            return result.shares.filter(isPresentationShare)
+          }}
+          onRevokeShare={async jti => {
+            const response = await fetch(props.client.recoveryEndpoint + '/presentation', {
+              method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ action: 'revoke', jti }),
+            })
+            if (!response.ok) throw new Error('Unable to revoke Presentation share')
+          }} />}
         <ExtensionPoint name="editor.localization">{props.workspace && <TranslationsModal onReview={props.onLocalizationSaved} workspace={props.workspace} metadata={props.localeMetadata} preferenceScope={preferenceScope}
           model={props.model} client={props.client} readOnly={editingDisabled} preview={props.renderLocalizationValue}
           prepare={async () => {
@@ -1715,8 +1787,7 @@ export function DocumentEditor(props: {
         dashboardToast.success(uiMessage('editor.document.copyFieldLinkSuccess'))
       },
     }}>
-    <Page.Body>
-    <Page.Content>
+    <Page.Body>{presentationOpen ? null : <><Page.Content>
     <ExtensionPoint name="editor.preview">{props.assetPreview}</ExtensionPoint>
     <div className="min-w-0 w-full">
       <form ref={formElement} className={navigationOpen ? 'w-full max-w-[920px] pb-16' : 'mx-auto w-full max-w-[920px] pb-16'} data-read-only={editingDisabled || undefined} onSubmit={event => event.preventDefault()}>
@@ -1770,7 +1841,7 @@ export function DocumentEditor(props: {
         }} />
         <InjectionZone name="document.aside.after" context={zoneContext} />
         </>}
-    </Page.Aside>
+    </Page.Aside></>}
     </Page.Body>
     </EditorialFields.Provider>
     {duplicateInitialValues && <CreateDocumentForm key={`${props.model.id}:${duplicateInitialValues.locale ?? ''}`} model={props.model} client={props.client} locale={duplicateInitialValues.locale} localeMetadata={props.localeMetadata}
