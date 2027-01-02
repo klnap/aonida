@@ -8,6 +8,7 @@ import { compileAppSchema } from '../../packages/aonida/src/application/app-serv
 import { diffSchema } from '../../packages/aonida/src/database/postgres/migrations.js'
 import { compilePostgresSchema } from '../../packages/aonida/src/database/postgres/schema.js'
 import { Model, reference, text } from '../../packages/aonida/src/models/declarations.js'
+import { memoryCache } from '../../packages/aonida/src/providers/cache/memory.js'
 import { createTestApp, createTestDatabase, factories } from '../../packages/aonida/src/testing/index.js'
 import {
   aonidaRepositoryRoot,
@@ -15,7 +16,7 @@ import {
   playgroundMigrations,
 } from '../../tooling/testing/postgres/support.js'
 
-async function runScenario(seed, reconcile = false, { beforeSeededRead, editFirstArticle = false } = {}) {
+async function runScenario(seed, reconcile = false, { beforeIsolationCheck, editFirstArticle = false } = {}) {
   const database = await createTestDatabase({ adminUrl: playgroundAdminUrl, migrations: playgroundMigrations })
   const author = Model({ name: 'fixtureRunAuthor', schema: { name: text({ required: true }) } })
   const article = Model({
@@ -28,10 +29,12 @@ async function runScenario(seed, reconcile = false, { beforeSeededRead, editFirs
   const asset = Model({ name: 'fixtureAsset', localization: 'none', upload: { mimeTypes: ['application/pdf'] },
     schema: { title: text({ required: true }) } })
   const baseURL = 'http://127.0.0.1:4178'
+  const checkIsolation = Boolean(beforeIsolationCheck || editFirstArticle)
   const config = {
     models: [author, article, notice, release, asset],
     database: { url: database.url, migrations: playgroundMigrations },
     authentication: { baseURL, secret: randomBytes(32).toString('hex') },
+    ...(checkIsolation && { providers: { cache: memoryCache() } }),
   }
   let app
   let bootstrap
@@ -79,7 +82,6 @@ async function runScenario(seed, reconcile = false, { beforeSeededRead, editFirs
     const createdByKey = new Map(created.map(result => [result.key, result]))
     const authorId = createdByKey.get(authorFixture.key)?.id
     expect(authorId).toBeDefined()
-    await beforeSeededRead?.()
     const owner = await app.api.findById({ model: author.id, id: authorId }, { actor: authenticated.actor })
     const articles = []
     for (const fixture of articleFixtures) {
@@ -128,6 +130,25 @@ async function runScenario(seed, reconcile = false, { beforeSeededRead, editFirs
       .rejects.toThrow(fileFixture.key + '.file')
     await expect(app.applyFixtures(request, { scenario: 'file-stage', records: [{ ...fileFixture, stage: 'published' }] }))
       .rejects.toThrow(fileFixture.key + '.file')
+
+    if (checkIsolation) {
+      const job = await app.jobs.enqueue(editFirstArticle ? 'fixture.editing' : 'fixture.peer', {})
+      expect(job.status).toBe('queued')
+      expect(await bootstrap.app.cache.get('fixture-scenario')).toBeUndefined()
+      const cacheValue = editFirstArticle ? 'editing' : 'peer'
+      expect(await bootstrap.app.cache.set('fixture-scenario', cacheValue)).toBe(true)
+      const recipients = editFirstArticle ? ['first@example.test', 'second@example.test'] : ['peer@example.test']
+      await app.email.send({ to: recipients, subject: 'Fixture evidence', text: 'Synthetic preview mail' })
+      await beforeIsolationCheck?.()
+      expect((await app.jobs.list()).results).toEqual([job])
+      expect(await bootstrap.app.cache.get('fixture-scenario')).toBe(cacheValue)
+      expect(app.fake.email.calls.all).toEqual([{ method: 'send', recipients: recipients.length, hasHtml: false, hasText: true }])
+      const object = await app.media.get({ model: asset.id, id: uploaded.id }, { actor: authenticated.actor })
+      expect(object).toMatchObject({ filename: storedFile.filename, size: storedFile.size })
+      expect(new Uint8Array(await new Response(object.body).arrayBuffer())).toEqual(fileFixture.file.bytes)
+      await expect(app.api.findById({ model: article.id, id: createdByKey.get(articleFixtures[0].key).id },
+        { actor: authenticated.actor })).resolves.toMatchObject({ title: articleFixtures[0].data.title })
+    }
 
     if (editFirstArticle) {
       const firstFixture = articleFixtures[0]
@@ -263,13 +284,13 @@ test('independent databases reproduce seeded relationships and localized values'
   expect(changed.articles.map(record => record.title)).not.toEqual(first.articles.map(record => record.title))
 }, 90_000)
 
-test('concurrent seeded preview sessions isolate edits after one session stops', async () => {
+test('concurrent preview sessions isolate seeded records and enabled providers through teardown', async () => {
   let releasePeer
   let markPeerReady
   const peerReady = new Promise(resolve => { markPeerReady = resolve })
   const peerGate = new Promise(resolve => { releasePeer = resolve })
   const peer = runScenario(319, false, {
-    beforeSeededRead: async () => {
+    beforeIsolationCheck: async () => {
       markPeerReady()
       await peerGate
     },
@@ -283,4 +304,5 @@ test('concurrent seeded preview sessions isolate edits after one session stops',
   expect(edited.articles[0].title).toBe('Preview-only edit')
   expect(untouched.articles[0].title).not.toBe('Preview-only edit')
   expect(edited.articles.slice(1)).toEqual(untouched.articles.slice(1))
+  expect(edited.asset).toEqual(untouched.asset)
 }, 90_000)
