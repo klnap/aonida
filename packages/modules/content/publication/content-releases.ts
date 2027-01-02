@@ -58,6 +58,7 @@ export interface ContentReleaseAPI {
 }
 
 export function createContentReleases(options: {
+  readonly assertCampaignReviews?: (database: DatabaseTransaction, release: StoredContentRelease, entries: readonly StoredContentReleaseEntry[]) => Promise<void>
   readonly allowsRecord: Parameters<typeof campaignVersions>[0]['allowsRecord']
   readonly locales: (model: CompiledModel) => Promise<readonly string[]>
   readonly canonicalLocaleCode: (input: unknown) => string
@@ -398,6 +399,7 @@ export function createContentReleases(options: {
             requireEntry(entry)
             await authorize(actor, entry)
           }
+          await options.assertCampaignReviews?.(database, record, entries)
           const graph = await validateFinalGraph(database, entries)
           return { issues: graph ? ['The campaign reference graph is unavailable.'] : [], findings: [] }
         })
@@ -566,6 +568,7 @@ export function createContentReleases(options: {
           if (!state || state.version !== entry.expectedVersion) throw new JobError(`Content ${entry.model}/${entry.documentId} changed after review.`, { code: 'RELEASE_CONTENT_STALE', retryable: false })
           versions.set(`${entry.model}\0${entry.documentId}`, state.version)
         }
+        if (claimed.campaignCount) await options.assertCampaignReviews?.(database, claimed, entries)
         const graph = await validateFinalGraph(database, entries, true)
         if (graph) throw new JobError(graph === 'missing-target' ? 'The final published release has an unavailable required reference.' : 'The final published reference graph could not be verified.',
           { code: graph === 'missing-target' ? 'RELEASE_REFERENCE_UNAVAILABLE' : 'RELEASE_REFERENCE_UNSUPPORTED', retryable: false })

@@ -705,3 +705,55 @@ test('reviewing the current asset follows replacement while a retained revision 
       expect(await view(retained.id)).toMatchObject({ candidateStatus: 'current', status: 'ready' })
     } finally { await database.close(); await host.close() }
   }), 60000)
+
+test('campaign publication consumes approval for the exact checkpoints under the active definition', () =>
+  withDatabase(async url => {
+    await migrate({ url, folder })
+    const config = {
+      models: [Model({ name: 'categories', localization: 'field', lifecycle: { drafts: true, revisions: true },
+        schema: { name: text({ localized: true }), slug: text({ localized: true }), identifier: text({ localized: false }) },
+      })], modules: [reviewsModule], database: { url, migrations: folder },
+      authentication: { baseURL: 'http://127.0.0.1:4178', secret: crypto.randomUUID() },
+    }
+    await migrateRegisteredOwners(compileAppSchema(config), { url, folder })
+    const host = await createAppHost(config, { production: false })
+    const database = await connect(url)
+    try {
+      const credentials = { name: 'Owner', email: 'campaign-review@example.test', password: crypto.randomUUID() }
+      await host.authentication.provisionSuperAdmin(credentials)
+      const actor = await login(host, credentials.email, credentials.password)
+      const [owner] = await host.services.accessManagement.lookupActiveUsers({ query: credentials.email, limit: 1 })
+      await host.app.locale.initialize({ projectName: 'Campaign', locale: { code: 'en' } })
+      const model = 'categories'
+      const created = await host.app.api.create({ model, locale: 'en', data: {
+        name: 'Public', slug: 'public', identifier: 'public',
+      } }, { actor })
+      await host.app.api.publish({ model, id: created.id, locale: 'en', expectedVersion: created.version, includeShared: true }, { actor })
+      const store = editorialStore(database)
+      const definition = { id: 'release-review', name: 'Release review', expectedVersion: 1,
+        modelIds: [model], languageReview: 'independent', steps: [{
+          id: 'signoff', name: 'Sign off', reviewers: [{ type: 'user', id: actor.id }],
+          approvalThreshold: 1, editPolicy: 'any-reviewer', authorMayApprove: true, returnTo: 'draft',
+          rejectionReason: 'required', tasks: { enabled: false, notifications: false },
+        }] }
+      await store.write({ action: 'create', draft: definition }, actor.id)
+      await store.write({ action: 'activate', id: definition.id, expectedVersion: 1 }, actor.id)
+      const releases = host.services.contentReleases
+      const release = await releases.create({ name: 'Summer', entries: [] }, owner.id)
+      const added = await releases.campaign(release.id, { action: 'add', expectedVersion: release.version,
+        model, documentId: created.id, scope: 'locale', locale: 'en', from: { kind: 'published' } }, owner.id)
+      const approve = async member => {
+        const run = await host.app.api.execute('reviews.startRun', { id: crypto.randomUUID(), model,
+          documentId: created.id, locale: 'en', source: { kind: 'campaign', id: release.id, version: member.version } }, { actor })
+        await host.app.api.execute('reviews.actOnRun', { id: run.id, expectedVersion: run.version, action: 'approve' }, { actor })
+      }
+      expect((await releases.review(release.id, added.releaseVersion, owner.id)).ready).toBe(false)
+      await approve(added.member)
+      expect((await releases.review(release.id, added.releaseVersion, owner.id)).ready).toBe(true)
+      const changed = await releases.campaign(release.id, { action: 'patch', memberId: added.member.id,
+        expectedMemberVersion: added.member.version, patch: { name: 'Summer' } }, owner.id)
+      await expect(releases.publish(release.id, changed.releaseVersion, owner.id)).rejects.toThrow()
+      await approve(changed.member)
+      expect((await releases.publish(release.id, changed.releaseVersion, owner.id)).status).toBe('completed')
+    } finally { await database.close(); await host.close() }
+  }), 120000)

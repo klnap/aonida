@@ -33,7 +33,8 @@ export interface EditorialStore {
   }[]>
   read(id: string): Promise<EditorialRecord | null>
   version(id: string, version: number): Promise<EditorialChange | null>
-  forModel(modelId: string): Promise<EditorialChange | null>
+  campaignDecision(releaseId: string, candidate: import('./review-state.js').EditorialReviewCandidate): Promise<import('./review-run.js').EditorialReviewRun | null>
+  forModel(modelId: string, lock?: boolean): Promise<EditorialChange | null>
   write(command: EditorialWrite, actor: string): Promise<EditorialRecord | null>
   createRun(run: import('./review-run.js').EditorialReviewRun): Promise<boolean>
   latestDraftRun(model: string, documentId: string, locale: string | null): Promise<string | null>
