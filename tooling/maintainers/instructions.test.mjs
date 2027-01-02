@@ -308,7 +308,8 @@ test('root guidance and maintenance keep startup, ownership and delivery concise
   for (const command of ['gh pr update-branch', 'gh pr checks', 'gh run view', 'gh pr merge NUMBER --auto --squash'])
     expect(maintenance).toContain(command)
   expect(root).toContain('native auto-merge')
-  expect(root).toContain('Merge Queue')
+  expect(root + maintenance).not.toMatch(/merge queue|merge group/i)
+  expect(maintenance).toContain('require a successful `quality` check')
   expect(maintenance).toContain('../AGENTS.md#continuous-integration--merge-management')
   for (const rule of [
     '## Complete issue checks',
