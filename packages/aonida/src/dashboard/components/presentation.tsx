@@ -11,6 +11,7 @@ import { Icon } from './ui/icon.js'
 import { Button, IconButton } from './ui/button.js'
 import { Input } from './ui/input.js'
 import { Select } from './ui/select.js'
+import { Tooltip } from './ui/tooltip.js'
 import { Tabs } from './ui/tabs.js'
 
 export type PresentationPerspective = 'draft' | 'published' | { release: string } | { at: string }
@@ -19,6 +20,7 @@ type PageDocument = { model: string; documentId: string }
 const EmbeddedDocument = lazy(async () => ({ default: (await import('../models/views/document-view.js')).DocumentView }))
 export const PreviewText = createContext<((field: string, value: string, settled?: boolean, path?: string) => void) | null>(null)
 export const PresentationInspector = createContext<{
+  toggle: ReactNode
   toolbar: HTMLDivElement
   field: string | undefined
   release: string | undefined
@@ -76,7 +78,7 @@ function clampInspectorWidth(width: number) {
   return Math.max(minInspectorWidth, Math.min(maxInspectorWidth, Math.round(width)))
 }
 
-function ResizableInspector({ children }: { children: ReactNode }) {
+function ResizableInspector({ children, hidden }: { children: ReactNode; hidden: boolean }) {
   const { t } = useTranslation('dashboard')
   const [width, setWidth] = useState(() => {
     try {
@@ -92,7 +94,7 @@ function ResizableInspector({ children }: { children: ReactNode }) {
     try { localStorage.setItem(inspectorWidthKey, String(width)) } catch { /* Storage is optional. */ }
   }, [drag, width])
 
-  return <aside className="relative flex min-h-0 min-w-0 max-w-full shrink-0 flex-col border-r border-ui-border-base ps-6 pt-4" style={{ width }}>
+  return <aside hidden={hidden} className="relative flex hidden:hidden min-h-0 min-w-0 max-w-full shrink-0 flex-col border-r border-ui-border-base ps-6 pt-4" style={{ width }}>
     {drag && <div aria-hidden="true" className="fixed inset-0 z-40 cursor-col-resize select-none" />}
     <div role="separator" aria-orientation="vertical" aria-label={t('developer.presentation.inspector')}
       aria-valuemin={minInspectorWidth} aria-valuemax={maxInspectorWidth} aria-valuenow={width} tabIndex={0}
@@ -146,6 +148,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
   const [documents, setDocuments] = useState<PageDocument[]>([])
   const pageUrl = useRef('')
   const [open, setOpen] = useState(false)
+  const [previewOnly, setPreviewOnly] = useState(false)
   const [activeToken, setActiveToken] = useState(token)
   const [width, setWidth] = useState<number | 'full'>('full')
   const [inspected, setInspected] = useState<PageDocument>()
@@ -183,9 +186,10 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
     try {
       const saved = sessionStorage.getItem(sessionKey)
       if (!saved) return
-      const state = JSON.parse(saved) as { active?: boolean; perspective?: 'draft' | 'published' | 'release'; releaseId?: string }
+      const state = JSON.parse(saved) as { active?: boolean; previewOnly?: boolean; perspective?: 'draft' | 'published' | 'release'; releaseId?: string }
       if (!state.active) return
       const next = state.perspective === 'published' || state.perspective === 'release' ? state.perspective : 'draft'
+      setPreviewOnly(state.previewOnly === true)
       setPerspective(next)
       setWriteRelease(next === 'release')
       if (state.releaseId) { setReleaseId(state.releaseId); setPendingRelease(state.releaseId) }
@@ -219,8 +223,15 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
   useEffect(() => {
     if (!open) return
     frame.current?.contentWindow?.postMessage({ type: 'viewport', width: width === 'full' ? frame.current.clientWidth : width }, origin)
-    frame.current?.contentWindow?.postMessage({ type: 'perspective-changed', perspective: resolvedPerspective(), mode: 'edit' }, origin)
-  }, [open, width, perspective, releaseId, origin, currentUrl])
+    sendMode()
+  }, [open, width, perspective, releaseId, origin, currentUrl, previewOnly])
+
+  function sendMode() {
+    frame.current?.contentWindow?.postMessage({
+      type: 'perspective-changed', perspective: resolvedPerspective(), mode: previewOnly ? 'preview' : 'edit',
+    }, origin)
+    if (previewOnly) syncHighlight(null)
+  }
 
   useEffect(() => {
     if (!open || model) return
@@ -254,7 +265,9 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
         const color = getComputedStyle(frame.current).getPropertyValue('--bg-interactive').trim()
         frame.current.contentWindow?.postMessage({ type: 'highlight-color', color }, origin)
       }
+      if (previewOnly && message.type === 'focus-field') return
       if (message.type === 'ready') {
+        sendMode()
         if (panel && message.models) setWarnings([
           ...(message.missingParameter ? [t('developer.presentation.missingParameter')] : []),
           ...(model && !message.models.includes(model) ? [t('developer.presentation.missingRoute', { model })] : []),
@@ -293,7 +306,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
     }
     window.addEventListener('message', listener)
     return () => window.removeEventListener('message', listener)
-  }, [open, origin, onMessage, model, documentId, inspected, panel, t])
+  }, [open, origin, onMessage, model, documentId, inspected, panel, t, previewOnly, perspective, releaseId])
 
   useEffect(() => {
     if (inspected || !selectedField || !open || !onFocusField) return
@@ -310,6 +323,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
     try {
       if (onIssueToken) setActiveToken(await onIssueToken(resolvedPerspective(), 'live'))
       setIssueFailed(false)
+      setPreviewOnly(false)
       pageUrl.current = ''
       setCurrentUrl('')
       setInspected(undefined)
@@ -331,7 +345,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
       if (!releaseId) return
       setWriteRelease(true)
     }
-    sessionStorage.setItem(sessionKey, JSON.stringify({ active: true, perspective: value, releaseId }))
+    sessionStorage.setItem(sessionKey, JSON.stringify({ active: true, previewOnly, perspective: value, releaseId }))
     try { if (onIssueToken) setActiveToken(await onIssueToken(value === 'release' ? { release: releaseId } : value, 'live')); setIssueFailed(false) } catch { setIssueFailed(true) }
   }
 
@@ -344,7 +358,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
       setWriteRelease(true)
       setActiveToken(nextToken)
       setIssueFailed(false)
-      sessionStorage.setItem(sessionKey, JSON.stringify({ active: true, perspective, releaseId: release }))
+      sessionStorage.setItem(sessionKey, JSON.stringify({ active: true, previewOnly, perspective, releaseId: release }))
     } catch { setIssueFailed(true) }
   }
 
@@ -384,6 +398,16 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
   const trigger = <IconButton type="button" size="small" variant="ghost" aria-label={t('developer.presentation.open')} onClick={() => void show()}>
     <Icon icon={Window} />
   </IconButton>
+  const toggle = <Tooltip content={t(previewOnly ? 'developer.presentation.showForm' : 'developer.presentation.hideForm')}>
+    <IconButton type="button" size="small" variant="ghost" aria-label={t('developer.presentation.open')}
+      aria-pressed={previewOnly} className="aria-pressed:bg-ui-bg-base-pressed"
+      onClick={() => {
+        setPreviewOnly(!previewOnly)
+        sessionStorage.setItem(sessionKey, JSON.stringify({ active: true, previewOnly: !previewOnly, perspective, releaseId }))
+      }}>
+      <Icon icon={Window} />
+    </IconButton>
+  </Tooltip>
   const items = model && documentId && !documents.some(item => item.model === model && item.documentId === documentId)
     ? [{ model, documentId }, ...documents] : documents
   return <>
@@ -419,12 +443,12 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
           </label>}
           <details className="relative" onToggle={event => { if (event.currentTarget.open && onListShares) void onListShares().then(setShares).catch(() => setIssueFailed(true)) }}><summary className="flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-sm"><Icon icon={Link} />{t('developer.presentation.share')}</summary><div className="absolute end-0 top-full z-10 grid w-72 gap-2 rounded-md border bg-ui-bg-base p-3 shadow-elevation-modal"><label className="grid gap-1">{t('developer.presentation.sharePassword')}<Input type="password" autoComplete="new-password" value={sharePassword} onChange={event => setSharePassword(event.target.value)} /></label><label className="grid gap-1">{t('developer.presentation.shareUseLimit')}<Input type="number" min={1} value={shareUseLimit} onChange={event => setShareUseLimit(event.target.value)} /></label><Button type="button" size="sm" loading={shareBusy} onClick={() => void createShare()}>{t('developer.presentation.createShare')}</Button>{shareUrl && <a className="break-all text-ui-fg-interactive underline" href={shareUrl}>{shareUrl}</a>}{shares.map(share => <div key={share.jti} className="flex items-center justify-between gap-2 text-xs"><span>{share.model} · {share.uses}/{share.limit}</span><Button type="button" variant="secondary" size="sm" disabled={shareBusy} onClick={() => void revokeShare(share.jti)}>{t('developer.presentation.revokeShare')}</Button></div>)}</div></details>
           <IconButton type="button" variant="ghost" size="small" aria-label={t('developer.presentation.openNewTab')} onClick={() => { if (currentUrl) window.open(currentUrl, '_blank', 'noopener,noreferrer') }}><Icon icon={ArrowUpRightOnBox} /></IconButton>
-          <div className="min-w-0 flex-[1_1_28rem]" ref={setToolbar}>{!inspected && renderToolbar?.(undefined, writeRelease)}</div>
+          <div className="min-w-0 flex-[1_1_28rem]" ref={setToolbar}>{!inspected && (renderToolbar ? renderToolbar(toggle, writeRelease) : toggle)}</div>
         </Toolbar>
         {issueFailed && <span role="alert">{t('developer.presentation.issueFailed')}</span>}
         {warnings.map(warning => <div key={warning} role="status" className="px-4 py-1 text-ui-fg-subtle">{warning}</div>)}
         <FocusModal.Body scrollArea={false} className="flex overflow-hidden rtl:flex-row-reverse">
-            <ResizableInspector>
+            <ResizableInspector hidden={previewOnly}>
               {participants?.length ? <div role="status" className="flex items-center gap-1 px-3 py-2"><Icon icon={Users} />{participants.map(person => person.name).join(', ')}</div> : null}
               {locked && <div role="status" className="flex items-center gap-1 px-3 py-2"><Icon icon={LockClosedSolid} />{t('editor.document.resolveConflict')}</div>}
               <Tabs className="min-h-0 flex-1 flex-col" value={tab} onValueChange={setTab}>
@@ -446,7 +470,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
                   className="@container -ms-6 min-h-0 min-w-0 overflow-x-hidden overflow-y-auto ps-6 pe-4 pb-4">
                   <PreviewText.Provider value={previewText}>
                   {inspected && toolbar ? <PresentationInspector.Provider value={{
-                    toolbar, field: selectedField, locale, release: writeRelease ? releaseId : undefined,
+                    toolbar, toggle, field: selectedField, locale, release: writeRelease ? releaseId : undefined,
                     refresh: () => frame.current?.contentWindow?.postMessage({ type: 'document-changed', model: inspected.model, documentId: inspected.documentId }, origin),
                   }}>
                     <Suspense fallback={null}><EmbeddedDocument model={inspected.model} id={inspected.documentId} /></Suspense>

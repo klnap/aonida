@@ -1774,7 +1774,7 @@ export function DocumentEditor(props: {
       },
     }}>
     {inspector ? <>
-      {createPortal(renderToolbar(undefined, inspector.release !== undefined), inspector.toolbar)}
+      {createPortal(renderToolbar(inspector.toggle, inspector.release !== undefined), inspector.toolbar)}
       {renderForm(inspector.release, inspector.refresh)}
     </> : <>
     <Page.Header>
