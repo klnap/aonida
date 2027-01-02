@@ -11,6 +11,10 @@
     "dist"
   ],
   "exports": {
+    "./presentation-stega": {
+      "types": "./dist/packages/aonida/src/presentation/stega.d.ts",
+      "import": "./dist/packages/aonida/src/presentation/stega.js"
+    },
     "./presentation-protocol": {
       "types": "./dist/packages/aonida/src/presentation/protocol.d.ts",
       "import": "./dist/packages/aonida/src/presentation/protocol.js"
