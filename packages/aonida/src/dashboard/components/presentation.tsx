@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   ArrowPath, ArrowUpRightOnBox, ArrowsPointingOut, ComputerDesktop, DocumentText, ExclamationCircle, Eye, Globe,
-  History, Link, PencilSquare, Phone, Tablet, Window,
+  History, Link, LockClosedSolid, PencilSquare, Phone, Tablet, Users, Window,
 } from '../../icons.js'
 import { FocusModal } from './ui/focus-modal.js'
 import { Icon } from './ui/icon.js'
@@ -15,7 +15,7 @@ import { Tabs } from './ui/tabs.js'
 export type PresentationPerspective = 'draft' | 'published' | { release: string } | { at: string }
 
 export type PresentationMessage =
-  | { type: 'ready'; models?: string[]; locales?: string[] }
+  | { type: 'ready'; missingParameter?: boolean; models?: string[]; locales?: string[] }
   | { type: 'navigate'; url: string; model?: string; params?: Record<string, string> }
   | { type: 'document-changed'; model: string; documentId: string }
   | { type: 'perspective-changed'; perspective: unknown }
@@ -52,8 +52,10 @@ export function isPresentationShare(value: unknown): value is PresentationShare 
     typeof share.locale === 'string' && typeof share.exp === 'number' && typeof share.uses === 'number' && typeof share.limit === 'number'
 }
 
-export function Presentation({ endpoint, token, panel, breakpoints = [1440, 768, 390], model, documentId, revision, onMessage, onIssueToken, onListShares, onRevokeShare, onOpenChange, renderInspectorField, fields = [], renderInspectorHistory, renderInspectorConflicts, publishAction }: {
+export function Presentation({ endpoint, token, panel, participants, locked, breakpoints = [1440, 768, 390], model, documentId, revision, onMessage, onIssueToken, onListShares, onRevokeShare, onOpenChange, renderInspectorField, fields = [], renderInspectorHistory, renderInspectorConflicts, publishAction }: {
   panel?: { locales: readonly string[]; models: readonly { id: string; presentation?: boolean }[] } | undefined
+  participants?: readonly { id: string; name: string }[]
+  locked?: boolean
   endpoint: string
   token?: string
   model?: string
@@ -179,6 +181,7 @@ export function Presentation({ endpoint, token, panel, breakpoints = [1440, 768,
       if (!message) return
       if (message.type === 'ready') {
         if (panel && message.models) setWarnings([
+          ...(message.missingParameter ? [t('developer.presentation.missingParameter')] : []),
           ...(model && !message.models.includes(model) ? [t('developer.presentation.missingRoute', { model })] : []),
           ...panel.models.filter(item => !item.presentation && message.models?.includes(item.id))
             .map(item => t('developer.presentation.disabledRoute', { model: item.id })),
@@ -344,6 +347,8 @@ export function Presentation({ endpoint, token, panel, breakpoints = [1440, 768,
                 style={{ width: width === 'full' ? '100%' : `${width}px`, flexShrink: 0 }} />
             </div>
             {mode === 'edit' && perspective !== 'time' && <aside className="min-h-0 border-s border-ui-border-base">
+              {participants?.length ? <div role="status" className="flex items-center gap-1 px-3 py-2"><Icon icon={Users} />{participants.map(person => person.name).join(', ')}</div> : null}
+              {locked && <div role="status" className="flex items-center gap-1 px-3 py-2"><Icon icon={LockClosedSolid} />{t('editor.document.resolveConflict')}</div>}
               <Tabs value={tab} onValueChange={setTab}>
                 <Tabs.List aria-label={t('developer.presentation.inspector')}>
                   <Tabs.Trigger value="fields"><Icon icon={DocumentText} />{t('developer.presentation.fields')}</Tabs.Trigger>

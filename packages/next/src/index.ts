@@ -75,8 +75,12 @@ export async function resolvePresentation(): Promise<PresentationContext> {
   return { perspective: draft.isEnabled ? 'draft' : 'published' }
 }
 
-export function withPresentation<P extends object>(Component: (props: P & { presentation: PresentationContext; params?: unknown; searchParams?: unknown }) => ReactNode) {
-  return function WrappedView(props: P & { params?: unknown; searchParams?: unknown }) {
+type DynamicProps<P> = Omit<P, 'presentation' | 'params' | 'searchParams'> & {
+  [K in keyof P as K extends 'params' | 'searchParams' ? K : never]: P[K] | Promise<P[K]>
+}
+
+export function withPresentation<P extends { presentation: PresentationContext }>(Component: (props: P) => ReactNode) {
+  return function WrappedView(props: DynamicProps<P> & { params?: unknown; searchParams?: unknown }) {
     async function Inner() {
       const cookieStore = await cookies()
       const requestHeaders = await headers()
@@ -107,7 +111,7 @@ export function withPresentation<P extends object>(Component: (props: P & { pres
       const params = await props.params
       const searchParams = await props.searchParams
       return context.run(value, () => {
-        const rendered = Component({ ...props, params, searchParams, presentation: value } as P & { presentation: PresentationContext })
+        const rendered = Component({ ...props, params, searchParams, presentation: value } as unknown as P)
         if (!value.mode) return rendered
         if (value.mode === 'share') return createElement(PresentationProvider, { value, routes: {}, children: createElement(ReactFragment, null,
           createElement('meta', { name: 'referrer', content: 'no-referrer' }), rendered) })

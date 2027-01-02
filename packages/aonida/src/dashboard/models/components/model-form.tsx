@@ -1617,7 +1617,7 @@ export function DocumentEditor(props: {
       tools={<>
         <InjectionZone name="document.actions" context={zoneContext} />
         {props.model.presentation && schema?.presentationUrl && (schema.administrator || schema.permissions?.includes('presentation:use')) && <Presentation
-          panel={schema.administrator ? schema : undefined}
+          panel={schema.administrator ? schema : undefined} participants={participants} locked={state === 'conflict'}
           endpoint={new URL('/api/presentation', schema.presentationUrl).toString()}
           model={props.model.id} documentId={props.document.id} revision={version.current}
           {...(schema.presentationBreakpoints ? { breakpoints: schema.presentationBreakpoints } : {})}

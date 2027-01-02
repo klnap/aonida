@@ -24,7 +24,10 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children 
     if (existing) { existing.dispose(); existing.refs = 0; activeRuntime = undefined }
     const send = (message: Record<string, unknown>) => window.parent.postMessage(message, dashboardOrigin)
     let edit = true
+    const route = value.model && routes[value.model]
+    const path = typeof route === 'string' ? route : route?.[value.locale ?? ''] ?? route?.en ?? Object.values(route ?? {})[0]
     send({ type: 'ready', models: Object.keys(routes),
+      missingParameter: !!path?.includes('[') && window.location.pathname === '/' + encodeURIComponent(value.locale ?? ''),
       locales: [...new Set(Object.values(routes).flatMap(route => typeof route === 'string' ? [] : Object.keys(route)))] })
     const navigate = () => {
       const url = window.location.href
