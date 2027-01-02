@@ -2,12 +2,18 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID, 
 import { z } from 'zod'
 
 const text = z.string().min(1)
+const origin = text.refine(value => {
+  try {
+    const url = new URL(value)
+    return ['https:', 'http:'].includes(url.protocol) && url.origin === value
+  } catch { return false }
+})
 const target = z.union([z.literal('draft'), z.strictObject({ release: text })])
 const identity = z.strictObject({
   mode: z.enum(['live', 'share', 'published']),
   model: text, documentId: text, locale: text,
   perspective: z.union([target, z.literal('published'), z.strictObject({ at: text })]),
-  iss: text, aud: text,
+  iss: origin, aud: origin,
 })
 const binding = identity.extend({ jti: text, exp: z.int().positive() })
 const bootstrap = binding.extend({
@@ -74,10 +80,7 @@ export async function exchange(wire: string, keys: Keys, scope: Scope, now: numb
       ? null : typeof perspective === 'object' ? perspective : 'draft'
     const payload = session.parse({ ...scope, iss: claims.iss, mode, model, documentId, locale, perspective, jti, writeTarget,
       exp: mode === 'share' ? claims.exp : now + 3600 })
-    const iv = randomBytes(12)
-    const cipher = createCipheriv('aes-256-gcm', key(keys[0], 'NDS2 encryption'), iv)
-    const bytes = Buffer.concat([iv, cipher.update(JSON.stringify(payload)), cipher.final(), cipher.getAuthTag()])
-    return { claims, cookie: encode('NDS2', bytes, keys[0]) }
+    return { claims, cookie: sealSession(payload, keys[0]) }
   } catch {
     return null
   }
@@ -113,4 +116,17 @@ export function signCheck(secret: string, body: string) {
 export function verifyCheck(secrets: Keys, body: string, mac: string) {
   return /^[a-f0-9]{64}$/.test(mac) && secrets.some(secret => secret !== undefined &&
     timingSafeEqual(Buffer.from(mac), Buffer.from(signCheck(secret, body))))
+}
+
+function sealSession(payload: Session, secret: string) {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', key(secret, 'NDS2 encryption'), iv)
+  const bytes = Buffer.concat([iv, cipher.update(JSON.stringify(payload)), cipher.final(), cipher.getAuthTag()])
+  return encode('NDS2', bytes, secret)
+}
+
+export async function refreshLive(wire: string, secrets: Keys, scope: Scope, now: number,
+  active: (claims: Session) => Promise<boolean>) {
+  const claims = await readSession(wire, secrets, scope, now, active)
+  return claims?.mode === 'live' ? sealSession({ ...claims, exp: now + 3600 }, secrets[0]) : null
 }

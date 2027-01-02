@@ -55,7 +55,9 @@ export class PresentationLedger {
       this.grants.delete(jti)
       return false
     }
-    return this.grants.get(jti) === grant && grant.until > this.clock()
+    if (this.grants.get(jti) !== grant || grant.until <= this.clock()) return false
+    if (grant.claims.mode === 'live') grant.until = this.clock() + 3600
+    return true
   }
 
   list(actor: string) {

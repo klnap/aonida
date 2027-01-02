@@ -82,3 +82,15 @@ test('reads fixed NDM1 and NDS2 wire vectors across versions', async () => {
   expect(await readSession(cookie, [secret], scope, 101, allow)).toMatchObject({ model: 'article', locale: 'pl', documentId: '42', exp: 3700 })
   expect(await readSession(cookie.slice(0, -4) + 'AAAA', [secret], scope, 101, allow)).toBeNull()
 })
+
+test('activity refreshes a live session under the current secret but cannot extend a share', async () => {
+  const { refreshLive } = await import('./protocol.js')
+  const live = issue(secret, input, 100, 1)
+  const cookie = (await exchange(live.token, [secret], scope, 100, allow))!.cookie!
+  const renewed = await refreshLive(cookie, [current, secret], scope, 3600, allow)
+  expect(await readSession(renewed!, [current], scope, 4000, allow)).toMatchObject({ exp: 7200 })
+  expect(await refreshLive(cookie, [secret], scope, 3700, allow)).toBeNull()
+  const share = issue(secret, { ...input, mode: 'share' }, 100, 86400)
+  const shared = (await exchange(share.token, [secret], scope, 100, allow))!.cookie!
+  expect(await refreshLive(shared, [secret], scope, 3600, allow)).toBeNull()
+})
