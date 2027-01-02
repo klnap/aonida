@@ -24,6 +24,14 @@ Partial work never qualifies for In Review or Done. Never return unfinished work
 
 [Recover and commit relevant unfinished work autonomously](docs/maintenance.md#autonomous-recovery). Reuse one isolated worktree per issue with branch names `<type>/<number>-<description>`. Use Conventional Commits.
 
+## Thread state
+
+- At task start, create thread-instructions.md (scope, Done criteria, rules) and thread-state.md (max 10 lines) in the worktree root. Never commit these files; add them to .gitignore if missing.
+- Before ending any work session, rewrite thread-state.md completely: done, next step, blockers. Delete stale facts, never append.
+- On resume, read only thread-instructions.md, thread-state.md, and git status. Do not load past conversation history.
+- Never repeat an irreversible action without checking whether it already took effect.
+- Scheduled loop runs start fresh and read only these two files.
+
 ## Engineering
 
 Use Bun workspaces. Keep Core domain-neutral and registrations explicit. Preserve API, migration, authorization, integrity and transaction contracts. Keep `apps/medusa-reference` frozen.
