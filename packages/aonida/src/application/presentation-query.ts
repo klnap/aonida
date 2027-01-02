@@ -12,6 +12,7 @@ type Context = {
   readonly model?: string
   readonly documentId?: string
   readonly mode?: 'share' | 'live'
+  readonly reportDocument?: (model: string, documentId: string) => void
 }
 export type PresentationInput = View | Context
 export type PublicRead<T> = T extends unknown ? Omit<T, 'perspective'> & { readonly presentation?: PresentationInput } : never
@@ -61,7 +62,10 @@ async function viewContext(value?: PresentationInput): Promise<Context | undefin
 // Add field sources only after document and field authorization. Links, slugs,
 // identifiers and machine-readable strings must remain byte-for-byte unchanged.
 export async function sourceDocument(document: LocalDocument | null, model: CompiledModel | undefined, input?: PresentationInput) {
-  if (!document || !model?.presentation || (await viewContext(input))?.mode !== 'live') return document
+  if (!document || !model?.presentation) return document
+  const context = await viewContext(input)
+  if (context?.mode !== 'live') return document
+  context.reportDocument?.(model.id, document.id)
   const result = { ...document }
   for (const field of model.fields) {
     if (field.sensitive || field.encrypted || field.name === 'slug' || !['text', 'textarea'].includes(field.type)) continue

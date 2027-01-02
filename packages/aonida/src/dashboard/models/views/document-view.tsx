@@ -1,3 +1,4 @@
+import { PresentationInspector } from '../../components/presentation.js'
 import { ViewRegion } from '../view-regions.js'
 import { DetailState } from "../view-state.js"
 import { ResourceTags } from '../../components/native-tags.js'
@@ -82,11 +83,12 @@ export function ModelForm({ model: id, id: documentId }: { model: string; id: st
   const { t } = useTranslation('dashboard')
   const queryClient = useQueryClient()
   const dashboardClient = useDashboardClient()
+  const inspector = useContext(PresentationInspector)
   const search = useSearch({ strict: false })
   const bootstrap = useBootstrap()
   const model = bootstrap.data?.models.find(candidate => candidate.id === id)
-  const { activeLocale: locale, selection } = resolveLocaleScope(bootstrap.data, model, search.locale)
-  const stage = search.stage ?? 'draft'
+  const { activeLocale: locale, selection } = resolveLocaleScope(bootstrap.data, model, inspector?.locale ?? search.locale)
+  const stage = inspector ? 'draft' : search.stage ?? 'draft'
   const allLocales = model?.localization !== 'none' && selection === allLocaleOption
   const query = useQuery({ ...documentOptions(dashboardClient, id, documentId, locale, stage, allLocales), enabled: Boolean(model && !model.singleton && modelInPerspective(model, stage) && (model.localization === 'none' || locale || allLocales)) })
   if (!model) return <NotFound title={t('errors.missingModel')} detail={t('errors.unknownModel', { model: id })} />

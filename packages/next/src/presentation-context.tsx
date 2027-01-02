@@ -8,8 +8,28 @@ import { recognizePresentationUrl } from './routes.js'
 import { decodeSource } from 'aonida/presentation-stega'
 
 const Context = createContext<PresentationContext>({ perspective: 'published' })
-let activeRuntime: { key: string; refs: number; dispose: () => void } | undefined
-export function PresentationProvider({ value, dashboardOrigin, routes, children }: { value: PresentationContext; dashboardOrigin?: string; routes: Readonly<Record<string, string | Readonly<Record<string, string>>>>; children: ReactNode }) {
+type PageDocument = { model: string; documentId: string }
+type Runtime = {
+  key: string
+  providers: Map<symbol, readonly PageDocument[]>
+  scheduleReport: () => void
+  dispose: () => void
+}
+let activeRuntime: Runtime | undefined
+
+function subscribe(runtime: Runtime, documents: readonly PageDocument[]) {
+  const id = Symbol()
+  runtime.providers.set(id, documents)
+  runtime.scheduleReport()
+  return () => {
+    runtime.providers.delete(id)
+    if (activeRuntime !== runtime) return
+    if (runtime.providers.size) runtime.scheduleReport()
+    else { runtime.dispose(); activeRuntime = undefined }
+  }
+}
+
+export function PresentationProvider({ value, dashboardOrigin, routes, children, documents: queried }: { documents?: readonly PageDocument[]; value: PresentationContext; dashboardOrigin?: string; routes: Readonly<Record<string, string | Readonly<Record<string, string>>>>; children: ReactNode }) {
   const router = useRouter()
   const composing = useRef(false)
   const pendingRefresh = useRef(false)
@@ -17,11 +37,9 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children 
     if (!value.mode || !dashboardOrigin) return
     const key = `${dashboardOrigin}:${value.model ?? ''}:${value.documentId ?? ''}:${value.mode}`
     const existing = activeRuntime
-    if (existing?.key === key) {
-      existing.refs += 1
-      return () => { if (--existing.refs === 0) { existing.dispose(); if (activeRuntime === existing) activeRuntime = undefined } }
-    }
-    if (existing) { existing.dispose(); existing.refs = 0; activeRuntime = undefined }
+    if (existing?.key === key) return subscribe(existing, queried ?? [])
+    existing?.dispose()
+    const providers = new Map<symbol, readonly PageDocument[]>()
     const send = (message: Record<string, unknown>) => window.parent.postMessage(message, dashboardOrigin)
     let edit = true
     const route = value.model && routes[value.model]
@@ -29,7 +47,37 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children 
     send({ type: 'ready', models: Object.keys(routes),
       missingParameter: !!path?.includes('[') && window.location.pathname === '/' + encodeURIComponent(value.locale ?? ''),
       locales: [...new Set(Object.values(routes).flatMap(route => typeof route === 'string' ? [] : Object.keys(route)))] })
+    let highlighted: HTMLElement | undefined
+    let previousOutline = ''
+    const clearHighlight = () => {
+      if (highlighted) highlighted.style.outline = previousOutline
+      highlighted = undefined
+    }
+    // Include sources in streamed content and cached layouts as they become visible.
+    const reportDocuments = () => {
+      const documents = new Map<string, PageDocument>()
+      for (const batch of providers.values()) {
+        for (const item of batch) documents.set(JSON.stringify([item.model, item.documentId]), item)
+      }
+      const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+      while (nodes.nextNode()) {
+        if (nodes.currentNode.parentElement?.closest('script,style,noscript')) continue
+        const source = decodeSource(nodes.currentNode.nodeValue ?? '')
+        if (!source) continue
+        const { model, documentId } = source
+        documents.set(JSON.stringify([model, documentId]), { model, documentId })
+      }
+      send({ type: 'documents', url: location.href, documents: [...documents.values()] })
+    }
+    let pendingReport = 0
+    const scheduleReport = () => {
+      if (!pendingReport) pendingReport = requestAnimationFrame(() => { pendingReport = 0; reportDocuments() })
+    }
+    const observer = new MutationObserver(scheduleReport)
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true })
     const navigate = () => {
+      clearHighlight()
+      scheduleReport()
       const url = window.location.href
       send({ type: 'navigate', url, ...recognizePresentationUrl(routes, url, value.locale) })
     }
@@ -45,17 +93,23 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children 
       if (event.origin !== dashboardOrigin || event.source !== window.parent || !event.data || typeof event.data !== 'object') return
       const message = event.data as Record<string, unknown>
       if (message.type === 'perspective-changed') edit = message.mode !== 'preview'
-      if (message.type === 'document-changed' && message.model === value.model && message.documentId === value.documentId) refresh()
+      if (message.type === 'document-changed' && typeof message.model === 'string' && typeof message.documentId === 'string') refresh()
     }
     const onClick = (event: MouseEvent) => {
       const target = event.target
-      if (!edit || !(target instanceof Element)) return
+      if (!edit || !(target instanceof Element) || target.closest('a[href]')) return
       let element: Element | null = target
       while (element && element !== document.body) {
         if (element.children.length > 1) break
         const source = decodeSource(element.textContent ?? '')
         if (source) {
           event.preventDefault()
+          clearHighlight()
+          if (element instanceof HTMLElement) {
+            highlighted = element
+            previousOutline = element.style.outline
+            element.style.outline = '2px solid #2563eb'
+          }
           send({ type: 'focus-field', ...source })
           return
         }
@@ -85,6 +139,9 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children 
     document.addEventListener('keydown', refreshSession, true)
     document.addEventListener('compositionend', onCompositionEnd, true)
     const dispose = () => {
+      observer.disconnect()
+      cancelAnimationFrame(pendingReport)
+      clearHighlight()
       history.pushState = pushState
       history.replaceState = replaceState
       window.removeEventListener('popstate', navigate)
@@ -96,10 +153,10 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children 
       document.removeEventListener('keydown', refreshSession, true)
       document.removeEventListener('compositionend', onCompositionEnd, true)
     }
-    const runtime = { key, refs: 1, dispose }
+    const runtime = { key, providers, scheduleReport, dispose }
     activeRuntime = runtime
-    return () => { if (--runtime.refs === 0) { runtime.dispose(); if (activeRuntime === runtime) activeRuntime = undefined } }
-  }, [value, dashboardOrigin, routes, router])
+    return subscribe(runtime, queried ?? [])
+  }, [value, dashboardOrigin, routes, router, queried])
   return <Context.Provider value={value}><Fragment>{children}</Fragment></Context.Provider>
 }
 export function usePresentation(): PresentationContext {

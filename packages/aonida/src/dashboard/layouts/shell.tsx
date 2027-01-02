@@ -179,20 +179,19 @@ function SitePresentation() {
   const panel = host.presentationPanel
   if (!host.presentationUrl || !host.presentationAllowed || !panel) return null
   const locale = host.presentationDefaultLocale ?? 'en'
-  function openDocument(model: string, id: string, field?: string) {
+  function openDocument(model: string, id: string) {
     if (!panel?.models.some(item => item.id === model && item.presentation)) return
-    const site = localStorage.getItem('aonida.presentation.site')
-    if (site) localStorage.setItem('aonida.presentation.session', site)
-    localStorage.removeItem('aonida.presentation.site')
+    const site = sessionStorage.getItem('aonida.presentation.site')
+    if (site) sessionStorage.setItem('aonida.presentation.session', site)
+    sessionStorage.removeItem('aonida.presentation.site')
     window.dispatchEvent(new Event('aonida:open-presentation-document'))
-    if (field) sessionStorage.setItem('aonida.presentation.field', field)
     void navigate({ to: dashboardRoutes.document, params: { model, id }, search: { locale, stage: 'draft' } })
   }
   return <Presentation
     endpoint={new URL('/api/presentation', host.presentationUrl).toString()}
     breakpoints={panel.presentationBreakpoints} panel={panel.administrator ? panel : undefined}
+    locale={locale}
     onMessage={message => {
-      if (message.type === 'focus-field') openDocument(message.model, message.documentId, message.field)
       if (message.type !== 'navigate' || !message.model || !message.params || !Object.keys(message.params).length) return
       const model = message.model
       void fetch('/api/admin/presentation', {

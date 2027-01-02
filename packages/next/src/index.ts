@@ -110,13 +110,19 @@ export function withPresentation<P extends { presentation: PresentationContext }
       if (draft.isEnabled && !value.mode) return createElement('main', { role: 'alert' }, 'Presentation session expired. Open Presentation again from the Dashboard.')
       const params = await props.params
       const searchParams = await props.searchParams
-      return context.run(value, () => {
+      const documents = new Map<string, { model: string; documentId: string }>()
+      // Keep the request-local collector out of serialized props and cache keys.
+      if (value.mode === 'live') Object.defineProperty(value, 'reportDocument', {
+        value: (model: string, documentId: string) => documents.set(JSON.stringify([model, documentId]), { model, documentId }),
+      })
+      return context.run(value, async () => {
         const rendered = Component({ ...props, params, searchParams, presentation: value } as unknown as P)
         if (!value.mode) return rendered
         if (value.mode === 'share') return createElement(PresentationProvider, { value, routes: {}, children: createElement(ReactFragment, null,
           createElement('meta', { name: 'referrer', content: 'no-referrer' }), rendered) })
-        return createElement(PresentationProvider, { value, routes: config?.models ?? {}, ...(dashboardOrigin ? { dashboardOrigin } : {}), children: createElement(ReactFragment, null,
-          createElement('meta', { key: 'referrer', name: 'referrer', content: 'no-referrer' }), rendered) })
+        const content = await rendered
+        return createElement(PresentationProvider, { value: { ...value }, documents: [...documents.values()], routes: config?.models ?? {}, ...(dashboardOrigin ? { dashboardOrigin } : {}), children: createElement(ReactFragment, null,
+          createElement('meta', { key: 'referrer', name: 'referrer', content: 'no-referrer' }), content) })
       })
     }
     return createElement(Suspense, { fallback: null }, createElement(Inner))

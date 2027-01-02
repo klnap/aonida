@@ -16,9 +16,9 @@ async function request(url: string, command?: object) {
 }
 
 // Keep campaign changes outside the document form and its draft autosave queue.
-export function PresentationRelease({ endpoint, release, model, documentId, locale, scope, field, refresh, children }: {
+export function PresentationRelease({ endpoint, release, model, documentId, locale, scope, refresh, children }: {
   endpoint: string; release: string; model: string; documentId: string; locale: string
-  scope: 'document' | 'shared' | 'locale'; field: string; refresh: () => void; children: ReactNode
+  scope: 'document' | 'shared' | 'locale'; refresh: () => void; children: ReactNode
 }) {
   const { t } = useTranslation('dashboard')
   const form = useForm()
@@ -56,14 +56,16 @@ export function PresentationRelease({ endpoint, release, model, documentId, loca
     let chain = Promise.resolve()
     let timer: ReturnType<typeof setTimeout> | undefined
     let failed = false
+    const dirty = new Set<string>()
     const save = () => {
       timer = undefined
-      const value = structuredClone(form.getValues(field))
+      const patch = Object.fromEntries([...dirty].map(field => [field, structuredClone(form.getValues(field))]))
+      dirty.clear()
       chain = chain.then(async () => {
         if (failed || !member.current) return
         const result = await request(url + '/campaign', {
           action: 'patch', memberId: member.current.id, expectedMemberVersion: member.current.version,
-          patch: { [field]: value },
+          patch,
         })
         if (!result.member) throw new Error('Missing checkpoint')
         member.current = result.member
@@ -71,7 +73,9 @@ export function PresentationRelease({ endpoint, release, model, documentId, loca
       }).catch(() => { failed = true; setStatus('error') })
     }
     const subscription = form.watch((_, change) => {
-      if (change.name !== field && !change.name?.startsWith(field + '.')) return
+      const field = change.name?.split('.')[0]
+      if (!field) return
+      dirty.add(field)
       clearTimeout(timer)
       timer = setTimeout(save, 500)
     })
@@ -79,8 +83,11 @@ export function PresentationRelease({ endpoint, release, model, documentId, loca
       subscription.unsubscribe()
       if (timer) { clearTimeout(timer); save() }
     }
-  }, [status, field, form, url])
+  }, [status, form, url])
   if (status === 'error') return <p role="alert">{t('developer.presentation.releaseError')}</p>
-  if (status === 'missing') return <Button type="button" onClick={() => void add()}>{t('developer.presentation.addMember')}</Button>
+  if (status === 'missing') return <div className="flex items-center justify-between gap-2 py-2">
+    {scope !== 'document' && <span>{scope === 'shared' ? t('common.status.shared') : locale}</span>}
+    <Button type="button" onClick={() => void add()}>{t('developer.presentation.addMember')}</Button>
+  </div>
   return status === 'ready' ? <FormProvider {...form}>{children}</FormProvider> : null
 }
