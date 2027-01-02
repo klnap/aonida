@@ -15,6 +15,7 @@ export type PresentationPerspective = 'draft' | 'published' | { release: string 
 
 type PageDocument = { model: string; documentId: string }
 const EmbeddedDocument = lazy(async () => ({ default: (await import('../models/views/document-view.js')).DocumentView }))
+export const PreviewText = createContext<((field: string, value: string) => void) | null>(null)
 export const PresentationInspector = createContext<{
   toolbar: HTMLDivElement
   field: string | undefined
@@ -355,6 +356,14 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
     finally { setShareBusy(false) }
   }
 
+  const previewText = (field: string, value: string) => {
+    const target = inspected ?? { model, documentId }
+    if (!target.model || !target.documentId || perspective === 'published' || (perspective === 'release' && !writeRelease)) return
+    frame.current?.contentWindow?.postMessage({
+      type: 'preview-text', model: target.model, documentId: target.documentId, field, value,
+    }, origin)
+  }
+
   const trigger = <IconButton type="button" size="small" variant="ghost" aria-label={t('developer.presentation.open')} onClick={() => void show()}>
     <Icon icon={Window} />
   </IconButton>
@@ -407,6 +416,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
                   <Tabs.Trigger value="documents"><Icon icon={DocumentText} />{t('developer.presentation.onPage')}</Tabs.Trigger>
                 </Tabs.List>
                 <Tabs.Content value="edit" keepMounted className="@container min-h-0 min-w-0 overflow-x-hidden overflow-y-auto px-4 pb-4">
+                  <PreviewText.Provider value={previewText}>
                   {inspected && toolbar ? <PresentationInspector.Provider value={{
                     toolbar, field: selectedField, locale, release: writeRelease ? releaseId : undefined,
                     refresh: () => frame.current?.contentWindow?.postMessage({ type: 'document-changed', model: inspected.model, documentId: inspected.documentId }, origin),
@@ -415,6 +425,7 @@ export function Presentation({ endpoint, token, panel, participants, locked, bre
                   </PresentationInspector.Provider> : renderForm ? renderForm(writeRelease ? releaseId : undefined, () => {
                     frame.current?.contentWindow?.postMessage({ type: 'document-changed', model, documentId }, origin)
                   }) : <p>{t('developer.presentation.noDocuments')}</p>}
+                  </PreviewText.Provider>
                 </Tabs.Content>
                 <Tabs.Content value="documents" className="min-h-0 overflow-y-auto px-3">
                   {!items.length && <p>{t('developer.presentation.noDocuments')}</p>}

@@ -2,7 +2,7 @@ import { SlugControl } from './slug-control.js'
 import { EditorialActions } from './editorial-actions.js'
 import { PresentationRelease } from '../../components/presentation-release.js'
 import { createPortal } from 'react-dom'
-import { Presentation, PresentationInspector, isPresentationShare } from '../../components/presentation.js'
+import { Presentation, PresentationInspector, PreviewText, isPresentationShare } from '../../components/presentation.js'
 import { EditorTitle, EditorTitleScope } from './editor-title.js'
 import { ViewRegion } from '../view-regions.js'
 import { Composer, FieldContent } from "../composer.js"
@@ -3272,6 +3272,11 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
   const { t, i18n } = useTranslation('dashboard')
   const disabled = inheritedDisabled || field.admin?.readOnly === true
   const dashboardToast = useDashboardToast()
+  const previewText = useContext(PreviewText)
+  const onPreviewInput = previewText && !field.sensitive && !field.encrypted && historyPath !== 'slug' &&
+    (field.type === 'text' || field.type === 'textarea')
+    ? (event: React.FormEvent<HTMLInputElement | HTMLTextAreaElement>) => previewText(historyPath, event.currentTarget.value)
+    : undefined
   const { control, getValues, getFieldState, register, setValue } = useFormContext<FieldValues>()
   const extensions = useContext(DashboardExtensionsContext)
   const CustomEditor = field.rendererModule
@@ -3494,6 +3499,7 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
   const numeric = ['number', 'integer', 'percentage'].includes(field.type)
   const scalarInputProps = {
     ...a11y,
+    onInput: onPreviewInput,
     lang: field.type === 'text' && textDirection ? locale : undefined,
     dir: field.type === 'text' ? textDirection : undefined,
     placeholder,
@@ -3530,7 +3536,7 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
         onDiscussionMappings={(mappings, value) => { if (anchor) comments?.mapSelections?.(anchor, mappings, value) }}
         focusLabel={focusLabel} describedBy={a11y['aria-describedby']} invalid={Boolean(error)}
         onCloseFocus={() => setFocused(false)} restoreFieldFocus={restoreFocus} />
-    </Suspense> : field.type === 'textarea' ? <Textarea {...a11y} lang={textDirection ? locale : undefined} dir={textDirection}
+    </Suspense> : field.type === 'textarea' ? <Textarea {...a11y} onInput={onPreviewInput} lang={textDirection ? locale : undefined} dir={textDirection}
       rows={field.minRows ?? 4} maxLength={field.maxLength} disabled={disabled} {...register(name)} />
     : field.type === 'icon' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
       <Controller control={control} name={name} render={({ field: input }) => <IconFieldControl field={field} disabled={disabled} value={input.value}

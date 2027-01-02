@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import type { ReactNode } from 'react'
 import type { PresentationContext } from './index.js'
 import { recognizePresentationUrl } from './routes.js'
-import { decodeSource } from 'aonida/presentation-stega'
+import { decodeSource, encodeSource } from 'aonida/presentation-stega'
 
 const Context = createContext<PresentationContext>({ perspective: 'published' })
 type PageDocument = { model: string; documentId: string }
@@ -33,6 +33,7 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children,
   const router = useRouter()
   const composing = useRef(false)
   const pendingRefresh = useRef(false)
+  const pendingText = useRef(new Map<string, string>())
   useEffect(() => {
     if (!value.mode || !dashboardOrigin) return
     const key = `${dashboardOrigin}:${value.model ?? ''}:${value.documentId ?? ''}:${value.mode}`
@@ -53,18 +54,38 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children,
       if (highlighted) highlighted.style.outline = previousOutline
       highlighted = undefined
     }
+    const textNodes = new Map<string, Text[]>()
+    const localWrites = new WeakMap<Text, string>()
+    const fieldKey = (model: string, id: string, field: string) => JSON.stringify([model, id, field])
+    const writeText = (node: Text, text: string) => {
+      if (node.data === text) return
+      localWrites.set(node, text)
+      node.data = text
+    }
     // Include sources in streamed content and cached layouts as they become visible.
     const reportDocuments = () => {
       const documents = new Map<string, PageDocument>()
       for (const batch of providers.values()) {
         for (const item of batch) documents.set(JSON.stringify([item.model, item.documentId]), item)
       }
+      textNodes.clear()
       const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
       while (nodes.nextNode()) {
         if (nodes.currentNode.parentElement?.closest('script,style,noscript')) continue
-        const source = decodeSource(nodes.currentNode.nodeValue ?? '')
+        const node = nodes.currentNode as Text
+        const source = decodeSource(node.data)
         if (!source) continue
-        const { model, documentId } = source
+        const { model, documentId, field } = source
+        const id = fieldKey(model, documentId, field)
+        const matches = textNodes.get(id) ?? []
+        matches.push(node)
+        textNodes.set(id, matches)
+        // A refresh for an earlier save may arrive while the editor is still typing.
+        const pending = pendingText.current.get(id)
+        if (pending !== undefined && node.data !== localWrites.get(node)) {
+          if (node.data === pending) pendingText.current.delete(id)
+          else writeText(node, pending)
+        }
         documents.set(JSON.stringify([model, documentId]), { model, documentId })
       }
       send({ type: 'documents', url: location.href, documents: [...documents.values()] })
@@ -73,9 +94,18 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children,
     const scheduleReport = () => {
       if (!pendingReport) pendingReport = requestAnimationFrame(() => { pendingReport = 0; reportDocuments() })
     }
-    const observer = new MutationObserver(scheduleReport)
+    const observer = new MutationObserver(records => {
+      if (records.some(record => record.type !== 'characterData' ||
+        localWrites.get(record.target as Text) !== record.target.nodeValue)) scheduleReport()
+    })
     observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+    let pageUrl = location.href
     const navigate = () => {
+      if (pageUrl !== location.href) {
+        pageUrl = location.href
+        pendingText.current.clear()
+        textNodes.clear()
+      }
       clearHighlight()
       scheduleReport()
       const url = window.location.href
@@ -93,6 +123,17 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children,
       if (event.origin !== dashboardOrigin || event.source !== window.parent || !event.data || typeof event.data !== 'object') return
       const message = event.data as Record<string, unknown>
       if (message.type === 'perspective-changed') edit = message.mode !== 'preview'
+      if (message.type === 'preview-text' && value.mode === 'live' && value.perspective !== 'published') {
+        const { model, documentId, field, value: text } = message
+        if (typeof model !== 'string' || typeof documentId !== 'string' || typeof field !== 'string' || typeof text !== 'string') return
+        const id = fieldKey(model, documentId, field)
+        const matches = textNodes.get(id)
+        if (!matches) return
+        // Keep the source marker even when the editor clears the input.
+        const encoded = encodeSource(text || '\u200b', { model, documentId, field })
+        pendingText.current.set(id, encoded)
+        for (const node of matches) writeText(node, encoded)
+      }
       if (message.type === 'document-changed' && typeof message.model === 'string' && typeof message.documentId === 'string') refresh()
     }
     const onClick = (event: MouseEvent) => {
