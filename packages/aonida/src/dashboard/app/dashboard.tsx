@@ -6,6 +6,7 @@ import { DropSurface } from '../components/drop-surface.js'
 import { TagNavigation } from '../components/native-tags.js'
 import { parseTagFilter } from '../api/media-state.js'
 import { CollectionView } from '../models/views/collection-view.js'
+import { PresentationDocumentView } from '../components/presentation.js'
 import { DocumentView } from '../models/views/document-view.js'
 import { SingletonView } from '../models/views/singleton-view.js'
 import { CreateView } from '../models/views/create-view.js'
@@ -320,7 +321,9 @@ export function DashboardApp({ apiBaseUrl, richTextFeatures = [], richTextFeatur
         <DashboardProvider apiBaseUrl={apiBaseUrl} richTextFeatures={richTextFeatures} richTextFeatureLoader={richTextFeatureLoader} uiPlayground={uiPlayground} extensions={extensions} overrides={overrides}>
           <DashboardModelIconsContext.Provider value={modelIcons ?? noModelIcons}>
             <DashboardConfigurationContext.Provider value={configuration}>
-              <DashboardBootstrapView instance={instance} documentLanguage={documentLanguage} />
+              <PresentationDocumentView.Provider value={DocumentView}>
+                <DashboardBootstrapView instance={instance} documentLanguage={documentLanguage} />
+              </PresentationDocumentView.Provider>
             </DashboardConfigurationContext.Provider>
           </DashboardModelIconsContext.Provider>
         </DashboardProvider>
@@ -871,6 +874,8 @@ function RootRoute(): UI {
     <ShellControlsContext.Provider value={{ developerUI, openQueries: playgroundScope ? () => changePlayground(true) : undefined,
       shortcuts: productivity.shortcuts, theme, onThemeChange: setTheme }}>
     <ShellHost component={shell} search={productivity.palette} rows={navigationRows(currentItems)} expanded={nav.expanded} onToggle={nav.setExpanded}
+      {...(data.presentationUrl ? { presentationUrl: data.presentationUrl, presentationDefaultLocale: data.defaultLocale, presentationPanel: data,
+        presentationAllowed: data.administrator || data.permissions?.includes('presentation:use') } : {})}
       modelRow={model => {
         const entry = workspace.entries.get('model:' + model)
         if (!entry) return undefined

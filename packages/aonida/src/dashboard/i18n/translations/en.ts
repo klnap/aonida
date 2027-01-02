@@ -3728,5 +3728,15 @@ export const en = {
       moduleAction: 'Example module · {{model}}',
     },
     menu: 'Developer',
+    presentation: {
+      expand: 'Full width', target: 'Write to', addMember: 'Add draft to release', releaseError: 'Could not load or save this release. Check its status and your access.',
+      missingParameter: 'A route parameter is missing. Showing the locale home page.',
+      missingRoute: 'No frontend route for {{model}}.', disabledRoute: 'Frontend route for disabled model {{model}}.', unknownLocale: 'Unknown frontend locale {{locale}}.',
+      open: 'Presentation', mode: 'Mode', edit: 'Edit', preview: 'Preview', perspective: 'Perspective', draft: 'Draft', release: 'Release', releaseId: 'Release ID', time: 'Simulate time', apply: 'Apply', issueFailed: 'Could not open Presentation. Check your access and try again.', share: 'Share', sharePassword: 'Password (optional)', shareUseLimit: 'Use limit (optional)', createShare: 'Create share link', revokeShare: 'Revoke', viewport: 'Viewport', responsive: 'Responsive',
+      viewportWidth: '{{width}}px',
+      openNewTab: 'Open in new tab', refresh: 'Refresh preview', openPublished: 'Open published', detach: 'Detach preview', frameTitle: 'Presentation preview', inspector: 'Inspector', fields: 'Fields', history: 'History', conflicts: 'Conflicts',
+      hideForm: 'Hide form', showForm: 'Show form',
+      onPage: 'On this page', noDocuments: 'No editable documents on this page.', fieldsEmpty: 'Select a field to edit it.', historyEmpty: 'No history to show.', conflictsEmpty: 'No conflicts to show.',
+    },
   },
 } as const

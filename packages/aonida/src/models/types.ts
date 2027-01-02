@@ -528,6 +528,8 @@ export interface ModelIndex {
 export interface BaseModel {
   readonly technical?: boolean
   readonly inheritDefaults?: boolean
+  /** Expose this model in Presentation. Defaults are resolved from Config.defaults.presentation. */
+  readonly presentation?: boolean
   /** Only listed modules may contribute additive fields. The model owner manages their storage. */
   readonly allowExtensions?: readonly string[]
   readonly encrypted?: boolean
@@ -818,7 +820,14 @@ export interface LocaleMetadata {
 
 export interface AppDefinition {
   readonly extensions?: readonly (ModelAddition | import('./module-extensions.js').ModuleAddition)[]
-  readonly defaults?: { readonly models?: import('./defaults.js').ModelDefaults; readonly model?: import('./defaults.js').LegacyModelDefaults }
+  readonly defaults?: { readonly models?: import('./defaults.js').ModelDefaults; readonly model?: import('./defaults.js').LegacyModelDefaults; readonly presentation?: boolean }
+  /** Enables and configures the cross-origin frontend Presentation integration. */
+  readonly presentation?: {
+    readonly url: string
+    readonly secret: string | readonly [current: string, previous: string]
+    readonly share?: { readonly ttl?: `${number}${'s' | 'm' | 'h' | 'd'}` }
+    readonly breakpoints?: readonly number[]
+  }
   readonly encryption?: import('../encryption.js').EncryptionConfig
   readonly inactiveModules?: readonly Module[]
   readonly providers?: {

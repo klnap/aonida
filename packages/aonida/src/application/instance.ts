@@ -11,6 +11,7 @@ import { searchHighlights } from '../../../modules/content/search-highlights.js'
 import type { ApplicationSearchInput, ApplicationSearchResult, GroupSearchInput, GroupSearchResult } from '../../../modules/content/search.js'
 import type { AnyWorkflow, Workflows } from '../../../modules/workflows/contracts.js'
 import { searchModels } from '../models/identity.js'
+import { presentationQuery, sourceDocument, type PublicRead } from './presentation-query.js'
 import { selectDocuments, type ConfiguredActions, type DocumentMethods } from './document-api.js'
 import { isDeepStrictEqual } from 'node:util'
 import { isOperationError, OperationError, ValidationError, validationIssuesFrom } from '../errors.js'
@@ -149,10 +150,10 @@ type RequestInput<Input, Raw> = unknown extends Raw ? Input : Raw
 type ExecutionOptions = { readonly actor?: unknown; readonly locale?: string; readonly idempotencyKey?: string }
 type DocumentOptions = { readonly actor?: unknown }
 type DocumentInput<K extends 'find' | 'create' | 'count' | 'findOne' | 'findById' | 'aggregate'> = K extends 'aggregate'
-  ? Parameters<AppContext['documents']['aggregate']>[0]
-  : Omit<Parameters<AppContext['documents'][K]>[0], K extends 'create' ? 'id' : never>
+  ? PublicRead<Parameters<AppContext['documents']['aggregate']>[0]>
+  : K extends 'create' ? Omit<Parameters<AppContext['documents'][K]>[0], 'id'> : PublicRead<Parameters<AppContext['documents'][K]>[0]>
 interface ModelActions {
-  get(input: Parameters<AppContext['documents']['get']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['get']>
+  get(input: PublicRead<Parameters<AppContext['documents']['get']>[0]>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['get']>
   getSingletonIdentity(input: Parameters<AppContext['documents']['getSingletonIdentity']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['getSingletonIdentity']>
   getTranslationCounts(input: Parameters<AppContext['documents']['getTranslationCounts']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['getTranslationCounts']>
   getLocalization(input: Parameters<AppContext['documents']['getLocalization']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['getLocalization']>
@@ -678,6 +679,10 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         ...(input.highlight ? { meta: { highlights: searchHighlights(data, input.query, [{ path: 'title' }]) } } : {}) })) }
     }))
   }
+  function resolveRead<T extends { model: string }>(input: T) {
+    const model = services.schema.models.find(candidate => candidate.id === input.model)
+    return presentationQuery(input, services.database?.contentReleases, model?.localization !== 'none', !!model?.publishing)
+  }
   const publicApp: App = guardEffects({
     rateLimit: rateLimiter(services.database, config.encryption?.namespace, 'application'),
     cache: services.cache,
@@ -720,7 +725,8 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         options: DocumentOptions & PaginationIterationOptions = {},
       ) => iteratePages<import('../../../modules/content/types.js').LocalDocument, P>(
         pagination => publicApp.api.find({ ...input, pagination }, options), input.pagination as P, options),
-      get: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.get(input), true),
+      get: (input, options = {}) => runAuthorized(options, async ctx =>
+        sourceDocument(await ctx.documents.get(await resolveRead(input)), services.schema.models.find(model => model.id === input.model), input.presentation), true),
       getSingletonIdentity: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.getSingletonIdentity(input), true),
       getTranslationCounts: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.getTranslationCounts(input), true),
       getLocalization: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.getLocalization(input), true),
@@ -739,12 +745,21 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       restoreTrash: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.restoreTrash(input)),
       previewRevisionRestore: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.previewRevisionRestore(input), true),
       restoreRevision: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.restoreRevision(input)),
-      count: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.count(input), true),
-      aggregate: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.aggregate(input), true),
-      findById: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.findById(input), true),
-      findOne: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.findOne(input), true),
-      find: ({ select, ...input }, options = {}) => runAuthorized(options, async ctx =>
-        selectDocuments(await ctx.documents.find(input), select, services.schema.models.find(model => model.id === input.model)), true),
+      count: (input, options = {}) => runAuthorized(options, async ctx => ctx.documents.count(await resolveRead(input)), true),
+      aggregate: (input, options = {}) => runAuthorized(options, async ctx =>
+        input.aggregate === 'count' ? ctx.documents.aggregate(await resolveRead(input))
+          : ctx.documents.aggregate(await resolveRead(input)), true),
+      findById: (input, options = {}) => runAuthorized(options, async ctx =>
+        sourceDocument(await ctx.documents.findById(await resolveRead(input)), services.schema.models.find(model => model.id === input.model), input.presentation), true),
+      findOne: (input, options = {}) => runAuthorized(options, async ctx =>
+        sourceDocument(await ctx.documents.findOne(await resolveRead(input)), services.schema.models.find(model => model.id === input.model), input.presentation), true),
+      find: ({ select, ...input }, options = {}) => runAuthorized(options, async ctx => {
+        const model = services.schema.models.find(candidate => candidate.id === input.model)
+        const page = await ctx.documents.find(await resolveRead(input))
+        if (!model?.presentation) return selectDocuments(page, select, model)
+        const results = await Promise.all(page.results.map(async doc => (await sourceDocument(doc, model, input.presentation))!))
+        return selectDocuments({ ...page, results }, select, model)
+      }, true),
       create: (input, options = {}) => runAuthorized(options, ctx => {
         if (Object.hasOwn(input, 'id')) throw new OperationError('INVALID_DOCUMENT_ID', 'Document IDs are assigned by the model.')
         return ctx.documents.create(input)

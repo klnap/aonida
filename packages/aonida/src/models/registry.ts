@@ -236,11 +236,13 @@ export interface RegisteredModel {
 export class ModelRegistry {
   readonly #models = new Map<string, RegisteredModel>()
   constructor(models: readonly Model[], modules: readonly Module[], fields: FieldRegistry,
-    options: Pick<AppDefinition, 'defaults' | 'extensions'> = {}) {
+    options: Pick<AppDefinition, 'defaults' | 'extensions' | 'presentation'> = {}) {
     const defaults = modelDefaults(options.defaults)
     const owners = new Map<string, string>()
     const add = (declaration: Model, source: string, inherit = true) => {
-      const model = resolveModel(declaration, (declaration.inheritDefaults ?? inherit) ? defaults : undefined)
+      const resolved = resolveModel(declaration, (declaration.inheritDefaults ?? inherit) ? defaults : undefined)
+      const model = options.presentation && resolved.presentation === undefined
+        ? { ...resolved, presentation: true } : resolved
       validateModelShape(model)
       const previous = owners.get(model.id)
       if (previous) fail('DUPLICATE_MODEL', `Model "${model.id}" is registered more than once by ${previous} and ${source}.`)

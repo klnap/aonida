@@ -1,3 +1,5 @@
+import { resolveContributions } from '../models/module-extensions.js'
+import { Config } from './config.js'
 import { expect, test } from 'vite-plus/test'
 import { z } from 'zod'
 import { Module } from '../models/types.js'
@@ -293,8 +295,6 @@ test('module-owned points validate before setup, carry parsed outputs and isolat
   raw.name = 'changed'
   expect(addition.values.exporters).toEqual([{ name: 'label' }])
   const labels = Module({ name: 'labels', extensions: [addition] })
-  const { resolveContributions } = await import('../models/module-extensions.js')
-  const { Config } = await import('./config.js')
   for (const modules of [[atlas, labels], [labels, atlas], [atlas]]) {
     const runtime = createModuleLifecycle()
     try {

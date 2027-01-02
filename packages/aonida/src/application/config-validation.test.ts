@@ -14,6 +14,22 @@ const storage = (): StorageAdapter => ({
 })
 
 describe('application schema configuration validation', () => {
+  test('validates Presentation only when configured and accepts an HTTP origin with a strong secret', () => {
+    expect(() => Config({ models: [] })).not.toThrow()
+    expect(Config({ models: [], presentation: { url: 'https://web.example', secret: 'a'.repeat(24) } }).presentation?.url)
+      .toBe('https://web.example')
+    for (const presentation of [
+      { url: '/relative', secret: 'a'.repeat(24) },
+      { url: 'https://web.example/path', secret: 'a'.repeat(24) },
+      { url: 'https://user@web.example', secret: 'a'.repeat(24) },
+      { url: 'https://web.example', secret: 'short' },
+      { url: 'https://web.example', secret: 'a'.repeat(24), previousSecret: 'short' },
+      { url: 'https://web.example', secret: 'a'.repeat(24), share: { ttl: 'forever' } },
+      { url: 'https://web.example', secret: 'a'.repeat(24), breakpoints: [390, 0] },
+      { url: 'https://web.example', secret: 'a'.repeat(24), surprise: true },
+    ]) expect(() => Config({ models: [], presentation } as never)).toThrow()
+  })
+
   test('production login rejects a single factor and requires independent recovery approval', () => {
     const database = { url: 'postgres://cms@127.0.0.1/cms' }
     for (const authentication of [{}, { requireEmailCode: false }, { emailOtp: true }]) {
