@@ -142,7 +142,8 @@ export function PresentationProvider({ value, dashboardOrigin, routes, children,
           if (element && message.reveal === true) {
             const rect = element.getBoundingClientRect()
             if (rect.top < 0 || rect.bottom > window.innerHeight) {
-              element.scrollIntoView({ block: 'center', inline: 'nearest' })
+              const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+              element.scrollIntoView({ behavior, block: 'center', inline: 'nearest' })
             }
           }
         }
